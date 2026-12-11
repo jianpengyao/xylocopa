@@ -2,6 +2,7 @@
 
 import { calibrate, serverNow } from "./serverTime";
 import { isUserActive } from "./activity";
+import { isIOSWebApp, shareFile } from "./fileShare";
 
 const BASE = "";
 // Opaque server session token (`xys_…`). Travels only as a Bearer header —
@@ -958,15 +959,20 @@ export async function uploadFile(file, project = null) {
 /**
  * Trigger a browser-native download of `url` as `filename`.
  *
- * Single universal path: append `?download=1` so the backend returns
- * `Content-Disposition: attachment`, then click an <a download>. Starlette's
- * FileResponse already streams from disk in 64 KB chunks with Range support,
- * so the browser handles progress, pause/resume, and never touches the JS
- * heap — no size threshold, no platform branch, no Blob, no Web Share.
+ * Append `?download=1` so the backend returns `Content-Disposition:
+ * attachment`, then click an <a download>. Starlette's FileResponse already
+ * streams from disk in 64 KB chunks with Range support, so the browser
+ * handles progress, pause/resume, and never touches the JS heap.
+ *
+ * One exception: in the iPhone / iPad home-screen app that click navigates
+ * the app's only window to the file, with no way back (lib/fileShare.js).
+ * There the file goes to the share sheet instead (Save to Files, open in
+ * another app).
  *
  * Synchronous: returns immediately after the click dispatches.
  */
 export function downloadFile(url, filename) {
+  if (isIOSWebApp() && shareFile(url, filename)) return;
   const dlUrl = url + (url.includes("?") ? "&" : "?") + "download=1";
   const a = document.createElement("a");
   a.href = dlUrl;

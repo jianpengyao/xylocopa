@@ -13,6 +13,7 @@ import { MonitorProvider } from "./contexts/MonitorContext";
 import { ToastProvider } from "./contexts/ToastContext";
 import { WebSocketProvider } from "./contexts/WebSocketContext";
 import { WebAppDockHost } from "./components/WebAppPreview";
+import { FileShareHost } from "./components/FileShareSheet";
 import { UnreadProvider, useUnread } from "./contexts/UnreadContext";
 import { AgentsProvider } from "./contexts/AgentsContext";
 import { FoldersProvider } from "./contexts/FoldersContext";
@@ -574,6 +575,9 @@ export default function App() {
                   {/* Global web-app dock: minimized previews survive
                       navigation; torn down when their agent fully stops. */}
                   <WebAppDockHost />
+                  {/* Share sheet for downloads in the iPhone / iPad
+                      home-screen app (lib/fileShare.js). */}
+                  <FileShareHost />
                 </InboxTasksProvider>
                 </FoldersProvider>
                 </AgentsProvider>
