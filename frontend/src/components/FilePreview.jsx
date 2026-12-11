@@ -1,7 +1,9 @@
 import { useState, useCallback, useMemo } from "react";
+import { Share } from "lucide-react";
 import { authedFetch } from "../lib/api";
 import { parseFileUrl, useBatchExists } from "../lib/mediaState";
 import { stripAuthParams, withCurrentMediaToken } from "../lib/urls";
+import { isIOSWebApp, shareFile } from "../lib/fileShare";
 import useMediaToken from "../hooks/useMediaToken";
 import MissingFileCard from "./MissingFileCard";
 import ImageLightbox from "./ImageLightbox";
@@ -16,11 +18,14 @@ function urlsFromAttachments(attachments) {
 // Download uses a plain <a download href="…?download=1"> — the backend's
 // FileResponse already sets Content-Disposition: attachment, so the browser
 // streams to disk and shows progress in its own download manager. No JS Blob,
-// no size threshold, no platform branch.
+// no size threshold. In the iPhone / iPad home-screen app following that link
+// would strand the app on the file (lib/fileShare.js), so the tap opens the
+// share sheet instead.
 
 function ActionButtons({ src, filename, originalPath }) {
   const [copied, setCopied] = useState(false);
   const dlHref = src + (src.includes("?") ? "&" : "?") + "download=1";
+  const shareInstead = isIOSWebApp();
 
   const handleCopyPath = (e) => {
     e.stopPropagation();
@@ -36,13 +41,20 @@ function ActionButtons({ src, filename, originalPath }) {
         href={dlHref}
         download={filename}
         rel="noopener"
-        title="Download file"
-        onClick={(e) => e.stopPropagation()}
+        title={shareInstead ? "Share / open in another app" : "Download file"}
+        onClick={(e) => {
+          e.stopPropagation();
+          if (shareInstead && shareFile(src, filename)) e.preventDefault();
+        }}
         className="p-0.5 rounded hover:bg-hover transition-colors text-dim hover:text-label"
       >
-        <svg className="w-3.5 h-3.5" fill="none" stroke="currentColor" strokeWidth={2} viewBox="0 0 24 24">
-          <path strokeLinecap="round" strokeLinejoin="round" d="M3 16.5v2.25A2.25 2.25 0 005.25 21h13.5A2.25 2.25 0 0021 18.75V16.5M16.5 12L12 16.5m0 0L7.5 12m4.5 4.5V3" />
-        </svg>
+        {shareInstead ? (
+          <Share className="w-3.5 h-3.5" />
+        ) : (
+          <svg className="w-3.5 h-3.5" fill="none" stroke="currentColor" strokeWidth={2} viewBox="0 0 24 24">
+            <path strokeLinecap="round" strokeLinejoin="round" d="M3 16.5v2.25A2.25 2.25 0 005.25 21h13.5A2.25 2.25 0 0021 18.75V16.5M16.5 12L12 16.5m0 0L7.5 12m4.5 4.5V3" />
+          </svg>
+        )}
       </a>
       <button
         type="button"
@@ -177,12 +189,13 @@ function DocFilePreview({ src, filename, ext, originalPath, exists, onRetry }) {
 
   if (exists === false) return <MissingFileCard filename={filename} originalPath={originalPath} onRetry={onRetry} />;
 
+  const isPdf = ext === "pdf";
+
+  // A PDF has no text preview; the expanded card only links to the file.
   const handleToggle = () => {
-    if (!expanded && loadState === "idle") loadContent();
+    if (!expanded && loadState === "idle" && !isPdf) loadContent();
     setExpanded((v) => !v);
   };
-
-  const isPdf = ext === "pdf";
 
   return (
     <div className="rounded-lg bg-elevated overflow-hidden max-w-[280px]">
@@ -218,9 +231,13 @@ function DocFilePreview({ src, filename, ext, originalPath, exists, onRetry }) {
               href={src}
               target="_blank"
               rel="noopener noreferrer"
+              onClick={(e) => {
+                // Home-screen app: a new tab would replace the app (lib/fileShare.js).
+                if (isIOSWebApp() && shareFile(src, filename)) e.preventDefault();
+              }}
               className="block px-3 py-2 text-xs text-accent hover:underline"
             >
-              Open PDF in new tab
+              {isIOSWebApp() ? "Open PDF in another app" : "Open PDF in new tab"}
             </a>
           )}
         </div>
