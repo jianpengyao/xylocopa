@@ -1,6 +1,8 @@
 import { useState, useRef, useCallback, useEffect } from "react";
 import { createPortal } from "react-dom";
+import { Share } from "lucide-react";
 import { downloadFile } from "../lib/api";
+import { isIOSWebApp } from "../lib/fileShare";
 import { useFileExists, withCacheBust } from "../lib/mediaState";
 import MissingFileCard from "./MissingFileCard";
 import {
@@ -548,7 +550,8 @@ export default function ImageLightbox({ media, initialIndex = 0, onClose }) {
       }}
     >
       {/* Download button (full-res). Hidden when the file is gone — no
-          point downloading a 404 JSON body. */}
+          point downloading a 404 JSON body. In the home-screen app it opens
+          the share sheet (lib/fileShare.js). */}
       {!isCurrentVideo && !isMissing && (
         <button
           type="button"
@@ -556,12 +559,18 @@ export default function ImageLightbox({ media, initialIndex = 0, onClose }) {
             e.stopPropagation();
             downloadFile(current.src, current.filename || "image");
           }}
+          title={isIOSWebApp() ? "Share / open in another app" : "Download"}
+          aria-label={isIOSWebApp() ? "Share" : "Download"}
           className="absolute top-4 right-18 z-10 w-10 h-10 flex items-center justify-center rounded-full bg-white/10 text-white/80 hover:bg-white/20 transition-colors"
           style={{ marginTop: "env(safe-area-inset-top, 0px)" }}
         >
-          <svg className="w-5 h-5" fill="none" stroke="currentColor" strokeWidth={2} viewBox="0 0 24 24">
-            <path strokeLinecap="round" strokeLinejoin="round" d="M3 16.5v2.25A2.25 2.25 0 005.25 21h13.5A2.25 2.25 0 0021 18.75V16.5M16.5 12L12 16.5m0 0L7.5 12m4.5 4.5V3" />
-          </svg>
+          {isIOSWebApp() ? (
+            <Share className="w-5 h-5" />
+          ) : (
+            <svg className="w-5 h-5" fill="none" stroke="currentColor" strokeWidth={2} viewBox="0 0 24 24">
+              <path strokeLinecap="round" strokeLinejoin="round" d="M3 16.5v2.25A2.25 2.25 0 005.25 21h13.5A2.25 2.25 0 0021 18.75V16.5M16.5 12L12 16.5m0 0L7.5 12m4.5 4.5V3" />
+            </svg>
+          )}
         </button>
       )}
 

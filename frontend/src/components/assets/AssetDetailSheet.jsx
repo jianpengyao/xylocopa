@@ -1,6 +1,7 @@
 import { useEffect, useRef, useState } from "react";
 import { createPortal } from "react-dom";
-import { Check, Copy, Download, ExternalLink, Eye, EyeOff, MessageSquare, Star, X } from "lucide-react";
+import { Check, Copy, Download, ExternalLink, Eye, EyeOff, MessageSquare, Share, Star, X } from "lucide-react";
+import { isIOSWebApp } from "../../lib/fileShare";
 import { relativeTime } from "../../lib/formatters";
 import { formatBytes } from "../dropbox/format";
 import { AssetKindIcon } from "./AssetTile";
@@ -126,6 +127,7 @@ export default function AssetDetailSheet({ asset, onClose, onOpen, onMark, onOpe
   const artUrl = art?.url || asset.path;
   const copyLabel = art ? "Copy link" : "Copy path";
   const noteDirty = noteDraft.trim() !== (asset.note || "").trim();
+  const shareInstead = isIOSWebApp();
 
   const copyPath = () => {
     const text = art ? artUrl
@@ -344,18 +346,19 @@ export default function AssetDetailSheet({ asset, onClose, onOpen, onMark, onOpe
               Open in chat
             </button>
           )}
+          {/* Home-screen app: the download opens the share sheet (lib/fileShare.js). */}
           {isFile && !missing && (
             <button
               type="button"
               onClick={() => onDownload?.(asset)}
-              title="Download"
-              aria-label="Download"
+              title={shareInstead ? "Share / open in another app" : "Download"}
+              aria-label={shareInstead ? "Share" : "Download"}
               className={`flex items-center justify-center gap-1.5 min-h-[40px] rounded-lg bg-surface text-body text-sm font-medium hover:bg-input transition-colors ${
                 action === "download" ? "flex-1" : "w-11 shrink-0"
               }`}
             >
-              <Download className="w-4 h-4" />
-              {action === "download" && "Download"}
+              {shareInstead ? <Share className="w-4 h-4" /> : <Download className="w-4 h-4" />}
+              {action === "download" && (shareInstead ? "Share" : "Download")}
             </button>
           )}
         </div>
