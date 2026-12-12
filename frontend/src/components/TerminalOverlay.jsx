@@ -2,14 +2,22 @@
  * TerminalOverlay — full-screen interactive terminal attached to an agent's
  * tmux session (Termius-style). Bridges xterm.js to /ws/terminal/{agentId};
  * closing the overlay only detaches the web tmux client — the session and
- * the Claude process inside it keep running.
+ * the Claude process inside it keep running. With `shell`, it attaches to
+ * the shared plain shell instead (/ws/terminal-shell, tmux session
+ * xylocopa-shell), not tied to any agent.
  *
  * Protocol (mirrors orchestrator/routers/terminal.py):
  *   send: {type:"input", data} | {type:"resize", cols, rows}
  *   recv: binary PTY bytes | {type:"exit"} | {type:"error", message}
  *
- * Mobile: a key bar (Esc/Tab/sticky-Ctrl/arrows) covers what soft keyboards
- * lack; visualViewport resize shrinks the overlay above the keyboard.
+ * Mobile: a key bar (Esc/Tab/sticky-Ctrl/arrows/Paste) covers what soft
+ * keyboards lack; visualViewport resize shrinks the overlay above the keyboard.
+ *
+ * Clipboard: programs copy with OSC 52 (Claude Code's "c to copy", tmux
+ * copy-mode), handled here (lib/terminalClipboard.js). iOS refuses a
+ * clipboard write that no tap started, so such a copy waits in a bar with
+ * a Copy button. "Select text" shows the screen as plain text for native
+ * selection, which xterm.js lacks on touch screens.
  *
  * Auth: with auth on, each connect trades the session for a one-time ticket
  * (POST /api/auth/ws-ticket) and opens ?ticket=…. A 4001 close with
@@ -17,9 +25,9 @@
  * flow takes the app to /login. 4001 missing / invalid retries like a drop
  * (at most 3 times until a server frame arrives).
  */
-import { useCallback, useEffect, useRef, useState } from "react";
+import { useCallback, useEffect, useLayoutEffect, useRef, useState } from "react";
 import { createPortal } from "react-dom";
-import { ArrowLeft, RotateCw } from "lucide-react";
+import { ArrowLeft, Check, ClipboardCopy, RotateCw, TextSelect, X } from "lucide-react";
 import { Terminal } from "@xterm/xterm";
 import { FitAddon } from "@xterm/addon-fit";
 import "@xterm/xterm/css/xterm.css";
@@ -28,8 +36,24 @@ import { WS_AUTH_CLOSE_CODE, WS_HANDSHAKE_TIMEOUT_MS, wsSessionEndReason } from 
 import { getTerminalTheme, THEME_EVENT } from "../lib/themes";
 import { designPx } from "../lib/textScale";
 import { useAuth } from "../contexts/AuthContext";
+import { bufferText, parseOsc52, writeClipboard } from "../lib/terminalClipboard";
 
 const SESSION_ENDED_MSG = "Session locked — sign in again";
+
+const TERM_FONT =
+  "ui-monospace, SFMono-Regular, Menlo, Consolas, 'Liberation Mono', monospace";
+const termFontSize = () => Math.round(designPx(window.innerWidth < 640 ? 13 : 14));
+
+// The same copy arriving twice within this window is shown once (in tmux,
+// Claude Code's copy reaches the browser as "52;;" and "52;c;").
+const COPY_DEDUPE_MS = 1500;
+
+const CLIP_TITLES = {
+  copied: "Copied to clipboard",
+  pending: "Copy from terminal",
+  failed: "Couldn't copy — select the text below",
+  "paste-failed": "Can't read the clipboard — allow Paste, or use the keyboard's paste",
+};
 
 const TOUCH_DEVICE =
   typeof window !== "undefined" &&
@@ -52,9 +76,10 @@ const KEYS = [
   { label: "↓", seq: "\x1b[B" },
   { label: "↑", seq: "\x1b[A" },
   { label: "→", seq: "\x1b[C" },
+  { label: "Paste", paste: true },
 ];
 
-export default function TerminalOverlay({ agentId, agentName, onClose }) {
+export default function TerminalOverlay({ agentId, agentName, shell = false, onClose }) {
   const { authReady, authDisabled, refresh: refreshAuth } = useAuth();
   const useTicket = authReady && !authDisabled;
   const refreshAuthRef = useRef(refreshAuth);
@@ -83,6 +108,13 @@ export default function TerminalOverlay({ agentId, agentName, onClose }) {
   const [ctrlArmed, setCtrlArmed] = useState(false);
   // xterm theme follows the app palette; hot-swapped if it changes while open.
   const [termTheme, setTermTheme] = useState(getTerminalTheme);
+  // Clipboard bar: {text, state: copied | pending | failed | paste-failed}.
+  const [clip, setClip] = useState(null);
+  const clipTimerRef = useRef(null);
+  const lastCopyRef = useRef({ text: "", at: 0 });
+  // "Select text" view: the screen as plain text, or null when closed.
+  const [selectText, setSelectText] = useState(null);
+  const selectRef = useRef(null);
 
   useEffect(() => {
     const onThemeChange = () => {
@@ -98,6 +130,65 @@ export default function TerminalOverlay({ agentId, agentName, onClose }) {
     ctrlArmedRef.current = on;
     setCtrlArmed(on);
   };
+
+  const showClip = useCallback((next, hideAfterMs) => {
+    clearTimeout(clipTimerRef.current);
+    setClip(next);
+    if (hideAfterMs) clipTimerRef.current = setTimeout(() => setClip(null), hideAfterMs);
+  }, []);
+
+  // A program asked to copy `text` (OSC 52). Try right away; iOS allows it
+  // only shortly after a tap, so otherwise the bar's Copy button does it.
+  const offerCopy = useCallback((text) => {
+    const now = Date.now();
+    const last = lastCopyRef.current;
+    if (text === last.text && now - last.at < COPY_DEDUPE_MS) return;
+    lastCopyRef.current = { text, at: now };
+    writeClipboard(text).then(
+      () => showClip({ text, state: "copied" }, 2500),
+      () => showClip({ text, state: "pending" }),
+    );
+  }, [showClip]);
+  const offerCopyRef = useRef(offerCopy);
+  offerCopyRef.current = offerCopy;
+
+  // Inside a tap: allowed everywhere.
+  const copyText = useCallback((text) => {
+    writeClipboard(text).then(
+      () => showClip({ text, state: "copied" }, 2000),
+      () => showClip({ text, state: "failed" }),
+    );
+  }, [showClip]);
+
+  const pasteFromClipboard = useCallback(() => {
+    let read;
+    try {
+      read = navigator.clipboard.readText();
+    } catch (err) {
+      read = Promise.reject(err);
+    }
+    read.then(
+      (text) => { if (text) termRef.current?.paste(text); },
+      () => showClip({ text: "", state: "paste-failed" }, 4000),
+    );
+  }, [showClip]);
+
+  const openSelect = () => {
+    const t = termRef.current;
+    if (!t?.buffer) return;
+    t.blur?.(); // drop the soft keyboard so the text can be selected
+    setSelectText(bufferText(t.buffer.active));
+  };
+  const closeSelect = () => {
+    setSelectText(null);
+    termRef.current?.focus();
+  };
+  // Newest output is at the bottom.
+  useLayoutEffect(() => {
+    if (selectText != null && selectRef.current) {
+      selectRef.current.scrollTop = selectRef.current.scrollHeight;
+    }
+  }, [selectText]);
 
   // Fit terminal to container and propagate the new grid to the PTY
   const doFit = useCallback(() => {
@@ -154,8 +245,9 @@ export default function TerminalOverlay({ agentId, agentName, onClose }) {
   // session-ending close never expires a newer login from another tab.
   const openSocket = useCallback((ticket, sessionToken) => {
     const proto = window.location.protocol === "https:" ? "wss:" : "ws:";
+    const path = shell ? "/ws/terminal-shell" : `/ws/terminal/${encodeURIComponent(agentId)}`;
     const url =
-      `${proto}//${window.location.host}/ws/terminal/${encodeURIComponent(agentId)}` +
+      `${proto}//${window.location.host}${path}` +
       (ticket ? `?ticket=${encodeURIComponent(ticket)}` : "");
     const ws = new WebSocket(url);
     ws.binaryType = "arraybuffer";
@@ -212,7 +304,7 @@ export default function TerminalOverlay({ agentId, agentName, onClose }) {
       }
       retryAfterDrop();
     };
-  }, [agentId, doFit, endSession, retryAfterDrop]);
+  }, [agentId, shell, doFit, endSession, retryAfterDrop]);
 
   const connect = useCallback(() => {
     clearTimeout(reconnectTimerRef.current); // this connect supersedes a queued retry
@@ -267,9 +359,8 @@ export default function TerminalOverlay({ agentId, agentName, onClose }) {
     const term = new Terminal({
       cursorBlink: true,
       // Follows Settings > Text size like the rest of the UI.
-      fontSize: Math.round(designPx(window.innerWidth < 640 ? 13 : 14)),
-      fontFamily:
-        "ui-monospace, SFMono-Regular, Menlo, Consolas, 'Liberation Mono', monospace",
+      fontSize: termFontSize(),
+      fontFamily: TERM_FONT,
       theme: getTerminalTheme(),
       scrollback: 2000,
     });
@@ -281,6 +372,14 @@ export default function TerminalOverlay({ agentId, agentName, onClose }) {
     try {
       fit.fit();
     } catch {}
+
+    // OSC 52: a program sets the clipboard (lib/terminalClipboard.js). Only
+    // test doubles of Terminal lack a parser.
+    term.parser?.registerOscHandler(52, (data) => {
+      const text = parseOsc52(data);
+      if (text) offerCopyRef.current(text);
+      return true;
+    });
 
     term.onData((d) => {
       let out = d;
@@ -357,6 +456,7 @@ export default function TerminalOverlay({ agentId, agentName, onClose }) {
 
     return () => {
       unmountedRef.current = true;
+      clearTimeout(clipTimerRef.current);
       document.removeEventListener("visibilitychange", onVis);
       clearInterval(keepalive);
       clearTimeout(reconnectTimerRef.current);
@@ -425,12 +525,21 @@ export default function TerminalOverlay({ agentId, agentName, onClose }) {
         />
         <div className="min-w-0 flex-1">
           <div className="text-[13px] font-medium text-heading truncate leading-tight">
-            {agentName || "Terminal"}
+            {shell ? "Terminal" : agentName || "Terminal"}
           </div>
           <div className="text-[10px] text-dim leading-tight">
-            tmux · {meta.label}
+            {shell ? "tmux xylocopa-shell" : "tmux"} · {meta.label}
           </div>
         </div>
+        <button
+          type="button"
+          onClick={openSelect}
+          title="Select text to copy"
+          aria-label="Select text"
+          className="w-8 h-8 flex items-center justify-center rounded-lg text-dim hover:text-heading hover:bg-hover transition-colors"
+        >
+          <TextSelect className="w-4 h-4" strokeWidth={2} />
+        </button>
         <div className="text-[10px] text-faint pr-1 text-right shrink-0">
           close = detach only
         </div>
@@ -439,6 +548,86 @@ export default function TerminalOverlay({ agentId, agentName, onClose }) {
       {/* Terminal */}
       <div className="flex-1 min-h-0 relative pl-2 pt-1" style={{ background: termTheme.background }}>
         <div ref={mountRef} className="absolute inset-0 pl-2 pr-1 pt-1" />
+        {selectText != null && (
+          <div className="absolute inset-0 z-30 flex flex-col" style={{ background: termTheme.background }}>
+            <div className="shrink-0 flex items-center gap-2 px-3 h-10 border-b border-divider bg-surface">
+              <span className="text-[12px] text-dim flex-1 truncate">
+                {TOUCH_DEVICE ? "Long-press to select text, then Copy" : "Select text, then copy it"}
+              </span>
+              <button
+                type="button"
+                onClick={() => copyText(selectText)}
+                className="px-2.5 py-1 rounded-md text-[12px] font-medium bg-input text-body hover:bg-hover transition-colors"
+              >
+                Copy all
+              </button>
+              <button
+                type="button"
+                onClick={closeSelect}
+                className="px-2.5 py-1 rounded-md text-[12px] font-semibold bg-accent text-accent-ink hover:opacity-90 transition-opacity"
+              >
+                Done
+              </button>
+            </div>
+            <pre
+              ref={selectRef}
+              data-testid="terminal-select-text"
+              className="flex-1 min-h-0 overflow-auto m-0 px-3 py-2 whitespace-pre-wrap break-all select-text"
+              style={{ color: termTheme.foreground, fontFamily: TERM_FONT, fontSize: termFontSize(), WebkitUserSelect: "text" }}
+            >
+              {selectText || " "}
+            </pre>
+          </div>
+        )}
+        {/* At the top: the prompt being typed into is at the bottom. */}
+        {clip && (
+          <div
+            role="status"
+            className="absolute left-2 right-2 top-2 z-40 flex items-start gap-2 px-3 py-2 rounded-xl border border-edge bg-surface shadow-lg"
+          >
+            {clip.state === "copied" ? (
+              <Check className="w-4 h-4 mt-0.5 shrink-0 text-ok" strokeWidth={2.5} />
+            ) : (
+              <ClipboardCopy className="w-4 h-4 mt-0.5 shrink-0 text-accent" strokeWidth={2} />
+            )}
+            <div className="min-w-0 flex-1">
+              <div className="text-[12px] font-medium text-heading">{CLIP_TITLES[clip.state]}</div>
+              {clip.text && (
+                <div
+                  className={`text-[11px] text-dim font-mono ${
+                    clip.state === "failed"
+                      ? "select-text whitespace-pre-wrap break-all max-h-24 overflow-auto"
+                      : "truncate"
+                  }`}
+                >
+                  {clip.text}
+                </div>
+              )}
+            </div>
+            {/* pointerup, not pointerdown: a touch's pointerup is what iOS
+                counts as the tap that may write the clipboard.
+                preventDefault keeps the soft keyboard up. */}
+            {clip.state === "pending" && (
+              <button
+                type="button"
+                onPointerDown={(e) => e.preventDefault()}
+                onPointerUp={() => copyText(clip.text)}
+                className="shrink-0 px-3 py-1.5 rounded-lg bg-accent text-accent-ink text-[13px] font-semibold"
+              >
+                Copy
+              </button>
+            )}
+            <button
+              type="button"
+              aria-label="Dismiss"
+              onPointerDown={(e) => e.preventDefault()}
+              onPointerUp={() => showClip(null)}
+              className="shrink-0 w-7 h-7 -mr-1 flex items-center justify-center rounded-lg text-dim hover:text-heading hover:bg-hover"
+            >
+              <X className="w-4 h-4" strokeWidth={2} />
+            </button>
+          </div>
+        )}
         {showBanner && (
           <div className="absolute inset-0 z-10 flex items-center justify-center bg-black/60">
             <div className="flex flex-col items-center gap-3 px-6 py-5 rounded-2xl border border-edge bg-surface">
@@ -473,11 +662,13 @@ export default function TerminalOverlay({ agentId, agentName, onClose }) {
               key={k.label}
               type="button"
               // pointerdown + preventDefault keeps focus (and the soft
-              // keyboard) on the terminal while tapping bar keys
+              // keyboard) on the terminal while tapping bar keys. Paste
+              // reads the clipboard on pointerup, which iOS counts as a tap.
               onPointerDown={(e) => {
                 e.preventDefault();
-                handleKeyButton(k);
+                if (!k.paste) handleKeyButton(k);
               }}
+              onPointerUp={k.paste ? pasteFromClipboard : undefined}
               className={`flex-1 h-9 rounded-md text-[13px] font-medium transition-colors ${
                 k.ctrl && ctrlArmed
                   ? "bg-accent text-accent-ink"
