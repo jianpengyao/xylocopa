@@ -9,6 +9,51 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [0.20.0] - 2026-12-11
+
+Adds a terminal that is not tied to an agent: a button in the Agents page header opens a shell on the host, in a tmux session that persists between visits. The web terminal can now copy (Claude Code's "c to copy", plain-text selection) and paste (a Paste key), and a paste made while it reconnects is held instead of dropped. In the iPhone / iPad home-screen app, downloads open the share sheet; before, they loaded the file into the app's window, which had no way back.
+
+### Upgrade notes
+
+- **Backend and frontend both change.** `./upgrade.sh` or `./run.sh restart` applies them. There is no database migration.
+- **The new terminal is a shell on the host for any signed-in device.** It uses the same login and one-time WebSocket ticket as agent terminals. With password protection off (`DISABLE_AUTH`), anyone who can reach the web UI can open it.
+
+### Added
+
+- **Terminal not tied to an agent.**
+  - A terminal button next to Refresh in the Agents page header opens a shell in the home directory, in the tmux session `xylocopa-shell`, started on the first connect.
+  - Closing the terminal detaches; the session keeps running and the next open continues it. `exit` ends it, and the next open starts a new one. On the host, `tmux attach -t xylocopa-shell` joins the same session.
+  - Endpoint: `/ws/terminal-shell`. The ticket is checked before the shell starts, and the socket is closed when the login session ends, as for `/ws/terminal/{agent_id}`.
+  - The session name has no `xy-` prefix, so agent cleanup and reconcile leave it alone.
+  - (a1e057c6, 61048514)
+- **Copy from the terminal.**
+  - Clipboard writes that programs send with OSC 52 reach the device clipboard: Claude Code's "c to copy" (for example the `/login` URL) and tmux copy mode. Inside tmux, Claude Code sends each copy twice; it is copied once.
+  - Clipboard reads (OSC 52 queries) are never answered.
+  - iOS refuses a clipboard write that no tap started. Such a copy waits in a bar at the top of the terminal, with a Copy button.
+  - **Select text** in the header shows the screen as plain text for long-press selection, which xterm.js lacks on touch screens, with **Copy all**.
+  - (1187d241)
+- **Paste key.**
+  - The touch key bar has a Paste key that reads the clipboard and pastes it into the terminal. iOS shows its own Paste confirmation first.
+  - After each paste, a bar shows how many characters were pasted, never the text, so a paste into hidden input (a password prompt, `read -s`) can be confirmed.
+  - (1187d241, 7d534589)
+
+### Fixed
+
+- **Files in the iPhone / iPad home-screen app open in the share sheet instead of stranding the app.**
+  - The cause: in the home-screen app every download is a top-level navigation (`<a download>`, `Content-Disposition: attachment` and same-origin new tabs alike). It loads the file into the app's only window, which has no back or share button (WebKit bug 290847), so leaving took a force-quit. It came with 7452d5a5, which replaced the Web Share path on iOS with `<a download>`.
+  - There, a download now fetches the file with a progress sheet and opens the system share sheet: Save to Files, open in another app, AirDrop. WebKit allows sharing only for a few seconds after a tap; if the fetch takes longer, a **Share / Open in…** button takes one more tap.
+  - Files over 100 MB, and files the device can't share, are not loaded into memory; **Copy link** lets them be opened in Safari.
+  - Applies to the file viewer, the image lightbox, the asset detail sheet and chat attachment cards, which show a share icon there. A chat PDF card's "Open PDF in new tab" becomes "Open PDF in another app". Browsers, Android and desktop keep plain downloads.
+  - (b97a69ba, 4f51fbfc, 6c52fd2a)
+- **A paste made while the terminal connects or reconnects is no longer dropped.**
+  - The cause: terminal input was sent only on an open socket and dropped otherwise, with no message. That happened right after opening the terminal, right after returning to the app (iOS closes the socket in the background, and the terminal re-attaches first), and when the socket looked open but had died while the app was away.
+  - Pastes, from the Paste key or the system's paste (⌘V, the iOS menu), are held until tmux has redrawn after the attach, then sent. Anything typed after a held paste waits behind it. A held paste is bracketed for the terminal mode at delivery, so a multi-line paste does not run line by line.
+  - Back in the app after at least a second away with the socket still open, pastes wait for the server to answer a ping; with no answer within 2.5 s the terminal re-attaches.
+  - If reconnecting is given up, a bar says that nothing was pasted.
+  - (7d534589)
+- **Expanding a chat PDF card no longer downloads the whole PDF as text.** Nothing displayed it. (4f51fbfc)
+- **Terminal sockets no longer leave a tmux client and its PTY behind when the socket handler is cancelled**, for example at server shutdown. The detach ran in an executor job that the cancellation could drop before it started; it now runs shielded from it. (a5e83f46)
+
 ## [0.19.3] - 2026-11-22
 
 Progress notes that the model writes between tool calls appear in the chat again. Claude Code records them as thinking blocks when it requests thinking display `updates`, and the session parser read only text blocks.

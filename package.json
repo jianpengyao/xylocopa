@@ -1,6 +1,6 @@
 {
   "name": "create-xylocopa",
-  "version": "0.19.3",
+  "version": "0.20.0",
   "description": "One-command installer for Xylocopa — multi-agent Claude Code dashboard",
   "bin": {
     "create-xylocopa": "./install.js",
