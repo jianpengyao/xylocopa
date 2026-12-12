@@ -101,6 +101,15 @@ def _write_all(fd: int, data: bytes) -> None:
         data = data[n:]
 
 
+def _detach(proc: subprocess.Popen, master: int) -> None:
+    """Detach the tmux client and close its PTY (blocking; executor)."""
+    _reap(proc)
+    try:
+        os.close(master)
+    except OSError:
+        pass
+
+
 def _reap(proc: subprocess.Popen) -> None:
     """Terminate the tmux client (a detach, not a session kill) and reap it."""
     try:
@@ -231,10 +240,9 @@ async def terminal_ws(ws: WebSocket, agent_id: str):
             loop.remove_reader(master)
         except Exception:
             pass
-        await loop.run_in_executor(None, _reap, proc)
-        try:
-            os.close(master)
-        except OSError:
-            pass
+        # Shielded: when the handler itself is cancelled (server shutdown),
+        # cancelling the await would also cancel the queued executor job, and
+        # the tmux client and PTY would never be cleaned up.
+        await asyncio.shield(loop.run_in_executor(None, _detach, proc, master))
         logger.info("terminal: detached ws client from %s (agent %s)",
                     session, agent_id[:8])
