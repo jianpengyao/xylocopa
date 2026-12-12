@@ -1,5 +1,5 @@
-import { useState, useEffect, useCallback, useRef, useMemo } from "react";
-import { Link2, ChevronDown, ChevronUp, X } from "lucide-react";
+import { useState, useEffect, useCallback, useRef, useMemo, lazy, Suspense } from "react";
+import { Link2, ChevronDown, ChevronUp, SquareTerminal, X } from "lucide-react";
 import { useNavigate, useLocation } from "react-router-dom";
 import { fetchAgents, stopAgent, deleteAgent, scanAgents, wakeSyncAll, searchMessages, markAgentRead, fetchUnlinkedSessions, replayPendingUnlinked, adoptUnlinkedSession, convertAndAdoptUnlinkedSession, dropUnlinkedSession, unstarSession, clog } from "../lib/api";
 import { relativeTime } from "../lib/formatters";
@@ -16,6 +16,9 @@ import { useToast } from "../contexts/ToastContext";
 import { forwardState } from "../lib/nav";
 import { cacheAgentBriefs, agentBriefCache } from "../lib/detailCache";
 import { useAgents, useAgentsActions } from "../contexts/AgentsContext";
+
+// xterm.js is a large chunk; load it only when the terminal opens.
+const TerminalOverlay = lazy(() => import("../components/TerminalOverlay"));
 
 const FILTER_TABS = [
   { key: "ALL", label: "All" },
@@ -37,6 +40,8 @@ export default function AgentsPage({ theme, onToggleTheme, isActive = true }) {
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState(null);
   const [filter, setFilter] = useDraft("ui:agents:filter", "ALL");
+  // Plain shell on the server, not tied to any agent (TerminalOverlay shell).
+  const [showShell, setShowShell] = useState(false);
   const [search, setSearch] = useDraft("ui:agents:search", "");
   const pollRef = useRef(null);
 
@@ -599,6 +604,15 @@ export default function AgentsPage({ theme, onToggleTheme, isActive = true }) {
                 <path strokeLinecap="round" strokeLinejoin="round" d="M4 4v5h.582m15.356 2A8.001 8.001 0 004.582 9m0 0H9m11 11v-5h-.581m0 0a8.003 8.003 0 01-15.357-2m15.357 2H15" />
               </svg>
             </button>
+            <button
+              type="button"
+              onClick={() => setShowShell(true)}
+              title="Terminal (server shell)"
+              aria-label="Open terminal"
+              className="w-8 h-8 flex items-center justify-center rounded-lg hover:bg-input transition-colors"
+            >
+              <SquareTerminal className="w-4 h-4 text-label" strokeWidth={2} />
+            </button>
           </div>
         ) : undefined}
       >
@@ -966,6 +980,11 @@ export default function AgentsPage({ theme, onToggleTheme, isActive = true }) {
             </button>
           </div>
         </div>
+      )}
+      {showShell && (
+        <Suspense fallback={null}>
+          <TerminalOverlay shell onClose={() => setShowShell(false)} />
+        </Suspense>
       )}
     </div>
   );
