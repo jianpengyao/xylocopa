@@ -19,6 +19,12 @@
  * a Copy button. "Select text" shows the screen as plain text for native
  * selection, which xterm.js lacks on touch screens.
  *
+ * Paste: the Paste key and the system's paste (⌘V, the iOS menu) both go
+ * through pasteText(). Until the terminal is attached (opening, re-attaching
+ * after the app was in the background, or checking a socket that may have
+ * died meanwhile) a paste is held, then sent once tmux has redrawn; a closed
+ * socket would drop it.
+ *
  * Auth: with auth on, each connect trades the session for a one-time ticket
  * (POST /api/auth/ws-ticket) and opens ?ticket=…. A 4001 close with
  * expired / revoked / idle ends the session: no retries, api.js's expiry
@@ -27,7 +33,7 @@
  */
 import { useCallback, useEffect, useLayoutEffect, useRef, useState } from "react";
 import { createPortal } from "react-dom";
-import { ArrowLeft, Check, ClipboardCopy, RotateCw, TextSelect, X } from "lucide-react";
+import { ArrowLeft, Check, ClipboardCopy, ClipboardPaste, RotateCw, TextSelect, X } from "lucide-react";
 import { Terminal } from "@xterm/xterm";
 import { FitAddon } from "@xterm/addon-fit";
 import "@xterm/xterm/css/xterm.css";
@@ -52,8 +58,28 @@ const CLIP_TITLES = {
   copied: "Copied to clipboard",
   pending: "Copy from terminal",
   failed: "Couldn't copy — select the text below",
-  "paste-failed": "Can't read the clipboard — allow Paste, or use the keyboard's paste",
+  pasted: "Pasted",
+  "paste-held": "Waiting for the connection — the paste goes in once it's back",
+  "paste-dropped": "Not connected — nothing was pasted",
+  "paste-empty": "Nothing to paste — the clipboard has no text",
+  "paste-failed": "Can't read the clipboard — tap Paste again, then confirm the system's Paste prompt",
 };
+const PASTE_STATES = new Set(["paste-held", "paste-dropped", "paste-empty", "paste-failed"]);
+const PASTED_BAR_MS = 1500;
+const charCount = (n) => `${n} character${n === 1 ? "" : "s"}`;
+
+// Held input goes out once tmux's attach redraw is over: its first output,
+// then this long without more (capped), then whatever xterm still has to
+// parse, so the bracketed-paste mode the redraw sets is in effect.
+const ATTACH_QUIET_MS = 150;
+const ATTACH_SETTLE_MAX_MS = 1000;
+// Back in the app with the socket still "open": it may have died without
+// the browser noticing. Pastes wait for the server to answer a ping;
+// no answer in time → re-attach.
+const RESUME_CHECK_AFTER_MS = 1000;
+const RESUME_CHECK_TIMEOUT_MS = 2500;
+const BRACKET_START = "\x1b[200~";
+const BRACKET_END = "\x1b[201~";
 
 const TOUCH_DEVICE =
   typeof window !== "undefined" &&
@@ -103,6 +129,18 @@ export default function TerminalOverlay({ agentId, agentName, shell = false, onC
   // of a fetch that a newer connect (or unmount) superseded.
   const ticketInFlightRef = useRef(false);
   const connectGenRef = useRef(0);
+  // Attach state of the current socket: tmux has redrawn (attached), when
+  // its first output came, the settle timer, and the resume check's timer.
+  const attachedRef = useRef(false);
+  const firstFrameAtRef = useRef(0);
+  const settleTimerRef = useRef(null);
+  const probeTimerRef = useRef(null);
+  const hiddenAtRef = useRef(0);
+  // Input waiting for the terminal to be attached, in order:
+  // {paste, chars} (a paste, unbracketed) or {data} (anything typed after it).
+  const heldRef = useRef([]);
+  // Set while pasteText() runs term.paste(): where the input it makes goes.
+  const pasteRouteRef = useRef(null);
   const [status, setStatus] = useState("connecting");
   const [errMsg, setErrMsg] = useState("");
   const [ctrlArmed, setCtrlArmed] = useState(false);
@@ -160,6 +198,92 @@ export default function TerminalOverlay({ agentId, agentName, shell = false, onC
     );
   }, [showClip]);
 
+  // Input to the PTY, if the socket is open.
+  const transmit = useCallback((data) => {
+    const ws = wsRef.current;
+    if (ws?.readyState === WebSocket.OPEN) {
+      ws.send(JSON.stringify({ type: "input", data }));
+    }
+  }, []);
+
+  // Keystrokes, key-bar keys and xterm's replies. Behind a held paste they
+  // wait too, so a Return typed after the paste can't overtake it.
+  const sendInput = useCallback((data) => {
+    if (heldRef.current.length) heldRef.current.push({ data });
+    else transmit(data);
+  }, [transmit]);
+
+  // A paste goes out now only into an attached terminal whose socket is
+  // known to work (see noteAttachOutput and the resume check).
+  const canDeliver = useCallback(() => {
+    const ws = wsRef.current;
+    return ws?.readyState === WebSocket.OPEN && attachedRef.current && !probeTimerRef.current;
+  }, []);
+
+  // Send what was held, in order. Pastes are bracketed for the mode the
+  // terminal is in now: after a re-attach xterm starts with bracketed paste
+  // off until tmux's redraw turns it back on, and an unbracketed multi-line
+  // paste runs (bash) or submits (Claude Code) line by line.
+  const flushHeld = useCallback(() => {
+    const held = heldRef.current;
+    if (!held.length || !canDeliver()) return;
+    heldRef.current = [];
+    const bracketed = !!termRef.current?.modes?.bracketedPasteMode;
+    let chars = 0;
+    for (const item of held) {
+      if (item.paste == null) {
+        transmit(item.data);
+      } else {
+        transmit(bracketed ? BRACKET_START + item.paste + BRACKET_END : item.paste);
+        chars += item.chars;
+      }
+    }
+    if (chars) showClip({ text: "", state: "pasted", detail: charCount(chars) }, PASTED_BAR_MS);
+  }, [canDeliver, transmit, showClip]);
+
+  // No connection coming (retries used up, or the session ended).
+  const dropHeld = useCallback(() => {
+    const hadPaste = heldRef.current.some((item) => item.paste != null);
+    heldRef.current = [];
+    if (hadPaste) showClip({ text: "", state: "paste-dropped" }, 6000);
+  }, [showClip]);
+
+  // `data`: the input xterm made of a paste that can't go out yet.
+  const holdPaste = useCallback((data, chars) => {
+    const body =
+      data.startsWith(BRACKET_START) && data.endsWith(BRACKET_END)
+        ? data.slice(BRACKET_START.length, -BRACKET_END.length)
+        : data;
+    const held = heldRef.current;
+    // Tapping Paste again while it waits is a retry, not a second paste.
+    if (held[held.length - 1]?.paste !== body) held.push({ paste: body, chars });
+    showClip({ text: "", state: "paste-held" });
+  }, [showClip]);
+
+  // Every paste: the Paste key's and the system's. xterm turns the text into
+  // input (onData), which goes out now or is held until the terminal is attached.
+  const pasteText = useCallback((text, fromKey) => {
+    const t = termRef.current;
+    if (!t) return;
+    if (!text) {
+      showClip({ text: "", state: "paste-empty" }, 2500);
+      return;
+    }
+    const chars = [...text].length;
+    const now = canDeliver() && !heldRef.current.length;
+    pasteRouteRef.current = now ? { send: true } : { chars };
+    // Not try/finally: the React Compiler lint skips components that use it.
+    try {
+      t.paste(text);
+    } catch (err) {
+      pasteRouteRef.current = null;
+      throw err;
+    }
+    pasteRouteRef.current = null;
+    // Hidden input (passwords, `read -s`) shows nothing: confirm it arrived.
+    if (now && fromKey) showClip({ text: "", state: "pasted", detail: charCount(chars) }, PASTED_BAR_MS);
+  }, [canDeliver, showClip]);
+
   const pasteFromClipboard = useCallback(() => {
     let read;
     try {
@@ -168,10 +292,10 @@ export default function TerminalOverlay({ agentId, agentName, shell = false, onC
       read = Promise.reject(err);
     }
     read.then(
-      (text) => { if (text) termRef.current?.paste(text); },
+      (text) => pasteText(text, true),
       () => showClip({ text: "", state: "paste-failed" }, 4000),
     );
-  }, [showClip]);
+  }, [pasteText, showClip]);
 
   const openSelect = () => {
     const t = termRef.current;
@@ -204,12 +328,24 @@ export default function TerminalOverlay({ agentId, agentName, shell = false, onC
     }
   }, []);
 
-  const sendInput = useCallback((data) => {
-    const ws = wsRef.current;
-    if (ws?.readyState === WebSocket.OPEN) {
-      ws.send(JSON.stringify({ type: "input", data }));
-    }
-  }, []);
+  // `ws`'s first output: tmux has attached. Once its redraw is over and
+  // parsed, the terminal counts as attached and held input goes out.
+  const noteAttachOutput = useCallback((ws) => {
+    const now = Date.now();
+    if (!firstFrameAtRef.current) firstFrameAtRef.current = now;
+    const wait = Math.max(0, Math.min(ATTACH_QUIET_MS, firstFrameAtRef.current + ATTACH_SETTLE_MAX_MS - now));
+    clearTimeout(settleTimerRef.current);
+    settleTimerRef.current = setTimeout(() => {
+      const t = termRef.current;
+      if (!t || wsRef.current !== ws) return;
+      // Runs after xterm has parsed everything written before it.
+      t.write("", () => {
+        if (unmountedRef.current || wsRef.current !== ws) return;
+        attachedRef.current = true;
+        flushHeld();
+      });
+    }, wait);
+  }, [flushHeld]);
 
   // A dropped socket (or a failed ticket fetch): re-attach silently, up to
   // 3 times; while backgrounded, the moment the page is visible again.
@@ -230,8 +366,9 @@ export default function TerminalOverlay({ agentId, agentName, shell = false, onC
       }, 800 * retriesRef.current);
     } else {
       setStatus("disconnected");
+      dropHeld();
     }
-  }, []);
+  }, [dropHeld]);
 
   // The server ended the session: no retries. api.js's expiry flow
   // (auth-expired) takes the app to /login.
@@ -239,7 +376,8 @@ export default function TerminalOverlay({ agentId, agentName, shell = false, onC
     serverEndedRef.current = true;
     setStatus("error");
     setErrMsg(SESSION_ENDED_MSG);
-  }, []);
+    dropHeld();
+  }, [dropHeld]);
 
   // `sessionToken`: the stored session the ticket was minted for, so a
   // session-ending close never expires a newer login from another tab.
@@ -264,6 +402,12 @@ export default function TerminalOverlay({ agentId, agentName, shell = false, onC
       // check (4001) and before a store error (1011), so resetting the
       // retries on open would loop forever on a persistent failure.
       retriesRef.current = 0;
+      // Any frame answers the resume check: the socket works.
+      if (probeTimerRef.current && wsRef.current === ws) {
+        clearTimeout(probeTimerRef.current);
+        probeTimerRef.current = null;
+        flushHeld();
+      }
       if (typeof ev.data === "string") {
         let m;
         try {
@@ -274,18 +418,24 @@ export default function TerminalOverlay({ agentId, agentName, shell = false, onC
         if (m.type === "exit") {
           serverEndedRef.current = true;
           setStatus("exited");
+          dropHeld();
         } else if (m.type === "error") {
           serverEndedRef.current = true;
           setStatus("error");
           setErrMsg(m.message || "Connection error");
+          dropHeld();
         }
         return;
       }
       termRef.current?.write(new Uint8Array(ev.data));
+      if (!attachedRef.current && wsRef.current === ws) noteAttachOutput(ws);
     };
     ws.onclose = (ev) => {
       // A superseded socket closing late must not start another retry.
       if (unmountedRef.current || serverEndedRef.current || wsRef.current !== ws) return;
+      // The close answers the resume check; the retry below re-attaches.
+      clearTimeout(probeTimerRef.current);
+      probeTimerRef.current = null;
       const endReason = wsSessionEndReason(ev);
       if (endReason) {
         const current = getAuthToken();
@@ -304,13 +454,19 @@ export default function TerminalOverlay({ agentId, agentName, shell = false, onC
       }
       retryAfterDrop();
     };
-  }, [agentId, shell, doFit, endSession, retryAfterDrop]);
+  }, [agentId, shell, doFit, endSession, retryAfterDrop, flushHeld, dropHeld, noteAttachOutput]);
 
   const connect = useCallback(() => {
     clearTimeout(reconnectTimerRef.current); // this connect supersedes a queued retry
     setStatus("connecting");
     setErrMsg("");
     serverEndedRef.current = false;
+    // Not attached until the new socket's tmux has redrawn; held input stays held.
+    attachedRef.current = false;
+    firstFrameAtRef.current = 0;
+    clearTimeout(settleTimerRef.current);
+    clearTimeout(probeTimerRef.current);
+    probeTimerRef.current = null;
     // The old socket (if any) was closed by reconnect(); its late onclose
     // is ignored from here on.
     wsRef.current = null;
@@ -382,6 +538,13 @@ export default function TerminalOverlay({ agentId, agentName, shell = false, onC
     });
 
     term.onData((d) => {
+      // A paste from pasteText(): out now, or held until attached.
+      const route = pasteRouteRef.current;
+      if (route) {
+        if (route.send) transmit(d);
+        else holdPaste(d, route.chars);
+        return;
+      }
       let out = d;
       if (ctrlArmedRef.current) {
         if (d.length === 1) {
@@ -393,6 +556,18 @@ export default function TerminalOverlay({ agentId, agentName, shell = false, onC
       }
       sendInput(out);
     });
+
+    // The system's paste (⌘V, the iOS menu) takes the Paste key's path;
+    // capturing here comes before xterm's own handler.
+    const mountEl = mountRef.current;
+    const onSystemPaste = (e) => {
+      const text = e.clipboardData?.getData("text/plain");
+      if (text == null) return;
+      e.preventDefault();
+      e.stopPropagation();
+      pasteText(text, false);
+    };
+    mountEl.addEventListener("paste", onSystemPaste, true);
 
     connect();
 
@@ -438,7 +613,13 @@ export default function TerminalOverlay({ agentId, agentName, shell = false, onC
     // Coming back from background: iOS suspends the socket; re-attach
     // immediately instead of showing a stale screen + manual button.
     const onVis = () => {
-      if (document.hidden || unmountedRef.current || serverEndedRef.current) return;
+      if (document.hidden) {
+        hiddenAtRef.current = Date.now();
+        return;
+      }
+      const awayMs = hiddenAtRef.current ? Date.now() - hiddenAtRef.current : 0;
+      hiddenAtRef.current = 0;
+      if (unmountedRef.current || serverEndedRef.current) return;
       if (ticketInFlightRef.current) return; // its socket follows
       const w = wsRef.current;
       const dead =
@@ -450,6 +631,24 @@ export default function TerminalOverlay({ agentId, agentName, shell = false, onC
         pendingVisRef.current = false;
         retriesRef.current = 0;
         reconnectRef.current?.();
+        return;
+      }
+      // Still "open" after time away: it may have died without the browser
+      // noticing, and would swallow the next input. Pastes wait for the
+      // server to answer a ping; no answer → re-attach.
+      if (
+        awayMs >= RESUME_CHECK_AFTER_MS &&
+        w.readyState === WebSocket.OPEN &&
+        attachedRef.current &&
+        !probeTimerRef.current
+      ) {
+        probeTimerRef.current = setTimeout(() => {
+          probeTimerRef.current = null;
+          if (unmountedRef.current || serverEndedRef.current || wsRef.current !== w) return;
+          retriesRef.current = 0;
+          reconnectRef.current?.();
+        }, RESUME_CHECK_TIMEOUT_MS);
+        w.send(JSON.stringify({ type: "ping" }));
       }
     };
     document.addEventListener("visibilitychange", onVis);
@@ -457,6 +656,9 @@ export default function TerminalOverlay({ agentId, agentName, shell = false, onC
     return () => {
       unmountedRef.current = true;
       clearTimeout(clipTimerRef.current);
+      clearTimeout(settleTimerRef.current);
+      clearTimeout(probeTimerRef.current);
+      mountEl.removeEventListener("paste", onSystemPaste, true);
       document.removeEventListener("visibilitychange", onVis);
       clearInterval(keepalive);
       clearTimeout(reconnectTimerRef.current);
@@ -470,7 +672,7 @@ export default function TerminalOverlay({ agentId, agentName, shell = false, onC
       term.dispose();
       termRef.current = null;
     };
-  }, [connect, doFit, sendInput]);
+  }, [connect, doFit, sendInput, transmit, holdPaste, pasteText]);
 
   const handleKeyButton = (key) => {
     if (key.ctrl) {
@@ -585,13 +787,17 @@ export default function TerminalOverlay({ agentId, agentName, shell = false, onC
             role="status"
             className="absolute left-2 right-2 top-2 z-40 flex items-start gap-2 px-3 py-2 rounded-xl border border-edge bg-surface shadow-lg"
           >
-            {clip.state === "copied" ? (
+            {clip.state === "copied" || clip.state === "pasted" ? (
               <Check className="w-4 h-4 mt-0.5 shrink-0 text-ok" strokeWidth={2.5} />
+            ) : PASTE_STATES.has(clip.state) ? (
+              <ClipboardPaste className="w-4 h-4 mt-0.5 shrink-0 text-accent" strokeWidth={2} />
             ) : (
               <ClipboardCopy className="w-4 h-4 mt-0.5 shrink-0 text-accent" strokeWidth={2} />
             )}
             <div className="min-w-0 flex-1">
               <div className="text-[12px] font-medium text-heading">{CLIP_TITLES[clip.state]}</div>
+              {/* Pastes never show their text: it may be a password or a key. */}
+              {clip.detail && <div className="text-[11px] text-dim">{clip.detail}</div>}
               {clip.text && (
                 <div
                   className={`text-[11px] text-dim font-mono ${
