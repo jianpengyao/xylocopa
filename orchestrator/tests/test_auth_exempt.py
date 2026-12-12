@@ -74,6 +74,7 @@ PUBLIC_ROUTES = {
 WEBSOCKET_ROUTES = {
     "/ws/status",
     "/ws/terminal/{agent_id}",
+    "/ws/terminal-shell",  # ticket auth in-handler: tests/test_terminal_shell.py
     "/api/preview/p/{sig}/{project}/{port}/{path:path}",
 }
 
