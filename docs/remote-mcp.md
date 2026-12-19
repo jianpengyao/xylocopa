@@ -1,0 +1,74 @@
+# Remote MCP endpoint (Claude Duet / claude.ai connectors)
+
+`orchestrator/mcp_remote.py` serves a curated set of Xylocopa's MCP tools over
+MCP Streamable HTTP, so Claude Duet, claude.ai, Cowork or Claude Desktop can use
+Xylocopa as a **custom connector**. It is opt-in and runs as its own process; the
+backend and the web UI are unchanged and stay off the internet.
+
+Claude reaches connectors from Anthropic's cloud, so the endpoint must be public
+HTTPS on port **443**. The process itself binds `127.0.0.1` only; a TLS proxy on
+443 (Tailscale Funnel below) publishes it.
+
+## What it exposes
+
+| Tier (`--tier`) | Tools |
+| --- | --- |
+| `read` | `attention_summary`, `project_list/get`, `agent_list/get`, `session_list/tail/read`, `task_list/get/counts`, `system_health` |
+| `inbox` (default) | read + `task_create`, `task_update` — tasks land in the INBOX and do not run until you queue them in the web UI |
+| `dispatch` | inbox + `task_dispatch` — queues a task; Xylocopa starts an agent for it |
+
+No tier can delete, stop, archive or message an agent.
+
+## Gates on every request
+
+1. **Source IP** — only Anthropic's outbound connector ranges
+   (`160.79.104.0/21`, `153.61.208.0/20`, from
+   <https://platform.claude.com/docs/en/api/ip-addresses>) by default
+   (`--allow-cidrs anthropic|any|<cidr,...>`). The client IP is the last
+   `X-Forwarded-For` entry, set by the local proxy.
+2. **Path** — only `/mcp` answers; everything else is 404.
+3. **Bearer token** — `Authorization: Bearer <token>`. Only its SHA-256 is stored
+   (`data/remote_mcp/token.sha256`, mode 0600) and it is re-read per request, so
+   `revoke` applies at once. Ten bad tokens from one IP in 10 minutes → 429.
+
+Requests and tool calls are logged to `logs/mcp-remote.log`.
+
+## Setup
+
+```bash
+# 1. Token (printed once)
+.venv/bin/python orchestrator/mcp_remote.py new-token
+
+# 2. Run it (pm2 keeps it up; nothing else changes)
+pm2 start .venv/bin/python --name xylocopa-remote-mcp --interpreter none -- \
+  orchestrator/mcp_remote.py serve --public-host <machine>.<tailnet>.ts.net --tier inbox
+
+# 3. Publish 127.0.0.1:8092 on https://<machine>.<tailnet>.ts.net (port 443)
+tailscale funnel --bg 8092
+```
+
+Funnel needs HTTPS certificates and the `funnel` node attribute enabled for the
+tailnet; the first `tailscale funnel` run prints a link to the admin console if
+they are off.
+
+4. In Claude: **Settings → Connectors → Add custom connector**, URL
+   `https://<machine>.<tailnet>.ts.net/mcp`, sign-in method **API key**, sent as
+   **Authorization: Bearer**, paste the token. Duet uses the connectors on your
+   Claude account.
+
+## Turning it off
+
+```bash
+.venv/bin/python orchestrator/mcp_remote.py revoke   # refuse every request now
+tailscale funnel reset                                # unpublish (clears all serve/funnel config)
+pm2 delete xylocopa-remote-mcp                        # stop the process
+```
+
+## Check it from outside
+
+```bash
+curl -s -o /dev/null -w '%{http_code}\n' https://<machine>.<tailnet>.ts.net/mcp
+```
+
+From a non-Anthropic address this prints `403` (IP gate). Without Funnel it fails
+to connect.
