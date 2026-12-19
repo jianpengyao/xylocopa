@@ -57,7 +57,8 @@ import mcp_server as base  # noqa: E402
 # Paths and defaults
 # ---------------------------------------------------------------------------
 
-STATE_DIR = os.path.join(base.XYLOCOPA_ROOT, "data", "remote_mcp")
+STATE_DIR = (os.environ.get("XY_REMOTE_MCP_STATE_DIR")
+             or os.path.join(base.XYLOCOPA_ROOT, "data", "remote_mcp"))
 LOG_DIR = os.path.join(base.XYLOCOPA_ROOT, "logs")
 MCP_PATH = "/mcp"
 DEFAULT_PORT = 8092
@@ -482,6 +483,7 @@ def build_app(tier: str = "inbox", public_host: str | None = None,
 def _setup_logging() -> None:
     fmt = logging.Formatter("%(asctime)s %(levelname)s %(message)s")
     logger.setLevel(logging.INFO)
+    logger.propagate = False
     os.makedirs(LOG_DIR, exist_ok=True)
     fh = logging.handlers.RotatingFileHandler(
         os.path.join(LOG_DIR, "mcp-remote.log"), maxBytes=5_000_000, backupCount=3)
