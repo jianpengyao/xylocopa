@@ -45,6 +45,7 @@ import json
 import logging
 import logging.handlers
 import os
+import re
 import secrets
 import sys
 import time
@@ -80,6 +81,9 @@ ANTHROPIC_OUTBOUND_CIDRS = ("160.79.104.0/21", "153.61.208.0/20")
 AUTH_FAIL_LIMIT = 10
 AUTH_FAIL_WINDOW_S = 600
 _AUTH_FAIL_MAX_IPS = 10_000
+_TRACE_REQ_BYTES = 64 * 1024   # enough request body to find the JSON-RPC method(s)
+_TRACE_ERR_BYTES = 300         # start of an error response, for the log
+_RPC_METHOD_RE = re.compile(r'"method"\s*:\s*"([^"]{1,64})"')
 
 TIERS = ("read", "inbox", "dispatch", "act")
 
@@ -361,6 +365,8 @@ class RemoteGuard:
             return await self._reply(send, 200, {"ok": True})
 
         if path.rstrip("/") != self.mcp_path:
+            if via_proxy:
+                logger.info("404 ip=%s %s %s", ip, method, path)
             return await self._reply(send, 404, {"error": "not found"})
 
         now = time.monotonic()
@@ -380,8 +386,40 @@ class RemoteGuard:
             return await self._reply(send, 401, {"error": "unauthorized"},
                                      [(b"www-authenticate", b'Bearer realm="xylocopa"')])
 
-        logger.info("ok ip=%s %s %s", ip, method, path)
-        return await self.app(scope, receive, send)
+        return await self._traced(scope, receive, send, ip, method, path)
+
+    async def _traced(self, scope, receive, send, ip, method, path):
+        """Pass an authenticated request through, logging the JSON-RPC method,
+        the response status and the time taken (and the start of any error body)."""
+        t0 = time.monotonic()
+        req = bytearray()
+        state = {"status": None, "err": bytearray()}
+
+        async def recv():
+            msg = await receive()
+            if msg.get("type") == "http.request" and len(req) < _TRACE_REQ_BYTES:
+                req.extend(msg.get("body", b"")[:_TRACE_REQ_BYTES - len(req)])
+            return msg
+
+        async def snd(msg):
+            if msg["type"] == "http.response.start":
+                state["status"] = msg["status"]
+            elif (msg["type"] == "http.response.body" and (state["status"] or 0) >= 400
+                  and len(state["err"]) < _TRACE_ERR_BYTES):
+                state["err"].extend(msg.get("body", b"")[:_TRACE_ERR_BYTES - len(state["err"])])
+            await send(msg)
+
+        try:
+            await self.app(scope, recv, snd)
+        finally:
+            rpc = ",".join(_RPC_METHOD_RE.findall(req.decode("utf-8", "replace"))) or "-"
+            extra = ""
+            if rpc.startswith("initialize"):
+                extra = " ua=%s" % (_header(scope, b"user-agent") or "-")
+            if state["err"]:
+                extra += " body=%s" % bytes(state["err"]).decode("utf-8", "replace")
+            logger.info("ok ip=%s %s %s rpc=%s status=%s ms=%d%s", ip, method, path, rpc,
+                        state["status"], (time.monotonic() - t0) * 1000, extra)
 
 
 # ---------------------------------------------------------------------------
