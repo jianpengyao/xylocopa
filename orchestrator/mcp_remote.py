@@ -18,7 +18,10 @@ Every request passes three gates before it reaches MCP:
 3. Bearer token — `Authorization: Bearer <token>`. Only the SHA-256 of the
    token is stored (data/remote_mcp/token.sha256, mode 0600) and the file
    is re-read per request, so `revoke` takes effect immediately. Repeated
-   bad tokens from one IP are answered 429.
+   bad tokens from one IP are answered 429 — except from the allowlisted
+   ranges, which every Claude user shares: throttling those would let anyone
+   who points their own connector at this URL lock out ours, and a 256-bit
+   token needs no brute-force guard.
 
 Tool tiers (--tier): read < inbox < dispatch. Nothing at any tier can
 delete, stop, archive or message an agent.
@@ -228,7 +231,8 @@ class RemoteGuard:
             return await self._reply(send, 404, {"error": "not found"})
 
         now = time.monotonic()
-        if self._throttled(ip, now):
+        throttle = self.allowed_nets is None or not self.ip_allowed(ip, True)
+        if throttle and self._throttled(ip, now):
             logger.warning("throttle ip=%s %s %s", ip, method, path)
             return await self._reply(send, 429, {"error": "too many failed attempts"},
                                      [(b"retry-after", str(AUTH_FAIL_WINDOW_S).encode())])
@@ -236,7 +240,8 @@ class RemoteGuard:
         auth = _header(scope, b"authorization") or ""
         token = auth[7:].strip() if auth[:7].lower() == "bearer " else ""
         if not token_ok(token):
-            self._record_fail(ip, now)
+            if throttle:
+                self._record_fail(ip, now)
             logger.warning("unauthorized ip=%s %s %s (%s)", ip, method, path,
                            "bad token" if token else "no token")
             return await self._reply(send, 401, {"error": "unauthorized"},

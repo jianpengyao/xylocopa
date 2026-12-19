@@ -29,7 +29,9 @@ No tier can delete, stop, archive or message an agent.
 2. **Path** — only `/mcp` answers; everything else is 404.
 3. **Bearer token** — `Authorization: Bearer <token>`. Only its SHA-256 is stored
    (`data/remote_mcp/token.sha256`, mode 0600) and it is re-read per request, so
-   `revoke` applies at once. Ten bad tokens from one IP in 10 minutes → 429.
+   `revoke` applies at once. Ten bad tokens from one IP in 10 minutes → 429,
+   except from the allowlisted ranges: every Claude user shares them, so
+   throttling them would let a stranger's connector lock yours out.
 
 Requests and tool calls are logged to `logs/mcp-remote.log`.
 
@@ -63,6 +65,15 @@ they are off.
 tailscale funnel reset                                # unpublish (clears all serve/funnel config)
 pm2 delete xylocopa-remote-mcp                        # stop the process
 ```
+
+## Troubleshooting
+
+- `deny ip=… (not in allowlist)` in `logs/mcp-remote.log` while Claude can't
+  connect: the request came from outside the published ranges. Add the range
+  with `--allow-cidrs "160.79.104.0/21,153.61.208.0/20,<cidr>"` (or `any`,
+  leaving the token as the only gate).
+- From a tailnet device the endpoint answers `403`: tailnet addresses are not in
+  the allowlist. That is expected.
 
 ## Check it from outside
 

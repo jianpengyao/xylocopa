@@ -148,15 +148,25 @@ def test_unknown_host_header_rejected(token):
 
 
 def test_repeated_bad_tokens_throttled(token):
-    with _client() as c:
-        hdr = {"X-Forwarded-For": ANTHROPIC_IP}
+    with _client(allow_cidrs="any") as c:
+        hdr = {"X-Forwarded-For": "203.0.113.9"}
         for _ in range(mcp_remote.AUTH_FAIL_LIMIT):
             assert _rpc(c, "tools/list", token="xyr_guess", headers=hdr).status_code == 401
         # Locked out for that IP, even with the right token …
         assert _rpc(c, "tools/list", token=token, headers=hdr).status_code == 429
         # … but not for others.
-        other = {"X-Forwarded-For": "160.79.106.1"}
+        other = {"X-Forwarded-For": "198.51.100.1"}
         assert _rpc(c, "tools/list", token=token, headers=other).status_code == 200
+
+
+def test_shared_anthropic_egress_never_throttled(token):
+    # Any Claude user can aim a connector at this URL; bad tokens arriving
+    # through Anthropic's shared egress must not lock out the real connector.
+    with _client() as c:
+        hdr = {"X-Forwarded-For": ANTHROPIC_IP}
+        for _ in range(mcp_remote.AUTH_FAIL_LIMIT + 5):
+            assert _rpc(c, "tools/list", token="xyr_guess", headers=hdr).status_code == 401
+        assert _rpc(c, "tools/list", token=token, headers=hdr).status_code == 200
 
 
 # -- tiers -------------------------------------------------------------------
