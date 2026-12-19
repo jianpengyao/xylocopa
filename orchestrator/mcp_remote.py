@@ -221,7 +221,8 @@ class RemoteGuard:
         path = scope.get("path", "")
 
         if not self.ip_allowed(ip, via_proxy):
-            logger.warning("deny ip=%s %s %s (not in allowlist)", ip, method, path)
+            logger.warning("deny ip=%s %s %s host=%s (not in allowlist)", ip, method, path,
+                           _header(scope, b"host"))
             return await self._reply(send, 403, {"error": "forbidden"})
 
         if path == "/healthz" and not via_proxy:
