@@ -23,13 +23,17 @@ Every request passes three gates before it reaches MCP:
    who points their own connector at this URL lock out ours, and a 256-bit
    token needs no brute-force guard.
 
-Tool tiers (--tier): read < inbox < dispatch. Nothing at any tier can
-delete, stop, archive or message an agent.
+Tool tiers (--tier): read < inbox < dispatch < act. Nothing at any tier
+can delete, stop or archive anything. `act` adds agent_send / agent_answer,
+which call Xylocopa's own HTTP API on loopback as a dedicated session
+("Claude Duet (remote MCP)" in the web UI's session list — sign it out
+there to cut them off).
 
 Usage (from the repo root):
     .venv/bin/python orchestrator/mcp_remote.py new-token
     .venv/bin/python orchestrator/mcp_remote.py serve --public-host HOST [--port 8092] [--tier inbox]
     .venv/bin/python orchestrator/mcp_remote.py revoke
+    .venv/bin/python orchestrator/mcp_remote.py bridge-reset
 """
 
 import argparse
@@ -44,6 +48,8 @@ import os
 import secrets
 import sys
 import time
+import urllib.error
+import urllib.request
 from collections import deque
 
 _SCRIPT_DIR = os.path.dirname(os.path.abspath(__file__))
@@ -75,7 +81,17 @@ AUTH_FAIL_LIMIT = 10
 AUTH_FAIL_WINDOW_S = 600
 _AUTH_FAIL_MAX_IPS = 10_000
 
-TIERS = ("read", "inbox", "dispatch")
+TIERS = ("read", "inbox", "dispatch", "act")
+
+# The `act` tools drive agents through Xylocopa's own HTTP API (loopback),
+# signed in with a dedicated session that shows up — and can be signed
+# out — in the web UI's session list like any other device.
+BACKEND_URL = (os.environ.get("XY_BACKEND_URL")
+               or f"http://127.0.0.1:{os.environ.get('PORT', '8080')}")
+BRIDGE_LABEL = "Claude Duet (remote MCP)"
+BRIDGE_USER_AGENT = "xylocopa-remote-mcp"
+SEND_PREFIX = "[via Claude Duet] "
+MAX_SEND_CHARS = 4000
 
 logger = logging.getLogger("xylocopa.mcp_remote")
 
@@ -127,6 +143,122 @@ def token_ok(presented: str) -> bool:
     if not stored or not presented:
         return False
     return hmac.compare_digest(_hash_token(presented), stored)
+
+
+# ---------------------------------------------------------------------------
+# Bridge session — how the `act` tools reach the backend
+# ---------------------------------------------------------------------------
+
+class BridgeError(Exception):
+    """The backend can't be reached or refused the bridge session."""
+
+
+def _bridge_file() -> str:
+    return os.path.join(STATE_DIR, "backend_session.json")
+
+
+def _load_bridge() -> dict | None:
+    try:
+        with open(_bridge_file()) as f:
+            data = json.load(f)
+    except (OSError, ValueError):
+        return None
+    return data if data.get("token") and data.get("session_id") else None
+
+
+def _save_bridge(token: str, session_id: str) -> None:
+    os.makedirs(STATE_DIR, mode=0o700, exist_ok=True)
+    tmp = _bridge_file() + ".tmp"
+    fd = os.open(tmp, os.O_WRONLY | os.O_CREAT | os.O_TRUNC, 0o600)
+    with os.fdopen(fd, "w") as f:
+        json.dump({"token": token, "session_id": session_id}, f)
+    os.replace(tmp, _bridge_file())
+
+
+def _create_bridge_session() -> dict:
+    import auth_store
+    db = base._get_write_session()
+    try:
+        token, row = auth_store.create_session(
+            db, user_agent=BRIDGE_USER_AGENT, device_label=BRIDGE_LABEL)
+        session_id = row.id
+    finally:
+        db.close()
+    _save_bridge(token, session_id)
+    logger.info("bridge session %s created", session_id)
+    return {"token": token, "session_id": session_id}
+
+
+def revoke_bridge(reason: str = "remote-mcp revoke") -> bool:
+    """Sign the bridge session out and forget it locally."""
+    state = _load_bridge()
+    if state is None:
+        return False
+    import auth_store
+    db = base._get_write_session()
+    try:
+        auth_store.revoke_session(db, state["session_id"], reason)
+    finally:
+        db.close()
+    try:
+        os.remove(_bridge_file())
+    except FileNotFoundError:
+        pass
+    return True
+
+
+def _http(method: str, path: str, body: dict | None, token: str):
+    """One loopback call. Returns (status, headers, parsed JSON or {})."""
+    data = json.dumps(body).encode() if body is not None else None
+    req = urllib.request.Request(BACKEND_URL + path, data=data, method=method, headers={
+        "Authorization": f"Bearer {token}",
+        "Content-Type": "application/json",
+        # Each call is an action the user asked Duet for (and Claude asked
+        # them to approve), so it counts as activity for the idle lock.
+        "X-User-Activity": "1",
+    })
+    try:
+        with urllib.request.urlopen(req, timeout=20) as resp:
+            status, headers, raw = resp.status, resp.headers, resp.read()
+    except urllib.error.HTTPError as e:
+        status, headers, raw = e.code, e.headers, e.read()
+    except (urllib.error.URLError, OSError) as e:
+        raise BridgeError(f"Xylocopa backend unreachable at {BACKEND_URL}: {e}") from e
+    try:
+        parsed = json.loads(raw) if raw else {}
+    except ValueError:
+        parsed = {"detail": raw[:200].decode("utf-8", "replace")}
+    return status, {k.lower(): v for k, v in headers.items()}, parsed
+
+
+def backend_call(method: str, path: str, body: dict | None = None):
+    """Call the backend as the bridge session. Returns (status, JSON).
+
+    An idle-locked or expired bridge session is replaced (the old one is
+    signed out). A session the user signed out in the web UI stays out:
+    `mcp_remote.py bridge-reset` is the way back.
+    """
+    state = _load_bridge() or _create_bridge_session()
+    reason = ""
+    for attempt in range(2):
+        status, headers, data = _http(method, path, body, state["token"])
+        if status != 401:
+            return status, data
+        reason = headers.get("x-auth-reason", "")
+        if reason == "revoked":
+            raise BridgeError(
+                "The Claude Duet session was signed out in Xylocopa. To allow it "
+                "again, run `mcp_remote.py bridge-reset` on the workstation.")
+        if attempt == 0 and reason in ("idle", "expired", "invalid", "missing"):
+            if reason in ("idle", "expired"):
+                try:
+                    revoke_bridge(reason=f"superseded ({reason})")
+                except Exception:  # noqa: BLE001 — replacing it matters more
+                    logger.exception("could not sign out the %s bridge session", reason)
+            state = _create_bridge_session()
+            continue
+        break
+    raise BridgeError(f"Xylocopa refused the bridge session ({reason or status}).")
 
 
 # ---------------------------------------------------------------------------
@@ -277,14 +409,78 @@ def _audited(fn, name: str):
     return wrapper
 
 
+_LIVE_STATUSES = ("STARTING", "IDLE", "EXECUTING")
+
+
+def _pending_cards(db, project: str = "", agent_id: str = "") -> list[dict]:
+    """Unanswered interactive cards (AskUserQuestion, plan approval,
+    permission prompt) of live agents from the last 3 days, newest first,
+    one entry per tool_use_id."""
+    sql = (
+        "SELECT m.agent_id, a.name, a.project, m.tool_use_id, m.metadata, m.created_at "
+        "FROM messages m JOIN agents a ON a.id = m.agent_id "
+        "WHERE a.status IN ('STARTING', 'IDLE', 'EXECUTING') AND a.project NOT LIKE '.%' "
+        "  AND m.metadata LIKE '%\"interactive\"%' "
+        "  AND m.created_at >= datetime('now', '-3 days')"
+    )
+    args: list = []
+    if project:
+        sql += " AND a.project = ?"
+        args.append(project)
+    if agent_id:
+        sql += " AND a.id = ?"
+        args.append(agent_id)
+    sql += " ORDER BY m.created_at DESC LIMIT 50"
+    cards, seen = [], set()
+    for r in db.execute(sql, args).fetchall():
+        try:
+            items = json.loads(r["metadata"] or "{}").get("interactive") or []
+        except ValueError:
+            continue
+        for it in items:
+            tuid = it.get("tool_use_id") or r["tool_use_id"]
+            if not tuid or tuid in seen:
+                continue
+            seen.add(tuid)
+            if it.get("answer") not in (None, ""):
+                continue
+            cards.append({"agent_id": r["agent_id"], "agent_name": r["name"],
+                          "project": r["project"], "asked_at": r["created_at"],
+                          "tool_use_id": tuid, "type": it.get("type"), "item": it})
+    return cards
+
+
+def _card_lines(card: dict) -> list[str]:
+    it = card["item"]
+    head = (f"- **{card['agent_name']}** — {card['project']} · agent `{card['agent_id']}`"
+            f" · asked {str(card['asked_at'])[:16]}")
+    if card["type"] == "ask_user_question":
+        lines = [head, f"  question card `{card['tool_use_id']}` — reply with agent_answer "
+                       "(one option number per question), or in the Xylocopa web UI"]
+        for qi, q in enumerate(it.get("questions") or []):
+            text = " ".join(str(q.get("question", "")).split())[:240]
+            multi = " (multi-select: answer in the web UI)" if q.get("multiSelect") else ""
+            lines.append(f"  Q{qi + 1} [{q.get('header', '')}] {text}{multi}")
+            for oi, opt in enumerate(q.get("options") or []):
+                label = " ".join(str(opt.get("label", "")).split())[:100]
+                desc = " ".join(str(opt.get("description", "")).split())[:140]
+                lines.append(f"     {oi}. {label}" + (f" — {desc}" if desc else ""))
+        return lines
+    if card["type"] == "exit_plan_mode":
+        return [head, "  wants its plan approved — approve in the Xylocopa web UI"]
+    tool = it.get("tool_name") or "a tool"
+    return [head, f"  permission prompt for {tool} — answer in the Xylocopa web UI"]
+
+
 def attention_summary(project: str = "") -> str:
     """What needs the user's attention in Xylocopa right now.
 
-    Lists live agents (finished with unread replies first, then running,
-    then idle), agents that errored in the last 24h, and tasks waiting on
-    the user (REVIEW, CONFLICT, FAILED, TIMEOUT in the last 7 days), plus
-    INBOX / queued counts. Start here, then use agent_get or session_tail
-    on an agent to read what it said.
+    Lists agents waiting for an answer (with each question and its
+    numbered options), live agents (finished with unread replies first,
+    then running), agents that errored in the last 24h, and tasks waiting
+    on the user (REVIEW, CONFLICT, FAILED, TIMEOUT in the last 7 days),
+    plus INBOX / queued counts. Start here, then use session_tail on an
+    agent to read what it said.
 
     Args:
         project: Limit to one project (optional).
@@ -297,6 +493,7 @@ def attention_summary(project: str = "") -> str:
     if project:
         proj_sql, proj_args = (" AND project = ?", (project,))
     try:
+        cards = _pending_cards(db, project)
         agents = db.execute(
             "SELECT id, name, project, status, unread_count, muted, "
             "       last_message_preview, last_message_at, created_at "
@@ -342,6 +539,11 @@ def attention_summary(project: str = "") -> str:
     idle = [r for r in agents if r["status"] == "IDLE" and not (r["unread_count"] or 0)]
 
     out = ["# Xylocopa — needs attention" + (f" ({project})" if project else "")]
+    out.append(f"\n## Waiting for your answer ({len(cards)})")
+    for card in cards:
+        out += _card_lines(card)
+    if not cards:
+        out.append("- none")
     out.append(f"\n## Finished, unread replies ({len(unread)})")
     out += [_agent_line(r) for r in unread] or ["- none"]
     out.append(f"\n## Running now ({len(running)})")
@@ -394,12 +596,146 @@ def task_create(
                             model=model, effort=effort, priority=priority)
 
 
+def _resolve_live_agent(identifier: str):
+    """Exact agent id, or a prefix of 6+ chars matching exactly one agent.
+    Returns (row, error)."""
+    ident = (identifier or "").strip()
+    if len(ident) < 6:
+        return None, "Give the agent id (at least 6 characters) — see attention_summary or agent_list."
+    db = base._get_db()
+    if db is None:
+        return None, "Xylocopa database not found."
+    try:
+        rows = db.execute(
+            "SELECT id, name, project, status FROM agents "
+            "WHERE substr(id, 1, ?) = ? LIMIT 3",
+            (len(ident), ident),
+        ).fetchall()
+    finally:
+        db.close()
+    exact = [r for r in rows if r["id"] == ident]
+    if exact:
+        rows = exact
+    if not rows:
+        return None, f"No agent with id `{ident}`."
+    if len(rows) > 1:
+        return None, (f"`{ident}` matches several agents ("
+                      + ", ".join(f"`{r['id']}` {r['name']}" for r in rows) + "); use the full id.")
+    row = rows[0]
+    if row["status"] not in _LIVE_STATUSES:
+        return None, (f"Agent **{row['name']}** is {row['status']}; it can't take messages. "
+                      "Resume it in the Xylocopa web UI first.")
+    return row, None
+
+
+def _clean_text(text: str) -> str:
+    return "".join(c for c in (text or "") if c in "\n\t" or c.isprintable()).strip()
+
+
+def agent_send(agent_id: str, message: str) -> str:
+    """Send a message to a running Xylocopa agent, as if the user typed it in
+    that agent's chat. The agent sees it prefixed with "[via Claude Duet]".
+
+    Agents run with full permissions on the user's workstation, so a message
+    is an instruction they will act on. Only send what the user asked you to
+    send, to the agent they meant; when unsure which agent, ask first.
+
+    If the agent is busy, the message queues and is delivered when its
+    current turn ends. Read the reply later with session_tail(agent_id).
+
+    Args:
+        agent_id: Agent id (from attention_summary / agent_list); a unique
+            prefix of 6+ characters works.
+        message: The text to send (max 4000 characters).
+    """
+    text = _clean_text(message)
+    if not text:
+        return "The message is empty."
+    if len(text) > MAX_SEND_CHARS:
+        return f"The message is {len(text)} characters; the limit is {MAX_SEND_CHARS}."
+    row, err = _resolve_live_agent(agent_id)
+    if err:
+        return err
+    try:
+        status, data = backend_call("POST", f"/api/agents/{row['id']}/messages",
+                                    {"content": SEND_PREFIX + text})
+    except BridgeError as e:
+        return str(e)
+    if status >= 400:
+        return f"Xylocopa did not accept the message ({status}): {data.get('detail', data)}"
+    when = ("queued — it is mid-turn, so it will read this when the turn ends"
+            if row["status"] == "EXECUTING" else "delivered")
+    return (f"Message to **{row['name']}** ({row['project']}, `{row['id']}`) {when}. "
+            f"Read the reply later with session_tail(\"{row['id']}\").")
+
+
+def agent_answer(agent_id: str, tool_use_id: str, choices: list[int]) -> str:
+    """Answer an agent's pending multiple-choice question card
+    (AskUserQuestion), exactly as tapping the options in Xylocopa would.
+
+    attention_summary lists pending cards with their tool_use_id, questions
+    and numbered options. Pass one 0-based option number per question, in
+    question order. Multi-select questions and plan approvals are answered
+    in the Xylocopa web UI.
+
+    Args:
+        agent_id: Agent id (or a unique prefix of 6+ characters).
+        tool_use_id: The card's id, as listed by attention_summary.
+        choices: Option number for each question, e.g. [0] or [2, 0].
+    """
+    row, err = _resolve_live_agent(agent_id)
+    if err:
+        return err
+    db = base._get_db()
+    if db is None:
+        return "Xylocopa database not found."
+    try:
+        cards = [c for c in _pending_cards(db, agent_id=row["id"])
+                 if c["tool_use_id"] == tool_use_id]
+    finally:
+        db.close()
+    if not cards:
+        return (f"No unanswered card `{tool_use_id}` on agent `{row['id']}` — it may "
+                "already be answered. Check attention_summary.")
+    card = cards[0]
+    if card["type"] != "ask_user_question":
+        return "This card is not a multiple-choice question; answer it in the Xylocopa web UI."
+    questions = card["item"].get("questions") or []
+    if not isinstance(choices, list) or len(choices) != len(questions):
+        return f"This card has {len(questions)} question(s); pass exactly that many choices."
+    picked = []
+    for qi, (q, sel) in enumerate(zip(questions, choices)):
+        options = q.get("options") or []
+        if q.get("multiSelect"):
+            return f"Q{qi + 1} is multi-select; answer this card in the Xylocopa web UI."
+        if not isinstance(sel, int) or not 0 <= sel < len(options):
+            return f"Q{qi + 1} has options 0–{len(options) - 1}; got {sel!r}."
+        picked.append(options[sel].get("label", str(sel)))
+    for qi, sel in enumerate(choices):
+        try:
+            status, data = backend_call("POST", f"/api/agents/{row['id']}/answer", {
+                "tool_use_id": tool_use_id, "type": "ask_user_question",
+                "selected_index": sel, "question_index": qi,
+            })
+        except BridgeError as e:
+            return str(e) + (f" (questions 1–{qi} were already answered)" if qi else "")
+        if status >= 400:
+            done = f" Questions 1–{qi} were answered." if qi else ""
+            return f"Xylocopa refused the answer to Q{qi + 1} ({status}): {data.get('detail', data)}.{done}"
+    return (f"Answered **{row['name']}**: "
+            + "; ".join(f"Q{i + 1} → {label}" for i, label in enumerate(picked)) + ".")
+
+
 _RO = ToolAnnotations(readOnlyHint=True, destructiveHint=False,
                       idempotentHint=True, openWorldHint=False)
 _WRITE = ToolAnnotations(readOnlyHint=False, destructiveHint=False,
                          idempotentHint=False, openWorldHint=False)
 _WRITE_IDEMPOTENT = ToolAnnotations(readOnlyHint=False, destructiveHint=False,
                                     idempotentHint=True, openWorldHint=False)
+# destructiveHint: an agent acts on what it is told, with full permissions —
+# clients that honour the hint ask the user before each call.
+_ACT = ToolAnnotations(readOnlyHint=False, destructiveHint=True,
+                       idempotentHint=False, openWorldHint=False)
 
 # (name, function, annotations, minimum tier)
 TOOL_TABLE = (
@@ -418,6 +754,8 @@ TOOL_TABLE = (
     ("task_create", task_create, _WRITE, "inbox"),
     ("task_update", base.task_update, _WRITE_IDEMPOTENT, "inbox"),
     ("task_dispatch", base.task_dispatch, _WRITE_IDEMPOTENT, "dispatch"),
+    ("agent_send", agent_send, _ACT, "act"),
+    ("agent_answer", agent_answer, _ACT, "act"),
 )
 
 
@@ -434,6 +772,12 @@ def _instructions(tier: str) -> str:
         "dispatch": ("task_create / task_update put work in a project's INBOX; "
                      "task_dispatch queues a task and Xylocopa starts a Claude Code "
                      "agent for it within seconds — dispatch only when the user asked."),
+        "act": ("task_create / task_update put work in a project's INBOX; "
+                "task_dispatch queues a task and Xylocopa starts an agent for it. "
+                "agent_send relays the user's words to a running agent and "
+                "agent_answer picks options on an agent's question card. Agents run "
+                "with full permissions on the user's workstation: send or answer only "
+                "what the user asked for, to the agent they meant."),
     }[tier]
     return (
         "Xylocopa is the user's self-hosted manager for Claude Code agents running "
@@ -441,8 +785,8 @@ def _instructions(tier: str) -> str:
         "tasks are queued work that Xylocopa turns into agents. Start with "
         "attention_summary to see what needs the user (finished agents with unread "
         "replies, failed or review tasks); use agent_get or session_tail to read what "
-        "an agent said. " + write_note + " No tool here can delete, stop, archive or "
-        "message an agent; for those, the user uses the Xylocopa web UI."
+        "an agent said. " + write_note + " No tool here can delete, stop or archive "
+        "anything; for those, the user uses the Xylocopa web UI."
     )
 
 
@@ -504,7 +848,10 @@ def main(argv=None) -> int:
     p = argparse.ArgumentParser(description="Xylocopa remote MCP endpoint (Claude connectors)")
     sub = p.add_subparsers(dest="cmd", required=True)
     sub.add_parser("new-token", help="create a bearer token (replaces any existing one)")
-    sub.add_parser("revoke", help="delete the token; every request is refused until new-token")
+    sub.add_parser("revoke", help="delete the token (every request is refused until "
+                   "new-token) and sign out the bridge session")
+    sub.add_parser("bridge-reset", help="sign out the bridge session the act tools use; "
+                   "the next act call signs in a fresh one")
     s = sub.add_parser("serve", help="serve MCP on 127.0.0.1")
     s.add_argument("--port", type=int, default=int(os.environ.get("XY_REMOTE_MCP_PORT", DEFAULT_PORT)))
     s.add_argument("--public-host", default=os.environ.get("XY_REMOTE_MCP_PUBLIC_HOST", ""),
@@ -523,6 +870,16 @@ def main(argv=None) -> int:
         return 0
     if args.cmd == "revoke":
         print("Token revoked." if revoke_token() else "No token was set.")
+        if revoke_bridge():
+            print("Bridge session signed out.")
+        return 0
+    if args.cmd == "bridge-reset":
+        print("Bridge session signed out." if revoke_bridge(reason="bridge-reset")
+              else "No bridge session was active.")
+        try:
+            os.remove(_bridge_file())
+        except FileNotFoundError:
+            pass
         return 0
 
     import uvicorn

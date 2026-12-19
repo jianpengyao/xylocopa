@@ -16,8 +16,19 @@ HTTPS on port **443**. The process itself binds `127.0.0.1` only; a TLS proxy on
 | `read` | `attention_summary`, `project_list/get`, `agent_list/get`, `session_list/tail/read`, `task_list/get/counts`, `system_health` |
 | `inbox` (default) | read + `task_create`, `task_update` — tasks land in the INBOX and do not run until you queue them in the web UI |
 | `dispatch` | inbox + `task_dispatch` — queues a task; Xylocopa starts an agent for it |
+| `act` | dispatch + `agent_send` (message a running agent, prefixed `[via Claude Duet]`) and `agent_answer` (pick options on an agent's AskUserQuestion card) |
 
-No tier can delete, stop, archive or message an agent.
+No tier can delete, stop or archive anything. `attention_summary` lists agents
+waiting on a question card, with each question and numbered options.
+
+The `act` tools are marked destructive (agents act on what they are told, and
+usually run with full permissions), so Claude asks before each call; setting
+them to **Needs approval** in the connector's tool settings makes that explicit.
+They go through Xylocopa's own HTTP API on loopback, signed in as a dedicated
+session labelled **Claude Duet (remote MCP)** in the web UI's session list.
+Signing that session out there cuts them off; `mcp_remote.py bridge-reset`
+lets them sign in again. An idle-locked or expired bridge session is replaced
+automatically.
 
 ## Gates on every request
 
@@ -61,7 +72,7 @@ they are off.
 ## Turning it off
 
 ```bash
-.venv/bin/python orchestrator/mcp_remote.py revoke   # refuse every request now
+.venv/bin/python orchestrator/mcp_remote.py revoke   # refuse every request now, sign out the bridge
 tailscale funnel reset                                # unpublish (clears all serve/funnel config)
 pm2 delete xylocopa-remote-mcp                        # stop the process
 ```
