@@ -3,6 +3,8 @@
 USD per 1M tokens, Anthropic published rates (subject to change).
 Last verified on 2026-09-22 against the Claude Code CLI's own baked-in
 model table (v2.1.280, `pricing_tiers`), which is what actually bills.
+Opus 5.6 / Sonnet 5.6 added 2026-12-21 from the published price list and
+cross-checked against the `costUSD` that Claude Code v2.1.354 reports.
 
 Cache create has TWO sub-rates because Anthropic charges 1h ephemeral
 cache writes at a higher rate than 5min:
@@ -12,9 +14,9 @@ JSONL `usage.cache_creation` exposes the split:
   ephemeral_5m_input_tokens, ephemeral_1h_input_tokens
 
 Cache read price is 0.10× input regardless of which TTL was used to write,
-with three exceptions that carry their own rate: Fable 5.2 reads at
-$0.20/MTok (0.025×), Fable 5.1 at $0.25/MTok (0.025×) and Opus 5.5 at
-$0.20/MTok (0.05×).
+with these exceptions that carry their own rate: Fable 5.2 reads at
+$0.20/MTok (0.025×), Fable 5.1 at $0.25/MTok (0.025×), Opus 5.6 / 5.5 at
+$0.20/MTok (0.05×) and Sonnet 5.6 at $0.10/MTok (0.05×).
 """
 from __future__ import annotations
 
@@ -32,9 +34,10 @@ PRICING: dict[str, dict[str, float]] = {
     # would hand it Fable 5's $1.00 cache_read, but 5.1 reads at $0.25/MTok.
     "claude-fable-5-1":  {"input": 10.00, "cache_create_5m": 12.50, "cache_create_1h": 20.00, "cache_read": 0.25, "output": 50.00},
     "claude-fable-5":    {"input": 10.00, "cache_create_5m": 12.50, "cache_create_1h": 20.00, "cache_read": 1.00, "output": 50.00},
-    # --- Opus 5.5 ($4/$20 — cheapest Opus tier, cache read $0.20) ---
-    # Must stay an explicit entry: resolve_pricing's suffix-strip fallback
-    # would hand it Opus 5's $5/$25 rates and a 2.5x cache_read.
+    # --- Opus 5.6 / 5.5 ($4/$20 — cheapest Opus tier, cache read $0.20) ---
+    # Both must stay explicit entries: resolve_pricing's suffix-strip
+    # fallback would hand them Opus 5's $5/$25 rates and a 2.5x cache_read.
+    "claude-opus-5-6":   {"input": 4.00,  "cache_create_5m": 5.00,  "cache_create_1h":  8.00, "cache_read": 0.20, "output": 20.00},
     "claude-opus-5-5":   {"input": 4.00,  "cache_create_5m": 5.00,  "cache_create_1h":  8.00, "cache_read": 0.20, "output": 20.00},
     # --- Opus 4.5+ / Opus 5 ($5/$25 — previous generation) ---
     "claude-opus-5":     {"input": 5.00,  "cache_create_5m": 6.25,  "cache_create_1h": 10.00, "cache_read": 0.50, "output": 25.00},
@@ -45,6 +48,10 @@ PRICING: dict[str, dict[str, float]] = {
     # --- Opus 4 / 4.1 (legacy $15/$75) ---
     "claude-opus-4-1":   {"input": 15.00, "cache_create_5m": 18.75, "cache_create_1h": 30.00, "cache_read": 1.50, "output": 75.00},
     "claude-opus-4":     {"input": 15.00, "cache_create_5m": 18.75, "cache_create_1h": 30.00, "cache_read": 1.50, "output": 75.00},
+    # --- Sonnet 5.6 ($2/$10, cache read $0.10) ---
+    # Must stay an explicit entry: resolve_pricing's suffix-strip fallback
+    # would hand it Sonnet 5's $0.20 cache_read (2x).
+    "claude-sonnet-5-6": {"input": 2.00,  "cache_create_5m": 2.50,  "cache_create_1h":  4.00, "cache_read": 0.10, "output": 10.00},
     # --- Sonnet 5 ($2/$10 — its own tier, cache read $0.20) ---
     "claude-sonnet-5":   {"input": 2.00,  "cache_create_5m": 2.50,  "cache_create_1h":  4.00, "cache_read": 0.20, "output": 10.00},
     # --- Sonnet 4.x ($3/$15) ---

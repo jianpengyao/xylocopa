@@ -503,27 +503,32 @@ def task_create(
       model:
         - claude-haiku-4-5-20251001  → trivial scripts, single-file edits,
                                        no cross-module reasoning needed
-        - claude-sonnet-5             → most implementation work: bug fixes,
-                                       small features, refactors with clear
-                                       scope, frontend tweaks
+        - claude-sonnet-5             → previous Sonnet tier; same price as
+                                       Sonnet 5.6
+        - claude-sonnet-5-6           → latest Sonnet: most implementation
+                                       work — bug fixes, small features,
+                                       refactors with clear scope, frontend
+                                       tweaks; 1M context, $2/$10
         - claude-opus-4-6             → architectural decisions, multi-file
                                        redesigns, debugging across layers,
                                        anything needing deep reasoning
         - claude-opus-4-7             → same as 4-6, a newer tier
         - claude-opus-4-8             → previous Opus tier; high-stakes work
         - claude-opus-5               → previous Opus tier; same price as 4.8
-        - claude-opus-5-5             → latest Opus tier and the default:
+        - claude-opus-5-5             → previous Opus tier; same price as
+                                       Opus 5.6
+        - claude-opus-5-6             → latest Opus tier and the default:
                                        1M context, cheaper than Opus 5
                                        ($4/$20 vs $5/$25), go-to for
                                        complex agentic coding
         - claude-fable-5              → earlier flagship (~2.5x cost of
-                                       Opus 5.5)
+                                       Opus 5.6)
         - claude-fable-5-1            → previous flagship point release;
                                        same price tier as Fable 5
         - claude-fable-5-2            → latest flagship and most capable,
                                        for the hardest tasks; cheaper than
                                        Fable 5.1 ($8/$40 vs $10/$50),
-                                       ~2x cost of Opus 5.5
+                                       ~2x cost of Opus 5.6
 
       effort:
         - low      → < 1 hour, well-scoped (~30 lines or contained tweak)
@@ -644,9 +649,10 @@ def task_update(
         project: New project name. Must exist in the Project table.
             Empty = leave unchanged.
         model: New Claude model id (claude-haiku-4-5-20251001 |
-            claude-sonnet-5 | claude-opus-4-6 | claude-opus-4-7 |
-            claude-opus-4-8 | claude-opus-5 | claude-opus-5-5 |
-            claude-fable-5 | claude-fable-5-1 | claude-fable-5-2).
+            claude-sonnet-5 | claude-sonnet-5-6 | claude-opus-4-6 |
+            claude-opus-4-7 | claude-opus-4-8 | claude-opus-5 |
+            claude-opus-5-5 | claude-opus-5-6 | claude-fable-5 |
+            claude-fable-5-1 | claude-fable-5-2).
             Empty = leave unchanged.
         effort: New effort level (low|medium|high|xhigh|max|ultracode).
             Empty = leave unchanged.
