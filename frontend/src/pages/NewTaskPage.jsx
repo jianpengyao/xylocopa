@@ -23,7 +23,7 @@ function deriveTitle(description) {
   return (spaceIdx > 20 ? cut.slice(0, spaceIdx) : cut) + "...";
 }
 
-const MODEL_PICKER = MODEL_OPTIONS.map(m => ({ value: m.value, label: m.label }));
+const MODEL_PICKER = MODEL_OPTIONS.map(m => ({ value: m.value, label: m.version, group: m.family }));
 const EFFORT_PICKER = [
   { value: "low", label: "Low" },
   { value: "medium", label: "Medium" },

@@ -1,5 +1,16 @@
-import { useState, useRef, useEffect, useCallback } from "react";
+import { Fragment, useState, useRef, useEffect, useCallback } from "react";
 import { createPortal } from "react-dom";
+
+/** Group options by their `group` key, keeping first-seen order. */
+function groupOptions(options) {
+  const map = new Map();
+  for (const opt of options) {
+    const key = opt.group || "";
+    if (!map.has(key)) map.set(key, []);
+    map.get(key).push(opt);
+  }
+  return [...map.entries()];
+}
 
 /**
  * A tag badge that, when tapped, shows a floating pill-selector popover.
@@ -87,6 +98,26 @@ export default function TagPicker({ options, value, onSelect, className, childre
 
   useEffect(() => () => clearTimeout(closeTimer.current), []);
 
+  // Options that carry a `group` render as labelled rows (in first-seen
+  // order) instead of one wrapping run.
+  const groups = options.some((o) => o.group) ? groupOptions(options) : null;
+  const groupCols = groups ? Math.max(...groups.map(([, opts]) => opts.length)) : 0;
+
+  const renderOption = (opt, extraClass = "") => (
+    <button
+      key={opt.value}
+      type="button"
+      className={`px-2.5 py-1.5 rounded-lg text-xs font-medium whitespace-nowrap transition-all duration-150 ${extraClass} ${
+        String(opt.value) === String(value)
+          ? "bg-accent text-white shadow-sm"
+          : "text-dim hover:text-heading hover:bg-elevated active:scale-95"
+      }`}
+      onClick={handleSelect(opt.value)}
+    >
+      {opt.label}
+    </button>
+  );
+
   return (
     <>
       <span ref={ref} className={className} onClick={handleOpen} data-no-longpress>
@@ -106,22 +137,30 @@ export default function TagPicker({ options, value, onSelect, className, childre
           }}
           onClick={(e) => e.stopPropagation()}
         >
-          <div className="flex flex-wrap gap-0.5">
-            {options.map((opt) => (
-              <button
-                key={opt.value}
-                type="button"
-                className={`px-2.5 py-1.5 rounded-lg text-xs font-medium whitespace-nowrap transition-all duration-150 ${
-                  String(opt.value) === String(value)
-                    ? "bg-accent text-white shadow-sm"
-                    : "text-dim hover:text-heading hover:bg-elevated active:scale-95"
-                }`}
-                onClick={handleSelect(opt.value)}
-              >
-                {opt.label}
-              </button>
-            ))}
-          </div>
+          {groups ? (
+            // One row per group (label column + options), columns aligned
+            // across rows so e.g. every family's newest version lines up.
+            <div
+              className="grid items-center gap-0.5"
+              style={{ gridTemplateColumns: `max-content repeat(${groupCols}, max-content)` }}
+            >
+              {groups.map(([name, opts]) => (
+                <Fragment key={name}>
+                  <span className="pl-2 pr-2.5 text-[10px] font-semibold uppercase tracking-wider text-faint">
+                    {name}
+                  </span>
+                  {opts.map((opt) => renderOption(opt, "min-w-[2.75rem] text-center"))}
+                  {opts.length < groupCols && (
+                    <span style={{ gridColumn: `span ${groupCols - opts.length}` }} />
+                  )}
+                </Fragment>
+              ))}
+            </div>
+          ) : (
+            <div className="flex flex-wrap gap-0.5">
+              {options.map((opt) => renderOption(opt))}
+            </div>
+          )}
           {extra}
         </div>,
         document.body

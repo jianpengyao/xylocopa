@@ -5,7 +5,7 @@ import CardShell, { cardPadding } from "./CardShell";
 import TagPicker from "./TagPicker";
 import TaskExpandedContent from "./TaskExpandedContent";
 
-const MODEL_PICKER = MODEL_OPTIONS.map(m => ({ value: m.value, label: m.label }));
+const MODEL_PICKER = MODEL_OPTIONS.map(m => ({ value: m.value, label: m.version, group: m.family }));
 const EFFORT_PICKER = [
   { value: "low", label: "Low" },
   { value: "medium", label: "Med" },
