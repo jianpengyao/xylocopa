@@ -9,6 +9,41 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [0.20.1] - 2026-12-21
+
+Adds Claude Opus 5.6, Sonnet 5.6, Sonnet 5.5 and Haiku 5.5. Opus 5.6 replaces Opus 5.5 as the default for new tasks and new projects. The model picker now shows one row per model family instead of a single wrapping run of chips.
+
+### Upgrade notes
+
+- **Backend and frontend both change.** `./upgrade.sh` or `./run.sh restart` applies them. There is no database migration.
+- **The new models need a Claude Code CLI that knows their ids.** They were tested with CLI 2.1.354.
+- **`CC_MODEL` in an existing `.env` is not changed.** It is the model used when a task or project names none, or names one that is not valid. An install that set `CC_MODEL=claude-opus-5-5` keeps it until the line is edited.
+
+### Added
+
+- **Claude Opus 5.6 (`claude-opus-5-6`)**, the new default.
+  - New tasks start on it (`DEFAULT_MODEL`), as do new projects (`DEFAULT_CLAUDE_MODEL`, `.env.example`, the installer prompt). Opus 5.5 stays selectable.
+  - Pricing: $4/$20 per MTok, cache reads $0.20, cache writes $5 (5 min) and $8 (1 h). 1M context.
+  - (c5e83673)
+- **Claude Sonnet 5.6 (`claude-sonnet-5-6`) and Sonnet 5.5 (`claude-sonnet-5-5`).** Both $2/$10 per MTok, cache reads $0.10, cache writes $2.50 (5 min) and $4 (1 h). 1M context. (c5e83673, 4ab8c1fc)
+- **Claude Haiku 5.5 (`claude-haiku-5-5`).**
+  - $0.10/$0.50 per MTok, cache reads $0.01, cache writes $0.125 (5 min) and $0.20 (1 h). 1M context.
+  - The API bills a request whose prompt is over 100,000 tokens at 5x every rate. Cost estimates only see per-session token sums, so they use the base rates throughout, and lifetime cost for long Haiku 5.5 sessions reads low.
+  - (4ab8c1fc)
+- **All four models:**
+  - They are accepted wherever models are validated, and context tracking uses their 1M window.
+  - Each has an explicit pricing entry. Without one, the fallback that strips the last part of an id would price `claude-opus-5-6` as Opus 5 ($5/$25), the two Sonnets with Sonnet 5's $0.20 cache read, and `claude-haiku-5-5` at the $3/$15 default. The rates match the cost Claude Code 2.1.354 reports for each model.
+  - All four models need no CLI alias: Claude Code runs each one with a 1M window from its plain id. Every effort level is accepted.
+  - The MCP tool docs, installer prompt and getting-started guides list them.
+
+### Changed
+
+- **Model picker: one row per family.**
+  - Fable, Opus, Sonnet and Haiku each get a row, newest version first, with the versions in aligned columns. Before, all models sat in one wrapping run, so where a family broke across lines depended on the screen width.
+  - Tags keep the full name ("Opus 5.6"). The effort, auto, worktree and project pickers are unchanged.
+  - Applies to the new-task sheet and the Inbox and Queue cards.
+  - (10d382b9)
+
 ## [0.20.0] - 2026-12-11
 
 Adds a terminal that is not tied to an agent: a button in the Agents page header opens a shell on the host, in a tmux session that persists between visits. The web terminal can now copy (Claude Code's "c to copy", plain-text selection) and paste (a Paste key), and a paste made while it reconnects is held instead of dropped. In the iPhone / iPad home-screen app, downloads open the share sheet; before, they loaded the file into the app's window, which had no way back.
