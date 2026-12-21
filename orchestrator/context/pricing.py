@@ -3,8 +3,9 @@
 USD per 1M tokens, Anthropic published rates (subject to change).
 Last verified on 2026-09-22 against the Claude Code CLI's own baked-in
 model table (v2.1.280, `pricing_tiers`), which is what actually bills.
-Opus 5.6 / Sonnet 5.6 added 2026-12-21 from the published price list and
-cross-checked against the `costUSD` that Claude Code v2.1.354 reports.
+Opus 5.6, Sonnet 5.6, Sonnet 5.5 and Haiku 5.5 added 2026-12-21 from the
+published price list and cross-checked against the `costUSD` that Claude
+Code v2.1.354 reports.
 
 Cache create has TWO sub-rates because Anthropic charges 1h ephemeral
 cache writes at a higher rate than 5min:
@@ -16,7 +17,7 @@ JSONL `usage.cache_creation` exposes the split:
 Cache read price is 0.10× input regardless of which TTL was used to write,
 with these exceptions that carry their own rate: Fable 5.2 reads at
 $0.20/MTok (0.025×), Fable 5.1 at $0.25/MTok (0.025×), Opus 5.6 / 5.5 at
-$0.20/MTok (0.05×) and Sonnet 5.6 at $0.10/MTok (0.05×).
+$0.20/MTok (0.05×) and Sonnet 5.6 / 5.5 at $0.10/MTok (0.05×).
 """
 from __future__ import annotations
 
@@ -48,16 +49,27 @@ PRICING: dict[str, dict[str, float]] = {
     # --- Opus 4 / 4.1 (legacy $15/$75) ---
     "claude-opus-4-1":   {"input": 15.00, "cache_create_5m": 18.75, "cache_create_1h": 30.00, "cache_read": 1.50, "output": 75.00},
     "claude-opus-4":     {"input": 15.00, "cache_create_5m": 18.75, "cache_create_1h": 30.00, "cache_read": 1.50, "output": 75.00},
-    # --- Sonnet 5.6 ($2/$10, cache read $0.10) ---
-    # Must stay an explicit entry: resolve_pricing's suffix-strip fallback
-    # would hand it Sonnet 5's $0.20 cache_read (2x).
+    # --- Sonnet 5.6 / 5.5 ($2/$10, cache read $0.10) ---
+    # Both must stay explicit entries: resolve_pricing's suffix-strip
+    # fallback would hand them Sonnet 5's $0.20 cache_read (2x).
     "claude-sonnet-5-6": {"input": 2.00,  "cache_create_5m": 2.50,  "cache_create_1h":  4.00, "cache_read": 0.10, "output": 10.00},
+    "claude-sonnet-5-5": {"input": 2.00,  "cache_create_5m": 2.50,  "cache_create_1h":  4.00, "cache_read": 0.10, "output": 10.00},
     # --- Sonnet 5 ($2/$10 — its own tier, cache read $0.20) ---
     "claude-sonnet-5":   {"input": 2.00,  "cache_create_5m": 2.50,  "cache_create_1h":  4.00, "cache_read": 0.20, "output": 10.00},
     # --- Sonnet 4.x ($3/$15) ---
     "claude-sonnet-4-6": {"input": 3.00,  "cache_create_5m": 3.75,  "cache_create_1h":  6.00, "cache_read": 0.30, "output": 15.00},
     "claude-sonnet-4-5": {"input": 3.00,  "cache_create_5m": 3.75,  "cache_create_1h":  6.00, "cache_read": 0.30, "output": 15.00},
     "claude-sonnet-4":   {"input": 3.00,  "cache_create_5m": 3.75,  "cache_create_1h":  6.00, "cache_read": 0.30, "output": 15.00},
+    # --- Haiku 5.5 ($0.10/$0.50 for prompts up to 100K tokens) ---
+    # Must stay an explicit entry: the suffix-strip fallback finds no
+    # "claude-haiku-5" and would bill it at DEFAULT_PRICING ($3/$15).
+    # KNOWN UNDERESTIMATE: a request whose prompt (input + cache read +
+    # cache write) is over 100,000 tokens is billed at 5x every rate below
+    # ($0.50 / $0.625 / $1.00 / $0.05 / $2.50), per request — Claude Code
+    # 2.1.354 reports it that way. compute_cost only ever sees per-session
+    # sums, so it cannot tell which requests crossed the line, and prices
+    # everything at the base tier.
+    "claude-haiku-5-5":  {"input": 0.10,  "cache_create_5m": 0.125, "cache_create_1h":  0.20, "cache_read": 0.01, "output":  0.50},
     # --- Haiku 4.5 ($1/$5) ---
     "claude-haiku-4-5":  {"input": 1.00,  "cache_create_5m": 1.25,  "cache_create_1h":  2.00, "cache_read": 0.10, "output":  5.00},
     # --- Haiku 3.5 ---

@@ -503,7 +503,13 @@ def task_create(
       model:
         - claude-haiku-4-5-20251001  → trivial scripts, single-file edits,
                                        no cross-module reasoning needed
+        - claude-haiku-5-5            → latest Haiku: same trivial/scoped
+                                       work, 1M context, $0.10/$0.50 for
+                                       prompts up to 100K tokens (5x above
+                                       that, per request)
         - claude-sonnet-5             → previous Sonnet tier; same price as
+                                       Sonnet 5.6
+        - claude-sonnet-5-5           → previous Sonnet tier; same price as
                                        Sonnet 5.6
         - claude-sonnet-5-6           → latest Sonnet: most implementation
                                        work — bug fixes, small features,
@@ -649,7 +655,8 @@ def task_update(
         project: New project name. Must exist in the Project table.
             Empty = leave unchanged.
         model: New Claude model id (claude-haiku-4-5-20251001 |
-            claude-sonnet-5 | claude-sonnet-5-6 | claude-opus-4-6 |
+            claude-haiku-5-5 | claude-sonnet-5 | claude-sonnet-5-5 |
+            claude-sonnet-5-6 | claude-opus-4-6 |
             claude-opus-4-7 | claude-opus-4-8 | claude-opus-5 |
             claude-opus-5-5 | claude-opus-5-6 | claude-fable-5 |
             claude-fable-5-1 | claude-fable-5-2).
