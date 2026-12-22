@@ -108,6 +108,7 @@ def test_allowed(command):
     # every spelling of the flags
     ("rm -r -f ~/other", "outside this project"),
     ("rm --recursive --force ~/other", "outside this project"),
+    ("rm -fR ~/other", "outside this project"),
     ("rm ~/other -Rf", "outside this project"),
     ("/bin/rm -fr -- ~/other", "outside this project"),
     # targets that can't be known, or may be empty
@@ -146,8 +147,10 @@ def test_allowed(command):
     ("git push --force", "forced git push"),
     ("git push -fu origin main", "forced git push"),
     ("git push origin +main", "forced git push"),
+    ("git -C ../repo push --force", "forced git push"),
     ("git -C /tmp/clone push --force-with-lease", "forced git push"),
     ("git reset --hard", "outside worktrees"),
+    ("git -C ../repo reset --hard", "outside worktrees"),
     ("ssh cluster 'cd app && git reset --hard'", "outside worktrees"),
     ("cd .claude/worktrees/missing; git reset --hard", "outside worktrees"),
     ("git clean -fdx", "untracked files"),
