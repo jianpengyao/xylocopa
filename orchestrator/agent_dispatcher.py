@@ -527,6 +527,7 @@ def _grep_dedup_insights(new_section: str, existing_progress: str,
         "Output \"ALL\" to keep everything, \"NONE\" to discard everything."
     )
 
+    from route_helpers import subprocess_clean_env
     # Run from /tmp to avoid loading project hooks (PreToolUse permission
     # hook returns {} for non-agent subprocesses, causing empty output).
     result = subprocess.run(
@@ -534,7 +535,7 @@ def _grep_dedup_insights(new_section: str, existing_progress: str,
          "--no-session-persistence", "--model", SUMMARY_MODEL],
         input=dedup_prompt,
         capture_output=True, text=True, timeout=120,
-        cwd="/tmp",
+        cwd="/tmp", env=subprocess_clean_env(),
     )
     if result.returncode != 0:
         logger.warning("Dedup LLM call failed (rc=%d), keeping all insights", result.returncode)
@@ -2081,6 +2082,7 @@ Here are the day's conversations (with timestamps):
 
 {session_context}"""
 
+        from route_helpers import subprocess_clean_env
         # Run from /tmp to avoid loading project hooks (PreToolUse permission
         # hook returns {} for non-agent subprocesses, causing empty output).
         result = subprocess.run(
@@ -2088,7 +2090,7 @@ Here are the day's conversations (with timestamps):
              "--no-session-persistence", "--model", SUMMARY_MODEL],
             input=prompt,
             capture_output=True, text=True, timeout=600,
-            cwd="/tmp",
+            cwd="/tmp", env=subprocess_clean_env(),
         )
 
         if result.returncode != 0:

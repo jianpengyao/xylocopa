@@ -6,12 +6,14 @@ import os
 import subprocess as _sp
 import tempfile
 
+from dotenv import dotenv_values
 from fastapi import HTTPException
 from sqlalchemy import func
 from sqlalchemy.orm import Session
 
 import re
 
+import env_file
 import hook_auth
 from agent_dispatcher import ACTIVE_STATUSES
 from models import Agent, Project, StarredSession, Task
@@ -58,10 +60,43 @@ API_REQUEST_TIMEOUT = 10
 # per-agent hook nonce (hook_auth.py), which must not leak to other processes.
 SUBPROCESS_STRIP_VARS = {"XY_AGENT_ID", "AHIVE_AGENT_ID", "TMUX", "TMUX_PANE", "XY_HOOK_NONCE"}
 
+# Claude Code sets these for its child processes. The backend has them when an
+# agent restarted it; to a new session they'd describe (and give a messaging
+# token for) a session it doesn't belong to.
+_CLAUDE_SESSION_VARS = {
+    "CLAUDECODE", "CLAUDE_CODE_ENTRYPOINT", "CLAUDE_CODE_EXECPATH", "CLAUDE_CODE_SESSION_ID",
+    "CLAUDE_CODE_SESSION_ATTENDED", "CLAUDE_CODE_CHILD_SESSION", "CLAUDE_CODE_CHILD_NOTES_DIR",
+    "CLAUDE_CODE_MESSAGING_SOCKET", "CLAUDE_CODE_MESSAGING_TOKEN",
+    "CLAUDE_CODE_STARTER_READS_FOLDER_SETTINGS", "CLAUDE_EFFORT", "CLAUDE_PID",
+}
+_SECRET_NAME = re.compile(r"KEY|TOKEN|SECRET|PASSW|PRIVATE|CREDENTIAL|PROBE_URL")
+_CLAUDE_LOGIN = ("ANTHROPIC_", "CLAUDE_", "AWS_", "GOOGLE_", "AZURE_")
+
+
+def private_env_vars() -> set[str]:
+    """Names agents and `claude -p` helpers must not inherit from the backend:
+    per-session variables and the secrets in .env (OpenAI, push keys, ...).
+    What Claude Code itself logs in with stays."""
+    secrets = {name for name in dotenv_values(env_file.ENV_PATH)
+               if _SECRET_NAME.search(name) and not name.startswith(_CLAUDE_LOGIN)}
+    return SUBPROCESS_STRIP_VARS | _CLAUDE_SESSION_VARS | secrets
+
 
 def subprocess_clean_env() -> dict[str, str]:
-    """Return os.environ without vars that can trigger false session rotation."""
-    return {k: v for k, v in os.environ.items() if k not in SUBPROCESS_STRIP_VARS}
+    """os.environ without private_env_vars()."""
+    private = private_env_vars()
+    return {k: v for k, v in os.environ.items() if k not in private}
+
+
+def clean_tmux_server_env() -> None:
+    """Drop private_env_vars() from the running tmux server's environment.
+
+    Every new pane inherits the environment the server was started with, and
+    an earlier backend may have started it with all of its own. Panes that
+    already exist keep what they have. Called at startup; from then on a
+    server is only ever started with subprocess_clean_env()."""
+    drop = [arg for name in sorted(private_env_vars()) for arg in ("set-environment", "-gu", name, ";")]
+    _sp.run(["tmux", *drop[:-1]], capture_output=True, timeout=TMUX_CMD_TIMEOUT)
 
 
 # SessionStart signal files written by the SessionStart hook and consumed
@@ -182,7 +217,7 @@ def create_tmux_claude_session(
             capture_output=True, timeout=TMUX_CMD_TIMEOUT)
     # Create new detached session.
     _sp.run(["tmux", "new-session", "-d", "-s", session_name, "-c", project_path],
-            check=True, capture_output=True, timeout=TMUX_CMD_TIMEOUT)
+            check=True, capture_output=True, timeout=TMUX_CMD_TIMEOUT, env=subprocess_clean_env())
     # Get pane ID. If display-message fails or returns empty (e.g. a
     # concurrent kill-session wiped the new session between create and
     # query), raise a clean error so callers don't blindly run

@@ -38,6 +38,7 @@ from fastapi import APIRouter
 from starlette.websockets import WebSocket, WebSocketDisconnect
 
 import ws_auth
+from route_helpers import subprocess_clean_env
 
 logger = logging.getLogger(__name__)
 
@@ -89,10 +90,9 @@ def _ensure_shell_session() -> str:
 
     if _alive():
         return SHELL_SESSION
-    env = {k: v for k, v in os.environ.items() if k != "TMUX"}
     r = subprocess.run(
         ["tmux", "new-session", "-d", "-s", SHELL_SESSION, "-c", os.path.expanduser("~")],
-        capture_output=True, text=True, timeout=5, env=env,
+        capture_output=True, text=True, timeout=5, env=subprocess_clean_env(),
     )
     # A concurrent connect may have created it first ("duplicate session").
     if r.returncode != 0 and not _alive():
