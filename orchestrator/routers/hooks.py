@@ -1579,6 +1579,7 @@ async def hook_agent_permission(request: Request):
                f"{agent_name}: {tool_name} auto-denied after timeout",
                url=f"/agents/{agent_id}")
         return {"hookSpecificOutput": {
+            "hookEventName": "PreToolUse",  # without it Claude Code ignores the reply and runs the call
             "permissionDecision": "deny",
             "permissionDecisionReason": "Permission request timed out",
         }}
