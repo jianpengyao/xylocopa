@@ -24,6 +24,8 @@ _GLOBS = {"*": "\ue010", "?": "\ue011", "[": "\ue012", "{": "\ue013"}
 GLOB_CHARS = "".join(_GLOBS.values())
 _TO_GLOB = str.maketrans(_GLOBS)
 _FROM_GLOB = str.maketrans({v: k for k, v in _GLOBS.items()})
+# A part of a path that can be anything: *, ?, [ab], {1..9}, an unknown value.
+WILD = re.compile(f"[{UNKNOWN}{_GLOBS['*']}{_GLOBS['?']}]+|{_GLOBS['[']}[^]/]*]?|{_GLOBS['{']}[^}}/]*}}?")
 
 _NAME = re.compile(r"[A-Za-z_][A-Za-z0-9_]*")
 _ASSIGN = re.compile(r"([A-Za-z_][A-Za-z0-9_]*)(?:[\[\ue012][^\]]*\])?\+?=")

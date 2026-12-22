@@ -11,7 +11,7 @@ import logging
 import time
 from dataclasses import dataclass, field
 
-from outside_changes import Allowed
+from outside_changes import Record
 
 logger = logging.getLogger("orchestrator.permissions")
 
@@ -37,7 +37,6 @@ class PermissionRequest:
     reason: str | None = None
     updated_input: dict | None = None   # updatedInput payload for AskUserQuestion answers
     outside: bool = False       # asked by the safety hook (outside_changes.py)
-    folder: str | None = None   # what "Allow all edits in <folder>" on its card covers
 
 
 class PermissionManager:
@@ -46,7 +45,7 @@ class PermissionManager:
     def __init__(self):
         self._pending: dict[str, PermissionRequest] = {}     # request_id → request
         self._always_allow: dict[str, set[str]] = {}         # agent_id → {"Bash", "Edit", ...}
-        self.outside = Allowed()                             # what the safety hook asked about
+        self.outside = Record()                              # what agents do outside their own work
 
     # ------------------------------------------------------------------
     # Always-allow rules

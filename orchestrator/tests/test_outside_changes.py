@@ -1,6 +1,6 @@
-"""Changes that need the user's consent: the card that shows them, and that
+"""Commands that need the user's consent: the card that shows them, and that
 nothing passes without the user's answer. What the safety hook does with that
-answer is tested in test_safety_hook.py.
+answer is tested in test_safety_hook.py. And the card that lists edits.
 """
 
 import asyncio
@@ -54,10 +54,6 @@ def world(tmp_path, monkeypatch):
     db.close()
 
 
-def write(path, text):
-    return "Write", {"file_path": str(path), "content": text}
-
-
 def bash(command, reason="old"):
     return "Bash", {"command": f"# ask user: {reason}\n{command}" if reason else command}
 
@@ -85,9 +81,17 @@ def before_call(world, tool_call):
     return post(world, "agent-outside-change", "PreToolUse", tool_call, changes=asked)
 
 
-async def after_call(world, tool_call, event="PostToolUse"):
-    await post(world, "agent-tool-activity", event, tool_call)
+async def after_call(world, tool_call, event="PostToolUse", **more):
+    await post(world, "agent-tool-activity", event, tool_call, **more)
     await asyncio.sleep(0.1)  # the card is updated in the background
+
+
+async def write(world, path, text, **response):
+    """An agent's edit, which nobody was asked about."""
+    before = path.read_text() if path.exists() else None
+    path.write_text(text)
+    await after_call(world, ("Write", {"file_path": str(path), "content": text}), tool_response={
+        "type": "create" if before is None else "update", "originalFile": before, **response})
 
 
 async def answer(world, decision):
@@ -122,21 +126,6 @@ def labels(card):
 
 
 ALLOWED = {"allow": True}
-
-
-@pytest.mark.anyio
-async def test_one_edit(world):
-    edit = write(world.path / "runs/a/x.md", "one\ntwo\n")
-    reply, card = await ask(world, edit, "allow")
-    assert reply == ALLOWED
-    assert card["questions"][0]["question"].startswith("Create x.md in ")
-    assert card["review"]["files"][0]["diff"] == ["+one", "+two"]
-    assert labels(card) == ["Allow", "Allow all edits in a", "Deny"]
-    await after_call(world, edit)
-    assert [(c["answer"], c["done"]) for c in cards(world)] == [("Allow", True)]
-    # that was for one call
-    reply, _card = await ask(world, write(world.path / "runs/a/x.md", "three\n"), "deny")
-    assert reply["allow"] is False
 
 
 @pytest.mark.anyio
@@ -189,30 +178,56 @@ async def test_second_look_is_for_new_items(world):
     assert "hasn't seen this list" in (await before_call(world, bash(f"rm -rf {runs}/a {runs}/e")))["reason"]
 
 
-@pytest.mark.anyio
-async def test_folder(world):
-    """After "Allow all edits in a" the card lists them, one diff per file."""
-    a = world.path / "runs/a"
-    (a / "sub").mkdir()
-    (a / "x.md").write_text("one\n")
-    first = write(a / "x.md", "one\ntwo\n")
-    assert (await ask(world, first, "allow_always"))[0] == ALLOWED
-    for tool_call in (first, write(a / "x.md", "one\n2\n"), write(a / "sub/y.md", "new\n")):
-        if tool_call != first:
-            assert await before_call(world, tool_call) == ALLOWED
-        with open(tool_call[1]["file_path"], "w") as f:
-            f.write(tool_call[1]["content"])
-        await after_call(world, tool_call)
-    [card] = cards(world)
-    assert [(f["path"].rpartition("/")[2], f["edits"], f["new"], f["diff"]) for f in card["changed"]] == [
-        ("y.md", 1, True, ["+new"]),
-        ("x.md", 2, False, ["@@ line 1", " one", "+2"])]
+def changed(card):
+    return [(f["path"], f["edits"], f["new"], f["diff"]) for f in card["changed"]]
 
-    # not another folder, nor a delete in this one
-    for tool_call in (write(world.path / "runs/b/x.md", ""), bash(f"rm -rf {a}/sub")):
-        assert (await ask(world, tool_call, "deny"))[0]["allow"] is False
-    world.pm.clear_agent(AGENT)  # the agent stops
-    assert (await ask(world, write(a / "z.md", ""), "deny"))[0]["allow"] is False
+
+@pytest.mark.anyio
+async def test_edits_are_listed(world):
+    """A card for each folder, one diff per file, and nobody is asked."""
+    runs = world.path / "runs"
+    (runs / "a/sub").mkdir()
+    (runs / "a/x.md").write_text("one\n")
+    await write(world, runs / "a/x.md", "one\ntwo\n")
+    [card] = cards(world)
+    assert card["questions"] == [{"header": "Edits", "question": f"{runs}/a", "options": []}]
+    assert (card["answer"], card["auto_approved"], world.pm.get_pending(AGENT)) == ("Allow", True, [])
+    await write(world, runs / "a/x.md", "one\n2\n")
+    await write(world, runs / "a/sub/y.md", "new\n")
+    await write(world, runs / "notes.md", "1\n")
+    first, second = cards(world)
+    assert changed(first) == [("sub/y.md", 1, True, ["+new"]), ("x.md", 2, False, ["@@ line 1", " one", "+2"])]
+    assert (second["questions"][0]["question"], changed(second)) == (str(runs), [("notes.md", 1, True, ["+1"])])
+
+    # not those in the agent's own project, or in a directory that isn't listed
+    for path in ("proj/x.md", "other/x.md"):
+        await write(world, world.path / path, "")
+    assert len(cards(world)) == 2
+    world.pm.clear_agent(AGENT)  # the agent stops. It may be started again
+    await write(world, runs / "a/z.md", "")
+    assert [len(c["changed"]) for c in cards(world)] == [2, 1, 1]
+
+
+@pytest.mark.anyio
+async def test_edits_at_the_same_time(world):
+    await asyncio.gather(*(write(world, world.path / f"runs/a/{i}.md", "") for i in range(5)))
+    [card] = cards(world)
+    assert len(card["changed"]) == 5
+
+
+@pytest.mark.anyio
+async def test_list_of_edits_stays_short(world):
+    a = world.path / "runs/a"
+    await write(world, a / "long.md", "y" * 5000 + "\n" + "x\n" * 499)
+    await write(world, a / "x.bin", "x", type="update")  # Claude Code didn't send the old text
+    await write(world, a / "y.md", "x\n" * 70)
+    await write(world, a / "z.md", "x\n" * 70)
+    z, y, binary, long = cards(world)[0]["changed"]
+    assert (len(z["diff"]), z["cut"], len(y["diff"]), y["cut"]) == (70, 0, 70, 0)
+    assert "not text" in binary["note"]
+    assert (long["added"], long["diff"], long["cut"]) == (500, [], 500)  # all together it was too much
+    edited = world.pm.outside._edited[AGENT][str(a)].changed[str(a / "long.md")]
+    assert (len(edited["diff"]), edited["cut"], max(map(len, edited["diff"]))) == (80, 420, 300)
 
 
 @pytest.mark.anyio
@@ -232,7 +247,7 @@ async def respond(card, decision="allow"):
 @pytest.mark.anyio
 async def test_card_comes_after_the_text_that_explains_it(world, monkeypatch):
     """Claude Code writes that text only after it has started the hooks."""
-    tool_call, transcript = write(world.path / "runs/a/x", "1"), world.path / "transcript.jsonl"
+    tool_call, transcript = bash("rm -rf /x/y"), world.path / "transcript.jsonl"
     transcript.write_text("{}\n")
     imported = []
 
@@ -310,16 +325,17 @@ async def test_supervised_agent_gets_one_card(world):
     world.db.get(Agent, AGENT).skip_permissions = False
     world.db.commit()
     allow = {"hookSpecificOutput": {"hookEventName": "PreToolUse", "permissionDecision": "allow"}}
-    for tool_call in (write(world.path / "runs/a/x.md", ""), bash(f"rm -rf {world.path}/runs/a")):
-        assert await post(world, "agent-permission", "PreToolUse", tool_call) == allow
+    assert await post(world, "agent-permission", "PreToolUse", bash(f"rm -rf {world.path}/runs/a")) == allow
     assert cards(world) == []
-    world.pm.add_always_allow(AGENT, "Write")
-    reply, _card = await ask(world, write(world.path / "runs/a/x.md", ""), "deny")
+    world.pm.add_always_allow(AGENT, "Bash")
+    reply, _card = await ask(world, bash(f"rm -rf {world.path}/runs/a"), "deny")
     assert reply["allow"] is False
     # anything else is asked about as before
-    waiting = asyncio.create_task(post(world, "agent-permission", "PreToolUse", bash("make", reason=None)))
-    assert labels(await answer(world, "allow")) == ["Allow", "Always allow", "Deny"]
-    assert await waiting == allow
+    world.pm.clear_agent(AGENT)
+    for command in ("make", "echo '# ask user: x'"):
+        waiting = asyncio.create_task(post(world, "agent-permission", "PreToolUse", bash(command, reason=None)))
+        assert labels(await answer(world, "allow")) == ["Allow", "Always allow", "Deny"]
+        assert await waiting == allow
 
 
 def test_waiting_cards_survive_the_end_of_a_turn(world):
@@ -360,29 +376,7 @@ def test_agents_know_how_to_ask():
 def review(world, tool_call):
     changes = []
     outside_changes._rules().problem_with(*tool_call, str(world.path / "proj"), changes, str(world.path / "proj"))
-    return outside_changes.review(*tool_call, changes)
-
-
-def test_review_of_an_edit(world):
-    path = world.path / "runs/a/x.md"
-    path.write_text("".join(f"{i}\n" for i in range(1, 21)))
-    edit = {"file_path": str(path), "old_string": "10\n11\n", "new_string": "10\nELEVEN\nmore\n"}
-    shown = review(world, ("Edit", edit))
-    assert shown["summary"].endswith("runs/a? (+2 −1)")
-    assert shown["files"][0]["diff"] == ["@@ line 9", " 9", " 10", "-11", "+ELEVEN", "+more", " 12", " 13"]
-    path.write_text("1\n1\n")
-    shown = review(world, ("Edit", {**edit, "old_string": "1", "new_string": "2", "replace_all": True}))
-    assert (shown["files"][0]["added"], shown["files"][0]["removed"]) == (2, 2)
-    shown = review(world, ("Edit", {**edit, "old_string": "not in the file", "new_string": "x"}))
-    assert shown["files"][0]["diff"] == ["-not in the file", "+x"]
-
-
-def test_review_stays_short(world):
-    shown = review(world, write(world.path / "runs/a/x.md", "y" * 5000 + "\n" + "x\n" * 499))["files"][0]
-    assert (shown["added"], len(shown["diff"]), shown["cut"]) == (500, 80, 420)
-    assert max(map(len, shown["diff"])) == 300
-    (world.path / "runs/a/x.bin").write_bytes(b"\xff\xfe\x00")
-    assert "not text" in review(world, write(world.path / "runs/a/x.bin", "x"))["files"][0]["note"]
+    return outside_changes.review(tool_call[1]["command"], changes)
 
 
 def test_review_of_one_delete(world):
@@ -449,15 +443,3 @@ def test_review_of_other_commands(world, monkeypatch):
     assert shown["groups"] == [{"reason": "old", "total": "", "targets": [], "more": 0}]
     shown = review(world, bash("rm x\n# ask user: more\npython3 clean.py list.txt"))
     assert shown["title"] == f"Delete x in {proj} and more?"
-
-
-@pytest.mark.parametrize("ask_dir, path, folder", [
-    ("/home/u/runs", "/home/u/runs/a/b/x", "/home/u/runs/a"),
-    ("/home/u/runs", "/home/u/runs/x", "/home/u/runs/x"),
-    ("/", "/etc/x/y", "/etc"),
-    ("/", "/home/u/other/src/x", "/home/u/other/src"),  # not all of /home
-    ("/", "/home/u/.bashrc", None),
-])
-def test_folder_on_offer(monkeypatch, ask_dir, path, folder):
-    monkeypatch.setenv("HOME", "/home/u")
-    assert outside_changes.folder_of(outside_changes._rules().Change("edit", path, ask_dir)) == folder

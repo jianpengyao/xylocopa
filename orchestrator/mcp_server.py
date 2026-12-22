@@ -150,8 +150,8 @@ server = FastMCP(
         "create: don't ask in the chat. Check each item, then delete everything "
         "in one Bash command, grouped by reason. Above each group say `# ask "
         "user: why these can go`, in the user's language. The user agrees to "
-        "the whole list on one card, and only then it runs. Without the "
-        "comment, deletes in the project run at once.\n\n"
+        "the whole list on one card, and only then it runs. What you made "
+        "yourself you can delete without asking.\n\n"
 
         "## File handling\n"
         "When generating or referencing media files (images, videos, plots), "

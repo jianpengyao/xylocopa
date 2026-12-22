@@ -1,16 +1,17 @@
-"""Changes that need the user's consent, on a card that shows them: edits in
-XY_SAFETY_ASK_DIRS, and commands in which the agent says why, in a comment
-`# ask user: <reason>`. A whole cleanup is one such command: its card lists what
-would be deleted, grouped by reason.
+"""Cards about what an agent does outside its own work.
 
-The safety hook (hooks/pretooluse-safety.py) finds such a change, asks Xylocopa
-(routers/hooks.py, hook_agent_outside_change) and waits. It blocks the call
-unless the answer is "allow". After the call, PostToolUse writes into the card
-what became of it.
+A command in which the agent says why, in a comment `# ask user: <reason>`,
+needs the user's consent. The safety hook (hooks/pretooluse-safety.py) finds it,
+asks Xylocopa (routers/hooks.py, hook_agent_outside_change) and waits. It blocks
+the call unless the answer is "allow". A whole cleanup is one such command: its
+card lists what would be deleted, grouped by reason. After the call, PostToolUse
+writes into the card what became of it.
 
-What was allowed is kept in memory only: after a restart the user is asked again.
+An edit in XY_SAFETY_ASK_DIRS runs at once. For each folder in there that an
+agent edits, a card in its chat shows what it has changed.
 """
 
+import asyncio
 import contextlib
 import difflib
 import functools
@@ -34,9 +35,9 @@ HOOK_ARGUMENTS = f" --ask http://localhost:{PORT}/api/hooks/agent-outside-change
 _MAX_TEXT = 1_000_000      # characters of a file that is compared
 _MAX_COMPARED = 6_000      # changed lines beyond which old and new aren't matched up
 _MAX_FILE_LINES = 80       # diff lines shown per file
-_MAX_CARD_LINES = 400      # and per card
+_MAX_CARD_LINES = 200      # and per card
 _MAX_LINE = 300
-_MAX_TARGETS = 200         # listed per reason
+_MAX_TARGETS = 200         # listed per reason, and files per card
 _MAX_REASON = 2_000
 _MAX_COMMAND = 20_000
 _MAX_SECOND_LOOK = 8_000   # of a list that goes back to the agent
@@ -55,58 +56,59 @@ def from_hook(changes: list) -> list:
     return [_rules().Change(*change) for change in changes]
 
 
-def hook_asks(tool_name: str, tool_input: dict, cwd: str, root: str) -> bool:
-    """Whether the safety hook has the user confirm this call of an agent that
-    works in `root`."""
-    if tool_name not in (*EDITS, "Bash"):
+def hook_asks(tool_name: str, tool_input: dict, cwd: str) -> bool:
+    """Whether the user gets a card from the safety hook for this call."""
+    script = tool_input.get("command") or ""
+    if tool_name != "Bash" or "ask user:" not in script:
         return False
-    asked = []
-    return not _rules().problem_with(tool_name, tool_input, cwd, asked, root) and bool(asked)
+    rules = _rules()
+    check = rules.CommandCheck(rules.WorkArea(cwd))
+    with contextlib.suppress(Exception):  # it blocks what it can't read
+        rules.Scope(check.visit, [cwd]).run_text(script)
+    return bool(check.reasons)
 
 
 # ---------------------------------------------------------------------------
-# What the user has allowed
+# What the agents have done so far
 # ---------------------------------------------------------------------------
 
 @dataclass
-class FolderGrant:
-    """The user's "Allow all edits in this folder". Its card lists the edits."""
-    folder: str
-    request_id: str
-    before: dict = field(default_factory=dict)   # path -> text before the agent's first edit
-    changed: dict = field(default_factory=dict)  # path -> its entry on the card
+class _EditedFolder:
+    path: str
+    card: str                                    # its request_id
+    before: dict = field(default_factory=dict)   # file -> (text before the agent's first edit, whether it is known)
+    changed: dict = field(default_factory=dict)  # file -> its entry on the card
 
-    def remember_before(self, path: str):
-        if path not in self.before:
-            self.before[path] = _read(path)
-
-    def note_edit(self, path: str):
-        """After an edit: all edits of this file so far as one diff."""
-        before, comparable = self.before.get(path, ("", False))
-        after, readable = _read(path)
-        entry = _entry(path, before, after or "", new=before is None) if comparable and readable else _no_diff(path)
-        entry["edits"] = self.changed.pop(path, {}).get("edits", 0) + 1
-        self.changed[path] = entry
+    def note(self, file: str, response: dict):
+        """All edits of this file so far, as one diff."""
+        text = response.get("originalFile")  # None: the file is new, or its text is too long
+        before, known = self.before.setdefault(file, (text, text is not None or response.get("type") == "create"))
+        after, readable = _read(file)
+        name = os.path.relpath(file, self.path)
+        entry = _entry(name, before, after) if known and readable else _no_diff(name)
+        entry["edits"] = self.changed.pop(file, {}).get("edits", 0) + 1
+        self.changed[file] = entry
 
     def listed(self) -> list:
         """The changed files for the card, the latest first. The diffs of older
         ones are left out when it gets too long."""
         entries, lines = [], 0
-        for entry in reversed(list(self.changed.values())):
+        for entry in list(reversed(self.changed.values()))[:_MAX_TARGETS]:
             lines += len(entry["diff"])
             entries.append(entry if lines <= _MAX_CARD_LINES
                            else {**entry, "diff": [], "cut": entry["cut"] + len(entry["diff"])})
         return entries
 
 
-class Allowed:
-    def __init__(self):
-        self._calls: dict[tuple[str, str], list] = {}    # (agent, tool_use_id) -> its changes, while the call runs
-        self._grants: dict[str, list[FolderGrant]] = {}  # agent -> its folders
-        self._checked: dict[str, set] = {}               # agent -> deletes it was told to check again
+class Record:
+    """What the cards need to know. In memory only: after a restart an agent goes
+    through its next list once more, and its next edit gets a new card."""
 
-    def active(self, agent_id: str) -> bool:
-        return agent_id in self._grants or any(agent == agent_id for agent, _ in self._calls)
+    def __init__(self):
+        self.lock = asyncio.Lock()  # for add_edit and its card: one edit after the other
+        self._calls: dict[tuple[str, str], list] = {}  # (agent, tool_use_id) -> changes the user allowed, while it runs
+        self._checked: dict[str, set] = {}  # agent -> deletes it was told to check again
+        self._edited: dict[str, dict[str, _EditedFolder]] = {}  # agent -> folder -> its edits
 
     def check_again(self, agent_id: str, changes: list) -> bool:
         """Whether the agent should go through this list once more before the user
@@ -124,92 +126,39 @@ class Allowed:
         """The changes of this call, which is over now, if the user had allowed it."""
         return self._calls.pop((agent_id, tool_use_id), None)
 
-    def add_folder(self, agent_id: str, folder: str, request_id: str):
-        self._grants.setdefault(agent_id, []).append(FolderGrant(folder, request_id))
-
-    def folder_for(self, agent_id: str, path: str) -> FolderGrant | None:
-        """The folder in which the user allowed all edits and that holds `path`."""
-        for grant in self._grants.get(agent_id, []):
-            if path == grant.folder or path.startswith(grant.folder + "/"):
-                return grant
-        return None
+    def add_edit(self, agent_id: str, tool_use_id: str, path: str, project_dir: str, response: dict) -> dict | None:
+        """After an edit: what the card for its folder shows, if there is one."""
+        path = os.path.realpath(path)
+        listed = _rules().WorkArea(project_dir, root=project_dir).listed_dir(path)
+        if not listed:
+            return None
+        below = path[len(listed.rstrip("/")) + 1:].split("/")
+        folder = os.path.join(listed, below[0]) if len(below) > 1 else listed
+        edited = self._edited.setdefault(agent_id, {}).setdefault(folder, _EditedFolder(folder, tool_use_id))
+        edited.note(path, response)
+        return {"request_id": edited.card, "folder": _short(folder), "changed": edited.listed()}
 
     def clear_agent(self, agent_id: str):
-        self._grants.pop(agent_id, None)
+        self._edited.pop(agent_id, None)
         self._checked.pop(agent_id, None)
         self._calls = {call: changes for call, changes in self._calls.items() if call[0] != agent_id}
 
 
-def folder_of(change) -> str | None:
-    """The folder "Allow all edits in ..." is about: the top one below the listed
-    directory, or a smaller one if that would include the user's home."""
-    if change.kind != "edit":
-        return None
-    home = os.path.realpath(os.path.expanduser("~")) + "/"
-    listed = change.ask_dir.rstrip("/") + "/"
-    top = listed + change.path[len(listed):].split("/")[0]
-    for folder in (top, os.path.dirname(change.path)):
-        if not home.startswith(folder.rstrip("/") + "/"):
-            return folder
-    return None
-
-
 # ---------------------------------------------------------------------------
-# The review on the card
+# What an edit has changed
 # ---------------------------------------------------------------------------
-
-def review(tool_name: str, tool_input: dict, changes: list) -> dict:
-    """What the call is about to change: {"header", "title", "summary"} and, for an
-    edit, "files", for a command "groups" and "command"."""
-    if changes[0].kind != "edit":
-        return _review_command(tool_input.get("command", ""), changes)
-    path = changes[0].path
-    entry = _proposed(path, tool_name, tool_input)
-    title = f"{'Create' if entry['new'] else 'Edit'} {_name_in(_short(path))}?"
-    counts = "" if entry["added"] is None else f" (+{entry['added']} −{entry['removed']})"
-    return {"header": "Outside the project", "title": title, "summary": title + counts, "files": [entry]}
-
-
-def _short(path: str) -> str:
-    home = os.path.realpath(os.path.expanduser("~"))
-    return "~" + path[len(home):] if path == home or path.startswith(home + "/") else path
-
-
-def _name_in(path: str) -> str:
-    directory, _, name = path.rpartition("/")
-    return f"{name} in {directory or '/'}"
-
 
 def _read(path: str) -> tuple:
-    """(text, None if there is no such file; whether it can be compared)."""
+    """(text, whether it can be compared)."""
     try:
         with open(path, encoding="utf-8") as f:
             text = f.read(_MAX_TEXT + 1)
         return text, len(text) <= _MAX_TEXT
-    except FileNotFoundError:
-        return None, True
     except (OSError, ValueError):
         return "", False
 
 
-def _proposed(path: str, tool_name: str, tool_input: dict) -> dict:
-    before, comparable = _read(path)
-    if tool_name == "Write":
-        return (_entry(path, before, tool_input.get("content") or "", new=before is None) if comparable
-                else _no_diff(path))
-    edits = tool_input.get("edits") or [tool_input]
-    after = before or ""
-    for edit in edits:
-        old, new = edit.get("old_string") or "", edit.get("new_string") or ""
-        if not comparable or (old not in after):
-            # Can't place it in the file: show the two texts themselves.
-            old, new = ("\n".join(e.get(key) or "" for e in edits) for key in ("old_string", "new_string"))
-            return _entry(path, old, new, numbered=False)
-        after = after.replace(old, new, -1 if edit.get("replace_all") else 1) if old else new
-    return _entry(path, before, after, new=before is None)
-
-
-def _entry(path: str, before: str | None, after: str, new: bool = False, numbered: bool = True) -> dict:
+def _entry(name: str, before: str | None, after: str) -> dict:
     """One changed file: counts and the start of its diff."""
     old, now = (before or "").splitlines(), after.splitlines()
     head = 0
@@ -226,7 +175,7 @@ def _entry(path: str, before: str | None, after: str, new: bool = False, numbere
         groups = difflib.SequenceMatcher(None, old, now).get_grouped_opcodes(2)
     lines, added, removed = [], 0, 0
     for group in groups:
-        if numbered and not new:
+        if before is not None:
             lines.append(f"@@ line {start + group[0][3] + 1}")
         for tag, i1, i2, j1, j2 in group:
             if tag == "equal":
@@ -235,18 +184,20 @@ def _entry(path: str, before: str | None, after: str, new: bool = False, numbere
             removed, added = removed + i2 - i1, added + j2 - j1
             lines += ["-" + line for line in old[i1:i2]] + ["+" + line for line in now[j1:j2]]
     return {
-        "path": _short(path), "new": new, "added": added, "removed": removed,
+        "path": name, "new": before is None, "added": added, "removed": removed,
         "diff": [line[:_MAX_LINE] for line in lines[:_MAX_FILE_LINES]],
         "cut": max(0, len(lines) - _MAX_FILE_LINES),
     }
 
 
-def _no_diff(path: str) -> dict:
-    return {"path": _short(path), "new": False, "added": None, "removed": None, "diff": [], "cut": 0,
-            "note": "too large or not text, so no comparison"}
+def _no_diff(name: str) -> dict:
+    return {"path": name, "new": False, "added": None, "removed": None, "diff": [], "cut": 0,
+            "note": "too large, not text or gone, so no comparison"}
 
 
-# ---- commands ----
+# ---------------------------------------------------------------------------
+# What a command would do
+# ---------------------------------------------------------------------------
 
 @dataclass
 class _Found:
@@ -263,10 +214,13 @@ class _Found:
         return f"{'' if self.known else 'more than '}{_files(self.files)}, {_size(self.size)}"
 
 
-def _review_command(command: str, changes: list) -> dict:
-    """"groups": what it does by reason, [{"reason", "total", "targets": [{"path",
-    "note" or "size" and "changed"}], "more"}]. "show_command": whether they don't
-    tell everything, because it does more or finds its targets when it runs."""
+def review(command: str, changes: list) -> dict:
+    """What the card shows: {"header", "title", "summary", "groups", "command",
+    "show_command"}.
+    groups: what it does by reason, [{"reason", "total", "targets": [{"path",
+    "note" or "size" and "changed"}], "more"}].
+    show_command: whether they don't tell everything, because it does more or
+    finds its targets when it runs."""
     shown = [change for change in changes if change.kind != "run" or change.reason]
     found = _measure([change for change in shown if change.kind == "delete"])
     reasons = dict.fromkeys(change.reason for change in shown)
@@ -339,6 +293,16 @@ def still_there(changes: list) -> list:
     """After a command: which of its deletes on this machine left something."""
     paths = [change.path for change in changes if change.kind == "delete" and not change.host]
     return [_short(path) for path in paths if os.path.lexists(path) or glob.glob(path)][:_MAX_TARGETS]
+
+
+def _short(path: str) -> str:
+    home = os.path.realpath(os.path.expanduser("~"))
+    return "~" + path[len(home):] if path == home or path.startswith(home + "/") else path
+
+
+def _name_in(path: str) -> str:
+    directory, _, name = path.rpartition("/")
+    return f"{name} in {directory or '/'}"
 
 
 def _place(change) -> str:

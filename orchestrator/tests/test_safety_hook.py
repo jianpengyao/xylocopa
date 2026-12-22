@@ -15,6 +15,7 @@ import threading
 import time
 from datetime import datetime, timezone
 from http.server import BaseHTTPRequestHandler, HTTPServer
+from types import SimpleNamespace
 
 import pytest
 
@@ -37,6 +38,8 @@ def _environment(tmp_path, monkeypatch):
     monkeypatch.setenv("CLAUDE_PROJECT_DIR", ROOT)
     monkeypatch.delenv("CLAUDE_CONFIG_DIR", raising=False)
     monkeypatch.delenv("TMPDIR", raising=False)
+    # These places don't exist. Without a look at them nothing is the agent's own.
+    monkeypatch.setattr(hook.CommandCheck, "_look", lambda self, script, host: "")
 
 
 def bash(command, cwd=ROOT):
@@ -72,7 +75,7 @@ def edit(path, cwd=ROOT):
     "find . -name '*.pyc' -delete", "find /tmp/x -delete",
     "ls build | xargs -I{} rm -rf build/{}",
     # not both flags
-    "rm -r build", "rm -f /etc/x", "git push origin main && rm -f x",
+    "rm -r build", "git push origin main && rm -f x",
     # other machines
     "ssh cluster 'rm -rf /tmp/job'",
     "ssh -o BatchMode=yes me@cluster 'rm -rf /scratch/me/runs/old'",
@@ -158,10 +161,10 @@ def test_allowed(command):
     ("git push origin +main", "forced git push"),
     ("git -C ../repo push --force", "forced git push"),
     ("git -C /tmp/clone push --force-with-lease", "forced git push"),
-    ("git reset --hard", "outside worktrees"),
-    ("git -C ../repo reset --hard", "outside worktrees"),
-    ("ssh cluster 'cd app && git reset --hard'", "outside worktrees"),
-    ("cd .claude/worktrees/missing; git reset --hard", "outside worktrees"),
+    ("git reset --hard", "uncommitted changes"),
+    ("git -C ../repo reset --hard", "uncommitted changes"),
+    ("ssh cluster 'cd app && git reset --hard'", "uncommitted changes"),
+    ("cd .claude/worktrees/missing; git reset --hard", "uncommitted changes"),
     ("git clean -fdx", "untracked files"),
     ("git checkout -- .", "uncommitted changes"),
     ("git checkout HEAD .", "uncommitted changes"),
@@ -217,7 +220,8 @@ def test_edit_allowed(path):
     "/home/u/.claude/settings.json", "/home/u/.claude/projects/-home-u-proj/session.jsonl",
 ])
 def test_edit_blocked(path):
-    assert "outside this project" in edit(path)
+    problem = edit(path)
+    assert "outside this project" in problem and "`# ask user: <reason>`" in problem
 
 
 def test_worktrees_of_one_repository(tmp_path, monkeypatch):
@@ -244,10 +248,10 @@ def test_worktrees_of_one_repository(tmp_path, monkeypatch):
     assert "outside this project" in bash(f"rm -rf {main}/build", str(a))
     assert "outside this project" in bash(f"rm -rf {b}", str(a))
     assert bash("git reset --hard", str(a)) is None
-    assert "outside worktrees" in bash(f"cd {main} && git reset --hard", str(a))
+    assert "uncommitted changes" in bash(f"cd {main} && git reset --hard", str(a))
 
 
-# ---- directories in which the user confirms each change ----
+# ---- directories in XY_SAFETY_ASK_DIRS ----
 
 @pytest.fixture
 def listed(tmp_path):
@@ -264,18 +268,10 @@ def check(tool, value, cwd=ROOT):
     return problem, [f"{c.kind} {c.host}:{c.path}" if c.host else f"{c.kind} {c.path}" for c in asked]
 
 
-@pytest.mark.parametrize("tool, value, asked", [
-    ("Edit", "/home/u/runs/a/x.py", ["edit /home/u/runs/a/x.py"]),
-    ("Write", "../runs/new.md", ["edit /home/u/runs/new.md"]),
-    # nothing to confirm
-    ("Edit", "src/a.py", []), ("Edit", "/tmp/a.py", []), ("Bash", "rm -rf build", []), ("Bash", "ls ~/runs", []),
-    ("Bash", "ssh cluster 'rm -rf /tmp/job'", []),
-])
-def test_the_user_is_asked(listed, tool, value, asked):
-    assert check(tool, value) == (None, asked)
-
-
-@pytest.mark.parametrize("ask, allow, path, asked", [
+@pytest.mark.parametrize("ask, allow, path, decides", [
+    ("~/runs", "", "/home/u/runs/a/x.py", True),
+    ("~/runs", "", "../runs/new.md", True),
+    ("~/runs", "", "/home/u/other/a", False),
     ("~/runs", "~/runs/mine", "/home/u/runs/mine/a", False),
     ("~/runs/theirs", "~/runs", "/home/u/runs/theirs/a", True),
     ("~/runs", "~/runs", "/home/u/runs/a", True),
@@ -287,9 +283,14 @@ def test_the_user_is_asked(listed, tool, value, asked):
     ("/", "", "/tmp/a", False),
     ("~", "", "/home/u/.claude/projects/-home-u-proj/memory/MEMORY.md", False),
 ])
-def test_the_innermost_directory_decides(listed, ask, allow, path, asked):
+def test_the_innermost_directory_decides(listed, ask, allow, path, decides):
+    """Edits are free there, but Xylocopa lists them; deletes are for the agent's own work."""
     listed(ask, allow)
-    assert check("Edit", path) == (None, [f"edit {path}"] if asked else [])
+    path = os.path.normpath(os.path.join(ROOT, path))
+    assert bool(hook.WorkArea(ROOT).listed_dir(path)) == decides
+    if decides:
+        assert check("Edit", path) == (None, [])
+        assert "the user has to agree first" in bash(f"rm -rf {path}")
 
 
 # ---- commands that tell the user why ----
@@ -333,37 +334,180 @@ def test_the_user_sees_what_a_command_does(listed, command, asked):
     assert check("Bash", f"# ask user: old\n{command}") == (None, asked)
 
 
-def _transcript(tmp_path):
-    """Of a session that began just now."""
-    time.sleep(0.05)
-    now = datetime.now(timezone.utc).isoformat(timespec="milliseconds").replace("+00:00", "Z")
-    lines = [{"type": "mode"}, {"type": "user", "timestamp": now}, {"type": "user", "timestamp": "2099-01-01T00:00:00.000Z"}]
-    (tmp_path / "session.jsonl").write_text("\n".join(json.dumps(line, separators=(",", ":")) for line in lines))
-    time.sleep(0.05)
-    return str(tmp_path / "session.jsonl")
+# ---- the agent's own work ----
+
+def stamp(seconds):
+    return datetime.fromtimestamp(seconds, timezone.utc).isoformat(timespec="milliseconds").replace("+00:00", "Z")
 
 
-def test_a_plain_rm_is_for_files_newer_than_the_session(tmp_path, monkeypatch):
+HOUR = 3600
+
+
+@pytest.fixture
+def own(tmp_path, monkeypatch):
+    """A project next to runs/ and a session that began two hours ago. An hour
+    ago it first had to do with run1, in a command, and with old1, in a result.
+    `cluster` is another machine that sees the same files."""
+    monkeypatch.undo()
+    monkeypatch.setenv("HOME", str(tmp_path / "home"))
     monkeypatch.setattr(hook, "TEMP_DIRS", ())  # tmp_path is a place like any other
-    project, runs = tmp_path / "proj", tmp_path / "runs"
-    for folder in (project, runs):
-        folder.mkdir()
-        (folder / "old.pt").touch()
-    transcript = _transcript(tmp_path)
-    (runs / "new.pt").touch()
-    os.utime(runs / "new.pt", (1, 1))  # as if from an archive
+    monkeypatch.setattr(hook, "IN_TEMP", "")
+    monkeypatch.delenv("TMPDIR", raising=False)
+    monkeypatch.setattr(env_file, "ENV_PATH", str(tmp_path / "env"))
+    (tmp_path / "env").write_text(f"XY_SAFETY_ASK_DIRS={tmp_path}/runs,cluster:{tmp_path}/runs\n")
+    now, project, runs = time.time(), tmp_path / "proj", tmp_path / "runs"
+    project.mkdir()
+    ssh = tmp_path / "bin/ssh"
+    ssh.parent.mkdir()
+    ssh.write_text(f"""#!/bin/sh
+echo "$@" >> {tmp_path}/ssh.log
+case "$*" in *cluster*) for script; do :; done; exec sh -c "$script";; esac
+exit 255
+""")
+    ssh.chmod(0o755)
+    monkeypatch.setenv("PATH", f"{ssh.parent}:{os.environ['PATH']}")
 
-    def problem(command, transcript=transcript):
-        return hook.problem_with("Bash", {"command": command}, str(project), root=str(project), transcript=transcript)
+    def make(name, hours, *files):
+        """A folder whose newest file is that old."""
+        for file in files or ("x",):
+            (runs / name / file).parent.mkdir(parents=True, exist_ok=True)
+            (runs / name / file).write_text("")
+        for folder, _folders, names in os.walk(runs / name, topdown=False):
+            for path in (*(os.path.join(folder, n) for n in names), folder):
+                os.utime(path, (now - hours * HOUR,) * 2, follow_symlinks=False)
 
-    for command in ("rm ../runs/old.pt", f"rm -f {runs}/*.pt", "cd ../runs && rm new.pt old.pt",
-                    "for f in ../runs/*; do rm $f; done"):
-        assert "it was there before this session. The user has to agree first." in problem(command), command
-    for command in ("rm ../runs/new.pt", "rm old.pt", "rm ../runs/gone.pt", "rm $UNSET", "rm ../runs/$UNSET",
-                    f"ssh host 'rm {runs}/old.pt'", "ls -d ../runs/* | xargs rm"):
-        assert problem(command) is None, command
-    assert problem("rm ../runs/old.pt", transcript="") is None  # can't be told
+    def said(ago, text, file="session.jsonl"):
+        (tmp_path / file).parent.mkdir(parents=True, exist_ok=True)
+        with open(tmp_path / file, "a") as f:
+            f.write(json.dumps({"message": {"content": text}, "timestamp": stamp(now - ago * HOUR)}) + "\n")
 
+    def problem(command, transcript="session.jsonl"):
+        return hook.problem_with("Bash", {"command": command}, str(project), root=str(project),
+                                 transcript=str(tmp_path / transcript) if transcript else "")
+
+    said(2, "begin with run1")  # another one, or just a word
+    said(1, f"mkdir {runs}/run1")
+    said(1, f"{runs}: old1 old2")
+    make("run1", 0.5, "ckpt/1.pt", "log", "eval/log")
+    make("old1", 30, "ckpt/1.pt", "log")
+    return SimpleNamespace(path=tmp_path, runs=runs, make=make, said=said, problem=problem)
+
+
+def test_an_agent_may_delete_what_it_made(own):
+    runs = own.runs
+    for command in (f"rm -rf {runs}/run1", f"rm -r {runs}/run1/", f"rm -rf {runs}/run1/*", "cd ../runs && rm -rf run1",
+                    f"find {runs}/run1 -name x -delete", f"rm {runs}/run1/log", f"rm -rf {runs}/run[12]",
+                    # never mentioned, but all of run1 is the agent's
+                    f"rm -rf {runs}/run1/ckpt", f"rm -rf {runs}/run1/*/log", f"rm -rf {runs}/run1/$NAME",
+                    f"rm -rf {runs}/gone", f"rm {runs}/*.pt",  # nothing there
+                    f"mv {runs}/run1 {runs}/tmp && rm -rf {runs}/tmp",
+                    f"rm -rf {runs}/new && mv {runs}/old1 {runs}/new"):
+        assert own.problem(command) is None, command
+
+
+def test_not_what_it_found(own):
+    runs = own.runs
+    own.make("run2", 30)
+    # by others, after the session began: it knows of one of them from `ls`
+    own.make("fresh", 1.5)
+    own.make("shared/fresh", 1.5)
+    own.said(1, f"{runs}: fresh")
+    (runs / "link").symlink_to(runs / "old1")
+    for command in (f"rm -rf {runs}/old1", f"rm -r {runs}/fresh", f"rm -rf {runs}/run*", f"rm -rf {runs}/run[12]",
+                    f"rm {runs}/old1/log", f"rm {runs}/old1/*", f"for f in {runs}/*/log; do rm $f; done",
+                    f"rm -rf {runs}/run1 {runs}/old1", f"find {runs}/old1 -name x -exec rm {{}} +",
+                    f"find {runs}/old1/log -delete",
+                    f"rm -rf {runs}/link/", f"rm -rf {runs}/link/*",
+                    f"rm -rf {runs}/$NAME/ckpt", f"rm -rf {runs}/shared/*/x", f"rm -rf {runs}/shared/$NAME",
+                    # what the command itself puts there
+                    f"mv {runs}/old1 {runs}/tmp && rm -rf {runs}/tmp",
+                    f"cd {runs}; mv old1 a; mv a b; rm -rf b", f"mv -t {runs}/run1 {runs}/old1; rm -rf {runs}/run1",
+                    f"mv $X {runs}/tmp; rm -rf {runs}/tmp"):
+        assert "the user has to agree first" in (own.problem(command) or ""), command
+    assert own.problem(f"rm -rf {runs}/link") is None  # only the link, and that is new
+
+
+def test_a_link_in_its_own_folder(own):
+    """What it points to isn't the agent's."""
+    (own.runs / "run1/data").symlink_to(own.runs / "old1")
+    for command in ("rm -rf {}/run1/data", "rm -rf {}/run1", "rm {}/run1/data"):
+        assert own.problem(command.format(own.runs)) is None, command
+    for command in ("rm -rf {}/run1/data/", "rm -rf {}/run1/data/*", "rm -rf {}/run1/data/ckpt",
+                    "rm {}/run1/data/log", "rm {}/run1/*/log", "find {}/run1/data/ -delete"):
+        assert "the user has to agree first" in (own.problem(command.format(own.runs)) or ""), command
+
+
+def test_one_old_file_is_enough(own):
+    old = own.runs / "run1/ckpt/1.pt"
+    os.utime(old, (1, 1))
+    assert "the user has to agree first" in own.problem(f"rm -rf {own.runs}/run1")
+
+
+def test_what_a_subagent_did_is_part_of_the_session(own):
+    own.make("run7", 0.5)
+    assert own.problem(f"rm -rf {own.runs}/run7")
+    own.said(0.6, f"mkdir {own.runs}/run7", "session/subagents/agent-1.jsonl")
+    assert own.problem(f"rm -rf {own.runs}/run7") is None
+
+
+def test_without_a_transcript_nothing_is_its_own(own):
+    for transcript in ("", "missing.jsonl"):
+        assert own.problem(f"rm -rf {own.runs}/run1", transcript)
+        assert own.problem(f"rm -rf {own.runs}/gone", transcript) is None
+
+
+def test_plain_rm_in_the_project_is_free(own):
+    old = own.path / "proj/.git/index.lock"
+    old.parent.mkdir()
+    old.write_text("")
+    os.utime(old, (1, 1))
+    assert own.problem("rm .git/index.lock *") is None
+    assert "agree" in own.problem("rm ../*")
+
+
+@pytest.mark.parametrize("ssh", ["ssh cluster", "timeout 9 ssh -p 22 -o X=y me@cluster", "ssh -t cluster --"])
+def test_the_same_on_another_machine(own, ssh):
+    assert own.problem(f"{ssh} 'rm -rf {own.runs}/run1 {own.runs}/gone'") is None
+    assert "it is on another machine" in own.problem(f"{ssh} 'cd {own.runs} && rm -rf run1 old1'")
+    log = (own.path / "ssh.log").read_text()
+    assert log.startswith("-o BatchMode=yes -o ConnectTimeout=10 ")
+    assert ("-p 22 -o X=y me@cluster sh -c " in log) == ("me@" in ssh)
+
+
+@pytest.mark.parametrize("command", [
+    "ssh nowhere 'rm -rf {}'",                                # can't be reached
+    "for h in cluster nowhere; do ssh $h 'rm -rf {}'; done",  # more than one
+    "ssh cluster 'ssh inner rm -rf {}'", "docker exec c rm -rf {}",
+    "ssh cluster 'mv $X {0}; rm -rf {0}'", "ssh nowhere 'mv $X {0}; rm -rf {0}'",
+])
+def test_where_it_cannot_look_the_user_decides(own, command):
+    assert "the user has to agree first" in own.problem(command.format(f"{own.runs}/run1"))
+
+
+def test_reset_only_needs_consent_if_work_gets_lost(own):
+    repo = own.path / "proj"
+
+    def git(*args):
+        subprocess.run(["git", "-c", "user.name=t", "-c", "user.email=t@localhost", *args], cwd=repo, check=True, capture_output=True)
+    git("init", "-q")
+    for name in ("a", "b"):
+        (repo / name).write_text("")
+        git("add", ".")
+        git("commit", "-qm", name)
+    (repo / "untracked").write_text("")
+    free = ["git reset --hard", "git reset -q --hard HEAD", "git checkout .", "git restore .",
+            f"ssh cluster 'cd {repo} && git reset --hard'"]
+    for command in free:
+        assert own.problem(command) is None, command
+    for command in ("git reset --hard HEAD~1", "git reset --hard $BASE", "git clean -fd", "ssh cluster 'cd x; git reset --hard'"):
+        assert "# ask user: <reason>" in own.problem(command), command
+    (repo / "a").write_text("changed")
+    for command in free:
+        assert "uncommitted changes" in own.problem(command), command
+    assert own.problem("git checkout -- a") is None
+
+
+# ---- which reason belongs to what ----
 
 def reasons(command):
     """{reason: [places]}"""
@@ -392,8 +536,11 @@ def reasons(command):
     ("# ask user: old\necho hi", {"old": [""]}),
     ("# ask user: old\nrm a\n# ask user: more\npython3 clean.py", {"old": ["a"], "more": [""], "": [""]}),
     ("python3 - <<'EOF'\n# ask user: old\nshutil.rmtree('a')\nEOF", {"old": [""], "": [""]}),
+    ("timeout 9 python3 -c \"\n# ask user: old\nshutil.rmtree('a')\"", {"old": [""], "": [""]}),
     # only text
     ("cat > clean.sh <<'EOF'\n# ask user: old\nrm -rf /x/y\nEOF", {}),
+    ("check() { bash hook.sh \"$1\"; }; check '# ask user: old\nrm -rf /x/y'", {}),
+    ("python3 check.py '' '# ask user: old\nrm -rf /x/y'", {}),
     ("echo '# ask user: old'; rm -rf a", {}),
     ("# asks user: old\nrm -rf a", {}),
 ])
@@ -481,7 +628,7 @@ def test_the_call_runs_if_the_user_allows_it(xylocopa, monkeypatch):
     assert (headers["X-Tmux-Pane"], headers["X-Xy-Hook-Nonce"]) == ("%7", "n1")
     assert body == {"tool_name": "Bash", "tool_input": {"command": "# ask user: old\nrm -rf ~/runs/a"},
                     "cwd": ROOT, "tool_use_id": "t1",
-                    "changes": [["delete", "/home/u/runs/a", "/home/u/runs", "", "old"]]}
+                    "changes": [["delete", "/home/u/runs/a", "", "old"]]}
 
 
 def test_waiting_goes_on_after_a_restart_of_xylocopa(xylocopa):
@@ -546,16 +693,18 @@ def _run(payload, *argv):
 def test_block_is_exit_code_2_with_the_reason_on_stderr():
     """A JSON "deny" that fails Claude Code's schema is dropped and the call
     runs; exit code 2 has no schema."""
-    done = _run({"tool_name": "Bash", "tool_input": {"command": "rm -rf ~/other"}, "cwd": ROOT})
+    done = _run({"tool_name": "Bash", "tool_input": {"command": "rm -rf ~"}, "cwd": ROOT})
     assert done.returncode == 2
-    assert done.stderr.startswith("BLOCKED: rm -rf /home/u/other")
+    assert done.stderr.startswith("BLOCKED: rm -rf /home/u: ")
 
 
-def test_the_transcript_tells_when_the_session_began(tmp_path):
-    payload = {"tool_name": "Bash", "tool_input": {"command": "rm /usr/bin/env"}, "cwd": ROOT}
-    assert _run(payload).returncode == 0
-    done = _run({**payload, "transcript_path": _transcript(tmp_path)})
-    assert done.returncode == 2 and "before this session" in done.stderr
+def test_the_transcript_comes_with_the_call(own):
+    call = {"tool_name": "Bash", "tool_input": {"command": f"rm -rf {own.runs}/run1"}, "cwd": ROOT}
+    env = {**os.environ, "CLAUDE_PROJECT_DIR": ROOT, "TMPDIR": ""}
+    script = f"import runpy, sys; sys.argv = [{HOOK!r}]; import os; os.chdir('/'); runpy.run_path({HOOK!r}, run_name='__main__')"
+    for transcript, code in ((own.path / "session.jsonl", 0), (own.path / "missing.jsonl", 2)):
+        payload = json.dumps({**call, "transcript_path": str(transcript)})
+        assert subprocess.run([sys.executable, "-c", script], input=payload, text=True, env=env, capture_output=True).returncode == code
 
 
 def test_everything_else_is_silent():
