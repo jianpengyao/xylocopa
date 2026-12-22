@@ -36,6 +36,7 @@ import {
   clog,
   authedFetch,
 } from "../lib/api";
+import ChangeReview from "../components/ChangeReview";
 import ProjectFileModal from "../components/ProjectFileModal";
 import FloatingTaskCard from "../components/FloatingTaskCard";
 import ProjectBrowserModal from "../components/ProjectBrowserModal";
@@ -531,7 +532,7 @@ function PermissionPromptBubble({ item, agentId, onAnswered }) {
         // Hook-based permission: call respondPermission API
         const decisionMap = ["allow", "allow_always", "deny"];
         await respondPermission(agentId, item.request_id, {
-          decision: decisionMap[idx] || "deny",
+          decision: options[idx].decision || decisionMap[idx] || "deny",
           tool_name: item.tool_name,
         });
       } else {
@@ -577,9 +578,9 @@ function PermissionPromptBubble({ item, agentId, onAnswered }) {
     <div className="mt-3 rounded-xl bg-surface p-3">
       <div className="flex items-center gap-2 mb-1.5">
         <span className="inline-block px-2 py-0.5 rounded-full accent-tint-15 text-accent text-[10px] font-semibold uppercase tracking-wider">
-          Permission
+          {item.review ? "Outside the project" : "Permission"}
         </span>
-        {item.tool_name && (
+        {item.tool_name && !item.review && (
           <span className="text-xs text-dim font-mono">{item.tool_name}</span>
         )}
         {badgeText && (
@@ -588,7 +589,8 @@ function PermissionPromptBubble({ item, agentId, onAnswered }) {
           </span>
         )}
       </div>
-      <p className="text-sm text-heading font-medium mb-2">{q.question || "Permission required"}</p>
+      <p className="text-sm text-heading font-medium mb-2 break-words">{q.question || "Permission required"}</p>
+      {item.review && <ChangeReview item={item} />}
       <div className="space-y-1.5">
         {options.map((opt, oi) => {
           const label = opt.label || opt;
@@ -596,6 +598,8 @@ function PermissionPromptBubble({ item, agentId, onAnswered }) {
           const isChosen = answeredIdx === oi;
           const dimmed = isAnswered && !isChosen;
           const disabled = isAnswered || submitting;
+          // The badge says it, unless the answer covers more than this call.
+          if (item.review && isAnswered && !(isChosen && opt.decision === "allow_always")) return null;
 
           return (
             <button
@@ -1440,7 +1444,8 @@ function ChatBubbleImpl({ message, project, onCancelMessage, onUpdateMessage, on
   return (
     <div className={`flex ${isUser ? "justify-end" : "justify-start"} my-2`}>
       <div className={`max-w-[min(85%,30rem)] min-w-0 relative ${isUser ? "flex flex-col items-end" : ""}`}>
-        <div className={isUser ? "flex items-center gap-2 max-w-full" : undefined}>
+        {/* A permission card has no text of its own: no empty bubble above it. */}
+        <div className={isUser ? "flex items-center gap-2 max-w-full" : message.source === "hook" && !displayContent ? "hidden" : undefined}>
         {isUndeliveredTimedOut && (
           <div className="flex-shrink-0 text-red-400" title="Message not delivered — Claude may not have received this">
             <svg className="w-5 h-5" fill="none" stroke="currentColor" strokeWidth={2} viewBox="0 0 24 24">
