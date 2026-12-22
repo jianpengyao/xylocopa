@@ -25,7 +25,8 @@ Query, Tailwind), SQLite, tmux.
 | `sync_engine.py` | JSONL → DB message sync (pointer-based, incremental) |
 | `display_writer.py` | DB → per-agent display JSONL (what the frontend actually reads) |
 | `routers/` | FastAPI routers, `agents.py`, `hooks.py`, `projects.py`, `tasks.py`, … |
-| `hooks/pretooluse-safety.py` | Local safety hook, hard-blocks `rm -rf`, `git push --force`, `DROP TABLE`, etc. |
+| `hooks/pretooluse-safety.py` | Local safety hook, hard-blocks `rm -rf` outside the work area, `git push --force`, `DROP TABLE`, etc. |
+| `hooks/shell_parse.py` | Reads a command line for that hook: which commands run, with which arguments, in which directory |
 | `hooks/session-start.sh` | Global SessionStart hook installed into `~/.claude/settings.json` |
 | `models.py` | SQLAlchemy ORM (Agent, Message, Project, Task, …) |
 | `schemas.py` | Pydantic request/response models |
@@ -199,14 +200,25 @@ for **every** Claude Code process on the host, that's how the orchestrator
 discovers sessions it didn't spawn.
 
 **`pretooluse-safety.py`** (local `command` hook, enforced even when an agent
-runs with `--dangerously-skip-permissions`) denies:
+runs with `--dangerously-skip-permissions`) blocks a call with exit code 2 and
+the reason on stderr. The *work area* is the project (`CLAUDE_PROJECT_DIR`),
+temp directories, and the directories in `XY_SAFETY_ALLOW_DIRS`, which it reads
+from `.env` on every call. Blocked:
 
-- `rm -rf` (any flag combination containing both `r` and `f`)
-- `git push --force` / `-f`
+- `rm -rf` (any spelling of the flags) of anything outside the work area, of
+  the project itself, its `.git`, or a `.claude/worktrees/` entry, and of a
+  path that starts with a variable whose value the command doesn't show. In an
+  `XY_SAFETY_ALLOW_DIRS` directory only folders two or more levels down may go
+- `git push --force` / `-f` / `+ref`
 - `git reset --hard` outside worktrees (allowed inside `.claude/worktrees/`)
 - `git clean -f`, `git checkout -- .`, `git restore .`
-- `DROP TABLE` / `TRUNCATE` (case-insensitive)
-- `Write` / `Edit` to any path outside `cwd`
+- `DROP TABLE` / `TRUNCATE` (case-insensitive), unless only printed or searched
+- `Write` / `Edit` outside the work area. Other worktrees of the same
+  repository, its `working_logs/`, and Claude's plan and memory files are fine
+
+It parses the command line (`shell_parse.py`) rather than matching its text, and
+follows `cd`, variables, `bash -c`, `ssh`, `xargs` and `find -exec`. Script
+files and other languages aren't read, so it prevents accidents, not intent.
 
 ## Frontend layout (`frontend/src/`)
 

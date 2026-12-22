@@ -20,6 +20,8 @@ ENV_PATH is looked up at call time by callers (``env_file.ENV_PATH``), so
 tests point it at a temp file and never touch the real .env.
 """
 
+from __future__ import annotations  # the safety hook runs on the agent's python3
+
 import os
 import re
 import stat

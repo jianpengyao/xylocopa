@@ -144,7 +144,7 @@ There are two granularities. ⭐ **Starred** in the chat header pins the whole s
 
 ## Auto mode and safety
 
-The **Auto** toggle launches the agent with `claude --dangerously-skip-permissions`, so it doesn't pause to ask before each tool call. The deterministic [safety hook](../README.md#safety-guardrails) still blocks destructive commands regardless of Auto mode, including a few beyond the README's list, such as `git clean -f`, `git checkout -- .`, `git restore .`, and `TRUNCATE`, while `git reset --hard` stays allowed inside a worktree the agent owns. Use Auto for low-risk work like documentation, UI tweaks, and isolated refactors in a worktree, and leave it off when you want to approve every tool call.
+The **Auto** toggle launches the agent with `claude --dangerously-skip-permissions`, so it doesn't pause to ask before each tool call. The deterministic [safety hook](../README.md#safety-guardrails) still blocks destructive commands regardless of Auto mode, including a few beyond the README's list, such as `git clean -f`, `git checkout -- .`, `git restore .`, and `TRUNCATE`, while `git reset --hard` stays allowed inside a worktree. An agent may delete (`rm -rf`) and edit inside its project and in temp directories; list any other directory it should work in under `XY_SAFETY_ALLOW_DIRS` in `.env`. The hook catches accidents and is not a sandbox: it doesn't read script files or other languages. Use Auto for low-risk work like documentation, UI tweaks, and isolated refactors in a worktree, and leave it off when you want to approve every tool call.
 
 ---
 
