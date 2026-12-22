@@ -9,6 +9,47 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [0.20.2] - 2026-12-21
+
+Security fixes. In all earlier releases the safety hook's blocks had no effect, and a call ran anyway when its approval request timed out. Both are fixed. Agents no longer inherit the server's keys and tokens. Programs that a project's own files start, such as MCP servers and hooks, now run only after you allow them.
+
+### Upgrade notes
+
+- **Backend and frontend both change.** `./upgrade.sh` or `./run.sh restart` applies them. There is a database migration: it adds a column to `projects`.
+- **The safety hook now blocks calls, also those of agents that are already running.** It takes effect when the files are updated, before the restart. If agents edit files or run `rm -rf` outside their project and temp directories, list those directories in `XY_SAFETY_ALLOW_DIRS` in `.env`. The hook reads it on every call.
+- **Existing projects keep the programs they start now.** Only programs that are added or changed later are asked about.
+- **Claude Code's trust is now set per project.** The upgrade removes the trust in the whole projects folder from `~/.claude.json` and `enableAllProjectMcpServers` from `~/.claude/settings.json`. `claude` started by hand in other folders asks about trust and MCP servers again.
+- **Keys in `.env` could be in the environment of every agent, and from there in session transcripts.** Replace them if others can read those. Agents that are already running keep the old environment until they are resumed or started again.
+
+### Added
+
+- **Permission for programs that a project starts.**
+  - Claude Code runs some programs from a repository when a session starts: MCP servers in `.mcp.json`, hooks and commands in `.claude/settings.json`, plugins in `.claude/skills/`. Nobody sits at an agent's terminal, so Xylocopa accepted Claude Code's questions about them in advance, for all projects. A cloned repository could run programs this way, or switch off Xylocopa's hooks.
+  - Now each start of an agent checks the project first. If it would start programs that you have not allowed, a dialog lists each one with its command and file. **Allow and start** records the permission and starts the agent.
+  - Permission is per program, so one that a later `git pull` adds or changes is asked about. The entries in these files are compared, not the scripts they run.
+  - For a worktree, the commit that `claude --worktree` will check out is checked as well.
+  - A task started from the queue can't ask. It goes back to the inbox, and the inbox, the task page and `task_get` show the reason.
+  - Endpoint: `POST /api/projects/{name}/allow-programs`.
+  - (2d30ef57, 67ef206d)
+- **`XY_SAFETY_ALLOW_DIRS` in `.env`.** Directories besides the project and temp directories in which agents may edit files and run `rm -rf`, comma-separated. `host:/dir` allows deletions there over ssh. The directories themselves and the folders directly in them are still never deleted. (8f87c6d2)
+
+### Changed
+
+- **What the safety hook blocks.**
+  - `rm -rf` is allowed inside the project, in temp directories and in `XY_SAFETY_ALLOW_DIRS`. Before, the rule covered every `rm -rf`. It stays blocked for the project itself, its `.git` and whole worktrees, and when a path starts with a variable whose value the command does not show.
+  - `Write` and `Edit` are also allowed in temp directories, in other worktrees of the same repository, in its `working_logs/`, and for Claude's plan and memory files.
+  - (8f87c6d2)
+
+### Fixed
+
+- **The safety hook's blocks had no effect.** The cause: its reply lacked `hookEventName`, so Claude Code ignored it and ran the call. The hook now exits with code 2 and gives the reason on stderr. (8f87c6d2)
+- **Some spellings got past the hook's checks** (#6): `rm -r -f`, `rm --recursive --force`, `rm -fR`, `git push origin +branch`, and git commands with global options, such as `git -C <dir> push --force`. The hook now parses the command line instead of matching its text. It follows `cd`, variables, `bash -c`, `ssh`, `xargs` and `find -exec`, and no longer matches text that is only stored or printed, such as a commit message. (8f87c6d2)
+- **A call no longer runs when its approval request times out** (after 2 hours by default). The reply had the same defect. (2733f407)
+- **Agents no longer inherit the server's keys and tokens.**
+  - The cause: the tmux server kept the environment of the backend that started it, with the keys from `.env` (OpenAI, Telegram, push notifications), and passed it to every agent.
+  - They are removed from the tmux server at startup, and tmux and the `claude -p` helpers start without them. The variables that Claude Code logs in with stay.
+  - (0739dfaa)
+
 ## [0.20.1] - 2026-12-21
 
 Adds Claude Opus 5.6, Sonnet 5.6, Sonnet 5.5 and Haiku 5.5. Opus 5.6 replaces Opus 5.5 as the default for new tasks and new projects. The model picker now shows one row per model family instead of a single wrapping run of chips.
