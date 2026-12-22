@@ -1499,7 +1499,8 @@ async def hook_agent_permission(request: Request):
 async def _await_call_entry(ad, agent_id: str, tool_use_id: str):
     """Wait until the transcript has this call, at most a second. Claude Code
     writes a call, and the text before it, only about 0.1 s after it starts the
-    call's hooks. A subagent's calls are never in this transcript."""
+    call's hooks. Another entry, "call-started", names the call before that. A
+    subagent's calls are never in this transcript."""
     ctx = ad._sync_contexts.get(agent_id)
     if not (tool_use_id and ctx and ctx.jsonl_path):
         return
@@ -1507,7 +1508,7 @@ async def _await_call_entry(ad, agent_id: str, tool_use_id: str):
         try:
             with open(ctx.jsonl_path, "rb") as f:
                 f.seek(max(0, os.path.getsize(ctx.jsonl_path) - 1_000_000))
-                if tool_use_id.encode() in f.read():
+                if f'"id":"{tool_use_id}"'.encode() in f.read():
                     return
         except OSError:
             return

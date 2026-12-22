@@ -246,9 +246,11 @@ async def respond(card, decision="allow"):
 
 @pytest.mark.anyio
 async def test_card_comes_after_the_text_that_explains_it(world, monkeypatch):
-    """Claude Code writes that text only after it has started the hooks."""
+    """Claude Code writes that text only after it has started the hooks. Before
+    that it only notes that the call has begun."""
     tool_call, transcript = bash("rm -rf /x/y"), world.path / "transcript.jsonl"
-    transcript.write_text("{}\n")
+    transcript.write_text(f'{{"type":"call-started","toolUseId":"{call_id(tool_call)}"}}\n')
+    entry = f'{{"message":{{"content":[{{"type":"tool_use","id":"{call_id(tool_call)}"}}]}}}}\n'
     imported = []
 
     async def drain(agent_id):
@@ -260,10 +262,10 @@ async def test_card_comes_after_the_text_that_explains_it(world, monkeypatch):
     asked = asyncio.create_task(before_call(world, tool_call))
     await asyncio.sleep(0.2)
     assert (imported, cards(world)) == ([], [])
-    transcript.write_text(call_id(tool_call))
+    transcript.write_text(entry)
     await answer(world, "deny")
     assert (await asked)["allow"] is False
-    assert imported == [call_id(tool_call)]
+    assert imported == [entry]
 
 
 @pytest.mark.anyio
