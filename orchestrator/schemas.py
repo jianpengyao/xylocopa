@@ -4,7 +4,7 @@ import json as _json
 import logging
 from datetime import datetime, timezone
 
-from typing import Literal
+from typing import Annotated, Literal
 
 from pydantic import AliasChoices, BaseModel, Field, field_validator
 
@@ -352,6 +352,11 @@ class ProjectOut(BaseModel):
     dropbox_ignore: str | None = None
 
     model_config = {"from_attributes": True}
+
+
+class ProgramsAllow(BaseModel):
+    """Keys from a ProgramsNotAllowed error (project_programs.py)."""
+    keys: list[Annotated[str, Field(pattern=r"^[0-9a-f]{32}$")]] = Field(..., min_length=1, max_length=1000)
 
 
 class ProjectCreate(BaseModel):

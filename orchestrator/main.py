@@ -377,6 +377,20 @@ async def lifespan(app: FastAPI):
             ensure_internal_project(db)
         except Exception:
             logger.exception("startup ensure_internal_project failed (non-fatal)")
+
+        # Once after the upgrade: projects that existed before launches were
+        # checked for the programs they start keep what they start now.
+        try:
+            from project_programs import allow_existing
+            from routers.agents import _write_agent_hooks_config, drop_blanket_trust
+            upgraded = allow_existing(db)
+            for proj in upgraded:
+                if os.path.isdir(proj.path):
+                    _write_agent_hooks_config(proj.path, approve_mcp_servers=True)
+            if upgraded:
+                drop_blanket_trust()
+        except Exception:
+            logger.exception("Recording the programs of existing projects failed; launches will ask")
         # Auto-replay any SessionStart events the hook stashed while we were
         # offline. Same logic the Agents page refresh button uses — surfaces
         # unlinked entries on backend restart without requiring a manual click.

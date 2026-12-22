@@ -246,6 +246,10 @@ class Project(Base):
     # NULL = everything not excluded by ignore rules.
     dropbox_folders: Mapped[str | None] = mapped_column(Text, nullable=True)
     dropbox_ignore: Mapped[str | None] = mapped_column(Text, nullable=True)
+    # JSON array of keys: programs from the project's own files that the user
+    # lets agents start (project_programs.py). NULL = registered before that
+    # was recorded; allow_existing() fills it in at the next start.
+    allowed_programs: Mapped[str | None] = mapped_column(Text, nullable=True, server_default="[]")
 
 
 class StarredSession(Base):

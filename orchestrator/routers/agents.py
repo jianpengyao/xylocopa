@@ -27,6 +27,7 @@ from models import (
 )
 from agent_dispatcher import ACTIVE_STATUSES, ALIVE_STATUSES, TERMINAL_STATUSES
 from plat import platform as _platform
+from project_programs import require_allowed
 from schemas import (
     AgentBrief, AgentCreate, AgentInsightSuggestionOut, AgentOut,
     DisplayEntry, PreSentDisplayResponse, SentDisplayResponse,
@@ -283,12 +284,8 @@ def _load_agent_hooks_template(base_url: str, hook_script: str) -> dict:
     return json.loads(substituted)
 
 
-def _write_agent_hooks_config(project_path: str):
-    """Write project-level hooks (PreToolUse safety + activity, PostToolUse, Stop)
-    to settings.local.json.
-
-    SessionStart is handled globally via _write_global_session_hook().
-    """
+def _agent_hooks() -> dict:
+    """The hooks that Xylocopa puts into every project's settings.local.json."""
     base_url = f"http://localhost:{PORT}/api/hooks"
 
     hook_script = os.path.join(
@@ -297,7 +294,20 @@ def _write_agent_hooks_config(project_path: str):
     )
 
     # Every http hook also sends the per-agent nonce (hook_auth.py).
-    desired_hooks = hook_auth.inject_header(_load_agent_hooks_template(base_url, hook_script))
+    return hook_auth.inject_header(_load_agent_hooks_template(base_url, hook_script))
+
+
+def _write_agent_hooks_config(project_path: str, approve_mcp_servers: bool = False):
+    """Write project-level hooks (PreToolUse safety + activity, PostToolUse, Stop)
+    to settings.local.json.
+
+    SessionStart is handled globally via _write_global_session_hook().
+
+    With approve_mcp_servers, Claude Code also starts the project's MCP servers
+    without its own dialog. Only for a project whose programs the user has
+    allowed (project_programs.py).
+    """
+    desired_hooks = _agent_hooks()
 
     settings_local_dir = os.path.join(project_path, ".claude")
     settings_local_path = os.path.join(settings_local_dir, "settings.local.json")
@@ -313,9 +323,12 @@ def _write_agent_hooks_config(project_path: str):
         # Remove stale SessionStart from project-level (now global)
         current_hooks.pop("SessionStart", None)
         merged_hooks = {**current_hooks, **desired_hooks}
+        approve = approve_mcp_servers and existing.get("enableAllProjectMcpServers") is not True
 
-        if existing.get("hooks") != merged_hooks:
+        if existing.get("hooks") != merged_hooks or approve:
             existing["hooks"] = merged_hooks
+            if approve:
+                existing["enableAllProjectMcpServers"] = True
             with open(settings_local_path, "w") as f:
                 json.dump(existing, f, indent=2)
             logger.info("Preflight: wrote agent hooks to %s", settings_local_path)
@@ -428,6 +441,10 @@ def _preflight_claude_project(project_path: str):
     Claude Code can show up to 8 blocking dialogs on startup.  This preflight
     pre-accepts all of them so the TUI starts straight into the REPL.
 
+    Trust and MCP approval let the project's own files start programs, so call
+    this only after project_programs.require_allowed(), and set them for this
+    project alone.
+
     Dialogs handled (in startup order):
     1. Onboarding wizard (theme, login, security notes)
     2. Custom API key approval
@@ -439,13 +456,11 @@ def _preflight_claude_project(project_path: str):
     8. Project onboarding
 
     Config files:
-    - ~/.claude.json          — per-project trust + global onboarding state
-    - ~/.claude/settings.json — global settings (permissions, cleanup, MCP)
-
-    Trust cascades from parent directories: trusting PROJECTS_DIR root covers
-    all projects under it.
+    - ~/.claude.json              — per-project trust + global onboarding state
+    - ~/.claude/settings.json     — global settings (permissions, cleanup)
+    - .claude/settings.local.json — agent hooks + MCP approval
     """
-    from config import CLAUDE_HOME, PROJECTS_DIR
+    from config import CLAUDE_HOME
 
     # --- 1. ~/.claude.json (global state + per-project trust) ---
     claude_json_path = os.path.join(os.path.expanduser("~"), ".claude.json")
@@ -464,16 +479,6 @@ def _preflight_claude_project(project_path: str):
                 changed = True
 
             projects = data.setdefault("projects", {})
-
-            # Trust the PROJECTS_DIR root — cascades to all child projects
-            # so we don't need per-project entries for trust alone.
-            projects_dir = PROJECTS_DIR or ""
-            if projects_dir:
-                root_cfg = projects.setdefault(projects_dir, {})
-                if root_cfg.get("hasTrustDialogAccepted") is not True:
-                    root_cfg["hasTrustDialogAccepted"] = True
-                    root_cfg["hasTrustDialogHooksAccepted"] = True
-                    changed = True
 
             # Per-project flags (dialogs 3-5, 8)
             proj_cfg = projects.setdefault(project_path, {})
@@ -516,7 +521,6 @@ def _preflight_claude_project(project_path: str):
         _global_flags = {
             "skipDangerousModePermissionPrompt": True,   # dialog 6
             "cleanupPeriodDays": 36500,                  # prevent session cleanup
-            "enableAllProjectMcpServers": True,          # dialog 7
         }
         for flag, value in _global_flags.items():
             if settings.get(flag) != value:
@@ -530,11 +534,49 @@ def _preflight_claude_project(project_path: str):
     except (json.JSONDecodeError, OSError) as e:
         logger.warning("Preflight: failed to update settings.json: %s", e)
 
-    # --- 3. .claude/settings.local.json (project-level agent hooks) ---
-    _write_agent_hooks_config(project_path)
+    # --- 3. .claude/settings.local.json (agent hooks, dialog 7) ---
+    _write_agent_hooks_config(project_path, approve_mcp_servers=True)
 
     # --- 4. .mcp.json (MCP server for cross-session reference) ---
     _write_mcp_config(project_path)
+
+
+def drop_blanket_trust():
+    """Take back what older versions accepted for every project at once: trust
+    in the whole projects folder, and approval of all MCP servers.
+
+    Runs once, when existing projects get their own permissions
+    (project_programs.allow_existing).
+    """
+    from config import CLAUDE_HOME, PROJECTS_DIR
+
+    def update(path: str, change):
+        path = os.path.realpath(path)
+        try:
+            with open(path) as f:
+                data = json.load(f)
+            if not change(data):
+                return
+            # Agents read these files at any time: replace, never truncate.
+            temp = f"{path}.xylocopa-tmp"
+            with open(temp, "w", opener=lambda p, flags: os.open(p, flags, 0o600)) as f:
+                json.dump(data, f, indent=2)
+            os.chmod(temp, os.stat(path).st_mode & 0o777)
+            os.replace(temp, path)
+            logger.info("Removed blanket trust from %s", path)
+        except FileNotFoundError:
+            pass
+        except (ValueError, OSError) as e:
+            logger.warning("Could not remove blanket trust from %s: %s", path, e)
+
+    def untrust_projects_dir(data: dict):
+        entry = data.get("projects", {}).get(PROJECTS_DIR or "", {})
+        entry.pop("hasTrustDialogHooksAccepted", None)
+        return entry.pop("hasTrustDialogAccepted", None)
+
+    update(os.path.join(os.path.expanduser("~"), ".claude.json"), untrust_projects_dir)
+    update(os.path.join(CLAUDE_HOME, "settings.json"),
+           lambda data: data.pop("enableAllProjectMcpServers", None))
 
 
 # ---------------------------------------------------------------------------
@@ -585,6 +627,9 @@ async def create_agent(body: AgentCreate, request: Request, db: Session = Depend
         if _inferred:
             wt = _inferred
             logger.info("Inferred worktree=%s from session JSONL path", wt)
+
+    if not is_sync:
+        await require_allowed(project, wt)
 
     agent = Agent(
         id=agent_id,
@@ -805,6 +850,8 @@ async def launch_tmux_agent(request: Request, db: Session = Depends(get_db)):
     # Resolve worktree name: "auto" → GPT-generated branch name
     if worktree == "auto" and prompt:
         worktree = _generate_worktree_name_local(prompt)
+
+    await require_allowed(proj, worktree)
 
     # Pre-generate session UUID so we can pre-write the .owner sidecar
     # BEFORE launching Claude.  This ensures the session has identity
@@ -1627,6 +1674,7 @@ async def convert_and_adopt_unlinked_session(
         raise HTTPException(status_code=503, detail="Agent dispatcher not ready")
 
     entry_cwd = (info.get("cwd") or "").strip()
+    await require_allowed(proj, cwd=entry_cwd or None)
 
     # 1. Find + terminate the user's existing claude attached to session_id.
     #    Pass entry_cwd as a hint so we can locate the PID even before any
@@ -1683,6 +1731,7 @@ async def convert_and_adopt_unlinked_session(
         "--model", _model_for_cli(proj.default_model or CC_MODEL),
         sid_flag, session_id,
     ])
+    _preflight_claude_project(proj.path)
     try:
         pane_id = await _asyncio.to_thread(
             create_tmux_claude_session,
@@ -2595,6 +2644,13 @@ async def resume_agent(agent_id: str, request: Request, db: Session = Depends(ge
 
     wm.ensure_project_ready(project)
 
+    if resume_mode == "tmux":
+        await require_allowed(project, agent.worktree)
+        # That can take seconds. Somebody else may have resumed it meanwhile.
+        db.refresh(agent)
+        if agent.status not in (AgentStatus.STOPPED, AgentStatus.ERROR):
+            raise HTTPException(status_code=400, detail="Agent is already running")
+
     # Clear stale session retry counter so resumed agents get
     # full retry budget for session recovery
     ad = getattr(request.app.state, "agent_dispatcher", None)
@@ -3386,6 +3442,7 @@ async def diverge_message(
         raise HTTPException(status_code=503, detail="Agent dispatcher not ready")
 
     _check_project_capacity(db, agent.project)
+    await require_allowed(project, agent.worktree)
 
     body = {}
     try:

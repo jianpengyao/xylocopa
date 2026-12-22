@@ -3038,9 +3038,27 @@ Here are the day's conversations (with timestamps):
             # max_concurrent enforcement removed — all tasks dispatch immediately
 
             # All tasks dispatch via tmux
+            from project_programs import ProgramsNotAllowed
             from routers.tasks import _dispatch_task_tmux
             try:
                 agent_id = await _dispatch_task_tmux(db, task, proj, self)
+            except ProgramsNotAllowed as e:
+                # Only the user can allow them, and nobody is watching here:
+                # hand the task back with the reason.
+                rows = (
+                    db.query(Task)
+                    .filter(Task.id == task.id, Task.status == TaskStatus.PENDING)
+                    .update({"status": TaskStatus.INBOX, "error_message": e.message},
+                            synchronize_session="fetch")
+                )
+                db.commit()
+                if rows:
+                    from websocket import emit_task_update
+                    self._emit(emit_task_update(
+                        task.id, TaskStatus.INBOX.value, task.project_name or "",
+                        title=task.title,
+                    ))
+                continue
             except Exception:
                 logger.exception("Task %s: tmux dispatch failed", task.id)
                 continue
@@ -3053,6 +3071,7 @@ Here are the day's conversations (with timestamps):
                         "status": TaskStatus.EXECUTING,
                         "agent_id": agent_id,
                         "started_at": _utcnow(),
+                        "error_message": None,
                     }, synchronize_session="fetch")
                 )
                 if rows == 0:

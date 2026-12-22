@@ -16,6 +16,7 @@ from sqlalchemy.orm import Session
 from config import CC_MODEL, OPENAI_API_KEY, VALID_MODELS
 from database import get_db
 from models import Agent, AgentMode, AgentStatus, Message, MessageRole, MessageStatus, Project, Task, TaskStatus
+from project_programs import require_allowed
 from schemas import AttemptAgentOut, MessageOut, TaskCreate, TaskDetailOut, TaskOut, TaskUpdate
 from task_state_machine import can_transition, InvalidTransitionError
 from task_state import TaskStateMachine
@@ -166,6 +167,11 @@ async def _dispatch_task_tmux(db: Session, task: Task, proj: Project, ad) -> str
         task.worktree_name = worktree
         task.branch_name = task.branch_name or f"worktree-{worktree}"
     skip_permissions = getattr(task, "skip_permissions", True)
+
+    await require_allowed(proj, worktree)
+    # That can take seconds. Somebody else may have started the task meanwhile.
+    if db.query(Task.status).filter(Task.id == task.id).scalar() != task.status:
+        raise HTTPException(409, "Task status changed concurrently")
 
     # Get existing tmux session names for collision check
     try:
@@ -880,6 +886,7 @@ async def dispatch_task_v2(task_id: str, request: Request, db: Session = Depends
         "status": TaskStatus.EXECUTING,
         "agent_id": agent_id,
         "started_at": _utcnow(),
+        "error_message": None,
     }
     # Include retry fields in the CAS for FAILED/TIMEOUT
     if expected_status in (TaskStatus.FAILED, TaskStatus.TIMEOUT):

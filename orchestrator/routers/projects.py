@@ -28,7 +28,7 @@ from models import (
 from agent_dispatcher import ACTIVE_STATUSES, TERMINAL_STATUSES
 from schemas import (
     AgentBrief, AgentInsightSuggestionOut, AgentOut, MessageOut,
-    ProjectCreate, ProjectOut, ProjectRename, ProjectWithStats,
+    ProgramsAllow, ProjectCreate, ProjectOut, ProjectRename, ProjectWithStats,
     SessionSummary, TaskOut,
 )
 from route_helpers import (
@@ -2590,6 +2590,14 @@ async def update_project_settings(name: str, request: Request, db: Session = Dep
         except Exception:
             logger.debug("dropbox engine notify failed", exc_info=True)
     return ProjectOut.model_validate(proj)
+
+
+@router.post("/api/projects/{name}/allow-programs")
+async def allow_project_programs(name: str, body: ProgramsAllow, db: Session = Depends(get_db)):
+    """Let agents in this project start these programs from its own files."""
+    from project_programs import allow
+    allow(db, get_project_or_404(db, name), body.keys)
+    return {"ok": True}
 
 
 # ---- Project directory browser (read-only) ----

@@ -158,6 +158,15 @@ def init_db():
             conn.execute(text("ALTER TABLE projects ADD COLUMN dropbox_ignore TEXT"))
             conn.commit()
 
+        # Programs from the project's own files that agents may start. NULL
+        # marks the projects that already existed: project_programs.
+        # allow_existing() records what those start now.
+        columns = _table_columns(conn, "projects")
+        if "allowed_programs" not in columns:
+            conn.execute(text("ALTER TABLE projects ADD COLUMN allowed_programs TEXT DEFAULT '[]'"))
+            conn.execute(text("UPDATE projects SET allowed_programs = NULL"))
+            conn.commit()
+
         # Add cli_sync column to agents if missing
         columns = _table_columns(conn, "agents")
         if "cli_sync" not in columns:
