@@ -1,13 +1,14 @@
 import { useState } from "react";
 import { relativeTime } from "../lib/formatters";
 
-// The short review on a card that asks for the user's consent: what a call is
-// about to change or, once it ran, what was changed (orchestrator/outside_changes.py).
+// The short review on a card (orchestrator/outside_changes.py): what a command
+// that needs the user's consent would do or has done, or what an agent has edited
+// outside its project.
 
 const TINTS = { "+": "ok-tint-15 text-body", "-": "danger-tint-15 text-body", "@": "text-faint" };
 
-function File({ file, showPath, startOpen }) {
-  const [open, setOpen] = useState(startOpen);
+function File({ file }) {
+  const [open, setOpen] = useState(false);
   const hasDiff = file.diff.length > 0;
   return (
     <div className="space-y-1">
@@ -18,7 +19,7 @@ function File({ file, showPath, startOpen }) {
         onClick={() => setOpen(!open)}
         className="w-full flex items-start gap-2 text-left text-xs text-dim"
       >
-        {showPath && <span className="min-w-0 flex-1 font-mono text-body break-all">{file.path}</span>}
+        <span className="min-w-0 flex-1 font-mono text-body break-all">{file.path}</span>
         {file.edits > 1 && <span className="shrink-0">{file.edits} edits</span>}
         {file.new && <span className="shrink-0">new</span>}
         {file.added != null && (
@@ -26,7 +27,7 @@ function File({ file, showPath, startOpen }) {
             <span className="text-ok">+{file.added}</span> <span className="text-danger">−{file.removed}</span>
           </span>
         )}
-        {hasDiff && <span className="shrink-0 ml-auto">{open ? "Hide" : "Show"}</span>}
+        {hasDiff && <span className="shrink-0">{open ? "Hide" : "Show"}</span>}
       </button>
       {file.note && <p className="text-xs text-dim">{file.note}</p>}
       {hasDiff && open && (
@@ -99,25 +100,21 @@ function Command({ review, startOpen }) {
   );
 }
 
-function outcome({ answer, done, changed, review }) {
-  if (changed) return changed.length === 1 ? "Changed so far:" : `Changed so far, ${changed.length} files:`;
-  if (answer != null && answer !== "Allow" && answer !== "Always allow") return "Nothing was changed.";
+function outcome({ answer, done, review }) {
+  if (answer != null && answer !== "Allow") return "Nothing was changed.";
   if (done == null) return null;
-  if (review.files) return done ? "Changed:" : "The edit failed, nothing was changed.";
   if (review.header !== "Delete") return done ? "Done:" : "The command failed:";
   return done ? "Deleted:" : "The command failed, so this may be only partly deleted:";
 }
 
 export default function ChangeReview({ item }) {
   const { review, changed, answer, left = [] } = item;
-  const files = changed || review.files;
+  if (changed) return <div className="space-y-2">{changed.map((file) => <File key={file.path} file={file} />)}</div>;
   const result = outcome(item);
   return (
     <div className="mb-2.5 space-y-2">
       {result && <p className="text-xs text-heading">{result}</p>}
-      {files
-        ? files.map((file) => <File key={file.path} file={file} showPath={!!changed} startOpen={answer == null} />)
-        : <Command review={review} startOpen={answer == null} />}
+      <Command review={review} startOpen={answer == null} />
       {left.length > 0 && (
         <p className="text-xs text-danger break-all">
           Still there: {left.slice(0, FEW).join(", ")}{left.length > FEW && ` and ${left.length - FEW} more`}

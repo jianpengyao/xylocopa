@@ -3,7 +3,7 @@ import { fireEvent, render, screen } from "@testing-library/react";
 import ChangeReview from "./ChangeReview";
 
 const FILE = { path: "~/runs/a/x.md", new: false, added: 1, removed: 1, diff: ["@@ line 3", " same", "-old", "+new"], cut: 7 };
-const edit = (more) => ({ review: { files: [FILE] }, answer: null, ...more });
+const edits = (...changed) => ({ review: {}, answer: "Allow", auto_approved: true, changed });
 const GROUPS = [
   {
     reason: "old runs,\nthe results are kept", total: "2 items in ~/runs, 5 files, 38 GB", more: 0,
@@ -22,8 +22,16 @@ const remove = (more, review) => ({
 const text = (item) => render(<ChangeReview item={item} />).container.textContent;
 
 describe("ChangeReview", () => {
-  it("shows what an edit would change", () => {
-    expect(text(edit())).toBe("+1 −1Hideline 3 same-old+new… 7 more lines");
+  it("lists edited files, each with its diff", () => {
+    const item = edits({ ...FILE, path: "~/runs/a/new.md", new: true, removed: 0 }, { ...FILE, edits: 4 });
+    expect(text(item)).toBe("~/runs/a/new.mdnew+1 −0Show~/runs/a/x.md4 edits+1 −1Show");
+    fireEvent.click(screen.getAllByRole("button")[1]);
+    expect(screen.getByRole("button", { expanded: true }).parentElement.textContent).toBe(
+      "~/runs/a/x.md4 edits+1 −1Hideline 3 same-old+new… 7 more lines");
+  });
+
+  it("copes with a file that can't be compared", () => {
+    expect(text(edits({ ...FILE, added: null, removed: null, diff: [], cut: 0, note: "not text" }))).toBe("~/runs/a/x.mdnot text");
   });
 
   it("shows what would be deleted, grouped by reason", () => {
@@ -52,12 +60,10 @@ describe("ChangeReview", () => {
   });
 
   it.each([
-    [edit({ answer: "Allow" }), "+1 −1Show"],  // it hasn't run yet
-    [edit({ answer: "Allow", done: true }), "Changed:+1 −1Show"],
-    [edit({ answer: "Allow", done: false }), "The edit failed, nothing was changed."],
-    [edit({ answer: "Deny" }), "Nothing was changed."],
-    [edit({ answer: "Timed out" }), "Nothing was changed."],
-    [edit({ answer: "The user doesn't want to proceed with this tool call" }), "Nothing was changed."],
+    [remove({ answer: "Allow" }), "old runs"],  // it hasn't run yet
+    [remove({ answer: "Deny" }), "Nothing was changed."],
+    [remove({ answer: "Timed out" }), "Nothing was changed."],
+    [remove({ answer: "The user doesn't want to proceed with this tool call" }), "Nothing was changed."],
     [remove({ answer: "Allow", done: true }), "Deleted:"],
     [remove({ answer: "Allow", done: false }), "The command failed, so this may be only partly deleted:"],
     [remove({ answer: "Allow", done: false }, { header: "Needs your OK" }), "The command failed:"],
@@ -69,18 +75,5 @@ describe("ChangeReview", () => {
     const left = ["~/1", "~/2", "~/3", "~/4", "~/5", "~/6"];
     expect(text(remove({ answer: "Allow", done: true, left }))).toMatch(/Still there: ~\/1, ~\/2, ~\/3, ~\/4, ~\/5 and 1 more$/);
     expect(text(remove({ answer: "Allow", done: true, left: [] }))).not.toContain("Still there");
-  });
-
-  it("lists the files changed in an allowed folder", () => {
-    const changed = [{ ...FILE, path: "~/runs/a/new.md", new: true, removed: 0 }, { ...FILE, edits: 4 }];
-    expect(text(edit({ answer: "Always allow", changed }))).toBe(
-      "Changed so far, 2 files:~/runs/a/new.mdnew+1 −0Show~/runs/a/x.md4 edits+1 −1Show");
-    fireEvent.click(screen.getAllByRole("button")[1]);
-    expect(screen.getAllByText("+new")).toHaveLength(1);
-  });
-
-  it("copes with a file that can't be compared", () => {
-    const item = edit({ review: { files: [{ path: "~/a.bin", new: false, added: null, removed: null, diff: [], cut: 0, note: "not text" }] } });
-    expect(text(item)).toBe("not text");
   });
 });

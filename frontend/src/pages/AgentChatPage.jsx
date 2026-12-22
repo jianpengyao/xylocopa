@@ -598,8 +598,7 @@ function PermissionPromptBubble({ item, agentId, onAnswered }) {
           const isChosen = answeredIdx === oi;
           const dimmed = isAnswered && !isChosen;
           const disabled = isAnswered || submitting;
-          // The badge says it, unless the answer covers more than this call.
-          if (item.review && isAnswered && !(isChosen && opt.decision === "allow_always")) return null;
+          if (item.review && isAnswered) return null; // the badge says it
 
           return (
             <button
