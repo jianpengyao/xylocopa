@@ -4,11 +4,15 @@ it blocks, and that a block reaches Claude Code as exit code 2.
 No command in these tables is ever executed: the hook only reads them.
 """
 
+import http.client
 import importlib.util
+import io
 import json
 import os
 import subprocess
 import sys
+import threading
+from http.server import BaseHTTPRequestHandler, HTTPServer
 
 import pytest
 
@@ -236,6 +240,176 @@ def test_worktrees_of_one_repository(tmp_path, monkeypatch):
     assert "outside this project" in bash(f"rm -rf {b}", str(a))
     assert bash("git reset --hard", str(a)) is None
     assert "outside worktrees" in bash(f"cd {main} && git reset --hard", str(a))
+
+
+# ---- directories in which the user confirms each change ----
+
+@pytest.fixture
+def listed(tmp_path):
+    def write(ask, allow=""):
+        (tmp_path / "dot-env").write_text(f"XY_SAFETY_ALLOW_DIRS={allow}\nXY_SAFETY_ASK_DIRS={ask}\n")
+    write("~/runs, cluster:/scratch/me")
+    return write
+
+
+def check(tool, value, cwd=ROOT):
+    """(why it is blocked, what the user has to confirm)"""
+    asked = []
+    problem = hook.problem_with(tool, {"command": value, "file_path": value}, cwd, asked)
+    return problem, [f"{c.kind} {c.host}:{c.path}" if c.host else f"{c.kind} {c.path}" for c in asked]
+
+
+@pytest.mark.parametrize("tool, value, asked", [
+    ("Edit", "/home/u/runs/a/x.py", ["edit /home/u/runs/a/x.py"]),
+    ("Write", "../runs/new.md", ["edit /home/u/runs/new.md"]),
+    ("Bash", "rm -rf ~/runs/a", ["delete /home/u/runs/a"]),
+    ("Bash", "rm -rf build ~/runs/a ~/runs/b/c && make", ["delete /home/u/runs/a", "delete /home/u/runs/b/c"]),
+    ("Bash", "rm -rf ~/runs/a ~/runs/a/", ["delete /home/u/runs/a"]),
+    # shown as written
+    ("Bash", "rm -rf ~/runs/a/*", ["delete /home/u/runs/a/*"]),
+    ("Bash", "rm -rf ~/runs/old-*", ["delete /home/u/runs/old-*"]),
+    ("Bash", 'rm -rf ~/runs/"$NAME"/logs', ["delete /home/u/runs/$?/logs"]),
+    ("Bash", "find ~/runs/a -name x -exec rm -rf {} +", ["delete /home/u/runs/a/{}"]),
+    ("Bash", "ssh me@cluster 'cd /scratch/me && rm -rf old; ls'", ["delete cluster:/scratch/me/old"]),
+    # nothing to confirm
+    ("Edit", "src/a.py", []), ("Edit", "/tmp/a.py", []), ("Bash", "rm -rf build", []), ("Bash", "ls ~/runs", []),
+    ("Bash", "ssh cluster 'rm -rf /tmp/job'", []),
+])
+def test_the_user_is_asked(listed, tool, value, asked):
+    assert check(tool, value) == (None, asked)
+
+
+@pytest.mark.parametrize("command, reason", [
+    ("rm -rf ~/runs", "whole directory"),
+    ("rm -rf ~/runs/*", "whole directory"),
+    ('rm -rf ~/runs/"$NAME"', "whole directory"),  # NAME may be empty
+    ("rm -rf ~/runs/a ~/other", "outside this project"),
+    ("rm -rf ~/runs/a; git push --force", "forced git push"),
+    ("ssh cluster 'rm -rf /scratch/me'", "another machine"),
+    ("ssh cluster 'rm -rf /scratch/me/old /home/me'", "another machine"),
+])
+def test_asking_does_not_lift_a_block(listed, command, reason):
+    assert reason in check("Bash", command)[0]
+
+
+@pytest.mark.parametrize("ask, allow, path, asked", [
+    ("~/runs", "~/runs/mine", "/home/u/runs/mine/a", False),
+    ("~/runs/theirs", "~/runs", "/home/u/runs/theirs/a", True),
+    ("~/runs", "~/runs", "/home/u/runs/a", True),
+    ("~", "", f"{ROOT}/a", False),          # the agent's own project
+    ("~", "", "/home/u/other/a", True),
+    (ROOT, "", f"{ROOT}/a", False),         # listed for the agents of other projects
+    (f"{ROOT}/data", "", f"{ROOT}/data/a", True),
+    ("/", "", "/etc/hosts", True),
+    ("/", "", "/tmp/a", False),
+    ("~", "", "/home/u/.claude/projects/-home-u-proj/memory/MEMORY.md", False),
+])
+def test_the_innermost_directory_decides(listed, ask, allow, path, asked):
+    listed(ask, allow)
+    assert check("Edit", path) == (None, [f"edit {path}"] if asked else [])
+
+
+@pytest.fixture
+def xylocopa(listed, monkeypatch, capsys):
+    """Runs the hook for a call that the user has to confirm, against a stand-in
+    for Xylocopa that gives these answers. None: it stops without answering,
+    a number: it does so after that many seconds."""
+    received = []
+
+    def run(*answers, arguments=None, call=("Bash", {"command": "rm -rf ~/runs/a"})):
+        answers = list(answers)
+
+        class Handler(BaseHTTPRequestHandler):
+            def do_POST(self):
+                received.append((self.path, self.headers, json.loads(self.rfile.read(int(self.headers["Content-Length"])))))
+                answer = answers.pop(0)
+                if answer is None or isinstance(answer, float):
+                    threading.Event().wait(answer or 0)
+                    return
+                self.send_response(answer[0])
+                self.end_headers()
+                self.wfile.write(answer[1].encode())
+
+            def log_message(self, *args):
+                pass
+
+        with HTTPServer(("127.0.0.1", 0), Handler) as server:
+            threading.Thread(target=server.serve_forever, args=(0.01,), daemon=True).start()
+            url = f"http://localhost:{server.server_port}/api/hooks/agent-outside-change"
+            monkeypatch.setattr(sys, "argv", ["hook", *(["--ask", url] if arguments is None else arguments)])
+            payload = json.dumps({"tool_name": call[0], "tool_input": call[1], "cwd": ROOT, "tool_use_id": "t1"})
+            monkeypatch.setattr(sys, "stdin", io.StringIO(payload))
+            code = hook.main()
+            server.shutdown()
+        return code, capsys.readouterr().err
+
+    monkeypatch.setattr(hook, "RECONNECTS", 2)
+    monkeypatch.setattr(hook.time, "sleep", lambda seconds: None)
+    run.received = received
+    return run
+
+
+def test_the_call_runs_if_the_user_allows_it(xylocopa, monkeypatch):
+    monkeypatch.setenv("TMUX_PANE", "%7")
+    monkeypatch.setenv("XY_HOOK_NONCE", "n1")
+    assert xylocopa((200, '{"allow": true}')) == (0, "")
+    [(path, headers, body)] = xylocopa.received
+    assert path == "/api/hooks/agent-outside-change"
+    assert (headers["X-Tmux-Pane"], headers["X-Xy-Hook-Nonce"]) == ("%7", "n1")
+    assert body == {"tool_name": "Bash", "tool_input": {"command": "rm -rf ~/runs/a"}, "cwd": ROOT, "tool_use_id": "t1",
+                    "changes": [["delete", "/home/u/runs/a", "/home/u/runs", ""]]}
+
+
+def test_waiting_goes_on_after_a_restart_of_xylocopa(xylocopa):
+    assert xylocopa(None, (200, '{"allow": true}')) == (0, "")
+    assert len(xylocopa.received) == 2
+
+
+def test_the_hook_ends_before_claude_code_cuts_it_off(xylocopa, monkeypatch):
+    """Claude Code runs the call when a hook takes longer than its entry allows."""
+    waits = []
+
+    class Connection(http.client.HTTPConnection):
+        def __init__(self, *args, timeout):
+            waits.append(timeout)
+            super().__init__(*args, timeout=timeout)
+
+    monkeypatch.setattr(http.client, "HTTPConnection", Connection)
+    monkeypatch.setattr(hook, "WAIT_SECONDS", 0.3)
+    code, stderr = xylocopa(0.1, 1.0)
+    assert code == 2 and "hasn't answered" in stderr
+    assert 0.3 >= waits[0] > waits[1] + 0.09  # the second only gets what is left
+
+
+@pytest.mark.parametrize("answers, reason", [
+    ([(200, '{"allow": false, "reason": "The user said no."}')], "The user said no."),
+    ([None, None], "can't be reached"),
+    ([(403, '{"detail": "Hook nonce mismatch"}')], "HTTP 403"),
+    ([(500, "Internal Server Error")], "HTTP 500"),
+    ([(200, "{}")], "couldn't ask"),
+    ([(200, "[]")], "couldn't ask"),
+    ([(200, "")], "couldn't ask"),
+    ([(200, '{"allow": "true", "reason": "Not true."}')], "Not true."),
+])
+def test_anything_but_an_allow_blocks_the_call(xylocopa, answers, reason):
+    code, stderr = xylocopa(*answers)
+    assert code == 2 and stderr.startswith("BLOCKED: ") and reason in stderr
+
+
+@pytest.mark.parametrize("arguments, reason", [
+    ([], "older hooks"),
+    (["--ask"], "couldn't ask"),
+    (["--ask", "http://localhost:1/"], "can't be reached"),
+])
+def test_blocked_if_it_cannot_ask(xylocopa, arguments, reason):
+    code, stderr = xylocopa(arguments=arguments)
+    assert code == 2 and reason in stderr
+
+
+def test_the_user_is_not_asked_about_a_blocked_call(xylocopa):
+    code, stderr = xylocopa(call=("Bash", {"command": "rm -rf ~/runs/a ~/other"}))
+    assert code == 2 and "/home/u/other" in stderr
+    assert xylocopa.received == []
 
 
 # ---- the contract with Claude Code ----

@@ -17,6 +17,13 @@ Work area:
   - directories in XY_SAFETY_ALLOW_DIRS in Xylocopa's .env (comma-separated;
     host:/dir allows `ssh host "rm -rf /dir/a/b"`)
 
+In XY_SAFETY_ASK_DIRS (written the same way) the user confirms each change: this
+script tells Xylocopa what the call would change and waits. Xylocopa shows it in
+the agent's chat (outside_changes.py) and answers when the user has. The call is
+blocked unless that answer says "allow", also when Xylocopa can't be reached.
+Claude Code's own "ask" isn't used: --dangerously-skip-permissions ignores it for
+everything below a .claude folder, such as ~/.claude/skills.
+
 Commands inside script files and other languages aren't read.
 """
 
@@ -27,6 +34,8 @@ import json
 import os
 import re
 import sys
+import time
+from collections import namedtuple
 
 _HERE = os.path.dirname(os.path.realpath(__file__))
 sys.path[:0] = [_HERE, os.path.dirname(_HERE)]
@@ -35,9 +44,14 @@ import env_file  # noqa: E402
 from shell_parse import GLOB_CHARS, UNKNOWN, Scope, show  # noqa: E402
 
 ALLOW_DIRS_KEY = "XY_SAFETY_ALLOW_DIRS"
+ASK_DIRS_KEY = "XY_SAFETY_ASK_DIRS"
 TEMP_DIRS = ("/tmp", "/var/tmp")  # and $TMPDIR
 ASK_USER = "If it is really needed, ask the user to do it"
-ASK_ALLOW = f"{ASK_USER}, or to add the directory to {ALLOW_DIRS_KEY} in Xylocopa's .env"
+ASK_ALLOW = f"{ASK_USER}, or to add the directory to {ASK_DIRS_KEY} or {ALLOW_DIRS_KEY} in Xylocopa's .env"
+# Has to end before the timeout of the hook entry (routers/agents.py), a day:
+# Claude Code runs the call when a hook times out.
+WAIT_SECONDS = 86_400 - 600
+RECONNECTS = 60  # one a second, while Xylocopa restarts
 
 SHELLS = {"bash", "sh", "zsh", "dash", "ksh"}
 # Programs that run the command given in their arguments.
@@ -62,6 +76,13 @@ class Blocked(Exception):
     pass
 
 
+# A change the user has to confirm. kind: "edit" or "delete". path: absolute, on
+# `host` if that is set; for a delete as the command has it, so it may contain a
+# glob, "$?" (a variable) or "{}" (what find finds). ask_dir: the listed
+# directory it is in.
+Change = namedtuple("Change", "kind path ask_dir host")
+
+
 def _inside(path: str, root: str) -> bool:
     return path.startswith(root.rstrip("/") + "/")
 
@@ -70,21 +91,27 @@ def _inside(path: str, root: str) -> bool:
 # Work area
 # ---------------------------------------------------------------------------
 
+def _listed(key: str) -> set:
+    """The directories in a setting: absolute paths and host:/dir."""
+    entries = [e.strip() for e in (env_file.read_key(env_file.ENV_PATH, key) or "").split(",") if e.strip()]
+    return {os.path.realpath(os.path.expanduser(e)) if e[0] in "/~" else e.rstrip("/") for e in entries}
+
+
 def _two_levels_below(path: str, root: str) -> bool:
     """Folders directly in an allowed directory are whole datasets or projects."""
     return _inside(path, root) and "/" in path[len(root.rstrip("/")) + 1:]
 
 
 class WorkArea:
-    def __init__(self, cwd: str):
+    """`asked` collects the Changes that the user has to confirm."""
+
+    def __init__(self, cwd: str, asked: list | None = None, root: str = ""):
         home = os.path.expanduser("~")
-        self.root = os.path.realpath(os.environ.get("CLAUDE_PROJECT_DIR") or cwd)
+        self.root = os.path.realpath(root or os.environ.get("CLAUDE_PROJECT_DIR") or cwd)
+        self.asked = [] if asked is None else asked
         temp = [*TEMP_DIRS, *filter(None, [os.environ.get("TMPDIR")])]
         self.temp = {t for t in map(os.path.realpath, temp) if t != "/" and not _inside(home + "/", t)}
-        listed = (env_file.read_key(env_file.ENV_PATH, ALLOW_DIRS_KEY) or "").split(",")
-        listed = [d.strip() for d in listed if d.strip()]
-        self.extra = {os.path.realpath(os.path.expanduser(d)) for d in listed if d[0] in "/~"}
-        self.remote = {d.rstrip("/") for d in listed if d[0] not in "/~"}  # host:/dir
+        self.allowed, self.ask = _listed(ALLOW_DIRS_KEY), _listed(ASK_DIRS_KEY)
         claude = os.path.realpath(os.environ.get("CLAUDE_CONFIG_DIR") or os.path.join(home, ".claude"))
         # Files Claude Code itself keeps through Write/Edit: plan mode, memory.
         self.claude_files = re.compile(re.escape(claude) + r"/(plans|projects/[^/]+/memory)/")
@@ -92,11 +119,28 @@ class WorkArea:
     def edit_problem(self, path: str) -> str | None:
         """Why Write/Edit may not touch `path`, or None."""
         real = os.path.realpath(path)
-        if _inside(real, self.root) or any(_inside(real, d) for d in self.temp | self.extra):
+        own = self.root if _inside(real, self.root) else None
+        if self.claude_files.match(real) or (not own and self._shared_with_worktrees(real)):
             return None
-        if self.claude_files.match(real) or self._shared_with_worktrees(real):
+        if self._ask_first("edit", real, real, own):
+            return None
+        if own or any(_inside(real, d) for d in self.temp | self.allowed):
             return None
         return f"{path} is outside this project ({self.root}). {ASK_ALLOW}."
+
+    def _ask_first(self, kind: str, path: str, written: str, own: str | None = None, host: str = "") -> bool:
+        """Note the change in `asked` if the user has to confirm it. Among the
+        directories that hold `path` the innermost decides: the agent's `own`
+        project or worktree, temp, allowed or ask."""
+        place = f"{host}:{path}" if host else path
+        around = {d for d in self.temp | self.allowed | self.ask if _inside(place, d)} | ({own} if own else set())
+        inner = max(around, key=len, default=None)
+        if inner not in self.ask or inner == own:
+            return False
+        change = Change(kind, written, inner, host)
+        if change not in self.asked:
+            self.asked.append(change)
+        return True
 
     def _shared_with_worktrees(self, real: str) -> bool:
         """Another worktree of the same repository, or the repository's shared
@@ -112,9 +156,10 @@ class WorkArea:
         target_repo, top = _git_repo(os.path.dirname(real))
         return top if repo and target_repo == repo else None
 
-    def delete_problem(self, target: str, whole_dir: bool) -> str | None:
+    def delete_problem(self, target: str, whole_dir: bool, written: str) -> str | None:
         """Why `rm -rf` may not remove `target` (absolute), or None.
-        whole_dir: follow a symlink at the end (`link/`, `link/*`)."""
+        whole_dir: follow a symlink at the end (`link/`, `link/*`).
+        written: the target as the user should see it."""
         name = os.path.basename(target)
         if whole_dir or name in ("", ".", ".."):
             real = os.path.realpath(target)
@@ -125,6 +170,8 @@ class WorkArea:
         if _inside(self.root, real) or real == "/":
             return f"this project is inside it. {ASK_USER}"
         top = self.root if _inside(real, self.root) else self._sibling_worktree(real)
+        if self._ask_first("delete", real, written, top):
+            return None
         if top:
             relative = real[len(top) + 1:]
             if relative == ".git" or relative.startswith(".git/"):
@@ -134,18 +181,23 @@ class WorkArea:
             return None
         if any(re.fullmatch(re.escape(t) + r"(/claude-[^/]+(/[^/]+)?)?", real) for t in self.temp):
             return "that holds every agent's scratchpad"
-        if any(_inside(real, t) for t in self.temp) or any(_two_levels_below(real, d) for d in self.extra):
+        if any(_inside(real, t) for t in self.temp) or any(_two_levels_below(real, d) for d in self.allowed):
             return None
-        for root in self.extra:
+        if real in self.ask:
+            return f"that is the whole directory, not something in it. {ASK_USER}"
+        for root in self.allowed:
             if real == root or _inside(real, root):
                 return f"only folders at least two levels below {root} may be removed. {ASK_USER}"
         return f"it is outside this project, temp and the allowed directories. {ASK_ALLOW}"
 
-    def remote_delete_problem(self, host: str, target: str) -> str | None:
+    def remote_delete_problem(self, host: str, target: str, written: str) -> str | None:
         """The same for an absolute path on another machine."""
-        if re.match(r"/(var/)?tmp/.", target) or any(_two_levels_below(f"{host}:{target}", d) for d in self.remote):
+        if re.match(r"/(var/)?tmp/.", target) or self._ask_first("delete", target, written, host=host):
             return None
-        return f"it is on another machine. {ASK_USER}, or to add {host}:/its/parent/dir to {ALLOW_DIRS_KEY} in Xylocopa's .env"
+        if any(_two_levels_below(f"{host}:{target}", d) for d in self.allowed):
+            return None
+        return (f"it is on another machine. {ASK_USER}, or to add {host}:/its/parent/dir to {ASK_DIRS_KEY} or "
+                f"{ALLOW_DIRS_KEY} in Xylocopa's .env")
 
     def in_temp(self, directory: str | None) -> bool:
         return bool(directory) and any(_inside(os.path.realpath(directory), t) for t in self.temp)
@@ -264,7 +316,9 @@ class CommandCheck:
         else:
             whole = path.endswith("/")
         path = os.path.normpath(path)
-        problem = self.area.remote_delete_problem(remote, path) if remote else self.area.delete_problem(path, whole)
+        written = os.path.normpath(os.path.join(directory or "/", shown))
+        problem = (self.area.remote_delete_problem(remote, path, written) if remote
+                   else self.area.delete_problem(path, whole, written))
         if problem:
             raise Blocked(f"rm -rf {shown} (in {directory}): {problem}." if not os.path.isabs(target)
                           else f"rm -rf {shown}: {problem}.")
@@ -283,7 +337,7 @@ class CommandCheck:
                 break
         for root in roots or ["."] if inner else []:
             run = command.tail(0)
-            run.argv = [[w.replace("{}", os.path.join(root, "found"))] for w in inner]
+            run.argv = [[w.replace("{}", os.path.join(root, "{}"))] for w in inner]
             if run.name() in CHECKED:
                 self.visit(run)
 
@@ -406,12 +460,13 @@ _FALLBACK = (
 )
 
 
-def problem_with(tool_name: str, tool_input: dict, cwd: str) -> str | None:
-    """Why this tool call must not run, or None."""
+def problem_with(tool_name: str, tool_input: dict, cwd: str, asked: list | None = None, root: str = "") -> str | None:
+    """Why this tool call must not run, or None. Changes that the user has to
+    confirm first are added to `asked`. `root`: the project, if not CLAUDE_PROJECT_DIR."""
     if tool_name == "Bash":
         script = tool_input.get("command") or ""
         try:
-            CommandCheck(WorkArea(cwd)).check(script, cwd)
+            CommandCheck(WorkArea(cwd, asked, root)).check(script, cwd)
         except Blocked as blocked:
             return str(blocked)
         except Exception:  # unreadable command line: judge it by its text
@@ -421,8 +476,45 @@ def problem_with(tool_name: str, tool_input: dict, cwd: str) -> str | None:
     elif tool_name in ("Write", "Edit", "MultiEdit"):
         path = tool_input.get("file_path") or ""
         if path and cwd:
-            return WorkArea(cwd).edit_problem(os.path.join(cwd, path))
+            return WorkArea(cwd, asked, root).edit_problem(os.path.join(cwd, path))
     return None
+
+
+def ask_user(data: dict, changes: list) -> str:
+    """Wait for the user's answer. Returns why the call must not run, or "" if it may."""
+    places = ", ".join(dict.fromkeys(c.ask_dir for c in changes))
+    if sys.argv[1:2] != ["--ask"]:
+        return (f"the user confirms changes in {places}, but this session has older hooks and can't ask. "
+                "Ask the user to restart it.")
+    import http.client
+    import socket
+    from urllib.parse import urlsplit
+
+    url, body = urlsplit(sys.argv[2]), json.dumps({**data, "changes": changes})
+    headers = {
+        "Content-Type": "application/json",
+        "X-Agent-Id": os.environ.get("XY_AGENT_ID") or "",
+        "X-Tmux-Pane": os.environ.get("TMUX_PANE") or "",
+        "X-Xy-Hook-Nonce": os.environ.get("XY_HOOK_NONCE") or "",
+    }
+    end = time.monotonic() + WAIT_SECONDS
+    for _ in range(RECONNECTS):
+        connection = http.client.HTTPConnection(url.hostname, url.port, timeout=max(0.1, end - time.monotonic()))
+        try:
+            connection.request("POST", url.path, body, headers)
+            response = connection.getresponse()
+            answer = response.read()
+        except socket.timeout:
+            return "the user hasn't answered. Nothing was changed."
+        except (OSError, http.client.HTTPException):
+            time.sleep(1)
+            continue
+        if response.status != 200:
+            return f"Xylocopa couldn't ask the user (HTTP {response.status}). Nothing was changed."
+        answer = json.loads(answer)
+        return "" if answer["allow"] is True else answer["reason"]
+    return (f"the user confirms changes in {places} in Xylocopa, which can't be reached. Nothing was changed. "
+            "Try again later, or ask the user to do it.")
 
 
 def main() -> int:
@@ -430,7 +522,13 @@ def main() -> int:
         data = json.load(sys.stdin)
     except ValueError:
         return 0
-    problem = problem_with(data.get("tool_name") or "", data.get("tool_input") or {}, data.get("cwd") or "")
+    asked = []
+    problem = problem_with(data.get("tool_name") or "", data.get("tool_input") or {}, data.get("cwd") or "", asked)
+    if asked and not problem:
+        try:
+            problem = ask_user(data, asked)
+        except Exception as e:  # an uncaught one would let the call run
+            problem = f"couldn't ask the user: {e!r}. Nothing was changed."
     if problem:
         print(f"BLOCKED: {problem}", file=sys.stderr)
         return 2
