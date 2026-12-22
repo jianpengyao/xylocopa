@@ -27,7 +27,7 @@ Query, Tailwind), SQLite, tmux.
 | `routers/` | FastAPI routers, `agents.py`, `hooks.py`, `projects.py`, `tasks.py`, … |
 | `hooks/pretooluse-safety.py` | Local safety hook, blocks deletions outside the work area, `git push --force`, `DROP TABLE`, etc., or has the user decide |
 | `hooks/shell_parse.py` | Reads a command line for that hook: which commands run, with which arguments, in which directory |
-| `outside_changes.py` | Changes that need the user's consent: the review on the card, and what the user has allowed |
+| `outside_changes.py` | Cards about what an agent does outside its own work: commands that need the user's consent, edits in `XY_SAFETY_ASK_DIRS` |
 | `project_programs.py` | Launch check: lists the programs that a project's own files start, and refuses until the user has allowed them |
 | `hooks/session-start.sh` | Global SessionStart hook installed into `~/.claude/settings.json` |
 | `models.py` | SQLAlchemy ORM (Agent, Message, Project, Task, …) |
@@ -207,34 +207,48 @@ the reason on stderr. The *work area* is the project (`CLAUDE_PROJECT_DIR`),
 temp directories, and the directories in `XY_SAFETY_ALLOW_DIRS`, which it reads
 from `.env` on every call. Blocked:
 
-- `rm -r`, `rm -rf` and `find -delete` of anything outside the work area, of
-  the project itself, its `.git`, or a `.claude/worktrees/` entry, and of a
-  path that starts with a variable whose value the command doesn't show. In an
-  `XY_SAFETY_ALLOW_DIRS` directory only folders two or more levels down may go
-- A plain `rm` of files outside the work area that are older than the session.
-  Newer ones are most likely the agent's own
+- `rm -r`, `rm -rf`, `find -delete` and, on this machine, a plain `rm` outside
+  the work area or in `XY_SAFETY_ASK_DIRS`, unless the agent made all of it
+  itself. In an `XY_SAFETY_ALLOW_DIRS` directory that also holds for the folders
+  directly in it
+- Deleting the project itself, its `.git`, a `.claude/worktrees/` entry, or a
+  path that starts with a variable whose value the command doesn't show
 - `git push --force` / `-f` / `+ref`
-- `git reset --hard` outside worktrees (allowed inside `.claude/worktrees/`)
-- `git clean -f`, `git checkout -- .`, `git restore .`
+- `git reset --hard`, `git checkout -- .` and `git restore .` if there are
+  uncommitted changes, or commits that the target of the reset doesn't have. A
+  reset inside `.claude/worktrees/` is always allowed
+- `git clean -f`. This and the rule above don't hold in temp directories
 - `DROP TABLE` / `TRUNCATE` (case-insensitive), unless only printed or searched
-- `Write` / `Edit` outside the work area. Other worktrees of the same
-  repository, its `working_logs/`, and Claude's plan and memory files are fine
+- `Write` / `Edit` outside the work area and `XY_SAFETY_ASK_DIRS`. Other
+  worktrees of the same repository, its `working_logs/`, and Claude's plan and
+  memory files are fine
+
+An agent made something itself if it, or a folder around it, holds nothing that
+was last changed before the session first mentioned it
+(`CommandCheck.check_unsure`). What an agent finds, by `ls` or in a message, was
+there before that.
+
+- The mention comes from the transcripts of the session and its subagents: the
+  first entry with the name of the folder and that of its parent
+- The dates come from one read-only `find` script. On another machine it runs
+  through the agent's own ssh arguments, which takes a second or two. If the
+  look fails or takes longer than a minute, the user decides
+- It goes by the time of the last change, because NFS has no creation times and
+  `chmod -R` renews the ctime. So files unpacked with their old dates aren't
+  the agent's, and what others put into its folder later is
 
 It parses the command line (`shell_parse.py`) rather than matching its text, and
 follows `cd`, variables, `bash -c`, `ssh`, `xargs` and `find -exec`. Script
 files and other languages aren't read, so it prevents accidents, not intent.
 
-The user decides, on a card in the agent's chat, about:
-
-- Each `Write` and `Edit` in `XY_SAFETY_ASK_DIRS`. Of the listed directories,
-  project and temp directories around a path, the innermost decides
-- Each command with a comment `# ask user: <reason>`, whatever it does. The
-  comment holds for the commands below it, up to the next one, so a single
-  command is a whole cleanup, grouped by reason. Every command blocked above
-  can be asked for this way, except a forced push and the deletion of whole
-  places: the project, its `.git`, other worktrees, home, temp, a directory
-  from the settings. Agents learn about it from the message of a blocked call
-  and from the instructions of the MCP server
+Everything else runs without a question. The user decides, on a card in the
+agent's chat, about each command with a comment `# ask user: <reason>`, whatever
+it does. The comment holds for the commands below it, up to the next one, so a
+single command is a whole cleanup, grouped by reason. Every command blocked
+above can be asked for this way, except a forced push and the deletion of whole
+places: the project, its `.git`, other worktrees, home, temp, a directory from
+the settings. Agents learn about it from the message of a blocked call and from
+the instructions of the MCP server.
 
 The script posts the call to `/api/hooks/agent-outside-change`, which shows the
 card with a short review (`outside_changes.py`) and answers when the user has. A
@@ -250,8 +264,13 @@ measured (size, last change, doesn't exist), so that it checks each item again.
   `--dangerously-skip-permissions` ignores it below every `.claude` folder
 - When a hook reaches the `timeout` of its entry, Claude Code runs the call. The
   script ends ten minutes earlier
-- "Allow all edits in ..." is kept in memory, until the agent stops or Xylocopa
-  restarts
+
+After a `Write` or `Edit` in `XY_SAFETY_ASK_DIRS`, `PostToolUse` puts the change
+on a card without buttons, one for each agent and folder. It shows a diff from
+the text before the agent's first edit to the current one. Of the listed
+directories, project and temp directories around a path, the innermost decides
+whether that applies. The card's data is kept in memory: after a restart the
+next edit begins a new one.
 
 ## Programs that a project starts
 
