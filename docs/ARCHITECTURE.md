@@ -234,12 +234,17 @@ there before that.
   through the agent's own ssh arguments, which takes a second or two. If the
   look fails or takes longer than a minute, the user decides
 - It goes by the time of the last change, because NFS has no creation times and
-  `chmod -R` renews the ctime. So files unpacked with their old dates aren't
-  the agent's, and what others put into its folder later is
+  `chmod -R` renews the ctime. Where the file system has one, the folder itself
+  must be new as well: `Edit` replaces files, so a skill whose only file was
+  edited would look new otherwise
+- So files unpacked with their old dates aren't the agent's, while a single file
+  that it edited and what others put into its folder later are
 
 It parses the command line (`shell_parse.py`) rather than matching its text, and
-follows `cd`, variables, `bash -c`, `ssh`, `xargs` and `find -exec`. Script
-files and other languages aren't read, so it prevents accidents, not intent.
+follows `cd`, variables, links, `bash -c`, `ssh`, `xargs` and `find -exec`. It
+expects that things go wrong: in `cd a && make; rm -rf *` there may be no `a`,
+and in `make && D=/x; rm -rf $D/*` D may not be set. Script files and other
+languages aren't read, so it prevents accidents, not intent.
 
 Everything else runs without a question. The user decides, on a card in the
 agent's chat, about each command with a comment `# ask user: <reason>`, whatever
