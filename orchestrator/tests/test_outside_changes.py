@@ -416,6 +416,17 @@ def test_review_of_a_list(world):
     assert temporary["targets"] == [{"path": "1"}, {"path": "2"}]
 
 
+def test_review_of_a_link(world):
+    """`rm -r link` removes the link, `rm -r link/` what it points to."""
+    (world.path / "runs/a/x").write_text("x" * 1500)
+    link = world.path / "runs/link"
+    link.symlink_to("a")
+    assert review(world, bash(f"rm -rf {link}"))["groups"][0]["targets"] == [
+        {"path": str(link), "note": "only a link, what it points to stays"}]
+    [target] = review(world, bash(f"rm -rf {link}/"))["groups"][0]["targets"]
+    assert (target["path"], target["size"]) == (f"{world.path}/runs/a", "1 file, 1.5 KB")
+
+
 def test_long_list(world, monkeypatch):
     monkeypatch.setattr(outside_changes, "_MEASURE_SECONDS", -1)
     [group] = review(world, bash("rm -rf " + " ".join(f"{world.path}/runs/{i}" for i in ["a", *range(300)])))["groups"]

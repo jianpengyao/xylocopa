@@ -528,6 +528,8 @@ class CommandCheck:
             whole = path.endswith("/")
         path = _normal(path, scope.remote)
         written = _normal(os.path.join(directory or "/", shown), scope.remote)
+        if target.endswith("/") and not scope.remote and os.path.islink(written):
+            written = os.path.realpath(written)  # `rm -r link/` empties the folder behind the link
         problem = (self.area.remote_delete_problem(scope.remote, path, written, scope.reason) if scope.remote
                    else self.area.delete_problem(path, whole, written, scope.reason))
         if not problem:
