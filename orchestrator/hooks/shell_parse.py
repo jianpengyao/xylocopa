@@ -31,7 +31,7 @@ _NAME = re.compile(r"[A-Za-z_][A-Za-z0-9_]*")
 _ASSIGN = re.compile(r"([A-Za-z_][A-Za-z0-9_]*)(?:[\[\ue012][^\]]*\])?\+?=")
 _ASK = re.compile(r"ask(?: the)?[ _-]?user\s*[:：]\s*", re.I)
 # ${x} ${x[i]} ${x:-default} ${x:?message} ${x%/}; other forms read as unknown.
-_BRACE_VAR = re.compile(r"([A-Za-z_][A-Za-z0-9_]*)(?:\[[^\]]*\])?(?::?[-=](.*)|:?\?.*|%/)?", re.S)
+_BRACE_VAR = re.compile(r"([A-Za-z_][A-Za-z0-9_]*)(?:\[[^\]]*\])?(?::?[-=](.*)|(:?\?).*|%/)?", re.S)
 _OPERATORS = (";;&", "&>>", "<<<", "<<-", "&&", "||", ";;", ";&", "|&", "&>",
               ">>", ">|", ">&", "<&", "<>", "<<", ";", "&", "|", "(", ")", "<", ">", "\n")
 _REDIRECTS = {"<", ">", ">>", ">|", ">&", "<&", "<>", "&>", "&>>", "<<", "<<-", "<<<"}
@@ -42,6 +42,8 @@ _MAX_DEPTH = 6
 _LEADING = {"if", "then", "elif", "else", "do", "while", "until", "!", "{", "}", "time", "fi", "done", "esac"}
 _OPENS = {"if", "while", "until", "for", "case", "select"}
 _CLOSES = {"fi", "done", "esac"}
+# A `cd` to a directory that isn't there counts as one that fails, see Scope._cd.
+_RARELY_FAIL = {"cd", "pushd", "echo", "printf", "export", "local", "declare", "set", "unset", "source", ".", "mkdir", "true", ":"}
 
 
 class ShellSyntaxError(ValueError):
@@ -51,6 +53,11 @@ class ShellSyntaxError(ValueError):
 def show(text: str) -> str:
     """An expanded word as it should appear in a message."""
     return text.translate(_FROM_GLOB).replace(UNKNOWN, "$?").replace(SPLIT, " ")
+
+
+def unquoted(text: str) -> str:
+    """Text as it is in an expanded word if it isn't quoted: with glob markers."""
+    return text.translate(_TO_GLOB)
 
 
 def _braces(word: str) -> list:
@@ -85,7 +92,8 @@ def reasons_in(text: str) -> list:
 #
 # Tokens: ("op", text), ("word", parts) and ("note", text) for a comment.  Parts:
 #   ("s", text, quoted)            literal text
-#   ("v", name, default, quoted)   variable; default = parts of ${x:-default}
+#   ("v", name, default, quoted)   variable; default = parts of ${x:-default},
+#                                  False for ${x:?}
 #   ("c", tokens)                  command or process substitution
 #   ("l", tokens)                  array literal
 #   ("u",)                         anything else that expands to unknown text
@@ -273,6 +281,8 @@ class _Tokenizer:
                 if match.group(2) is not None:
                     words = [t for t in tokenize(match.group(2)) if t[0] == "word"]
                     default = words[0][1] if words else [("s", "", True)]
+                elif match.group(3):
+                    default = False
                 parts.append(("v", match.group(1), default, quoted))
             else:
                 parts.append(("u",))
@@ -337,19 +347,29 @@ class Scope:
     def __init__(self, visit, directories, variables=None, remote="", depth=0, reason=None):
         self.visit, self.directories, self.remote, self.depth = visit, directories, remote, depth
         self.variables = dict(variables or {})
+        self.exported: set = set()
         self.reason = reason
         self._reason_open = False  # no command since it began: more comment lines belong to it
         self._nesting = 0
         self._errexit = False
+        self._operator = ""  # && or || before the current command
+        self._skipped: dict = {}  # where it is if one of them skipped what is behind it: operator -> directories
+        self._can_fail = False  # something in this chain
+        self._unset: dict = {}  # variables set behind it: name -> the values if it does
 
     @property
     def cwd(self):
         return self.directories[0]
 
-    def child(self, remote: str = "") -> "Scope":
+    def child(self, remote: str = "", process: bool = False) -> "Scope":
+        """`process`: another shell, which only gets the exported variables."""
         if remote:
             return Scope(self.visit, [None], {}, remote, self.depth + 1, self.reason)
-        return Scope(self.visit, self.directories, self.variables, self.remote, self.depth + 1, self.reason)
+        variables = {name: values for name, values in self.variables.items()
+                     if not process or name in self.exported or name in os.environ}
+        child = Scope(self.visit, self.directories, variables, self.remote, self.depth + 1, self.reason)
+        child.exported = set(self.exported)
+        return child
 
     def run_text(self, script: str, bodies=()):
         if self.depth <= _MAX_DEPTH:
@@ -381,6 +401,7 @@ class Scope:
                 if not words:
                     self._nesting += (plain in _OPENS) - (plain in _CLOSES)
                     if plain in _LEADING:
+                        self._operator, self._can_fail = "", False  # a && { b; c; }: c runs if b does
                         continue
                 words.append(value)
             elif value in _REDIRECTS:
@@ -391,9 +412,12 @@ class Scope:
                     self._reason_open = False
                 words, texts, skip_next = [], [], False
                 if value == "(":
-                    stack.append((self.directories, dict(self.variables)))
-                elif value == ")" and stack:
-                    self.directories, self.variables = stack.pop()
+                    stack.append((self.directories, dict(self.variables), self._skipped))
+                    self._operator, self._skipped, self._can_fail = "", {}, False
+                elif value != "\n" or not self._operator or tokens[index - 1][0] != "op":
+                    self._go_on(value)
+                    if value == ")" and stack:
+                        self.directories, self.variables, self._skipped = stack.pop()
 
     def _note(self, text: str):
         mark = _ASK.match(text)
@@ -422,20 +446,26 @@ class Scope:
             return
         command = Command(argv, texts, self)
         name, rest = command.name(), words[count + 1:]
+        self._can_fail |= name not in _RARELY_FAIL
         if name in ("cd", "pushd"):
-            self._cd(command, certain=operator in ("&&", "||"))
+            self._cd(command, operator)
         elif name == "set":
             self._errexit |= any(re.match(r"-[a-z]*e", t) for t in command.texts(1))
         elif name in ("export", "declare", "local", "readonly", "typeset"):
             for word in rest:
                 if self._is_assignment(word):
                     self._assign(word)
+            if name == "export" or any(re.match(r"-[a-zA-Z]*x", text) for text in command.texts(1)):
+                self.exported.update(found.group() for found in map(_NAME.match, command.texts(1)) if found)
         elif name in ("read", "mapfile", "readarray"):
             for text in command.texts(1):
                 self.variables[text] = [UNKNOWN]
         elif name == "unset":
             for text in command.texts(1):
                 self.variables.pop(text, None)
+        elif name in ("exit", "return", "break", "continue"):
+            if self._skipped:  # cd a || exit
+                self.directories = []
         elif name in ("for", "select"):
             texts_after = command.texts(1)
             if texts_after:
@@ -453,21 +483,52 @@ class Scope:
             elif part[0] == "v" and part[2]:
                 self._substitutions(part[2])
 
-    def _cd(self, command: Command, certain: bool):
-        """A failed `cd` leaves the shell where it was, and after `;` the script
-        goes on there. `certain`: what follows only runs if it worked."""
+    def _go_on(self, operator: str):
+        """What && or || skipped, such as a `cd` or an assignment, may have to be
+        taken into account from here on. If && skips something, it goes on behind
+        the next || or behind the chain, and the other way round."""
+        for skipping in {"&&": ["||"], "||": ["&&"]}.get(operator, ["&&", "||"]):
+            self.directories = self._any_of(self.directories, self._skipped.pop(skipping, []))
+        if operator != self._operator:
+            for name, values in self._unset.items():
+                self.variables[name] = self._any_of(self.variables.get(name, []), values)
+            self._unset = {}
+        self._operator = operator if operator in ("&&", "||") else ""
+        self._can_fail &= bool(self._operator)
+
+    def _cd(self, command: Command, operator: str):
+        """A failed `cd` leaves the shell where it was, and the script goes on there."""
         targets = [a for a in command.argv[1:] if a not in (["-P"], ["-L"], ["--"])]
         values = targets[0] if targets else self._variable("HOME") or [UNKNOWN]
-        path = values[0]
-        if len(values) != 1 or path == "-" or any(mark in path for mark in UNKNOWN + SPLIT + GLOB_CHARS):
-            moved = None
-        elif os.path.isabs(path) or self.cwd:
-            moved = os.path.normpath(os.path.join(self.cwd or "/", path))
+        path, moved, stayed = values[0], [], []
+        for directory in self.directories:
+            if (len(values) != 1 or path == "-" or any(mark in path for mark in UNKNOWN + SPLIT + GLOB_CHARS)
+                    or not (os.path.isabs(path) or directory)):
+                moved.append(None)
+            else:
+                place = os.path.join(directory or "/", path)
+                moved.append(os.path.normpath(place))
+                if not self.remote and os.path.isdir(place):
+                    if not os.path.isdir(moved[-1]):  # link/.. is beside the link, and only if that isn't there, the real one
+                        moved[-1] = os.path.realpath(place)
+                    continue
+            stayed.append(directory)
+            self._can_fail |= not self.remote
+        chained = operator in ("&&", "||")
+        if self.remote and chained or self._errexit and not chained:
+            stayed = []  # it can't be seen there whether the directory exists
+        if self._operator and not self.remote:
+            self._skipped.setdefault(self._operator, []).extend(self.directories)
+        if chained:
+            failed = operator == "||"
+            self._skipped.setdefault(operator, []).extend(moved if failed else stayed)
+            self.directories = failed and stayed or moved
         else:
-            moved = None
-        if not self.remote and moved and os.path.isdir(moved):
-            certain = True
-        self.directories = [moved] if certain or self._errexit else [moved, *self.directories][:_MAX_VALUES]
+            self.directories = self._any_of(moved, stayed)
+
+    @staticmethod
+    def _any_of(*lists) -> list:
+        return list(dict.fromkeys(value for values in lists for value in values))[:_MAX_VALUES]
 
     # -- variables and expansion ---------------------------------------------
 
@@ -489,6 +550,8 @@ class Scope:
             values = [a + b for a in (old or [""]) for b in values]
         elif self._nesting > 0:  # inside if/for/while/case: either value may hold
             values = old + [v for v in values if v not in old]
+        elif self._can_fail or self._operator == "||":
+            self._unset.setdefault(name, self._variable(name) or [""])
         self.variables[name] = values if len(values) <= _MAX_VALUES else [UNKNOWN]
 
     def _variable(self, name: str):
@@ -510,9 +573,9 @@ class Scope:
                 values = [part[1]]
             elif kind == "v":
                 values = self._variable(part[1])
-                if part[2] is not None and (values is None or values == [""]):
-                    values = self.expand(part[2])
-                elif values is None:
+                if part[2] is not None:  # not for an empty value
+                    values = [v for v in values or [] if v] + (self.expand(part[2]) if part[2] and "" in (values or [""]) else [])
+                if not values:
                     values = [UNKNOWN]
                 if not part[3]:
                     values = [re.sub(r"\s+", SPLIT, v.translate(_TO_GLOB)) for v in values]

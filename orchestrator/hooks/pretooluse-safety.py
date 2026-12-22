@@ -41,7 +41,6 @@ from __future__ import annotations  # runs on whatever python3 the agent has
 
 import contextlib
 import fnmatch
-import functools
 import glob
 import json
 import os
@@ -57,7 +56,7 @@ _HERE = os.path.dirname(os.path.realpath(__file__))
 sys.path[:0] = [_HERE, os.path.dirname(_HERE)]
 
 import env_file  # noqa: E402
-from shell_parse import GLOB_CHARS, UNKNOWN, WILD, Scope, reasons_in, show  # noqa: E402
+from shell_parse import GLOB_CHARS, UNKNOWN, WILD, Scope, reasons_in, show, unquoted  # noqa: E402
 
 ALLOW_DIRS_KEY = "XY_SAFETY_ALLOW_DIRS"
 ASK_DIRS_KEY = "XY_SAFETY_ASK_DIRS"
@@ -109,6 +108,7 @@ TEXT_ONLY = {"cat", "tee", "echo", "printf", "grep", "egrep", "fgrep", "rg", "se
 QUIET = {"rm", "find", "echo", "printf", "ls", "du", "df", "test", "[", "[[", "true", ":", "set"} | SCRIPTED
 NO_SQL = "destructive database operations (DROP TABLE / TRUNCATE) are prohibited."
 SQL = re.compile(r"\b(DROP\s+TABLE|TRUNCATE\s+(?:TABLE|ONLY))\b", re.IGNORECASE)
+FOUND = re.compile(r"{}|" + re.escape(unquoted("{}")))  # what `find -exec` puts in
 
 
 class Blocked(Exception):
@@ -431,8 +431,10 @@ class CommandCheck:
         mention in the session: what an agent finds, by `ls` or in a message, was
         there before that. What doesn't exist is fine, too.
 
-        Older means last changed. Not every file system tells when a file was
-        made, and `chmod -R` renews the ctime of old ones."""
+        Older means last changed: not every file system tells when a file was
+        made, and `chmod -R` renews the ctime of old ones. If it does tell, the
+        thing itself must have been made since then, too. Edit replaces files, so
+        a folder with one edited file has nothing old in it."""
         around = {(unsure.host, place): self.area.folders_around(place.rstrip("/"), unsure.host)
                   for unsure in self.unsure for place in unsure.places}
         mentioned = self.area.first_mentioned({folder for folders in around.values() for folder in folders}) if around else {}
@@ -440,15 +442,17 @@ class CommandCheck:
             deletes = [unsure for unsure in self.unsure if unsure.host == host]
             script = ['there() { [ -e "$1" ] || [ -L "$1" ]; }',
                       'link() { for path; do [ ! -L "$path" ] || return 0; done; return 1; }',
-                      'new() { since=$1; shift; [ -z "$(find "$@" ! -newermt "$since" -print -quit 2>&1)" ]; }']
+                      'new() { from=$1 since=$2; shift 2; [ -z "$(stat -c %W "$@" 2>/dev/null | '
+                      'awk "\\$1 > 0 && \\$1 < $from"; find "$@" ! -newermt "$since" -print -quit 2>&1)" ]; }']
             for index, place in ((i, place) for i, delete in enumerate(deletes) for place in delete.places):
                 tests, no_link = [f"! there {_for_shell(place)}"], ""
                 for folder in around[host, place]:
-                    since = time.strftime("%Y-%m-%d %H:%M:%S UTC", time.gmtime(mentioned[folder] - CLOCK_MARGIN))
+                    start = int(mentioned[folder] - CLOCK_MARGIN)
+                    since = f"{start} '{time.strftime('%Y-%m-%d %H:%M:%S UTC', time.gmtime(start))}'"
                     # With a slash, find goes to what a link points to. It doesn't follow the links
                     # in there, so a folder above one says nothing about the place.
                     path = place if folder == place.rstrip("/") else folder + "/"
-                    tests.append(f"{{ {no_link}new '{since}' {_for_shell(path)}; }}")
+                    tests.append(f"{{ {no_link}new {since} {_for_shell(path)}; }}")
                     if path.endswith("/"):
                         no_link += f"! link {_for_shell(folder)} && "
                 script.append(" || ".join([*tests, f"echo old {index}"]))
@@ -507,18 +511,23 @@ class CommandCheck:
                               "unknown. Use an absolute path.")
             path = os.path.join(directory, path)
         head, glob, rest = _split_at_glob(path)
-        if glob and ".." in rest.split("/"):
+        # Only a pattern that begins with a dot finds names that do. `.*` finds `..`, too.
+        hidden = show(glob) if glob[:1] == "." else ""
+        if glob and (".." in rest.split("/") or rest.strip("/") and fnmatch.fnmatchcase("..", hidden)):
             raise Blocked(f"can't tell what `{verb} {shown}` deletes. Write the path out literally.")
+        if not scope.remote and not scope.reason:  # with a reason, the user gets a list of what the globs find
+            for place in _behind_links(os.path.join(directory or "/", target)):
+                self._delete(verb, place, None, scope, only_files)
         if glob and not rest.strip("/") and not re.sub(f"[.{GLOB_CHARS}]", "", glob):
             path, whole = head, True      # dir/* empties dir
         elif glob:
-            name = next((n for n in (".git", ".claude") if fnmatch.fnmatchcase(n, show(glob))),
+            name = next((n for n in (".git", ".claude") if fnmatch.fnmatchcase(n, hidden)),
                         re.sub(f"[{GLOB_CHARS}]", "x", glob))
             path, whole = os.path.join(head, name, rest.strip("/")), False
         else:
             whole = path.endswith("/")
-        path = os.path.normpath(path)
-        written = os.path.normpath(os.path.join(directory or "/", shown))
+        path = _normal(path, scope.remote)
+        written = _normal(os.path.join(directory or "/", shown), scope.remote)
         problem = (self.area.remote_delete_problem(scope.remote, path, written, scope.reason) if scope.remote
                    else self.area.delete_problem(path, whole, written, scope.reason))
         if not problem:
@@ -529,12 +538,15 @@ class CommandCheck:
             problem = HOW_TO_ASK
         message = f"{verb} {shown}{'' if os.path.isabs(target) else f' (in {directory})'}: {problem}."
         if HOW_TO_ASK not in problem:
-            raise Blocked(message)
-        if glob and whole:
+            unset = " and ".join(f"${name}" for name, values in scope.variables.items() if "" in values[1:])
+            raise Blocked(f"if {unset} isn't set, {message}" if unset else message)
+        behind_link = target.endswith("/")
+        if glob and whole and not behind_link:
             places = [path + "/"]
         else:  # an unknown part may be anything or empty
             full, by_find, _ = os.path.join(directory or "/", target).partition("/{}")
-            places = [os.path.normpath(p) + ("/" if whole else "") for p in dict.fromkeys([full, full.replace(UNKNOWN, "")])]
+            places = [_normal(p, scope.remote) + ("/" if whole or behind_link else "")
+                      for p in dict.fromkeys([full, full.replace(UNKNOWN, "")])]
             if by_find:  # the root of `find` and what it finds in there
                 places += [place + "/" for place in places]
         for place in places:  # mv data old; rm -rf old
@@ -548,7 +560,7 @@ class CommandCheck:
         paths = [word for word in words if word and not word.startswith("-")]
         for directory in command.scope.directories:
             # "/" stands for a place that isn't known. It isn't the agent's own.
-            places = [os.path.normpath(os.path.join(directory or "/", path))
+            places = [_normal(os.path.join(directory or "/", path), command.scope.remote)
                       if path[0] != UNKNOWN and (directory or os.path.isabs(path)) else "/" for path in paths]
             targets = places if any(word.startswith(("-t", "--target")) for word in words) else places[-1:]
             self.moves.append((command.scope.remote, [to for to in targets if to != "/"], places))
@@ -557,7 +569,7 @@ class CommandCheck:
         """`find ROOT... -exec COMMAND {} +` and `-delete` work on things below its roots."""
         words = command.texts(1)
         start = next((i for i, w in enumerate(words) if w in ("-exec", "-execdir", "-ok", "-okdir")), len(words))
-        inner = [show_unknown(w) for w in words[start + 1:]]
+        inner = words[start + 1:]
         inner = inner[:next((i for i, w in enumerate(inner) if w in (";", "+")), len(inner))]
         roots = []
         for word in words[:start]:
@@ -572,7 +584,7 @@ class CommandCheck:
             if not inner:
                 continue
             run = command.tail(0)
-            run.argv = [[w.replace("{}", os.path.join(root, "{}"))] for w in inner]
+            run.argv = [[FOUND.sub(lambda _: os.path.join(root, "{}"), w)] for w in inner]
             if run.name() in CHECKED:
                 self.visit(run)
 
@@ -636,10 +648,9 @@ class CommandCheck:
             if piped:  # xargs -I{} rm -rf dir/{}
                 options = [show(values[0]) for values in command.argv[1:index]] + [""]
                 mark = next((o[2:] or after for o, after in zip(options, options[1:]) if o.startswith("-I")), "{}")
-                plain = [[show_unknown(v) for v in values] for values in inner.argv]
-                if any(mark in v for values in plain for v in values):
-                    inner.argv = [[v.replace(mark, UNKNOWN) for v in values] for values in plain]
-                    piped = False
+                filled = [[v.replace(unquoted(mark), UNKNOWN).replace(mark, UNKNOWN) for v in values] for values in inner.argv]
+                piped = filled == inner.argv
+                inner.argv = filled
             self.visit(inner, piped)
             return
         self.programs.add(name)
@@ -652,7 +663,7 @@ class CommandCheck:
                 continue
             if option.startswith("-") and "c" in option:
                 for script in command.argv[index + 1] if index + 1 < len(command.argv) else []:
-                    command.scope.child().run_text(show_unknown(script))
+                    command.scope.child(process=True).run_text(show_unknown(script))
                 return
             if option.startswith("-") and "s" in option:
                 break  # -s: stdin is the script, what follows are its arguments
@@ -660,7 +671,7 @@ class CommandCheck:
                 self.programs.add(option)
                 return
         for body in command.bodies:
-            command.scope.child().run_text(body)
+            command.scope.child(process=True).run_text(body)
 
     def _ssh(self, command):
         """ssh [OPTIONS] HOST [OPTIONS] [COMMAND...]"""
@@ -692,6 +703,38 @@ def show_unknown(script: str) -> str:
 def _joined(argv: list) -> list:
     """The words as the one script eval/ssh would run (first value of each)."""
     return [show_unknown(" ".join(values[0] for values in argv))] if argv else []
+
+
+def _normal(path: str, remote: str = "") -> str:
+    """Without `..`. Behind a symlink that is the parent of what the link points
+    to, which can only be seen on this machine."""
+    if remote:
+        return os.path.normpath(path)
+    place = "/"
+    for part in path.split("/"):
+        if part == "..":
+            place = os.path.dirname(os.path.realpath(place))
+        elif part not in ("", "."):
+            place = os.path.join(place, part)
+    return place
+
+
+def _behind_links(path: str) -> list:
+    """The places behind symlinks to which a path leads whose folders aren't all
+    known: other/x for */x if there is a link to other/."""
+    folder, _, name = path.rpartition("/")
+    pieces = re.split(f"({WILD.pattern})", folder)
+    known = pieces[0].rpartition("/")[0]
+    really = os.path.realpath(known or "/").rstrip("/")
+    # Every second piece is a wild one.
+    pattern = "".join((show(piece) if re.match(r"[*?[][^$]*$", show(piece)) else "*") if index % 2 else glob.escape(piece)
+                      for index, piece in enumerate(pieces))
+    found = []
+    for match in glob.iglob(pattern) if len(pieces) > 1 else ():
+        real = os.path.realpath(match)
+        if real != really + match[len(known):] and os.path.isdir(real):
+            found.append(os.path.join(real, name))
+    return found
 
 
 def _for_shell(path: str) -> str:

@@ -437,10 +437,79 @@ def test_a_link_in_its_own_folder(own):
         assert "the user has to agree first" in (own.problem(command.format(own.runs)) or ""), command
 
 
+def test_links_in_the_project(own):
+    """They may lead out of it, also if only a glob or `..` goes through them."""
+    project = own.path / "proj"
+    (project / "data").symlink_to(own.runs / "old1")
+    (project / "src/ckpt").mkdir(parents=True)
+    for command in ("rm -rf */ckpt", "rm -rf d*/", "rm -rf ./$NAME/ckpt", "rm */log", "for d in d*/; do rm -rf $d; done",
+                    "for d in *; do rm -rf $d/ckpt; done", "rm -rf data/../old1", "cd data && rm -rf ../old1",
+                    "find d*/ -name log -delete", "ls data | xargs -I{} rm -rf d*/{}"):
+        assert "the user has to agree first" in (own.problem(command) or ""), command
+    for command in ("rm -rf d*", "rm -rf */gone", "rm -rf src/../src", "rm -rf s*/ckpt", "cd data && cd ../src && rm -rf ckpt"):
+        assert own.problem(command) is None, command
+
+
+def test_a_cd_that_may_fail(own):
+    """In the project `../runs/old1` is another place than in a folder that isn't there."""
+    for command in ("cd gone; rm -rf ../runs/old1", "cd gone && ls; rm -rf ../runs/old1", "cd gone && ls\nrm -rf ../runs/old1",
+                    "cd gone; cd ../runs && rm -rf old1", "cd gone && ls && true || rm -rf ../runs/old1",
+                    "cd gone || rm -rf ../runs/old1", "cd gone || (exit 1); rm -rf ../runs/old1", "cd gone &&\n(ls); rm -rf ../runs/old1",
+                    "ls && cd ../runs; rm -rf ../runs/old1", "cd ../runs || cd ../proj; rm -rf old1"):
+        assert "the user has to agree first" in (own.problem(command) or ""), command
+    (own.path / "proj/there").mkdir()
+    for command in ("cd gone && rm -rf ../runs/old1", "cd gone || exit 1\nrm -rf ../runs/old1", "cd there && ls; rm -rf ../runs/old1",
+                    "cd gone || exit 1 && rm -rf ../runs/old1", "cd gone &&\nrm -rf ../runs/old1", "ls && { cd gone && rm -rf ../runs/old1; }",
+                    "cd gone && ls; rm -rf ../runs/run1"):
+        assert own.problem(command) is None, command
+    assert "whole project" in own.problem("mkdir there && cd there; rm -rf *")
+    assert own.problem("mkdir there && cd there && rm -rf *") is None
+
+
+def test_a_variable_that_may_not_be_set(own):
+    for command in ("ls gone && R={0}/run1; rm -rf \"$R\"/*", "cd gone && R={0}/run1\nrm -rf $R/ckpt",
+                    "R={0}/old1; ls gone && R={0}/run1; rm -rf $R", "R=$(cat r) || R={0}/run1; rm -rf $R",
+                    "ls || R={0}/run1 && rm -rf $R/*", "ls gone && R={0}/run1 || rm -rf $R/*"):
+        assert own.problem(command.format(own.runs)), command
+    for command in ("ls gone && R={0}/run1 && rm -rf $R/ckpt", "cd .. && R={0}/run1; rm -rf $R/ckpt",
+                    "ls gone && (R={0}/run1; rm -rf $R/ckpt)", "ls && {{ R={0}/run1; rm -rf $R/ckpt; }}",
+                    "mkdir -p a && export R={0}/run1; rm -rf $R/ckpt", "R={0}/run1; ls gone && rm -rf $R/ckpt",
+                    "ls gone && R={0}/run1; rm -rf ${{R:?}}/ckpt", "ls gone && R={0}/run1; rm -rf \"${{R:-{0}/run1}}\"/*"):
+        assert own.problem(command.format(own.runs)) is None, command
+    assert own.problem(f"ls gone && R={own.runs}/run1; rm -rf $R/ckpt").startswith("if $R isn't set, rm -rf /ckpt: that is a home")
+    assert "starts with a variable" in own.problem("rm -rf ${R:?}/ckpt")
+    # another shell doesn't have it
+    for shell in ("bash -c 'rm -rf \"$R\"/*'", "timeout 9 bash <<'EOF'\nrm -rf $R/ckpt\nEOF"):
+        assert "starts with a variable" in own.problem(f"R={own.runs}/run1; {shell}"), shell
+        assert own.problem(f"export R={own.runs}/run1; {shell}") is None, shell
+        assert own.problem(f"R={own.runs}/run1; export R; {shell}") is None, shell
+    assert own.problem(f"R={own.runs}/run1; (rm -rf $R/ckpt); eval 'rm -rf $R/ckpt'; bash -c \"rm -rf $R/ckpt\"") is None
+
+
+def test_globs_and_braces_beside_the_place_for_a_name(own):
+    for command in ("ls | xargs -I{{}} rm -rf {}/{{run1,old1}}/{{}}", "ls | xargs -I% rm -rf {}/o*/%",
+                    "find . -exec rm -rf {}/old* ';'", "find {}/.* -delete"):
+        problem = own.problem(command.format(own.runs)) or ""
+        assert "the user has to agree first" in problem or "Write the path out" in problem, command
+    assert own.problem(f"ls | xargs -I{{}} rm -rf {own.runs}/run1/{{}}") is None
+
+
 def test_one_old_file_is_enough(own):
     old = own.runs / "run1/ckpt/1.pt"
     os.utime(old, (1, 1))
     assert "the user has to agree first" in own.problem(f"rm -rf {own.runs}/run1")
+
+
+def test_a_folder_in_which_it_edited_everything(own, monkeypatch):
+    """Edit replaces the file, so only the folder itself is still old. As it can't
+    be made in the past here, all else happens an hour later."""
+    monkeypatch.setattr(hook, "CLOCK_MARGIN", -HOUR)
+    own.make("skill", -2)
+    if subprocess.run(["stat", "-c", "%W", own.runs / "skill"], capture_output=True, text=True).stdout.strip() in ("", "0", "-"):
+        pytest.skip("this file system doesn't tell when a folder was made")
+    own.said(0, f"cat {own.runs}/skill/x")
+    for command in ("rm -rf {}/skill", "rm -rf {}/skill/*", "ssh cluster 'rm -rf {}/skill'"):
+        assert "the user has to agree first" in (own.problem(command.format(own.runs)) or ""), command
 
 
 def test_what_a_subagent_did_is_part_of_the_session(own):
