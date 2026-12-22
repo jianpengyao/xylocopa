@@ -42,6 +42,7 @@ from sqlalchemy.orm import Session
 
 from config import PORT
 from models import Project
+from outside_changes import HOOK_ARGUMENTS
 
 logger = logging.getLogger("orchestrator.project_programs")
 
@@ -357,7 +358,8 @@ def _is_own_hook(hook) -> bool:
     if hook.get("type") == "http":
         return bool(re.fullmatch(rf"http://localhost:{PORT}/api/hooks/[\w-]+", str(hook.get("url"))))
     script = os.path.join(_ORCHESTRATOR, "hooks", "pretooluse-safety.py")
-    return hook.get("type") == "command" and os.path.normpath(str(hook.get("command"))) == script
+    command = str(hook.get("command")).removesuffix(HOOK_ARGUMENTS)
+    return hook.get("type") == "command" and os.path.normpath(command) == script
 
 
 def _is_template_group(event: str, group) -> bool:

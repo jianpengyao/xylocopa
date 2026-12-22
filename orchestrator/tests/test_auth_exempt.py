@@ -51,6 +51,7 @@ PUBLIC_ROUTES = {
     ("POST", "/api/hooks/agent-tool-activity"),
     ("POST", "/api/hooks/agent-permission"),
     ("POST", "/api/hooks/agent-permission-request"),
+    ("POST", "/api/hooks/agent-outside-change"),
     ("POST", "/api/hooks/agent-session-start"),
     ("POST", "/api/hooks/emit-message"),
     # diagnostics the login/locked screen still sends

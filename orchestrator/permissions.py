@@ -11,6 +11,8 @@ import logging
 import time
 from dataclasses import dataclass, field
 
+from outside_changes import Allowed
+
 logger = logging.getLogger("orchestrator.permissions")
 
 # Tools that are always safe — auto-allow even for supervised agents.
@@ -34,6 +36,8 @@ class PermissionRequest:
     decision: str | None = None   # "allow" / "deny"
     reason: str | None = None
     updated_input: dict | None = None   # updatedInput payload for AskUserQuestion answers
+    outside: bool = False       # a change in XY_SAFETY_ASK_DIRS (outside_changes.py)
+    folder: str | None = None   # what "Allow all edits in <folder>" on its card covers
 
 
 class PermissionManager:
@@ -42,6 +46,7 @@ class PermissionManager:
     def __init__(self):
         self._pending: dict[str, PermissionRequest] = {}     # request_id → request
         self._always_allow: dict[str, set[str]] = {}         # agent_id → {"Bash", "Edit", ...}
+        self.outside = Allowed()                             # changes in XY_SAFETY_ASK_DIRS
 
     # ------------------------------------------------------------------
     # Always-allow rules
@@ -61,6 +66,7 @@ class PermissionManager:
     def clear_agent(self, agent_id: str):
         """Remove all rules and deny pending requests for a stopped agent."""
         self._always_allow.pop(agent_id, None)
+        self.outside.clear_agent(agent_id)
         # Deny any pending requests (agent is stopping)
         to_remove = [rid for rid, req in self._pending.items() if req.agent_id == agent_id]
         for rid in to_remove:
@@ -76,11 +82,11 @@ class PermissionManager:
     # ------------------------------------------------------------------
     def create_request(
         self, agent_id: str, tool_name: str, tool_input: dict, summary: str,
-        tool_use_id: str = "",
+        tool_use_id: str = "", request_id: str = "",
     ) -> PermissionRequest:
         """Create a pending permission request. Returns immediately."""
         import secrets
-        request_id = secrets.token_hex(8)
+        request_id = request_id or secrets.token_hex(8)
         req = PermissionRequest(
             id=request_id,
             agent_id=agent_id,
@@ -120,6 +126,14 @@ class PermissionManager:
             request_id, decision, req.agent_id[:8], req.tool_name,
         )
         return True
+
+    def get(self, request_id: str) -> PermissionRequest | None:
+        return self._pending.get(request_id)
+
+    def discard(self, req: PermissionRequest):
+        """Forget a request nobody waits for any more: a late answer has no effect."""
+        if self._pending.get(req.id) is req:
+            del self._pending[req.id]
 
     def get_pending(self, agent_id: str | None = None) -> list[dict]:
         """Return pending requests, optionally filtered by agent."""

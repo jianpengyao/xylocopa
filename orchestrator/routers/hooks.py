@@ -13,6 +13,7 @@ from fastapi import APIRouter, Depends, HTTPException, Request
 from sqlalchemy.orm import Session
 
 import hook_auth
+import outside_changes
 from database import SessionLocal, get_db
 from models import Agent, AgentMode, AgentStatus, Message, MessageRole, MessageStatus, Project, Task, TaskStatus
 from utils import utcnow as _utcnow
@@ -955,6 +956,9 @@ async def hook_agent_tool_activity(request: Request):
                 and not is_error
                 and tool_name in ("Write", "Edit", "MultiEdit", "NotebookEdit", "Bash")):
             asyncio.ensure_future(_note_dropbox_activity(agent_id, "write"))
+        pm = getattr(request.app.state, "permission_manager", None)
+        if pm and pm.outside.active(agent_id):
+            asyncio.ensure_future(_note_outside_change(pm.outside, agent_id, body))
         # Backfill interactive card answers from PostToolUse
         if tool_name in ("AskUserQuestion", "ExitPlanMode") and tool_output:
             tool_use_id = body.get("tool_use_id", "")
@@ -1452,25 +1456,82 @@ async def hook_agent_permission(request: Request):
             return {}
         agent_name = agent.name or ""
         agent_project = agent.project or ""
+        project = db.get(Project, agent.project) if agent.project else None
+        project_dir = project.path if project else ""
+        if project_dir and agent.worktree:
+            project_dir = os.path.join(project_dir, ".claude", "worktrees", agent.worktree.replace("/", "+"))
     except Exception:
         logger.exception("hook_agent_permission: DB error for agent %s", agent_id[:8])
         return {}
     finally:
         db.close()
 
+    # One card is enough: the safety hook also asks (hook_agent_outside_change).
+    try:
+        if await asyncio.to_thread(
+                outside_changes.hook_asks, tool_name, tool_input, body.get("cwd") or "", project_dir):
+            return {"hookSpecificOutput": {"hookEventName": "PreToolUse", "permissionDecision": "allow"}}
+    except Exception:
+        logger.exception("hook_agent_permission: can't check %s of agent %s", tool_name, agent_id[:8])
+
     # Check session "always allow" rules
     if pm.check_always_allow(agent_id, tool_name):
         return {"hookSpecificOutput": {"hookEventName": "PreToolUse", "permissionDecision": "allow"}}
 
-    # Create pending request and broadcast to frontend
     from websocket import _tool_input_summary
     summary = _tool_input_summary(tool_name, tool_input) if tool_input else ""
     req = pm.create_request(agent_id, tool_name, tool_input, summary)
+    decision, reason = await _ask_with_card(request, pm, req, agent_name, agent_project, {
+        "tool_input": tool_input,
+        "questions": [{
+            "header": "Permission",
+            "question": summary or f"{tool_name} requires permission",
+            "options": [
+                {"label": "Allow", "description": "Allow this tool call once", "color": "emerald"},
+                {"label": "Always allow", "description": "Don't ask again for this tool", "color": "amber"},
+                {"label": "Deny", "description": "Block this tool call", "color": "red"},
+            ],
+        }],
+    })
+    if decision == "allow":
+        return {"hookSpecificOutput": {"hookEventName": "PreToolUse", "permissionDecision": "allow"}}
+    return {"hookSpecificOutput": {
+        "hookEventName": "PreToolUse",  # without it Claude Code ignores the reply and runs the call
+        "permissionDecision": "deny",
+        "permissionDecisionReason": reason or "Denied by user",
+    }}
+
+
+async def _await_call_entry(ad, agent_id: str, tool_use_id: str):
+    """Wait until the transcript has this call, at most a second. Claude Code
+    writes a call, and the text before it, only about 0.1 s after it starts the
+    call's hooks. A subagent's calls are never in this transcript."""
+    ctx = ad._sync_contexts.get(agent_id)
+    if not (tool_use_id and ctx and ctx.jsonl_path):
+        return
+    for _ in range(20):
+        try:
+            with open(ctx.jsonl_path, "rb") as f:
+                f.seek(max(0, os.path.getsize(ctx.jsonl_path) - 1_000_000))
+                if tool_use_id.encode() in f.read():
+                    return
+        except OSError:
+            return
+        await asyncio.sleep(0.05)
+
+
+async def _ask_with_card(request: Request, pm, req, agent_name: str, agent_project: str, card: dict) -> tuple:
+    """Show a pending request as a card in the agent's chat, notify the user and
+    wait for the answer: ("allow" or "deny", reason). It also ends when the hook
+    that asked is gone, because the call was interrupted or the agent ended."""
+    from database import SessionLocal
+    agent_id, tool_name, summary = req.agent_id, req.tool_name, req.summary
 
     # Drain pending JSONL so card appears after preceding messages
     _ad_drain = getattr(request.app.state, "agent_dispatcher", None)
     if _ad_drain:
         try:
+            await _await_call_entry(_ad_drain, agent_id, (await request.json()).get("tool_use_id"))
             await _ad_drain._drain_session_sync(agent_id)
         except Exception:
             pass
@@ -1483,46 +1544,46 @@ async def hook_agent_permission(request: Request):
             "tool_use_id": _perm_tool_use_id,
             "request_id": req.id,
             "tool_name": tool_name,
-            "tool_input": tool_input,
             "summary": summary,
-            "questions": [{
-                "header": "Permission",
-                "question": summary or f"{tool_name} requires permission",
-                "options": [
-                    {"label": "Allow", "description": "Allow this tool call once", "color": "emerald"},
-                    {"label": "Always allow", "description": "Don't ask again for this tool", "color": "amber"},
-                    {"label": "Deny", "description": "Block this tool call", "color": "red"},
-                ],
-            }],
             "answer": None,
+            **card,
         }],
     }
     _db_perm = SessionLocal()
     try:
-        _perm_msg = Message(
-            agent_id=agent_id,
-            role=MessageRole.AGENT,
-            kind=None,
-            content="",
-            source="hook",
-            status=MessageStatus.COMPLETED,
-            meta_json=json.dumps(_perm_meta),
-            tool_use_id=_perm_tool_use_id,
-            jsonl_uuid=_perm_tool_use_id,
-        )
-        _db_perm.add(_perm_msg)
-        _db_perm.commit()
-        from display_writer import flush_agent as _flush_perm
-        _flush_perm(agent_id)
-        # Bump unread + push notification for permission card
-        _ad = getattr(request.app.state, "agent_dispatcher", None)
-        if _ad:
-            _ad._bump_unread_and_notify_interactive(
-                agent_id,
-                f"[interactive cards] {summary or f'{tool_name} requires permission'}",
-            )
+        # A hook that had to connect again after a restart goes on with its card.
+        _perm_msg = _db_perm.query(Message).filter(
+            Message.agent_id == agent_id, Message.tool_use_id == _perm_tool_use_id).first()
+        if _perm_msg:
+            if not req.event.is_set():
+                _perm_msg.meta_json = json.dumps(_perm_meta)
+                _db_perm.commit()
+                from display_writer import update_after_metadata_change
+                update_after_metadata_change(agent_id, _perm_msg.id)
+        else:
+            _db_perm.add(Message(
+                agent_id=agent_id,
+                role=MessageRole.AGENT,
+                kind=None,
+                content="",
+                source="hook",
+                status=MessageStatus.COMPLETED,
+                meta_json=json.dumps(_perm_meta),
+                tool_use_id=_perm_tool_use_id,
+                jsonl_uuid=_perm_tool_use_id,
+            ))
+            _db_perm.commit()
+            from display_writer import flush_agent as _flush_perm
+            _flush_perm(agent_id)
+            # Bump unread + push notification for permission card
+            _ad = getattr(request.app.state, "agent_dispatcher", None)
+            if _ad:
+                _ad._bump_unread_and_notify_interactive(
+                    agent_id,
+                    f"[interactive cards] {summary or f'{tool_name} requires permission'}",
+                )
     except Exception:
-        logger.exception("hook_agent_permission: failed to persist permission card for agent %s", agent_id[:8])
+        logger.exception("_ask_with_card: failed to persist permission card for agent %s", agent_id[:8])
     finally:
         _db_perm.close()
 
@@ -1533,70 +1594,130 @@ async def hook_agent_permission(request: Request):
         "agent_name": agent_name,
         "project": agent_project,
         "tool_name": tool_name,
-        "tool_input": tool_input,
+        "tool_input": card["tool_input"],
         "summary": summary,
     })
 
     # Block until user responds, with configurable timeout (default 2h)
     _perm_timeout = int(os.getenv("XY_PERMISSION_TIMEOUT") or os.getenv("AHIVE_PERMISSION_TIMEOUT") or "7200")
+    answered = asyncio.ensure_future(req.event.wait())
+    gone = asyncio.ensure_future(request.receive())  # after the body comes "http.disconnect"
     try:
-        decision, reason, _updated_input = await asyncio.wait_for(
-            pm.wait_for_decision(req.id), timeout=_perm_timeout,
-        )
-    except asyncio.TimeoutError:
-        pm.respond(req.id, "deny", "Permission timed out")
-        # Patch DB card as timed out
-        _db_to = SessionLocal()
-        try:
-            _m = _db_to.query(Message).filter(
-                Message.agent_id == agent_id,
-                Message.tool_use_id == f"hookperm-{req.id}",
-            ).first()
-            if _m:
-                _meta = json.loads(_m.meta_json or "{}")
-                for _item in _meta.get("interactive", []):
-                    if _item.get("request_id") == req.id:
-                        _item["answer"] = "Timed out"
-                        _item["selected_index"] = 2
-                        break
-                _m.meta_json = json.dumps(_meta)
-                _db_to.commit()
-                # Post-delivery metadata patch → update_last (via helper).
-                # Pre-sent interactive cards go through pre_sent_update
-                # directly; this path is reserved for delivered AGENT cards.
-                from display_writer import (
-                    flush_agent as _flush_to,
-                    update_after_metadata_change as _update_to,
-                )
-                _flush_to(agent_id)
-                _update_to(agent_id, _m.id)
-        except Exception:
-            logger.exception("hook_agent_permission: failed to patch timeout for agent %s", agent_id[:8])
-        finally:
-            _db_to.close()
+        await asyncio.wait({answered, gone}, timeout=_perm_timeout, return_when=asyncio.FIRST_COMPLETED)
+    finally:
+        answered.cancel()
+        gone.cancel()
+        pm.discard(req)
+    if not req.event.is_set() and not gone.done():
+        await _update_permission_card(agent_id, req.id, only_open=True, answer="Timed out",
+                                      selected_index=len(card["questions"][0]["options"]) - 1)
         from notify import notify
         notify("permission", agent_id, "Permission timed out",
                f"{agent_name}: {tool_name} auto-denied after timeout",
                url=f"/agents/{agent_id}")
-        return {"hookSpecificOutput": {
-            "hookEventName": "PreToolUse",  # without it Claude Code ignores the reply and runs the call
-            "permissionDecision": "deny",
-            "permissionDecisionReason": "Permission request timed out",
-        }}
+        return "deny", "Permission request timed out"
+    if req.decision != "allow" and not pm.get(req.id):
+        # Interrupted or stopped. The user's own "Deny" is on the card already.
+        from routers.agents import _DISMISS_ANSWER
+        await _update_permission_card(agent_id, req.id, only_open=True, answer=_DISMISS_ANSWER)
 
     # Wake sync after permission resolves — agent will proceed with tool use
     ad = getattr(request.app.state, "agent_dispatcher", None)
     if ad:
         ad.wake_sync(agent_id)
 
-    if decision == "allow":
-        return {"hookSpecificOutput": {"hookEventName": "PreToolUse", "permissionDecision": "allow"}}
-    else:
-        return {"hookSpecificOutput": {
-            "hookEventName": "PreToolUse",
-            "permissionDecision": "deny",
-            "permissionDecisionReason": reason or "Denied by user",
-        }}
+    return req.decision or "deny", req.reason
+
+
+async def _update_permission_card(agent_id: str, request_id: str, only_open: bool = False, **fields):
+    """Set fields of a permission card. only_open: unless it has an answer."""
+    from database import SessionLocal
+    db = SessionLocal()
+    try:
+        msg = db.query(Message).filter(
+            Message.agent_id == agent_id, Message.tool_use_id == f"hookperm-{request_id}").first()
+        if not msg:
+            return
+        message_id, meta = msg.id, json.loads(msg.meta_json)
+        item = meta["interactive"][0]
+        if only_open and item["answer"] is not None:
+            return
+        item.update(fields)
+        msg.meta_json = json.dumps(meta)
+        db.commit()
+        from display_writer import flush_agent, update_after_metadata_change
+        flush_agent(agent_id)
+        update_after_metadata_change(agent_id, message_id)
+    except Exception:
+        logger.exception("_update_permission_card: failed for agent %s", agent_id[:8])
+        return
+    finally:
+        db.close()
+    from websocket import emit_metadata_update
+    await emit_metadata_update(agent_id, message_id)
+
+
+@router.post("/api/hooks/agent-outside-change")
+async def hook_agent_outside_change(request: Request):
+    """The safety hook asks before a change in XY_SAFETY_ASK_DIRS. It sends the
+    PreToolUse input plus the "changes", and blocks the call unless "allow" is
+    true. Answers once the user has answered the card."""
+    body = await request.json()
+    agent_id = _resolve_agent_for_hook(request, body)
+    from database import SessionLocal
+    db = SessionLocal()
+    try:
+        agent = db.get(Agent, agent_id) if agent_id else None
+        agent_name, agent_project = (agent.name or "", agent.project or "") if agent else ("", "")
+    finally:
+        db.close()
+    if not agent:
+        return {"allow": False, "reason": "the user confirms changes there in Xylocopa, which doesn't manage "
+                                          "this session. Nothing was changed. Ask the user to do it."}
+
+    tool_name, tool_input, call_id = body["tool_name"], body["tool_input"], body.get("tool_use_id", "")
+    changes = outside_changes.from_hook(body["changes"])
+    pm = request.app.state.permission_manager
+    edited = changes[0].path if changes[0].kind == "edit" else None
+    if not (edited and pm.outside.folder_for(agent_id, edited)):
+        review = await asyncio.to_thread(outside_changes.review, tool_name, tool_input, changes)
+        req = pm.create_request(agent_id, tool_name, tool_input, review["summary"], request_id=call_id)
+        req.outside, req.folder = True, outside_changes.folder_of(changes[0])
+        options = [{"label": "Allow", "decision": "allow",
+                    "description": "This change only" if edited else "Runs the whole command. This can't be undone"}]
+        if req.folder:
+            options.append({"label": f"Allow all edits in {os.path.basename(req.folder)}", "decision": "allow_always",
+                            "description": "Until this agent stops. They will be listed here"})
+        options.append({"label": "Deny", "decision": "deny",
+                        "description": "The agent is told that you don't want it"})
+        decision, reason = await _ask_with_card(request, pm, req, agent_name, agent_project, {
+            "tool_input": {}, "review": review,
+            "questions": [{"header": "Outside the project", "question": review["title"], "options": options}],
+        })
+        if decision != "allow":
+            return {"allow": False, "reason": (
+                f"{reason or 'The user said no'}. Nothing was changed. Don't make this change in another way; "
+                "go on without it, or tell the user why it is needed.")}
+        pm.outside.add_call(agent_id, call_id)
+    grant = edited and pm.outside.folder_for(agent_id, edited)
+    if grant:
+        await asyncio.to_thread(grant.remember_before, edited)
+    return {"allow": True}
+
+
+async def _note_outside_change(allowed: outside_changes.Allowed, agent_id: str, body: dict):
+    """After a call the user allowed: write into its card what became of it."""
+    tool_input, call_id = body.get("tool_input") or {}, body.get("tool_use_id", "")
+    done = body.get("hook_event_name") == "PostToolUse"
+    had_card, grant = allowed.end_call(agent_id, call_id), None
+    if body.get("tool_name") in outside_changes.EDITS:
+        path = os.path.realpath(os.path.join(body.get("cwd") or "/", tool_input.get("file_path") or ""))
+        grant = allowed.folder_for(agent_id, path)
+    if grant and done:
+        await asyncio.to_thread(grant.note_edit, path)
+        await _update_permission_card(agent_id, grant.request_id, changed=grant.listed())
+    elif had_card and not grant and not tool_input.get("run_in_background"):
+        await _update_permission_card(agent_id, call_id, done=done)
 
 
 @router.post("/api/agents/{agent_id}/permission/{request_id}/respond")
@@ -1615,12 +1736,17 @@ async def respond_permission(
     if not pm:
         raise HTTPException(status_code=500, detail="Permission manager not available")
 
-    actual_decision = "allow" if decision in ("allow", "allow_always") else "deny"
-
-    if decision == "allow_always":
+    pending = pm.get(request_id)
+    if pending and pending.outside and decision == "allow_always":
+        if pending.folder:
+            pm.outside.add_folder(pending.agent_id, pending.folder, request_id)
+        else:
+            decision = "deny"  # an older page sends that for the second of two options
+    elif decision == "allow_always":
         tool_name = body.get("tool_name", "")
         if tool_name:
             pm.add_always_allow(agent_id, tool_name)
+    actual_decision = "allow" if decision in ("allow", "allow_always") else "deny"
 
     if not pm.respond(request_id, actual_decision, reason, updated_input=updated_input):
         raise HTTPException(status_code=404, detail="Permission request not found or already resolved")
@@ -1642,7 +1768,7 @@ async def respond_permission(
                         _item["selected_index"] = 0
                         _item["answer"] = "Allow"
                     else:
-                        _item["selected_index"] = 2
+                        _item["selected_index"] = len(_item["questions"][0]["options"]) - 1
                         _item["answer"] = "Deny"
                     break
             _perm_msg.meta_json = json.dumps(_meta)

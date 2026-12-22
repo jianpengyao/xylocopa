@@ -27,6 +27,7 @@ from models import (
 )
 from agent_dispatcher import ACTIVE_STATUSES, ALIVE_STATUSES, TERMINAL_STATUSES
 from plat import platform as _platform
+from outside_changes import HOOK_ARGUMENTS
 from project_programs import require_allowed
 from schemas import (
     AgentBrief, AgentCreate, AgentInsightSuggestionOut, AgentOut,
@@ -293,8 +294,14 @@ def _agent_hooks() -> dict:
         "..", "hooks", "pretooluse-safety.py",
     )
 
+    hooks = _load_agent_hooks_template(base_url, hook_script)
+    for group in hooks.get("PreToolUse", []):
+        for entry in group.get("hooks", []):
+            if entry.get("command") == hook_script:
+                # It may have to wait for the user, as long as the http hooks do.
+                entry.update(command=hook_script + HOOK_ARGUMENTS, timeout=86400)
     # Every http hook also sends the per-agent nonce (hook_auth.py).
-    return hook_auth.inject_header(_load_agent_hooks_template(base_url, hook_script))
+    return hook_auth.inject_header(hooks)
 
 
 def _write_agent_hooks_config(project_path: str, approve_mcp_servers: bool = False):
@@ -3767,8 +3774,17 @@ def _patch_interactive_answer(
 _DISMISS_ANSWER = "The user doesn't want to proceed with this tool call"
 
 
+def _is_waiting(request_id: str) -> bool:
+    from main import app
+    pm = getattr(app.state, "permission_manager", None)
+    req = pm.get(request_id) if pm else None
+    return req is not None and req.decision is None
+
+
 def _dismiss_pending_interactive_cards(db: Session, agent_id: str) -> list[dict]:
-    """Mark all unanswered interactive items as dismissed for an agent.
+    """Mark all unanswered interactive items as dismissed for an agent, except
+    permission cards whose hook still waits: when the agent's own turn is over,
+    a background subagent can go on and need an answer.
 
     Returns list of {"message_id": ..., "metadata": ...} for each patched message,
     used by callers to emit websocket updates.
@@ -3795,6 +3811,8 @@ def _dismiss_pending_interactive_cards(db: Session, agent_id: str) -> list[dict]
             if item.get("answer") is not None:
                 continue
             if item.get("selected_index") is not None:
+                continue
+            if item.get("type") == "permission_prompt" and _is_waiting(item.get("request_id")):
                 continue
             item["answer"] = _DISMISS_ANSWER
             changed = True
