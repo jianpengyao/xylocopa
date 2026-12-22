@@ -27,11 +27,12 @@ Query, Tailwind), SQLite, tmux.
 | `routers/` | FastAPI routers, `agents.py`, `hooks.py`, `projects.py`, `tasks.py`, … |
 | `hooks/pretooluse-safety.py` | Local safety hook, hard-blocks `rm -rf` outside the work area, `git push --force`, `DROP TABLE`, etc. |
 | `hooks/shell_parse.py` | Reads a command line for that hook: which commands run, with which arguments, in which directory |
+| `outside_changes.py` | Changes in `XY_SAFETY_ASK_DIRS`: the review the user sees, and what the user has allowed |
 | `project_programs.py` | Launch check: lists the programs that a project's own files start, and refuses until the user has allowed them |
 | `hooks/session-start.sh` | Global SessionStart hook installed into `~/.claude/settings.json` |
 | `models.py` | SQLAlchemy ORM (Agent, Message, Project, Task, …) |
 | `schemas.py` | Pydantic request/response models |
-| `permissions.py` | In-memory permission manager for supervised (non-Auto) agents |
+| `permissions.py` | In-memory permission manager: requests of supervised (non-Auto) agents and of the safety hook |
 | `notify.py` / `push.py` | Web Push (VAPID) notifications |
 | `mcp_server.py` | MCP server exposing cross-session reference tool |
 | `routers/bookmarks.py` | Bookmarked-message CRUD; spawns a `gpt-4o-mini` summary + emoji per bookmark and caches media refs from ±2 neighboring turns |
@@ -182,7 +183,7 @@ Most hooks are HTTP calls into `routers/hooks.py`; one is a local script.
 
 | Event | Type | Target | Purpose |
 |---|---|---|---|
-| `PreToolUse` (`Bash\|Write\|Edit`) | command | `hooks/pretooluse-safety.py` | Hard-block destructive ops |
+| `PreToolUse` (`Bash\|Write\|Edit`) | command | `hooks/pretooluse-safety.py` | Hard-block destructive ops; in `XY_SAFETY_ASK_DIRS` wait for the user (24h timeout) |
 | `PreToolUse` (all) | http | `/api/hooks/agent-tool-activity` | Broadcast tool activity → UI |
 | `PreToolUse` (all) | http | `/api/hooks/agent-permission` | Supervised-mode permission gate (24h timeout) |
 | `PostToolUse` / `PostToolUseFailure` | http | `/api/hooks/agent-tool-activity` | Tool completion / failure |
@@ -220,6 +221,24 @@ from `.env` on every call. Blocked:
 It parses the command line (`shell_parse.py`) rather than matching its text, and
 follows `cd`, variables, `bash -c`, `ssh`, `xargs` and `find -exec`. Script
 files and other languages aren't read, so it prevents accidents, not intent.
+
+In `XY_SAFETY_ASK_DIRS` the user confirms each `rm -rf`, `Write` and `Edit`. Of
+the listed directories, project and temp directories around a path, the
+innermost decides. The script posts the call to
+`/api/hooks/agent-outside-change`, which shows a card with a short review
+(`outside_changes.py`) and answers when the user has. `PostToolUse` then writes
+the result into the card.
+
+- Everything but `{"allow": true}` blocks the call: no answer, an error, a
+  session that Xylocopa doesn't manage, a hook entry without `--ask`. While
+  Xylocopa restarts, the script tries again for a minute; the card stays and
+  its buttons work again
+- Claude Code's own `"ask"` decision isn't used, because
+  `--dangerously-skip-permissions` ignores it below every `.claude` folder
+- When a hook reaches the `timeout` of its entry, Claude Code runs the call. The
+  script ends ten minutes earlier
+- "Allow all edits in ..." is kept in memory, until the agent stops or Xylocopa
+  restarts
 
 ## Programs that a project starts
 
