@@ -4,15 +4,18 @@ import ChangeReview from "./ChangeReview";
 
 const FILE = { path: "~/runs/a/x.md", new: false, added: 1, removed: 1, diff: ["@@ line 3", " same", "-old", "+new"], cut: 7 };
 const edit = (more) => ({ review: { files: [FILE] }, answer: null, ...more });
-const remove = (more) => ({
-  review: {
+const GROUPS = [
+  {
+    reason: "old runs,\nthe results are kept", total: "2 items in ~/runs, 5 files, 38 GB", more: 0,
     targets: [
-      { path: "~/runs/a", size: "2 files, 1.5 KB", changed: Date.now() / 1000 - 7200 },
-      { path: "cluster:/scratch/old", note: "on another machine, contents not checked" },
+      { path: "a", size: "2 files, 1.5 KB", changed: Date.now() / 1000 - 7200 },
+      { path: "none", note: "doesn't exist" },
     ],
-    more_targets: 3,
-    command: "rm -rf ~/runs/a && make",
   },
+  { reason: "copies", total: "", targets: [{ path: "cluster:/scratch/old", note: "on another machine" }], more: 0 },
+];
+const remove = (more, review) => ({
+  review: { header: "Delete", groups: GROUPS, command: "rm -rf ~/runs/a", show_command: false, ...review },
   answer: null,
   ...more,
 });
@@ -23,12 +26,29 @@ describe("ChangeReview", () => {
     expect(text(edit())).toBe("+1 −1Hideline 3 same-old+new… 7 more lines");
   });
 
-  it("shows what a delete would remove, and the command", () => {
-    const shown = text(remove());
-    expect(shown).toContain("~/runs/a2 files, 1.5 KB, last changed 2h ago");
-    expect(shown).toContain("cluster:/scratch/oldon another machine, contents not checked");
-    expect(shown).toContain("and 3 more");
-    expect(shown).toContain("rm -rf ~/runs/a && make");
+  it("shows what would be deleted, grouped by reason", () => {
+    expect(text(remove())).toBe(
+      "old runs,\nthe results are kept2 items in ~/runs, 5 files, 38 GBHide" +
+      "a2 files, 1.5 KB, last changed 2h agononedoesn't exist" +
+      "copiescluster:/scratch/oldon another machineThe whole commandShow");
+    fireEvent.click(screen.getByText("The whole command"));
+    expect(screen.getByText("rm -rf ~/runs/a")).toBeTruthy();
+  });
+
+  it("starts with the reasons and totals if the list is long", () => {
+    const targets = Array.from({ length: 6 }, (_, i) => ({ path: `run${i}` }));
+    const item = remove({}, { groups: [{ ...GROUPS[0], targets, more: 7 }, GROUPS[1]] });
+    expect(text(item)).toContain("38 GBShowcopiescluster:/scratch/old");
+    fireEvent.click(screen.getByText(GROUPS[0].total));
+    expect(screen.getByText("run5")).toBeTruthy();
+    expect(screen.getByText("and 7 more")).toBeTruthy();
+  });
+
+  it("shows a command that does more than delete", () => {
+    const review = { header: "Needs your OK", show_command: true, command: "python3 clean.py" };
+    const groups = [{ reason: "caches", total: "", targets: [], more: 0 }];
+    expect(text(remove({}, { ...review, groups }))).toBe("cachesThe whole commandHidepython3 clean.py");
+    expect(text(remove({ answer: "Allow", done: true }, { ...review, groups }))).toBe("Done:cachesThe whole commandShow");
   });
 
   it.each([
@@ -40,8 +60,15 @@ describe("ChangeReview", () => {
     [edit({ answer: "The user doesn't want to proceed with this tool call" }), "Nothing was changed."],
     [remove({ answer: "Allow", done: true }), "Deleted:"],
     [remove({ answer: "Allow", done: false }), "The command failed, so this may be only partly deleted:"],
+    [remove({ answer: "Allow", done: false }, { header: "Needs your OK" }), "The command failed:"],
   ])("says what became of it (%#)", (item, start) => {
     expect(text(item).startsWith(start)).toBe(true);
+  });
+
+  it("says what a command left", () => {
+    const left = ["~/1", "~/2", "~/3", "~/4", "~/5", "~/6"];
+    expect(text(remove({ answer: "Allow", done: true, left }))).toMatch(/Still there: ~\/1, ~\/2, ~\/3, ~\/4, ~\/5 and 1 more$/);
+    expect(text(remove({ answer: "Allow", done: true, left: [] }))).not.toContain("Still there");
   });
 
   it("lists the files changed in an allowed folder", () => {

@@ -578,7 +578,7 @@ function PermissionPromptBubble({ item, agentId, onAnswered }) {
     <div className="mt-3 rounded-xl bg-surface p-3">
       <div className="flex items-center gap-2 mb-1.5">
         <span className="inline-block px-2 py-0.5 rounded-full accent-tint-15 text-accent text-[10px] font-semibold uppercase tracking-wider">
-          {item.review ? "Outside the project" : "Permission"}
+          {item.review ? q.header : "Permission"}
         </span>
         {item.tool_name && !item.review && (
           <span className="text-xs text-dim font-mono">{item.tool_name}</span>
