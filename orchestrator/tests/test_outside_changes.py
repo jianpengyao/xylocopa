@@ -8,6 +8,7 @@ import hashlib
 import json
 import subprocess
 from types import SimpleNamespace
+from unittest.mock import AsyncMock, MagicMock
 
 import pytest
 
@@ -54,8 +55,9 @@ def world(tmp_path, monkeypatch):
     db.close()
 
 
-def bash(command, reason="old"):
-    return "Bash", {"command": f"# ask user: {reason}\n{command}" if reason else command}
+def bash(command, reason="old", **more):
+    """`more` tells calls of the same command apart: each has its own id."""
+    return "Bash", {"command": f"# ask user: {reason}\n{command}" if reason else command, **more}
 
 
 async def post(world, endpoint, event, tool_call, receive=None, **more):
@@ -111,7 +113,7 @@ async def answer(world, decision):
 def cards(world):
     world.db.expire_all()
     messages = world.db.query(Message).filter(Message.agent_id == AGENT).order_by(Message.created_at).all()
-    return [json.loads(m.meta_json)["interactive"][0] for m in messages]
+    return [json.loads(m.meta_json)["interactive"][0] for m in messages if m.meta_json]
 
 
 async def ask(world, tool_call, decision):
@@ -165,6 +167,113 @@ async def test_cleanup(world):
     (runs / "a").rmdir()
     await after_call(world, cleanup)
     assert [(c["done"], c["left"]) for c in cards(world)] == [(True, [f"{runs}/b"])]
+
+
+def state(world):
+    return [(c.get("done"), c.get("left")) for c in cards(world)]
+
+
+@pytest.mark.anyio
+async def test_cleanup_goes_on_without_another_card(world):
+    """It needs one answer, also if it stops halfway."""
+    a, b = world.path / "runs/a", world.path / "runs/b"
+    first, again, once_more = (bash(f"rm -rf {a} {b}\nssh cluster 'rm -rf /scratch/x'; make", call=n) for n in range(3))
+    await before_call(world, first)
+    await ask(world, first, "allow")
+    a.rmdir()
+    await after_call(world, first, "PostToolUseFailure")
+    assert state(world) == [(False, [str(b)])]
+    # the same again, then what is left of it
+    assert await before_call(world, again) == ALLOWED
+    await after_call(world, again, "PostToolUseFailure")
+    rest = bash(f"rm -rfv {b} | tail -1; ssh cluster 'rm -rf /scratch/x; ls /scratch | sort'", "still there")
+    assert await before_call(world, rest) == ALLOWED
+    b.rmdir()
+    await after_call(world, rest)
+    assert state(world) == [(True, [])]
+    # now it is done
+    assert (await ask(world, once_more, "deny"))[0]["allow"] is False
+
+
+@pytest.mark.anyio
+async def test_what_an_answer_does_not_cover(world, monkeypatch):
+    runs, proj = world.path / "runs", world.path / "proj"
+    monkeypatch.setattr(outside_changes._rules(), "TEMP_DIRS", ())  # there the reset could just run
+    delete = f"find {runs}/b -name '*.pt' -delete"
+    other_effect = [f"rm -rf {runs}/a {runs}/$X/y", f"git -C {proj} reset --hard", "python3 clean.py"]
+    await before_call(world, bash(other_effect[0]))  # the agent checks its list
+    for command in [delete, *other_effect]:
+        await ask(world, bash(command), "allow")
+    assert await before_call(world, bash(delete, call=2)) == ALLOWED
+    others = [
+        *other_effect,  # it may have one this time
+        f"rm -rf {runs}/$X/y",
+        f"find {runs}/b -delete",
+        f"rm -rf {runs}/a/x",
+        f"rm -rf {runs}/b",
+        f"ssh cluster 'rm -rf {runs}/a'",
+        f"mv {runs}/b {runs}/a; rm -rf {runs}/a",
+        f"rm -rf {runs}/a\n# ask user: more\npython3 clean.py",
+    ]
+    for command in others:
+        assert (await ask(world, bash(command, call=2), "deny"))[0]["allow"] is False, command
+    again = bash(f"rm -rf {runs}/a")
+    assert await before_call(world, again) == ALLOWED
+    # an agent without Auto asks about every call
+    world.db.get(Agent, AGENT).skip_permissions = False
+    world.db.commit()
+    assert (await ask(world, again, "deny"))[0]["allow"] is False
+    world.db.get(Agent, AGENT).skip_permissions = True
+    world.db.commit()
+    # not forever, and not for the next session
+    later = bash(f"rm -rf {runs}/a", "a day later")
+    with monkeypatch.context() as patch:
+        patch.setattr(outside_changes.time, "time", lambda now=outside_changes.time.time: now() + 86_400)
+        assert (await ask(world, later, "deny"))[0]["allow"] is False
+    world.pm.clear_agent(AGENT)
+    assert (await ask(world, bash(f"rm -rf {runs}/a", "new session"), "deny"))[0]["allow"] is False
+
+
+async def press_stop(world, monkeypatch):
+    monkeypatch.setattr("agent_dispatcher.verify_tmux_pane", lambda pane: True)
+    monkeypatch.setattr("agent_dispatcher.send_tmux_keys", lambda *a, **k: True)
+    world.db.get(Agent, AGENT).tmux_pane = "%1"
+    world.db.commit()
+    status, _headers, _reply = await call("POST", f"/api/agents/{AGENT}/escape", ip="127.0.0.1")
+    assert status == 200
+
+
+async def interrupt_in_the_terminal(world, monkeypatch):
+    """No hook tells about it, but Claude Code notes it in the transcript."""
+    from sync_engine import SyncContext, sync_import_new_turns
+    monkeypatch.setattr("sync_engine.SessionLocal", database.SessionLocal)
+    transcript = world.path / "s1.jsonl"
+    transcript.write_text(json.dumps({
+        "type": "user", "uuid": "u1", "sessionId": "s1", "timestamp": "2026-12-22T08:29:28.554Z", "message": {
+            "role": "user", "content": [{"type": "text", "text": "[Request interrupted by user for tool use]"}]}}) + "\n")
+    ad = MagicMock(_emit=lambda message: message.close(), dispatch_pending_message=AsyncMock())
+    await sync_import_new_turns(ad, SyncContext(
+        agent_id=AGENT, session_id="s1", project_path=str(world.path), worktree=None, jsonl_path=str(transcript)))
+
+
+@pytest.mark.anyio
+@pytest.mark.parametrize("interrupt", [press_stop, interrupt_in_the_terminal])
+async def test_interrupted_agent_asks_again(world, monkeypatch, interrupt):
+    """The user may have noticed a mistake."""
+    delete = f"rm -rf {world.path}/runs/a"
+    await ask(world, bash(delete), "allow")
+    await interrupt(world, monkeypatch)
+    assert (await ask(world, bash(delete, call=2), "deny"))[0]["allow"] is False
+
+
+@pytest.mark.anyio
+async def test_long_cleanup_goes_on_in_the_background(world):
+    """Claude Code moves a command there after its timeout. How it ends isn't known here."""
+    delete = f"rm -rf {world.path}/runs/a"
+    await ask(world, bash(delete), "allow")
+    await after_call(world, bash(delete), tool_response={"backgroundTaskId": "b1", "timedOutAfterMs": 120000})
+    assert state(world) == [(None, None)]
+    assert await before_call(world, bash(delete, call=2)) == ALLOWED
 
 
 @pytest.mark.anyio
@@ -425,6 +534,12 @@ def test_review_of_a_link(world):
         {"path": str(link), "note": "only a link, what it points to stays"}]
     [target] = review(world, bash(f"rm -rf {link}/"))["groups"][0]["targets"]
     assert (target["path"], target["size"]) == (f"{world.path}/runs/a", "1 file, 1.5 KB")
+
+
+def test_command_is_shown_if_the_list_does_not_tell_everything(world):
+    delete = f"rm -rfv {world.path}/runs/a"
+    assert not review(world, bash(f"{delete} | tail -1 && find {world.path}/runs -type f | sort && du -sh ."))["show_command"]
+    assert review(world, bash(f"{delete} && python3 x.py"))["show_command"]
 
 
 def test_long_list(world, monkeypatch):

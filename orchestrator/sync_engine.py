@@ -1197,6 +1197,11 @@ async def sync_import_new_turns(ad, ctx: SyncContext):
                     "sync: dismissed %d interactive card(s) for agent %s on interrupt",
                     len(_dismissed), ctx.agent_id[:8],
                 )
+            # An interrupted cleanup must not go on without asking.
+            from main import app as _app
+            _pm = getattr(_app.state, "permission_manager", None)
+            if _pm:
+                _pm.outside.take_back(ctx.agent_id)
 
         # stop_hook_summary in JSONL: this is the authoritative signal that
         # the agent finished a turn.  Perform all stop-hook operations here

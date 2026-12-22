@@ -5,7 +5,8 @@ needs the user's consent. The safety hook (hooks/pretooluse-safety.py) finds it,
 asks Xylocopa (routers/hooks.py, hook_agent_outside_change) and waits. It blocks
 the call unless the answer is "allow". A whole cleanup is one such command: its
 card lists what would be deleted, grouped by reason. After the call, PostToolUse
-writes into the card what became of it.
+writes into the card what became of it. If it stopped halfway, the agent can go on
+without another card.
 
 An edit in XY_SAFETY_ASK_DIRS runs at once. For each folder in there that an
 agent edits, a card in its chat shows what it has changed.
@@ -42,6 +43,7 @@ _MAX_REASON = 2_000
 _MAX_COMMAND = 20_000
 _MAX_SECOND_LOOK = 8_000   # of a list that goes back to the agent
 _MEASURE_SECONDS = 10      # for everything that a command would delete
+_ALLOWED_SECONDS = 86_400  # in which a cleanup that the user allowed can be finished
 
 
 @functools.lru_cache(maxsize=None)
@@ -73,6 +75,34 @@ def hook_asks(tool_name: str, tool_input: dict, cwd: str) -> bool:
 # ---------------------------------------------------------------------------
 
 @dataclass
+class _Allowed:
+    """A command that the user has allowed."""
+    card: str      # its request_id
+    command: str
+    changes: list
+    until: float   # when it no longer covers other calls
+
+    def covers(self, command: str, changes: list) -> bool:
+        """Whether the user has agreed to all of this already: the same command, or
+        one that only deletes some of the same paths. Not if it may hit something
+        else this time, as `git reset --hard` or a path with a variable can."""
+        if (command, changes) == (self.command, self.changes):
+            return all(change.kind == "delete" and "$?" not in change.path
+                       for change in changes if change.kind != "run" or change.reason)
+        listed = {(change.host, change.path) for change in self.changes if change.kind == "delete"}
+        return all(change.kind == "delete" and not _found_later(change) and (change.host, change.path) in listed
+                   for change in changes)
+
+    def result(self, done: bool) -> dict:
+        """After a call: what the card shows then. When nothing is left to delete,
+        the same command needs a new card."""
+        left = still_there(self.changes)
+        if done and not left:
+            self.until = 0
+        return {"done": done, "left": left}
+
+
+@dataclass
 class _EditedFolder:
     path: str
     card: str                                    # its request_id
@@ -102,11 +132,13 @@ class _EditedFolder:
 
 class Record:
     """What the cards need to know. In memory only: after a restart an agent goes
-    through its next list once more, and its next edit gets a new card."""
+    through its next list once more, needs a new card for a cleanup that stopped
+    halfway, and gets a new one for its next edit."""
 
     def __init__(self):
         self.lock = asyncio.Lock()  # for add_edit and its card: one edit after the other
-        self._calls: dict[tuple[str, str], list] = {}  # (agent, tool_use_id) -> changes the user allowed, while it runs
+        self._allowed: dict[str, list[_Allowed]] = {}
+        self._calls: dict[tuple[str, str], _Allowed] = {}  # (agent, tool_use_id) -> what allows it, while it runs
         self._checked: dict[str, set] = {}  # agent -> deletes it was told to check again
         self._edited: dict[str, dict[str, _EditedFolder]] = {}  # agent -> folder -> its edits
 
@@ -119,11 +151,26 @@ class Record:
         checked |= deletes
         return new
 
-    def add_call(self, agent_id: str, tool_use_id: str, changes: list):
-        self._calls[agent_id, tool_use_id] = changes
+    def allow(self, agent_id: str, tool_use_id: str, command: str, changes: list):
+        """The user has allowed this call."""
+        allowed = _Allowed(tool_use_id, command, changes, time.time() + _ALLOWED_SECONDS)
+        self._allowed.setdefault(agent_id, []).append(allowed)
+        self._calls[agent_id, tool_use_id] = allowed
 
-    def end_call(self, agent_id: str, tool_use_id: str) -> list | None:
-        """The changes of this call, which is over now, if the user had allowed it."""
+    def allowed_before(self, agent_id: str, tool_use_id: str, command: str, changes: list) -> str | None:
+        """The card on which the user has allowed all that this call does, if any."""
+        for allowed in reversed(self._allowed.get(agent_id, [])):
+            if time.time() < allowed.until and allowed.covers(command, changes):
+                self._calls[agent_id, tool_use_id] = allowed
+                return allowed.card
+        return None
+
+    def take_back(self, agent_id: str):
+        """The user has interrupted the agent, so it has to ask again."""
+        self._allowed.pop(agent_id, None)
+
+    def end_call(self, agent_id: str, tool_use_id: str) -> _Allowed | None:
+        """What allowed this call, which is over now, if the user was asked."""
         return self._calls.pop((agent_id, tool_use_id), None)
 
     def add_edit(self, agent_id: str, tool_use_id: str, path: str, project_dir: str, response: dict) -> dict | None:
@@ -139,9 +186,9 @@ class Record:
         return {"request_id": edited.card, "folder": _short(folder), "changed": edited.listed()}
 
     def clear_agent(self, agent_id: str):
-        self._edited.pop(agent_id, None)
-        self._checked.pop(agent_id, None)
-        self._calls = {call: changes for call, changes in self._calls.items() if call[0] != agent_id}
+        for known in (self._edited, self._checked, self._allowed):
+            known.pop(agent_id, None)
+        self._calls = {call: allowed for call, allowed in self._calls.items() if call[0] != agent_id}
 
 
 # ---------------------------------------------------------------------------

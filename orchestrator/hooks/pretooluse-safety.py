@@ -105,7 +105,8 @@ TEXT_ONLY = {"cat", "tee", "echo", "printf", "grep", "egrep", "fgrep", "rg", "se
              "less", "wc", "sort", "uniq", "diff", "ls", "git", "gh", "find", "xargs", "cp", "mv", "mkdir",
              "touch", "chmod", "test", "[", "[[", "true", "false", ":", "cut", "tr", "jq", "set", "trap"}
 # Beside deletes, a command with only these does nothing the user has to know.
-QUIET = {"rm", "find", "echo", "printf", "ls", "du", "df", "test", "[", "[[", "true", ":", "set"} | SCRIPTED
+QUIET = SCRIPTED | {"rm", "find", "echo", "printf", "ls", "du", "df", "stat", "date", "sleep", "wait", "grep", "sort",
+                    "uniq", "head", "tail", "cut", "tr", "wc", "test", "[", "[[", "true", "false", ":", "set"}
 NO_SQL = "destructive database operations (DROP TABLE / TRUNCATE) are prohibited."
 SQL = re.compile(r"\b(DROP\s+TABLE|TRUNCATE\s+(?:TABLE|ONLY))\b", re.IGNORECASE)
 FOUND = re.compile(r"{}|" + re.escape(unquoted("{}")))  # what `find -exec` puts in

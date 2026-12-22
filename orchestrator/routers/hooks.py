@@ -1675,6 +1675,7 @@ async def hook_agent_outside_change(request: Request):
     try:
         agent = db.get(Agent, agent_id) if agent_id else None
         agent_name, agent_project = (agent.name or "", agent.project or "") if agent else ("", "")
+        supervised = agent and not agent.skip_permissions  # the user approves every call
         has_card = db.query(Message.id).filter(
             Message.agent_id == agent_id, Message.tool_use_id == f"hookperm-{call_id}").first()
     finally:
@@ -1685,6 +1686,10 @@ async def hook_agent_outside_change(request: Request):
 
     changes = outside_changes.from_hook(body["changes"])
     pm = request.app.state.permission_manager
+    card = None if supervised else pm.outside.allowed_before(agent_id, call_id, tool_input["command"], changes)
+    if card:
+        logger.info("hook_agent_outside_change: %s of agent %s was allowed on card %s", call_id, agent_id[:8], card)
+        return {"allow": True}
     review = await asyncio.to_thread(outside_changes.review, tool_input["command"], changes)
     if not has_card and pm.outside.check_again(agent_id, changes):
         return {"allow": False, "reason": outside_changes.second_look(review)}
@@ -1704,17 +1709,17 @@ async def hook_agent_outside_change(request: Request):
         return {"allow": False, "reason": (
             f"{reason or 'The user said no'}. Nothing was changed. Don't do it in another way; go on without it, or "
             "tell the user why it is needed. If they say what should stay, run the command again without that.")}
-    pm.outside.add_call(agent_id, call_id, changes)
+    pm.outside.allow(agent_id, call_id, tool_input["command"], changes)
     return {"allow": True}
 
 
 async def _show_result(record: outside_changes.Record, agent_id: str, body: dict):
-    """After a command the user allowed: write into its card what became of it."""
-    call_id = body.get("tool_use_id", "")
-    changes = record.end_call(agent_id, call_id)
-    if changes and not (body.get("tool_input") or {}).get("run_in_background"):
-        left = await asyncio.to_thread(outside_changes.still_there, changes)
-        await _update_permission_card(agent_id, call_id, done=body["hook_event_name"] == "PostToolUse", left=left)
+    """After a command the user allowed: write into its card what became of it. That
+    isn't known if it goes on in the background, as it does after its timeout."""
+    allowed = record.end_call(agent_id, body.get("tool_use_id", ""))
+    if allowed and not (body.get("tool_response") or {}).get("backgroundTaskId"):
+        result = await asyncio.to_thread(allowed.result, body["hook_event_name"] == "PostToolUse")
+        await _update_permission_card(agent_id, allowed.card, **result)
 
 
 async def _show_edit(request: Request, record: outside_changes.Record, agent_id: str, body: dict):

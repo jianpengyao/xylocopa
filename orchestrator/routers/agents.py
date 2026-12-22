@@ -4174,6 +4174,7 @@ async def send_escape_to_agent(agent_id: str, request: Request, db: Session = De
             pm.respond(pending["request_id"], "deny", reason="Dismissed by user")
             logger.info("Dismissed pending %s for agent %s via escape",
                         pending.get("tool_name", "?"), agent_id[:8])
+        pm.outside.take_back(agent_id)
 
     from agent_dispatcher import send_tmux_keys, verify_tmux_pane
     if not verify_tmux_pane(agent.tmux_pane):
