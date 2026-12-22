@@ -25,9 +25,9 @@ Query, Tailwind), SQLite, tmux.
 | `sync_engine.py` | JSONL → DB message sync (pointer-based, incremental) |
 | `display_writer.py` | DB → per-agent display JSONL (what the frontend actually reads) |
 | `routers/` | FastAPI routers, `agents.py`, `hooks.py`, `projects.py`, `tasks.py`, … |
-| `hooks/pretooluse-safety.py` | Local safety hook, hard-blocks `rm -rf` outside the work area, `git push --force`, `DROP TABLE`, etc. |
+| `hooks/pretooluse-safety.py` | Local safety hook, blocks deletions outside the work area, `git push --force`, `DROP TABLE`, etc., or has the user decide |
 | `hooks/shell_parse.py` | Reads a command line for that hook: which commands run, with which arguments, in which directory |
-| `outside_changes.py` | Changes in `XY_SAFETY_ASK_DIRS`: the review the user sees, and what the user has allowed |
+| `outside_changes.py` | Changes that need the user's consent: the review on the card, and what the user has allowed |
 | `project_programs.py` | Launch check: lists the programs that a project's own files start, and refuses until the user has allowed them |
 | `hooks/session-start.sh` | Global SessionStart hook installed into `~/.claude/settings.json` |
 | `models.py` | SQLAlchemy ORM (Agent, Message, Project, Task, …) |
@@ -183,7 +183,7 @@ Most hooks are HTTP calls into `routers/hooks.py`; one is a local script.
 
 | Event | Type | Target | Purpose |
 |---|---|---|---|
-| `PreToolUse` (`Bash\|Write\|Edit`) | command | `hooks/pretooluse-safety.py` | Hard-block destructive ops; in `XY_SAFETY_ASK_DIRS` wait for the user (24h timeout) |
+| `PreToolUse` (`Bash\|Write\|Edit`) | command | `hooks/pretooluse-safety.py` | Block destructive ops, or wait for the user's consent (24h timeout) |
 | `PreToolUse` (all) | http | `/api/hooks/agent-tool-activity` | Broadcast tool activity → UI |
 | `PreToolUse` (all) | http | `/api/hooks/agent-permission` | Supervised-mode permission gate (24h timeout) |
 | `PostToolUse` / `PostToolUseFailure` | http | `/api/hooks/agent-tool-activity` | Tool completion / failure |
@@ -207,10 +207,12 @@ the reason on stderr. The *work area* is the project (`CLAUDE_PROJECT_DIR`),
 temp directories, and the directories in `XY_SAFETY_ALLOW_DIRS`, which it reads
 from `.env` on every call. Blocked:
 
-- `rm -rf` (any spelling of the flags) of anything outside the work area, of
+- `rm -r`, `rm -rf` and `find -delete` of anything outside the work area, of
   the project itself, its `.git`, or a `.claude/worktrees/` entry, and of a
   path that starts with a variable whose value the command doesn't show. In an
   `XY_SAFETY_ALLOW_DIRS` directory only folders two or more levels down may go
+- A plain `rm` of files outside the work area that are older than the session.
+  Newer ones are most likely the agent's own
 - `git push --force` / `-f` / `+ref`
 - `git reset --hard` outside worktrees (allowed inside `.claude/worktrees/`)
 - `git clean -f`, `git checkout -- .`, `git restore .`
@@ -222,12 +224,23 @@ It parses the command line (`shell_parse.py`) rather than matching its text, and
 follows `cd`, variables, `bash -c`, `ssh`, `xargs` and `find -exec`. Script
 files and other languages aren't read, so it prevents accidents, not intent.
 
-In `XY_SAFETY_ASK_DIRS` the user confirms each `rm -rf`, `Write` and `Edit`. Of
-the listed directories, project and temp directories around a path, the
-innermost decides. The script posts the call to
-`/api/hooks/agent-outside-change`, which shows a card with a short review
-(`outside_changes.py`) and answers when the user has. `PostToolUse` then writes
-the result into the card.
+The user decides, on a card in the agent's chat, about:
+
+- Each `Write` and `Edit` in `XY_SAFETY_ASK_DIRS`. Of the listed directories,
+  project and temp directories around a path, the innermost decides
+- Each command with a comment `# ask user: <reason>`, whatever it does. The
+  comment holds for the commands below it, up to the next one, so a single
+  command is a whole cleanup, grouped by reason. Every command blocked above
+  can be asked for this way, except a forced push and the deletion of whole
+  places: the project, its `.git`, other worktrees, home, temp, a directory
+  from the settings. Agents learn about it from the message of a blocked call
+  and from the instructions of the MCP server
+
+The script posts the call to `/api/hooks/agent-outside-change`, which shows the
+card with a short review (`outside_changes.py`) and answers when the user has. A
+list of several deletions first goes back to the agent, once, with what was
+measured (size, last change, doesn't exist), so that it checks each item again.
+`PostToolUse` then writes the result into the card.
 
 - Everything but `{"allow": true}` blocks the call: no answer, an error, a
   session that Xylocopa doesn't manage, a hook entry without `--ask`. While

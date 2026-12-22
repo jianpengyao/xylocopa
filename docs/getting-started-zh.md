@@ -146,7 +146,9 @@ project 建好后，回 inbox 点开刚才那条任务，选上 project，点 **
 
 打开 **Auto** 后，agent 以 `claude --dangerously-skip-permissions` 启动，执行工具调用不再逐个询问。无论 Auto 开关与否，[safety hook](../README.md#safety-guardrails) 都会硬拦破坏性操作，除 README 列出的以外还包括 `git clean -f`、`git checkout -- .`、`git restore .` 和 `TRUNCATE`，而 agent 自己的 worktree 里 `git reset --hard` 是放行的。agent 可以在项目目录和临时目录里删除（`rm -rf`）和编辑文件，其他要用到的目录写进 `.env` 的 `XY_SAFETY_ALLOW_DIRS`。这个 hook 防的是误操作，不是沙箱，它不读脚本文件和其他语言的代码。低风险任务（文档、UI 细节、worktree 里的隔离重构）开 Auto，想逐个审批工具调用就关着。
 
-有些目录要你点头才能改，比如 `~/.claude/skills`，就写进 `XY_SAFETY_ASK_DIRS`。agent 在那里编辑文件或执行 `rm -rf` 之前会先停下来，对话里出现一张卡片，列出具体改动或将要删除的内容，由你点 **Allow** 或 **Deny**。编辑也可以一次放行整个文件夹，直到这个 agent 停止，卡片会列出它改过的所有内容。两小时没有答复就按拒绝处理。和 hook 的其他规则一样，用 `cp` 或脚本等方式写入的文件不会被发现。
+让 agent 清理文件时，你只会收到一张卡片，不会被逐个追问。agent 先把想删的东西收集齐，Xylocopa 把这份清单连同大小和修改时间退回给它一次，让它逐项复查，然后才交给你。卡片按“为什么可以删”分组，点一次 **Allow** 就全部批准。有东西要留就点 **Deny**，在对话里说明，agent 会去掉它再提交一次。项目以外的删除都要经过这样的卡片，例外是临时目录、`XY_SAFETY_ALLOW_DIRS` 里的目录，以及比 agent 会话更新的单个文件。在项目以内，agent 会被告知删除不是自己创建的文件前要先问你，但 hook 不强制。`git reset --hard`、`DROP TABLE` 和上面提到的其他操作也是先拦下，你在卡片上同意后才执行。强制推送始终拦截。
+
+有些目录要你点头才能编辑，比如 `~/.claude/skills`，就写进 `XY_SAFETY_ASK_DIRS`。agent 在那里编辑文件之前会先停下来，对话里出现一张卡片，列出具体改动，由你点 **Allow** 或 **Deny**，也可以一次放行整个文件夹，直到这个 agent 停止，卡片会列出它改过的所有内容。两小时没有答复就按拒绝处理。和 hook 的其他规则一样，用 `cp` 或脚本等方式写入的文件不会被发现。
 
 仓库还可能自带会自动启动的程序，在 agent 动手之前就运行：`.mcp.json` 里的 MCP 服务器、`.claude/settings.json` 里的 hook 和命令、`.claude/skills/` 里的插件。第一次在这样的项目里启动 agent 时，会弹窗逐条列出，点 **Allow and start** 之后才会运行。以后 `git pull` 新增或改动了其中某一条，下次启动会再问。从队列自动启动的任务没人可问，会退回收件箱并写明原因。Xylocopa 只比对这些文件里的条目，不检查它们调用的脚本内容。
 
