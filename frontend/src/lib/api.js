@@ -3,6 +3,7 @@
 import { calibrate, serverNow } from "./serverTime";
 import { isUserActive } from "./activity";
 import { isIOSWebApp, shareFile } from "./fileShare";
+import { askToAllow } from "./projectPrograms";
 
 const BASE = "";
 // Opaque server session token (`xys_…`). Travels only as a Bearer header —
@@ -397,12 +398,24 @@ async function request(url, opts = {}) {
     const detail = body?.detail;
     const msg = typeof detail === "string" ? detail
       : Array.isArray(detail) ? detail.map(e => e.msg || JSON.stringify(e)).join("; ")
-      : `HTTP ${res.status}`;
+      : detail?.message || `HTTP ${res.status}`;
     const err = new Error(msg);
     err.status = res.status;
+    err.detail = detail;
     throw err;
   }
   return res.json();
+}
+
+/** request() for everything that starts an agent. If the project's own files
+ *  would start programs that the user has not allowed, ask, then try again. */
+async function launch(url, opts) {
+  try {
+    return await request(url, opts);
+  } catch (err) {
+    if (err.detail?.reason !== "programs_not_allowed" || !(await askToAllow(err.detail))) throw err;
+    return launch(url, opts);
+  }
 }
 
 // --- Auth ---
@@ -681,6 +694,8 @@ export const applyProgressSummary = (project) =>
   request(`/api/projects/${e(project)}/apply-progress`, { method: "POST" });
 export const updateProjectSettings = (project, settings) =>
   request(`/api/projects/${e(project)}/settings`, { method: "PATCH", body: JSON.stringify(settings) });
+export const allowProjectPrograms = (project, keys) =>
+  request(`/api/projects/${e(project)}/allow-programs`, { method: "POST", body: JSON.stringify({ keys }) });
 export const rebuildInsights = (project) =>
   request(`/api/projects/${e(project)}/rebuild-insights`, { method: "POST" });
 
@@ -701,7 +716,7 @@ export const updateTaskV2 = (id, data) =>
 export const reorderTasks = (taskIds) =>
   request("/api/v2/tasks/reorder", { method: "PUT", body: JSON.stringify({ task_ids: taskIds }) });
 export const dispatchTask = (id) =>
-  request(`/api/v2/tasks/${id}/dispatch`, { method: "POST" });
+  launch(`/api/v2/tasks/${id}/dispatch`, { method: "POST" });
 export const cancelTask = (id) =>
   request(`/api/v2/tasks/${id}/cancel`, { method: "POST" });
 export const completeTask = (id) =>
@@ -725,15 +740,15 @@ export const fetchAgentContextUsage = (id) => request(`/api/agents/${id}/context
 export const fetchUnreadCount = () => request("/api/agents/unread");
 export const fetchUnreadList = () => request("/api/agents/unread-list");
 export const createAgent = (data) =>
-  request("/api/agents", { method: "POST", body: JSON.stringify(data) });
+  launch("/api/agents", { method: "POST", body: JSON.stringify(data) });
 export const renameAgent = (id, name) =>
   request(`/api/agents/${id}`, { method: "PUT", body: JSON.stringify({ name }) });
 export const updateAgent = (id, data) =>
   request(`/api/agents/${id}`, { method: "PUT", body: JSON.stringify(data) });
 export const launchTmuxAgent = (data) =>
-  request("/api/agents/launch-tmux", { method: "POST", body: JSON.stringify(data) });
+  launch("/api/agents/launch-tmux", { method: "POST", body: JSON.stringify(data) });
 export const divergeMessage = (agentId, messageId, body) =>
-  request(`/api/agents/${agentId}/messages/${messageId}/diverge`, {
+  launch(`/api/agents/${agentId}/messages/${messageId}/diverge`, {
     method: "POST",
     body: JSON.stringify(body || {}),
   });
@@ -751,7 +766,7 @@ export const adoptUnlinkedSession = (sessionId, body) =>
     body: JSON.stringify(body),
   });
 export const convertAndAdoptUnlinkedSession = (fileKey, body) =>
-  request(`/api/unlinked-sessions/${fileKey}/convert-and-adopt`, {
+  launch(`/api/unlinked-sessions/${fileKey}/convert-and-adopt`, {
     method: "POST",
     body: JSON.stringify(body),
   });
@@ -769,7 +784,7 @@ export const stopAgent = (id, { generateSummary = false, taskComplete = true, ta
 export const deleteAgent = (id) =>
   request(`/api/agents/${id}/permanent`, { method: "DELETE" });
 export const resumeAgent = (id, body = null) =>
-  request(`/api/agents/${id}/resume`, {
+  launch(`/api/agents/${id}/resume`, {
     method: "POST",
     ...(body ? { body: JSON.stringify(body) } : {}),
   });

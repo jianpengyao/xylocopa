@@ -540,6 +540,11 @@ export default function TaskDetailPage({ theme, onToggleTheme }) {
             </div>
           )}
 
+          {/* INBOX: why the queue could not start it */}
+          {task.status === "INBOX" && task.error_message && (
+            <p className="rounded-xl bg-surface shadow-card p-3 text-sm text-body">{task.error_message}</p>
+          )}
+
           {/* FAILED / TIMEOUT: error message */}
           {(task.status === "FAILED" || task.status === "TIMEOUT") && (
             <div className="rounded-xl bg-surface shadow-card p-3 space-y-2">
