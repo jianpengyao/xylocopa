@@ -259,7 +259,15 @@ The script posts the call to `/api/hooks/agent-outside-change`, which shows the
 card with a short review (`outside_changes.py`) and answers when the user has. A
 list of several deletions first goes back to the agent, once, with what was
 measured (size, last change, doesn't exist), so that it checks each item again.
-`PostToolUse` then writes the result into the card.
+`PostToolUse` then writes the result into the card, unless the command goes on in
+the background.
+
+One answer is enough for a cleanup, also if it stops halfway: until everything is
+gone, but at most for a day, the agent can run the same command again, or one that
+only deletes some of the same paths (`_Allowed.covers`). It has to ask again for
+what may hit something else the next time, a `git reset --hard` or a path with a
+variable in it, and after the user has interrupted it. An agent without Auto
+always asks.
 
 - Everything but `{"allow": true}` blocks the call: no answer, an error, a
   session that Xylocopa doesn't manage, a hook entry without `--ask`. While
