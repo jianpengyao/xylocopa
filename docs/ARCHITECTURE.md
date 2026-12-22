@@ -27,6 +27,7 @@ Query, Tailwind), SQLite, tmux.
 | `routers/` | FastAPI routers, `agents.py`, `hooks.py`, `projects.py`, `tasks.py`, … |
 | `hooks/pretooluse-safety.py` | Local safety hook, hard-blocks `rm -rf` outside the work area, `git push --force`, `DROP TABLE`, etc. |
 | `hooks/shell_parse.py` | Reads a command line for that hook: which commands run, with which arguments, in which directory |
+| `project_programs.py` | Launch check: lists the programs that a project's own files start, and refuses until the user has allowed them |
 | `hooks/session-start.sh` | Global SessionStart hook installed into `~/.claude/settings.json` |
 | `models.py` | SQLAlchemy ORM (Agent, Message, Project, Task, …) |
 | `schemas.py` | Pydantic request/response models |
@@ -219,6 +220,27 @@ from `.env` on every call. Blocked:
 It parses the command line (`shell_parse.py`) rather than matching its text, and
 follows `cd`, variables, `bash -c`, `ssh`, `xargs` and `find -exec`. Script
 files and other languages aren't read, so it prevents accidents, not intent.
+
+## Programs that a project starts
+
+Claude Code runs some programs from a repository as soon as a session starts:
+MCP servers, hooks, commands in settings, plugins. Nobody sits at an agent's
+terminal, so `_preflight_claude_project` (`routers/agents.py`) accepts Claude
+Code's trust and MCP dialogs for the project in advance. Every launch path
+therefore calls `require_allowed()` (`project_programs.py`) before it. **A new
+launch path has to do the same.**
+
+- The check reads the checkout, the folders above a worktree, and for a
+  worktree launch the commit that `claude --worktree` will check out. Claude
+  Code fetches that commit itself when the last fetch is a day old, so the
+  check fetches first.
+- Permission is per program: `projects.allowed_programs` holds a hash of each
+  entry's place and content. Without it the launch fails with 409 and
+  `detail.reason = "programs_not_allowed"`. `launch()` in `lib/api.js` then
+  shows the list, posts the user's answer to
+  `/api/projects/{name}/allow-programs`, and repeats the request.
+- The task queue can't ask. It moves the task back to `INBOX` and puts the
+  reason in `error_message`.
 
 ## Frontend layout (`frontend/src/`)
 

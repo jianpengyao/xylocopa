@@ -731,6 +731,10 @@ def task_dispatch(task_id: str) -> str:
     has been created (INBOX) and fully specified, or to retry a FAILED/
     TIMEOUT task (the state machine permits FAILED/TIMEOUT → PENDING).
 
+    If the project's own files start programs that the user has not allowed,
+    the task goes back to INBOX and task_get shows why. Only the user can
+    allow them, in the web app: tell them.
+
     Prerequisites:
         - task must exist
         - task must have a project_name

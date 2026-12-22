@@ -146,6 +146,8 @@ There are two granularities. ⭐ **Starred** in the chat header pins the whole s
 
 The **Auto** toggle launches the agent with `claude --dangerously-skip-permissions`, so it doesn't pause to ask before each tool call. The deterministic [safety hook](../README.md#safety-guardrails) still blocks destructive commands regardless of Auto mode, including a few beyond the README's list, such as `git clean -f`, `git checkout -- .`, `git restore .`, and `TRUNCATE`, while `git reset --hard` stays allowed inside a worktree. An agent may delete (`rm -rf`) and edit inside its project and in temp directories; list any other directory it should work in under `XY_SAFETY_ALLOW_DIRS` in `.env`. The hook catches accidents and is not a sandbox: it doesn't read script files or other languages. Use Auto for low-risk work like documentation, UI tweaks, and isolated refactors in a worktree, and leave it off when you want to approve every tool call.
 
+A repository can also bring programs that start by themselves, before the agent does anything: MCP servers in `.mcp.json`, hooks and commands in `.claude/settings.json`, plugins in `.claude/skills/`. The first time you start an agent in such a project, a dialog lists them, and nothing starts until you tap **Allow and start**. If a later `git pull` adds or changes one, the next start asks about it. A task that starts from the queue has nobody to ask, so it goes back to the inbox with a note. Xylocopa compares the entries in these files, not the scripts they run.
+
 ---
 
 ## When the agent misses

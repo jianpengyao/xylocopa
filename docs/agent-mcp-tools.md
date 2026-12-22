@@ -65,7 +65,7 @@ Other guarantees:
 | `task_counts(project="")` | count | Per-status counts. Cheaper than `task_list` for backlog summaries. |
 | `task_create(title, project="", description="", model="", effort="", priority=0)` | create | Drop a task into INBOX. Project inferred from cwd if empty. Defaults inherit from project settings. |
 | `task_update(task_id, title="", description="", project="", model="", effort="", priority=None)` | update | Update fields. Status is intentionally **not** mutable here — use `task_dispatch`. |
-| `task_dispatch(task_id)` | dispatch | INBOX/FAILED/TIMEOUT → PENDING. Background poller picks up PENDING within seconds. Also serves as "retry" for FAILED/TIMEOUT (state machine permits the transition). |
+| `task_dispatch(task_id)` | dispatch | INBOX/FAILED/TIMEOUT → PENDING. Background poller picks up PENDING within seconds. Also serves as "retry" for FAILED/TIMEOUT (state machine permits the transition). Returns to INBOX if the project starts programs that the user has not allowed yet; `task_get` shows the reason. |
 
 ### session
 
