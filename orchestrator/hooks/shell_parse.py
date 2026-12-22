@@ -7,6 +7,7 @@ with a known target.
 
 It never executes anything. What can't be known statically (command output,
 unset variables, `read`) becomes the UNKNOWN marker inside the expanded word.
+Of the comments it keeps the reasons in `# ask user: reason` (Scope.reason).
 Not a full shell: unusual syntax may be read loosely, and text it can't
 tokenize raises ShellSyntaxError so the caller can fall back.
 """
@@ -26,6 +27,7 @@ _FROM_GLOB = str.maketrans({v: k for k, v in _GLOBS.items()})
 
 _NAME = re.compile(r"[A-Za-z_][A-Za-z0-9_]*")
 _ASSIGN = re.compile(r"([A-Za-z_][A-Za-z0-9_]*)(?:[\[\ue012][^\]]*\])?\+?=")
+_ASK = re.compile(r"ask(?: the)?[ _-]?user\s*[:：]\s*", re.I)
 # ${x} ${x[i]} ${x:-default} ${x:?message} ${x%/}; other forms read as unknown.
 _BRACE_VAR = re.compile(r"([A-Za-z_][A-Za-z0-9_]*)(?:\[[^\]]*\])?(?::?[-=](.*)|:?\?.*|%/)?", re.S)
 _OPERATORS = (";;&", "&>>", "<<<", "<<-", "&&", "||", ";;", ";&", "|&", "&>",
@@ -70,10 +72,16 @@ def _braces(word: str) -> list:
     return [word]
 
 
+def reasons_in(text: str) -> list:
+    """The reasons in the `# ask user: ...` lines of a text that isn't read as a shell script."""
+    marks = (_ASK.match(line.strip().lstrip("#").strip()) for line in text.splitlines() if line.lstrip().startswith("#"))
+    return [mark.string[mark.end():] for mark in marks if mark]
+
+
 # ---------------------------------------------------------------------------
 # Tokenizer
 #
-# Tokens: ("op", text) and ("word", parts).  Parts:
+# Tokens: ("op", text), ("word", parts) and ("note", text) for a comment.  Parts:
 #   ("s", text, quoted)            literal text
 #   ("v", name, default, quoted)   variable; default = parts of ${x:-default}
 #   ("c", tokens)                  command or process substitution
@@ -98,7 +106,9 @@ class _Tokenizer:
                 self.pos += 2
             elif ch == "#":
                 end = text.find("\n", self.pos)
-                self.pos = len(text) if end < 0 else end
+                end = len(text) if end < 0 else end
+                self.tokens.append(("note", text[self.pos + 1:end].strip()))
+                self.pos = end
             elif ch in "<>" and text[self.pos + 1:self.pos + 2] == "(":
                 self._word()
             elif ch in ";&|()<>\n":
@@ -318,11 +328,15 @@ class Command:
 class Scope:
     """Shell state while walking a script. `visit` receives each Command.
     `directories`: where it may be running, likeliest first (None = unknown).
-    `remote`: name of the other machine (or container tool) it runs on."""
+    `remote`: name of the other machine (or container tool) it runs on.
+    `reason`: text of the `# ask user: ...` above the command or at the end of
+    its line. It holds until the next one, also for commands inside commands."""
 
-    def __init__(self, visit, directories, variables=None, remote="", depth=0):
+    def __init__(self, visit, directories, variables=None, remote="", depth=0, reason=None):
         self.visit, self.directories, self.remote, self.depth = visit, directories, remote, depth
         self.variables = dict(variables or {})
+        self.reason = reason
+        self._reason_open = False  # no command since it began: more comment lines belong to it
         self._nesting = 0
         self._errexit = False
 
@@ -332,8 +346,8 @@ class Scope:
 
     def child(self, remote: str = "") -> "Scope":
         if remote:
-            return Scope(self.visit, [None], {}, remote, self.depth + 1)
-        return Scope(self.visit, self.directories, self.variables, self.remote, self.depth + 1)
+            return Scope(self.visit, [None], {}, remote, self.depth + 1, self.reason)
+        return Scope(self.visit, self.directories, self.variables, self.remote, self.depth + 1, self.reason)
 
     def run_text(self, script: str, bodies=()):
         if self.depth <= _MAX_DEPTH:
@@ -349,6 +363,8 @@ class Scope:
             kind, value = token[0], token[1]
             if kind == "body":
                 texts.append(value)
+            elif kind == "note":
+                self._note(value)
             elif kind == "word":
                 if skip_next:
                     if skip_next == "<<<":
@@ -370,11 +386,20 @@ class Scope:
             else:
                 if words or texts:
                     self._command(words, texts, value)
+                    self._reason_open = False
                 words, texts, skip_next = [], [], False
                 if value == "(":
                     stack.append((self.directories, dict(self.variables)))
                 elif value == ")" and stack:
                     self.directories, self.variables = stack.pop()
+
+    def _note(self, text: str):
+        mark = _ASK.match(text)
+        if mark or self._reason_open:
+            lines = [self.reason] if self._reason_open and self.reason else []
+            text = text[mark.end():] if mark else text
+            self.reason = "\n".join(lines + [text] if re.search(r"\w", text) else lines)
+            self._reason_open = True
 
     # -- one command ---------------------------------------------------------
 

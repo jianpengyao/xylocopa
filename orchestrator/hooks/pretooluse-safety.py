@@ -17,37 +17,62 @@ Work area:
   - directories in XY_SAFETY_ALLOW_DIRS in Xylocopa's .env (comma-separated;
     host:/dir allows `ssh host "rm -rf /dir/a/b"`)
 
-In XY_SAFETY_ASK_DIRS (written the same way) the user confirms each change: this
-script tells Xylocopa what the call would change and waits. Xylocopa shows it in
-the agent's chat (outside_changes.py) and answers when the user has. The call is
-blocked unless that answer says "allow", also when Xylocopa can't be reached.
-Claude Code's own "ask" isn't used: --dangerously-skip-permissions ignores it for
-everything below a .claude folder, such as ~/.claude/skills.
+The user confirms, on a card in the agent's chat (outside_changes.py):
+  - each edit in XY_SAFETY_ASK_DIRS (written the same way)
+  - each command with a comment `# ask user: <reason>`. Without it, deletes in
+    those directories or outside the work area, `git reset --hard` and the like
+    are blocked, and the agent is told how to ask. A plain `rm` goes through if
+    the file is newer than the session: it's most likely the agent's own. Every
+    delete below such a comment is on the card, wherever it is, so one command
+    is a whole cleanup.
+For that, this script tells Xylocopa what the call would change and waits. The
+call is blocked unless the answer says "allow", also when Xylocopa can't be
+reached. Claude Code's own "ask" isn't used: --dangerously-skip-permissions
+ignores it for everything below a .claude folder, such as ~/.claude/skills.
 
 Commands inside script files and other languages aren't read.
 """
 
 from __future__ import annotations  # runs on whatever python3 the agent has
 
+import contextlib
 import fnmatch
+import functools
+import glob
 import json
 import os
 import re
 import sys
 import time
 from collections import namedtuple
+from datetime import datetime
 
 _HERE = os.path.dirname(os.path.realpath(__file__))
 sys.path[:0] = [_HERE, os.path.dirname(_HERE)]
 
 import env_file  # noqa: E402
-from shell_parse import GLOB_CHARS, UNKNOWN, Scope, show  # noqa: E402
+from shell_parse import GLOB_CHARS, UNKNOWN, Scope, reasons_in, show  # noqa: E402
 
 ALLOW_DIRS_KEY = "XY_SAFETY_ALLOW_DIRS"
 ASK_DIRS_KEY = "XY_SAFETY_ASK_DIRS"
 TEMP_DIRS = ("/tmp", "/var/tmp")  # and $TMPDIR
 ASK_USER = "If it is really needed, ask the user to do it"
 ASK_ALLOW = f"{ASK_USER}, or to add the directory to {ASK_DIRS_KEY} or {ALLOW_DIRS_KEY} in Xylocopa's .env"
+HOW_TO_ASK = """The user has to agree first. Don't ask in the chat: they get your list on a card if the command has \
+comments that begin with `# ask user:`.
+1. Collect everything you want to delete, not only this, and go through it yourself. Is each item really unused, also \
+by other projects and running jobs? Can it be made again, or is there another copy? Leave out what you aren't sure about.
+2. Delete it all in one command, with the paths written out and grouped by the reason why they can go. Above each \
+group, give that reason in such a comment, in the user's language (on another machine also how big it is):
+# ask user: intermediate checkpoints, the final models are kept
+rm -rf /data/run1/ckpt_1000 /data/run2/ckpt_1000
+# ask user: caches, the next run builds them again, 5 GB
+ssh host 'rm -rf /scratch/cache'
+If it is too much for one command, put the comments above the script that deletes it. The command waits for the user \
+and runs if they agree"""
+HOW_TO_CONFIRM = """If it is really needed, run it again below a comment that tells the user, in their language, why:
+# ask user: <reason>
+They get a card, and it runs if they agree."""
 # Has to end before the timeout of the hook entry (routers/agents.py), a day:
 # Claude Code runs the call when a hook times out.
 WAIT_SECONDS = 86_400 - 600
@@ -68,6 +93,8 @@ SSH_OPTIONS_WITH_VALUE = set("BbcDEeFIiJLlmOoPpQRSWw")
 TEXT_ONLY = {"cat", "tee", "echo", "printf", "grep", "egrep", "fgrep", "rg", "sed", "awk", "head", "tail",
              "less", "wc", "sort", "uniq", "diff", "ls", "git", "gh", "find", "xargs", "cp", "mv", "mkdir",
              "touch", "chmod", "test", "[", "[[", "true", "false", ":", "cut", "tr", "jq", "set", "trap"}
+# Beside deletes, a command with only these does nothing the user has to know.
+QUIET = {"rm", "find", "echo", "printf", "ls", "du", "df", "test", "[", "[[", "true", ":", "set"} | SCRIPTED
 NO_SQL = "destructive database operations (DROP TABLE / TRUNCATE) are prohibited."
 SQL = re.compile(r"\b(DROP\s+TABLE|TRUNCATE\s+(?:TABLE|ONLY))\b", re.IGNORECASE)
 
@@ -76,11 +103,15 @@ class Blocked(Exception):
     pass
 
 
-# A change the user has to confirm. kind: "edit" or "delete". path: absolute, on
-# `host` if that is set; for a delete as the command has it, so it may contain a
-# glob, "$?" (a variable) or "{}" (what find finds). ask_dir: the listed
-# directory it is in.
-Change = namedtuple("Change", "kind path ask_dir host")
+# Something the user has to confirm.
+#   kind     "edit", "delete", "run" (a command whose effect isn't known here), or
+#            the operation itself: "git reset --hard", "DROP TABLE users"
+#   path     absolute, on `host` if that is set. For a delete as the command has
+#            it, so it may contain a glob, "$?" (a variable) or "{}" (what find
+#            finds). For a git operation the directory it runs in.
+#   ask_dir  the listed directory it is in, if any
+#   reason   the agent's, from `# ask user:`
+Change = namedtuple("Change", "kind path ask_dir host reason", defaults=("", "", "", ""))
 
 
 def _inside(path: str, root: str) -> bool:
@@ -105,13 +136,15 @@ def _two_levels_below(path: str, root: str) -> bool:
 class WorkArea:
     """`asked` collects the Changes that the user has to confirm."""
 
-    def __init__(self, cwd: str, asked: list | None = None, root: str = ""):
+    def __init__(self, cwd: str, asked: list | None = None, root: str = "", transcript: str = ""):
         home = os.path.expanduser("~")
         self.root = os.path.realpath(root or os.environ.get("CLAUDE_PROJECT_DIR") or cwd)
         self.asked = [] if asked is None else asked
+        self.transcript = transcript
         temp = [*TEMP_DIRS, *filter(None, [os.environ.get("TMPDIR")])]
         self.temp = {t for t in map(os.path.realpath, temp) if t != "/" and not _inside(home + "/", t)}
-        self.allowed, self.ask = _listed(ALLOW_DIRS_KEY), _listed(ASK_DIRS_KEY)
+        self.allowed, self.ask_dirs = _listed(ALLOW_DIRS_KEY), _listed(ASK_DIRS_KEY)
+        self.home = os.path.realpath(home)
         claude = os.path.realpath(os.environ.get("CLAUDE_CONFIG_DIR") or os.path.join(home, ".claude"))
         # Files Claude Code itself keeps through Write/Edit: plan mode, memory.
         self.claude_files = re.compile(re.escape(claude) + r"/(plans|projects/[^/]+/memory)/")
@@ -122,25 +155,29 @@ class WorkArea:
         own = self.root if _inside(real, self.root) else None
         if self.claude_files.match(real) or (not own and self._shared_with_worktrees(real)):
             return None
-        if self._ask_first("edit", real, real, own):
+        listed = self._ask_dir(real, own)
+        if listed:
+            self.ask("edit", real, listed)
             return None
         if own or any(_inside(real, d) for d in self.temp | self.allowed):
             return None
         return f"{path} is outside this project ({self.root}). {ASK_ALLOW}."
 
-    def _ask_first(self, kind: str, path: str, written: str, own: str | None = None, host: str = "") -> bool:
-        """Note the change in `asked` if the user has to confirm it. Among the
-        directories that hold `path` the innermost decides: the agent's `own`
-        project or worktree, temp, allowed or ask."""
-        place = f"{host}:{path}" if host else path
-        around = {d for d in self.temp | self.allowed | self.ask if _inside(place, d)} | ({own} if own else set())
+    def ask(self, *change):
+        """The user has to confirm this Change."""
+        if Change(*change) not in self.asked:
+            self.asked.append(Change(*change))
+
+    def _ask_dir(self, place: str, own: str | None = None) -> str | None:
+        """The directory of XY_SAFETY_ASK_DIRS that decides about `place`: the
+        innermost of those that hold it, which are the agent's `own` project or
+        worktree, temp, allowed and ask directories."""
+        around = {d for d in self.temp | self.allowed | self.ask_dirs if _inside(place, d)} | ({own} if own else set())
         inner = max(around, key=len, default=None)
-        if inner not in self.ask or inner == own:
-            return False
-        change = Change(kind, written, inner, host)
-        if change not in self.asked:
-            self.asked.append(change)
-        return True
+        return inner if inner in self.ask_dirs and inner != own else None
+
+    def _holds_listed(self, place: str) -> bool:
+        return any(place == d or _inside(d, place) for d in self.allowed | self.ask_dirs)
 
     def _shared_with_worktrees(self, real: str) -> bool:
         """Another worktree of the same repository, or the repository's shared
@@ -156,10 +193,11 @@ class WorkArea:
         target_repo, top = _git_repo(os.path.dirname(real))
         return top if repo and target_repo == repo else None
 
-    def delete_problem(self, target: str, whole_dir: bool, written: str) -> str | None:
-        """Why `rm -rf` may not remove `target` (absolute), or None.
+    def delete_problem(self, target: str, whole_dir: bool, written: str, reason: str | None = None) -> str | None:
+        """Why `target` (absolute) may not be deleted, or None.
         whole_dir: follow a symlink at the end (`link/`, `link/*`).
-        written: the target as the user should see it."""
+        written: the target as the user should see it.
+        reason: the agent's. With one, the user decides about all but the first few."""
         name = os.path.basename(target)
         if whole_dir or name in ("", ".", ".."):
             real = os.path.realpath(target)
@@ -170,34 +208,67 @@ class WorkArea:
         if _inside(self.root, real) or real == "/":
             return f"this project is inside it. {ASK_USER}"
         top = self.root if _inside(real, self.root) else self._sibling_worktree(real)
-        if self._ask_first("delete", real, written, top):
-            return None
         if top:
             relative = real[len(top) + 1:]
             if relative == ".git" or relative.startswith(".git/"):
                 return f"that is the repository's history. {ASK_USER}"
             if re.fullmatch(r"\.claude(/worktrees(/[^/]+)?)?", relative):
                 return "other agents may be working there. Use `git worktree remove` for a finished worktree"
-            return None
-        if any(re.fullmatch(re.escape(t) + r"(/claude-[^/]+(/[^/]+)?)?", real) for t in self.temp):
+        elif any(re.fullmatch(re.escape(t) + r"(/claude-[^/]+(/[^/]+)?)?", real) for t in self.temp):
             return "that holds every agent's scratchpad"
-        if any(_inside(real, t) for t in self.temp) or any(_two_levels_below(real, d) for d in self.allowed):
+        elif _inside(self.home + "/", real) or os.path.dirname(real) == "/":
+            return f"that is a home or top-level folder. {ASK_USER}"
+        elif self._holds_listed(real):
+            return f"that is a whole directory from Xylocopa's settings, not something in it. {ASK_USER}"
+        listed = self._ask_dir(real, top)
+        if reason:
+            self.ask("delete", written, listed or "", "", reason)
             return None
-        if real in self.ask:
-            return f"that is the whole directory, not something in it. {ASK_USER}"
+        if listed:
+            return HOW_TO_ASK
+        if top or any(_inside(real, t) for t in self.temp) or any(_two_levels_below(real, d) for d in self.allowed):
+            return None
         for root in self.allowed:
-            if real == root or _inside(real, root):
-                return f"only folders at least two levels below {root} may be removed. {ASK_USER}"
-        return f"it is outside this project, temp and the allowed directories. {ASK_ALLOW}"
+            if _inside(real, root):
+                return f"without asking, only folders at least two levels below {root} may be removed. {HOW_TO_ASK}"
+        return f"it is outside this project, temp and the allowed directories. {HOW_TO_ASK}"
 
-    def remote_delete_problem(self, host: str, target: str, written: str) -> str | None:
+    def remote_delete_problem(self, host: str, target: str, written: str, reason: str | None = None) -> str | None:
         """The same for an absolute path on another machine."""
-        if re.match(r"/(var/)?tmp/.", target) or self._ask_first("delete", target, written, host=host):
+        place = f"{host}:{target}"
+        if re.fullmatch(r"/[^/]*|/(home|Users)/[^/]+|/var/tmp", target):
+            return f"that is a home or top-level folder. {ASK_USER}"
+        if self._holds_listed(place):
+            return f"that is a whole directory from Xylocopa's settings, not something in it. {ASK_USER}"
+        listed = self._ask_dir(place)
+        if reason:
+            self.ask("delete", written, listed or "", host, reason)
             return None
-        if any(_two_levels_below(f"{host}:{target}", d) for d in self.allowed):
+        if re.match(r"/(var/)?tmp/.", target) or any(_two_levels_below(place, d) for d in self.allowed):
             return None
-        return (f"it is on another machine. {ASK_USER}, or to add {host}:/its/parent/dir to {ASK_DIRS_KEY} or "
-                f"{ALLOW_DIRS_KEY} in Xylocopa's .env")
+        return f"it is on another machine. {HOW_TO_ASK}"
+
+    @functools.cached_property
+    def session_start(self) -> float:
+        """The first time in the transcript, 0 if there is none."""
+        with contextlib.suppress(OSError, ValueError):
+            with open(self.transcript, encoding="utf-8", errors="replace") as lines:
+                for line in lines:
+                    found = re.search(r'"timestamp":\s*"([^"]+)"', line)
+                    if found:
+                        return datetime.fromisoformat(found.group(1).replace("Z", "+00:00")).timestamp()
+        return 0
+
+    def was_there_before(self, path: str) -> bool:
+        """Whether `path` (or one of its matches) is outside the work area and older
+        than this session, so not a file that the agent made."""
+        if _inside(os.path.realpath(path), self.root) or not self.delete_problem(path, False, path):
+            return False
+        for place in [path] if os.path.lexists(path) else glob.iglob(path):
+            with contextlib.suppress(OSError):
+                if os.lstat(place).st_ctime < self.session_start:  # not mtime: unpacked files keep an old one
+                    return True
+        return False
 
     def in_temp(self, directory: str | None) -> bool:
         return bool(directory) and any(_inside(os.path.realpath(directory), t) for t in self.temp)
@@ -229,19 +300,35 @@ def _git_repo(directory: str) -> tuple:
 class CommandCheck:
     def __init__(self, area: WorkArea):
         self.area = area
-        self.programs: set = set()
+        self.programs: set = set()  # that run, without the wrappers of commands checked here
+        self.reasons: dict = {}  # those given in the command, in its order
 
     def check(self, script: str, cwd: str):
         Scope(self.visit, [cwd]).run_text(script)
-        if SQL.search(script) and self.programs & DATABASE_CLIENTS:
-            raise Blocked(NO_SQL)
+        asked = self.area.asked
+        if "" in self.reasons:
+            raise Blocked("write the reason behind `# ask user:`, it is for the user.")
+        # Piped into a client: echo 'DROP TABLE ...' | psql
+        if self.programs & DATABASE_CLIENTS and not any(SQL.match(change.kind) for change in asked):
+            self._sql(script, "", next(iter(self.reasons), None))
+        # A command with a reason never runs without the user's answer, whatever it does.
+        for reason in self.reasons:
+            if reason not in {change.reason for change in asked}:
+                self.area.ask("run", "", "", "", reason)
+        if asked and self.programs - QUIET:
+            self.area.ask("run")
 
     def visit(self, command, piped: bool = False):
         """`piped`: more arguments arrive on stdin (xargs)."""
-        name = command.name()
-        self.programs.add(name)
-        if name not in TEXT_ONLY | SCRIPTED and any(SQL.search(show(t)) for t in command.texts(1) + command.bodies):
-            raise Blocked(NO_SQL)
+        name, reason = command.name(), command.scope.reason
+        if name not in WRAPPERS | CONTAINERS:
+            self.programs.add(name)
+        if reason is not None:
+            self.reasons[reason] = None
+        if name not in TEXT_ONLY | SCRIPTED:
+            for text in map(show, command.texts(1) + command.bodies):
+                self.reasons.update(dict.fromkeys(reasons_in(text)))  # comments in a Python script, say
+                self._sql(text, command.scope.remote, reason)
         if name == "rm":
             self._rm(command, piped)
         elif name == "git":
@@ -270,7 +357,18 @@ class CommandCheck:
         elif not name or name in WRAPPERS | CONTAINERS:  # $SUDO rm ...
             self._wrapper(command, name)
 
-    # -- rm -rf --------------------------------------------------------------
+    def _confirm(self, operation: str, directory: str | None, host: str, reason: str | None, problem: str):
+        """Something dangerous that only the user can agree to."""
+        if not reason:
+            raise Blocked(f"{problem} {HOW_TO_CONFIRM}")
+        self.area.ask(operation, directory or "", "", host, reason)
+
+    def _sql(self, text: str, host: str, reason: str | None):
+        statement = re.search(SQL.pattern + r"[^;'\"\n]*", text, SQL.flags)
+        if statement:
+            self._confirm(" ".join(statement.group().split()), "", host, reason, NO_SQL)
+
+    # -- deletes -------------------------------------------------------------
 
     def _rm(self, command, piped: bool):
         words, flags, targets, options_done = command.texts(1), "", [], False
@@ -283,30 +381,34 @@ class CommandCheck:
                 flags += word[1:].lower()
             else:
                 targets.append(word)
-        if not ("r" in flags and "f" in flags):
-            return
-        if piped:
-            raise Blocked("rm -rf gets its targets from a pipe, so they can't be checked. "
+        scope, verb = command.scope, "rm" if "r" not in flags else "rm -rf" if "f" in flags else "rm -r"
+        plain = verb == "rm" and not scope.reason
+        if piped and not plain:
+            raise Blocked("rm gets its targets from a pipe, so they can't be checked. "
                           "List the paths in the rm command.")
         for target in targets:
-            for directory in command.scope.directories:
-                self._delete(target, directory, command.scope.remote)
+            for directory in scope.directories:
+                if not plain or "{}" in target:
+                    self._delete(verb, target, directory, scope)
+                elif not scope.remote and UNKNOWN not in target and (directory or os.path.isabs(target)):
+                    if self.area.was_there_before(os.path.join(directory or "/", show(target))):
+                        raise Blocked(f"rm {show(target)}: it was there before this session. {HOW_TO_ASK}.")
 
-    def _delete(self, target: str, directory: str | None, remote: str):
+    def _delete(self, verb: str, target: str, directory: str | None, scope: Scope):
         shown = show(target)
         # An unknown part may turn out empty: judge what would be deleted then.
         path = target.replace(UNKNOWN, "")
         if target.startswith(UNKNOWN) or not path:
-            raise Blocked(f"can't tell what `rm -rf {shown}` deletes: the path starts with a variable or "
+            raise Blocked(f"can't tell what `{verb} {shown}` deletes: the path starts with a variable or "
                           "command output. Write the path out literally.")
         if not os.path.isabs(path):
             if directory is None:
-                raise Blocked(f"can't tell what `rm -rf {shown}` deletes: the directory it runs in is "
+                raise Blocked(f"can't tell what `{verb} {shown}` deletes: the directory it runs in is "
                               "unknown. Use an absolute path.")
             path = os.path.join(directory, path)
         head, glob, rest = _split_at_glob(path)
         if glob and ".." in rest.split("/"):
-            raise Blocked(f"can't tell what `rm -rf {shown}` deletes. Write the path out literally.")
+            raise Blocked(f"can't tell what `{verb} {shown}` deletes. Write the path out literally.")
         if glob and not rest.strip("/") and not re.sub(f"[.{GLOB_CHARS}]", "", glob):
             path, whole = head, True      # dir/* empties dir
         elif glob:
@@ -317,14 +419,14 @@ class CommandCheck:
             whole = path.endswith("/")
         path = os.path.normpath(path)
         written = os.path.normpath(os.path.join(directory or "/", shown))
-        problem = (self.area.remote_delete_problem(remote, path, written) if remote
-                   else self.area.delete_problem(path, whole, written))
+        problem = (self.area.remote_delete_problem(scope.remote, path, written, scope.reason) if scope.remote
+                   else self.area.delete_problem(path, whole, written, scope.reason))
         if problem:
-            raise Blocked(f"rm -rf {shown} (in {directory}): {problem}." if not os.path.isabs(target)
-                          else f"rm -rf {shown}: {problem}.")
+            raise Blocked(f"{verb} {shown} (in {directory}): {problem}." if not os.path.isabs(target)
+                          else f"{verb} {shown}: {problem}.")
 
     def _find(self, command):
-        """`find ROOT... -exec COMMAND {} +` works on things below its roots."""
+        """`find ROOT... -exec COMMAND {} +` and `-delete` work on things below its roots."""
         words = command.texts(1)
         start = next((i for i, w in enumerate(words) if w in ("-exec", "-execdir", "-ok", "-okdir")), len(words))
         inner = [show_unknown(w) for w in words[start + 1:]]
@@ -335,7 +437,12 @@ class CommandCheck:
                 roots.append(word)
             elif roots or word not in ("-H", "-L", "-P"):
                 break
-        for root in roots or ["."] if inner else []:
+        for root in roots or ["."]:
+            if "-delete" in words[:start]:
+                for directory in command.scope.directories:
+                    self._delete("find -delete", os.path.join(root, "{}"), directory, command.scope)
+            if not inner:
+                continue
             run = command.tail(0)
             run.argv = [[w.replace("{}", os.path.join(root, "{}"))] for w in inner]
             if run.name() in CHECKED:
@@ -364,17 +471,22 @@ class CommandCheck:
 
         if verb == "push" and (has("f", "--force") or any(a.startswith("+") for a in plain)):
             raise Blocked("a forced git push can overwrite remote history. Ask the user to run it.")
+
+        def confirm(problem: str):
+            self._confirm(show(" ".join(["git", *words])), directory, command.scope.remote, command.scope.reason, problem)
+
+        directory = directories[0]
         if command.scope.remote:
             directories = [self.area.root]  # which checkout can't be told: go by the session
         elif all(self.area.in_temp(d) for d in directories):
             return
         if verb == "reset" and "--hard" in options and not all("/.claude/worktrees/" in f"{d}/" for d in directories):
-            raise Blocked("git reset --hard is prohibited outside worktrees. Use a worktree for destructive resets.")
+            confirm("git reset --hard is prohibited outside worktrees. Use a worktree for destructive resets.")
         if verb == "clean" and has("f", "--force") and not has("n", "--dry-run"):
-            raise Blocked("git clean -f permanently deletes untracked files.")
+            confirm("git clean -f permanently deletes untracked files.")
         unstages = verb == "restore" and has("S", "--staged") and not has("W", "--worktree")
         if verb in ("checkout", "restore") and "." in plain and not unstages:
-            raise Blocked(f"git {verb} . discards all uncommitted changes.")
+            confirm(f"git {verb} . discards all uncommitted changes.")
 
     # -- commands inside commands ---------------------------------------------
 
@@ -396,6 +508,7 @@ class CommandCheck:
                     piped = False
             self.visit(inner, piped)
             return
+        self.programs.add(name)
 
     def _shell(self, command):
         """bash -c SCRIPT, or a script on stdin; `bash file.sh` isn't read."""
@@ -410,6 +523,7 @@ class CommandCheck:
             if option.startswith("-") and "s" in option:
                 break  # -s: stdin is the script, what follows are its arguments
             if not option.startswith(("-", "+")):
+                self.programs.add(option)
                 return
         for body in command.bodies:
             command.scope.child().run_text(body)
@@ -451,7 +565,7 @@ def _split_at_glob(path: str) -> tuple:
 # Text rules for command lines the reader can't tokenize (unbalanced quotes):
 # cruder, so they are only the fallback.
 _FALLBACK = (
-    (re.compile(r"\brm\s+(-[a-zA-Z]*r[a-zA-Z]*f|-[a-zA-Z]*f[a-zA-Z]*r)\b"), "rm -rf"),
+    (re.compile(r"\brm\s+-[a-zA-Z]*[rR]"), "rm -r"),
     (re.compile(r"git\s+push\s[^;&|\n]*(\s-f\b|--force)"), "a forced git push"),
     (re.compile(r"git\s+reset\s+--hard"), "git reset --hard"),
     (re.compile(r"git\s+clean\s+[^;&|\n]*-[a-zA-Z]*f"), "git clean -f"),
@@ -460,19 +574,22 @@ _FALLBACK = (
 )
 
 
-def problem_with(tool_name: str, tool_input: dict, cwd: str, asked: list | None = None, root: str = "") -> str | None:
+def problem_with(tool_name: str, tool_input: dict, cwd: str, asked: list | None = None, root: str = "",
+                 transcript: str = "") -> str | None:
     """Why this tool call must not run, or None. Changes that the user has to
-    confirm first are added to `asked`. `root`: the project, if not CLAUDE_PROJECT_DIR."""
+    confirm first are added to `asked`. `root`: the project, if not CLAUDE_PROJECT_DIR.
+    `transcript`: file of the session."""
     if tool_name == "Bash":
         script = tool_input.get("command") or ""
         try:
-            CommandCheck(WorkArea(cwd, asked, root)).check(script, cwd)
+            CommandCheck(WorkArea(cwd, asked, root, transcript)).check(script, cwd)
         except Blocked as blocked:
             return str(blocked)
         except Exception:  # unreadable command line: judge it by its text
-            for pattern, what in _FALLBACK:
-                if pattern.search(script):
-                    return f"{what} in a command line that can't be parsed. Split it into simpler commands."
+            found = [what for pattern, what in _FALLBACK if pattern.search(script)]
+            if found or reasons_in(script):
+                return (f"{(found or ['a question to the user'])[0]} in a command line that can't be parsed. "
+                        "Split it into simpler commands.")
     elif tool_name in ("Write", "Edit", "MultiEdit"):
         path = tool_input.get("file_path") or ""
         if path and cwd:
@@ -482,10 +599,8 @@ def problem_with(tool_name: str, tool_input: dict, cwd: str, asked: list | None 
 
 def ask_user(data: dict, changes: list) -> str:
     """Wait for the user's answer. Returns why the call must not run, or "" if it may."""
-    places = ", ".join(dict.fromkeys(c.ask_dir for c in changes))
     if sys.argv[1:2] != ["--ask"]:
-        return (f"the user confirms changes in {places}, but this session has older hooks and can't ask. "
-                "Ask the user to restart it.")
+        return "the user has to agree to this, but this session has older hooks and can't ask. Ask the user to restart it."
     import http.client
     import socket
     from urllib.parse import urlsplit
@@ -513,7 +628,7 @@ def ask_user(data: dict, changes: list) -> str:
             return f"Xylocopa couldn't ask the user (HTTP {response.status}). Nothing was changed."
         answer = json.loads(answer)
         return "" if answer["allow"] is True else answer["reason"]
-    return (f"the user confirms changes in {places} in Xylocopa, which can't be reached. Nothing was changed. "
+    return ("the user has to agree to this in Xylocopa, which can't be reached. Nothing was changed. "
             "Try again later, or ask the user to do it.")
 
 
@@ -523,7 +638,8 @@ def main() -> int:
     except ValueError:
         return 0
     asked = []
-    problem = problem_with(data.get("tool_name") or "", data.get("tool_input") or {}, data.get("cwd") or "", asked)
+    problem = problem_with(data.get("tool_name") or "", data.get("tool_input") or {}, data.get("cwd") or "", asked,
+                           transcript=data.get("transcript_path") or "")
     if asked and not problem:
         try:
             problem = ask_user(data, asked)

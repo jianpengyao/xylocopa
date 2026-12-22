@@ -1,11 +1,12 @@
-"""Changes in XY_SAFETY_ASK_DIRS: the card that shows them, and that nothing
-passes without the user's answer. What the safety hook does with that answer is
-tested in test_safety_hook.py.
+"""Changes that need the user's consent: the card that shows them, and that
+nothing passes without the user's answer. What the safety hook does with that
+answer is tested in test_safety_hook.py.
 """
 
 import asyncio
 import hashlib
 import json
+import subprocess
 from types import SimpleNamespace
 
 import pytest
@@ -57,8 +58,8 @@ def write(path, text):
     return "Write", {"file_path": str(path), "content": text}
 
 
-def bash(command):
-    return "Bash", {"command": command}
+def bash(command, reason="old"):
+    return "Bash", {"command": f"# ask user: {reason}\n{command}" if reason else command}
 
 
 async def post(world, endpoint, event, tool_call, receive=None, **more):
@@ -143,7 +144,8 @@ async def test_deny(world):
     delete = bash(f"rm -rf {world.path}/runs/a && make")
     reply, card = await ask(world, delete, "deny")
     assert reply["allow"] is False and reply["reason"].startswith("The user said no. Nothing was changed.")
-    assert card["review"]["command"] == delete[1]["command"]
+    assert card["questions"][0]["header"] == "Delete"
+    assert (card["review"]["command"], card["review"]["show_command"]) == (delete[1]["command"], True)
     assert labels(card) == ["Allow", "Deny"]
     assert [(c["answer"], c["selected_index"]) for c in cards(world)] == [("Deny", 1)]
 
@@ -153,7 +155,38 @@ async def test_failed_call(world):
     delete = bash(f"rm -rf {world.path}/runs/a && make")
     await ask(world, delete, "allow")
     await after_call(world, delete, "PostToolUseFailure")
-    assert [(c["answer"], c["done"]) for c in cards(world)] == [("Allow", False)]
+    assert [(c["answer"], c["done"], c["left"]) for c in cards(world)] == [("Allow", False, [f"{world.path}/runs/a"])]
+
+
+@pytest.mark.anyio
+async def test_cleanup(world):
+    """The agent goes through its list once more, then the user answers for all of it."""
+    runs = world.path / "runs"
+    cleanup = bash(f"rm -rf {runs}/a {runs}/b\n# ask user: copies\nssh nas 'rm -rf /x/y'")
+    reply = await before_call(world, cleanup)
+    assert reply["allow"] is False and cards(world) == []
+    assert f"old (2 items in {runs}, 0 files, 0 B)\n  a: 0 files, 0 B, last changed 20" in reply["reason"]
+    assert "copies (one item)\n  nas:/x/y: on another machine" in reply["reason"]
+    reply, card = await ask(world, cleanup, "allow")
+    assert reply == ALLOWED
+    assert card["questions"][0]["question"] == "Delete 3 items?"  # nothing to add up
+    assert card["questions"][0]["options"][-1]["description"] == "If only some of it should stay, say so in the chat"
+    assert [(g["reason"], [t["path"] for t in g["targets"]]) for g in card["review"]["groups"]] == [
+        ("old", ["a", "b"]), ("copies", ["nas:/x/y"])]
+    (runs / "a").rmdir()
+    await after_call(world, cleanup)
+    assert [(c["done"], c["left"]) for c in cards(world)] == [(True, [f"{runs}/b"])]
+
+
+@pytest.mark.anyio
+async def test_second_look_is_for_new_items(world):
+    runs = world.path / "runs"
+    everything = bash(f"rm -rf {runs}/a {runs}/b {runs}/c")
+    assert "hasn't seen this list" in (await before_call(world, everything))["reason"]
+    # part of it, and with other reasons
+    for less in (bash(f"rm -rf {runs}/a {runs}/c", "other"), bash(f"rm -rf {runs}/d")):
+        assert (await ask(world, less, "deny"))[0]["reason"].startswith("The user said no.")
+    assert "hasn't seen this list" in (await before_call(world, bash(f"rm -rf {runs}/a {runs}/e")))["reason"]
 
 
 @pytest.mark.anyio
@@ -231,7 +264,8 @@ async def test_no_answer(world, monkeypatch):
 @pytest.mark.anyio
 async def test_card_works_again_after_a_restart(world):
     """The safety hook connects again and gets the same card."""
-    delete = bash(f"rm -rf {world.path}/runs/a")
+    delete = bash(f"rm -rf {world.path}/runs/a {world.path}/runs/b")
+    await before_call(world, delete)  # the agent checks its list
     lost = asyncio.create_task(before_call(world, delete))
     await asyncio.sleep(0.1)
     main.app.state.permission_manager = world.pm = PermissionManager()
@@ -283,7 +317,7 @@ async def test_supervised_agent_gets_one_card(world):
     reply, _card = await ask(world, write(world.path / "runs/a/x.md", ""), "deny")
     assert reply["allow"] is False
     # anything else is asked about as before
-    waiting = asyncio.create_task(post(world, "agent-permission", "PreToolUse", bash("make")))
+    waiting = asyncio.create_task(post(world, "agent-permission", "PreToolUse", bash("make", reason=None)))
     assert labels(await answer(world, "allow")) == ["Allow", "Always allow", "Deny"]
     assert await waiting == allow
 
@@ -313,6 +347,12 @@ def test_hook_entry(tmp_path):
     assert entry["timeout"] > outside_changes._rules().WAIT_SECONDS + outside_changes._rules().RECONNECTS
     assert project_programs._is_own_hook(entry)
     assert not project_programs._is_own_hook({**entry, "command": f"{script} --ask http://example.com/"})
+
+
+def test_agents_know_how_to_ask():
+    import mcp_server
+    assert "`# ask user: why" in mcp_server.server.instructions
+    assert len(mcp_server.server.instructions) <= 4096  # Claude Code cuts off the rest
 
 
 # ---- the review ----
@@ -345,18 +385,70 @@ def test_review_stays_short(world):
     assert "not text" in review(world, write(world.path / "runs/a/x.bin", "x"))["files"][0]["note"]
 
 
-def test_review_of_a_delete(world):
+def test_review_of_one_delete(world):
+    (world.path / "runs/a/x").write_text("x" * 1500)
+    (world.path / "runs/a/y").write_text("")
+    shown = review(world, bash(f"rm -rf {world.path}/runs/a"))
+    assert (shown["title"], shown["show_command"]) == (f"Delete a in {world.path}/runs?", False)
+    assert shown["summary"] == f"Delete a in {world.path}/runs (2 files, 1.5 KB)?"
+    [group] = shown["groups"]
+    assert (group["reason"], group["total"]) == ("old", "")
+    assert [(t["path"], t["size"]) for t in group["targets"]] == [(f"{world.path}/runs/a", "2 files, 1.5 KB")]
+
+
+def test_review_of_a_list(world):
     runs = world.path / "runs"
-    (runs / "a/x").write_text("x" * 1500)
-    (runs / "a/y").write_text("")
+    for name in ("a/x", "a/y", "b/x"):
+        (runs / name).write_text("x" * 1000)
     (runs / "link").symlink_to(runs / "a")
-    shown = review(world, bash(f"rm -rf {runs}/a {runs}/b* {runs}/link {runs}/none {runs}/$X/y"
-                               " && ssh cluster 'rm -rf /scratch/old'"))
-    assert shown["title"] == f"Delete 6 items in {runs} and cluster:/scratch?"
-    assert [t.get("size") or t["note"] for t in shown["targets"]] == [
-        "2 files, 1.5 KB", "0 files, 0 B", "only a link, what it points to stays", "doesn't exist",
-        "depends on what the command finds when it runs", "on another machine, contents not checked"]
-    assert review(world, bash(f"rm -rf {runs}/a"))["summary"] == f"Delete a in {runs}? (2 files, 1.5 KB)"
+    shown = review(world, bash(f"""rm -rf {runs}/a {runs}/?/x {runs}/link {runs}/none {runs}/$X/y
+        # ask user: copies,
+        # also at home
+        rm -f {world.path}/other/y
+        ssh cluster 'rm -rf /scratch/old'
+        # ask user: temporary
+        ssh cluster 'rm -rf /scratch/tmp/1 /scratch/tmp/2'"""))
+    assert shown["title"] == shown["summary"] == "Delete 9 items (more than 4 files, 4.0 KB)?"
+    assert shown["show_command"]  # nobody can tell yet what $X is
+    old, copies, temporary = shown["groups"]
+    assert old["total"] == f"5 items in {runs}, more than 4 files, 4.0 KB"
+    assert [(t["path"], t.get("size") or t["note"]) for t in old["targets"]] == [
+        ("a", "2 files, 2.0 KB"), ("?/x", "2 files, 2.0 KB"), ("link", "only a link, what it points to stays"),
+        ("none", "doesn't exist"), ("$?/y", "depends on what the command finds when it runs")]
+    assert (copies["reason"], copies["total"]) == ("copies,\nalso at home", "2 items")
+    assert temporary["total"] == "2 items in cluster:/scratch/tmp, on another machine, contents not checked"
+    assert temporary["targets"] == [{"path": "1"}, {"path": "2"}]
+
+
+def test_long_list(world, monkeypatch):
+    monkeypatch.setattr(outside_changes, "_MEASURE_SECONDS", -1)
+    [group] = review(world, bash("rm -rf " + " ".join(f"{world.path}/runs/{i}" for i in ["a", *range(300)])))["groups"]
+    assert (len(group["targets"]), group["more"]) == (200, 101)
+    assert group["total"].startswith("301 items in ")
+
+
+def test_review_of_other_commands(world, monkeypatch):
+    monkeypatch.setattr(outside_changes._rules(), "TEMP_DIRS", ())  # there it could just run
+    proj = world.path / "proj"
+    git = lambda *args: subprocess.run(["git", "-C", proj, "-c", "user.name=t", "-c", "user.email=t@localhost", *args], check=True)
+    (proj / "x").write_text("1")
+    git("init", "-q")
+    git("add", "x")
+    git("commit", "-qm", "x")
+    (proj / "x").write_text("2")
+    (proj / "new").write_text("")
+    shown = review(world, bash(f"git -C {proj} reset --hard"))
+    assert (shown["header"], shown["title"]) == ("Needs your OK", "Run git reset --hard?")
+    assert shown["groups"][0]["targets"] == [
+        {"path": "git reset --hard", "note": f"in {proj}: 1 file with uncommitted changes, 1 untracked"}]
+    shown = review(world, bash("sqlite3 app.db 'DROP TABLE users; SELECT 1'"))
+    assert (shown["title"], shown["groups"][0]["targets"]) == ("Run DROP TABLE users?", [{"path": "DROP TABLE users", "note": ""}])
+    # what it does isn't known: the reason and the command are what there is to show
+    shown = review(world, bash("python3 clean.py list.txt"))
+    assert (shown["title"], shown["show_command"]) == ("Run this command?", True)
+    assert shown["groups"] == [{"reason": "old", "total": "", "targets": [], "more": 0}]
+    shown = review(world, bash("rm x\n# ask user: more\npython3 clean.py list.txt"))
+    assert shown["title"] == f"Delete x in {proj} and more?"
 
 
 @pytest.mark.parametrize("ask_dir, path, folder", [
@@ -368,4 +460,4 @@ def test_review_of_a_delete(world):
 ])
 def test_folder_on_offer(monkeypatch, ask_dir, path, folder):
     monkeypatch.setenv("HOME", "/home/u")
-    assert outside_changes.folder_of(outside_changes._rules().Change("edit", path, ask_dir, "")) == folder
+    assert outside_changes.folder_of(outside_changes._rules().Change("edit", path, ask_dir)) == folder

@@ -36,7 +36,7 @@ class PermissionRequest:
     decision: str | None = None   # "allow" / "deny"
     reason: str | None = None
     updated_input: dict | None = None   # updatedInput payload for AskUserQuestion answers
-    outside: bool = False       # a change in XY_SAFETY_ASK_DIRS (outside_changes.py)
+    outside: bool = False       # asked by the safety hook (outside_changes.py)
     folder: str | None = None   # what "Allow all edits in <folder>" on its card covers
 
 
@@ -46,7 +46,7 @@ class PermissionManager:
     def __init__(self):
         self._pending: dict[str, PermissionRequest] = {}     # request_id → request
         self._always_allow: dict[str, set[str]] = {}         # agent_id → {"Bash", "Edit", ...}
-        self.outside = Allowed()                             # changes in XY_SAFETY_ASK_DIRS
+        self.outside = Allowed()                             # what the safety hook asked about
 
     # ------------------------------------------------------------------
     # Always-allow rules

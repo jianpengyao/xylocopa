@@ -12,6 +12,8 @@ import os
 import subprocess
 import sys
 import threading
+import time
+from datetime import datetime, timezone
 from http.server import BaseHTTPRequestHandler, HTTPServer
 
 import pytest
@@ -67,6 +69,7 @@ def edit(path, cwd=ROOT):
     'rm -rf "${OUT:-build}/x"',
     "rm -rf run_$(date +%s)",
     "find . -name __pycache__ -type d -exec rm -rf {} +",
+    "find . -name '*.pyc' -delete", "find /tmp/x -delete",
     "ls build | xargs -I{} rm -rf build/{}",
     # not both flags
     "rm -r build", "rm -f /etc/x", "git push origin main && rm -f x",
@@ -102,11 +105,12 @@ def test_allowed(command):
     ("rm -rf .g*", "repository's history"),
     ("rm -rf .claude/worktrees/a", "git worktree remove"),
     ("rm -rf ~/other", "outside this project"),
-    ("rm -rf {/etc,/opt}", "outside this project"),
+    ("rm -rf {/etc,/opt}", "top-level folder"),
+    ("rm -rf {/etc,/opt}/x", "outside this project"),
     ("rm -rf /tmp/*", "scratchpad"),
     ("rm -rf /tmp/claude-*", "scratchpad"),
     ("rm -rf /tmp/claude-1000/proj", "scratchpad"),
-    ("rm -rf /data/sets", "two levels below"),
+    ("rm -rf /data/sets", "whole directory"),
     ("rm -rf /data/sets/project", "two levels below"),
     ("rm -rf /data/sets/project/", "two levels below"),
     # every spelling of the flags
@@ -120,7 +124,7 @@ def test_allowed(command):
     ('rm -rf "$UNSET_DIR"/*', "write the path out literally"),
     ('rm -rf "$CLAUDE_PROJECT_DIR/x"', "write the path out literally"),
     ("rm -rf $(cat list)", "write the path out literally"),
-    ('rm -rf "/data/sets/$NAME"', "two levels below"),
+    ('rm -rf "/data/sets/$NAME"', "whole directory"),
     ("while read -r d; do rm -rf $d; done < list", "write the path out literally"),
     ("cat list | xargs rm -rf", "from a pipe"),
     ("cd $SOMEWHERE && rm -rf build", "unknown"),
@@ -137,6 +141,7 @@ def test_allowed(command):
     ('RM="rm -rf"; $RM /opt/x', "outside this project"),
     ("eval 'rm -rf /opt/x'", "outside this project"),
     ("find /opt -name x -exec rm -rf {} +", "outside this project"),
+    ("find ~/other -name x -delete", "outside this project"),
     ("find . -exec sh -c 'rm -rf \"$1\"' _ {} \\;", "write the path out literally"),
     ("ls | xargs -I{} sh -c 'rm -rf {}'", "write the path out literally"),
     ('tmux send-keys -t x "rm -rf /opt/x" Enter', "outside this project"),
@@ -262,34 +267,12 @@ def check(tool, value, cwd=ROOT):
 @pytest.mark.parametrize("tool, value, asked", [
     ("Edit", "/home/u/runs/a/x.py", ["edit /home/u/runs/a/x.py"]),
     ("Write", "../runs/new.md", ["edit /home/u/runs/new.md"]),
-    ("Bash", "rm -rf ~/runs/a", ["delete /home/u/runs/a"]),
-    ("Bash", "rm -rf build ~/runs/a ~/runs/b/c && make", ["delete /home/u/runs/a", "delete /home/u/runs/b/c"]),
-    ("Bash", "rm -rf ~/runs/a ~/runs/a/", ["delete /home/u/runs/a"]),
-    # shown as written
-    ("Bash", "rm -rf ~/runs/a/*", ["delete /home/u/runs/a/*"]),
-    ("Bash", "rm -rf ~/runs/old-*", ["delete /home/u/runs/old-*"]),
-    ("Bash", 'rm -rf ~/runs/"$NAME"/logs', ["delete /home/u/runs/$?/logs"]),
-    ("Bash", "find ~/runs/a -name x -exec rm -rf {} +", ["delete /home/u/runs/a/{}"]),
-    ("Bash", "ssh me@cluster 'cd /scratch/me && rm -rf old; ls'", ["delete cluster:/scratch/me/old"]),
     # nothing to confirm
     ("Edit", "src/a.py", []), ("Edit", "/tmp/a.py", []), ("Bash", "rm -rf build", []), ("Bash", "ls ~/runs", []),
     ("Bash", "ssh cluster 'rm -rf /tmp/job'", []),
 ])
 def test_the_user_is_asked(listed, tool, value, asked):
     assert check(tool, value) == (None, asked)
-
-
-@pytest.mark.parametrize("command, reason", [
-    ("rm -rf ~/runs", "whole directory"),
-    ("rm -rf ~/runs/*", "whole directory"),
-    ('rm -rf ~/runs/"$NAME"', "whole directory"),  # NAME may be empty
-    ("rm -rf ~/runs/a ~/other", "outside this project"),
-    ("rm -rf ~/runs/a; git push --force", "forced git push"),
-    ("ssh cluster 'rm -rf /scratch/me'", "another machine"),
-    ("ssh cluster 'rm -rf /scratch/me/old /home/me'", "another machine"),
-])
-def test_asking_does_not_lift_a_block(listed, command, reason):
-    assert reason in check("Bash", command)[0]
 
 
 @pytest.mark.parametrize("ask, allow, path, asked", [
@@ -309,6 +292,146 @@ def test_the_innermost_directory_decides(listed, ask, allow, path, asked):
     assert check("Edit", path) == (None, [f"edit {path}"] if asked else [])
 
 
+# ---- commands that tell the user why ----
+
+@pytest.mark.parametrize("command", [
+    "rm -rf ~/runs/a", "find ~/runs/a -name x -delete", "ssh cluster 'rm -rf /scratch/me/a'",  # listed
+    "rm -rf ~/other", "ssh cluster 'rm -rf /home/me/data'", "rm -r ~/other", "find ~/other -name x -exec rm {} +",
+])
+def test_a_delete_without_a_reason_is_blocked(listed, command):
+    problem, asked = check("Bash", command)
+    assert "# ask user: " in problem and asked == []
+
+
+@pytest.mark.parametrize("command, asked", [
+    ("rm -rf ~/runs/a ~/runs/a/", ["delete /home/u/runs/a"]),
+    # anywhere, and every kind of delete
+    ("rm -rf build ~/other", [f"delete {ROOT}/build", "delete /home/u/other"]),
+    ("rm x.pt", [f"delete {ROOT}/x.pt"]),
+    ("rm -rf /tmp/x /data/sets/a", ["delete /tmp/x", "delete /data/sets/a"]),
+    ("find ~/runs/a -name x -delete", ["delete /home/u/runs/a/{}"]),
+    ("find ~/runs/a -name x -exec rm {} +", ["delete /home/u/runs/a/{}"]),
+    ("ssh me@cluster 'cd /scratch/me && rm -rf old; ls'", ["delete cluster:/scratch/me/old"]),
+    ("ssh other rm /tmp/x /home/me/y", ["delete other:/tmp/x", "delete other:/home/me/y"]),
+    ("for d in a b; do rm -rf ~/runs/$d; done", ["delete /home/u/runs/a", "delete /home/u/runs/b"]),
+    # shown as written
+    ("rm -rf ~/runs/a/*", ["delete /home/u/runs/a/*"]),
+    ("rm -rf ~/runs/old-*", ["delete /home/u/runs/old-*"]),
+    ('rm -rf ~/runs/"$NAME"/logs', ["delete /home/u/runs/$?/logs"]),
+    # other things that are blocked without a reason
+    ("git reset --hard HEAD~1", [f"git reset --hard HEAD~1 {ROOT}", "run "]),
+    ("git -C ../repo clean -fdx", ["git clean -fdx /home/u/repo", "run "]),
+    ("ssh cluster 'cd /app && git checkout .'", ["git checkout . cluster:/app", "run "]),
+    ("sqlite3 app.db 'DROP TABLE  users; SELECT 1'", ["DROP TABLE users ", "run "]),
+    ("echo 'TRUNCATE TABLE users' | psql app", ["TRUNCATE TABLE users ", "run "]),
+    # it does more than what is listed
+    ("rm -rf ~/runs/a && make", ["delete /home/u/runs/a", "run "]),
+    ("rm -rf ~/runs/a; bash clean.sh", ["delete /home/u/runs/a", "run "]),
+    ("rm -rf ~/runs/a; echo done; ls ~/runs", ["delete /home/u/runs/a"]),
+])
+def test_the_user_sees_what_a_command_does(listed, command, asked):
+    assert check("Bash", f"# ask user: old\n{command}") == (None, asked)
+
+
+def _transcript(tmp_path):
+    """Of a session that began just now."""
+    time.sleep(0.05)
+    now = datetime.now(timezone.utc).isoformat(timespec="milliseconds").replace("+00:00", "Z")
+    lines = [{"type": "mode"}, {"type": "user", "timestamp": now}, {"type": "user", "timestamp": "2099-01-01T00:00:00.000Z"}]
+    (tmp_path / "session.jsonl").write_text("\n".join(json.dumps(line, separators=(",", ":")) for line in lines))
+    time.sleep(0.05)
+    return str(tmp_path / "session.jsonl")
+
+
+def test_a_plain_rm_is_for_files_newer_than_the_session(tmp_path, monkeypatch):
+    monkeypatch.setattr(hook, "TEMP_DIRS", ())  # tmp_path is a place like any other
+    project, runs = tmp_path / "proj", tmp_path / "runs"
+    for folder in (project, runs):
+        folder.mkdir()
+        (folder / "old.pt").touch()
+    transcript = _transcript(tmp_path)
+    (runs / "new.pt").touch()
+    os.utime(runs / "new.pt", (1, 1))  # as if from an archive
+
+    def problem(command, transcript=transcript):
+        return hook.problem_with("Bash", {"command": command}, str(project), root=str(project), transcript=transcript)
+
+    for command in ("rm ../runs/old.pt", f"rm -f {runs}/*.pt", "cd ../runs && rm new.pt old.pt",
+                    "for f in ../runs/*; do rm $f; done"):
+        assert "it was there before this session. The user has to agree first." in problem(command), command
+    for command in ("rm ../runs/new.pt", "rm old.pt", "rm ../runs/gone.pt", "rm $UNSET", "rm ../runs/$UNSET",
+                    f"ssh host 'rm {runs}/old.pt'", "ls -d ../runs/* | xargs rm"):
+        assert problem(command) is None, command
+    assert problem("rm ../runs/old.pt", transcript="") is None  # can't be told
+
+
+def reasons(command):
+    """{reason: [places]}"""
+    asked, found = [], {}
+    assert hook.problem_with("Bash", {"command": command}, ROOT, asked) is None
+    for change in asked:
+        found.setdefault(change.reason, []).append(change.path.replace(ROOT + "/", ""))
+    return found
+
+
+@pytest.mark.parametrize("command, found", [
+    ("# ask user: old\nrm a\nrm b\n# ask user: copies\nssh x 'rm /h/c'", {"old": ["a", "b"], "copies": ["/h/c"]}),
+    # only what comes after it
+    ("rm -rf a\n# ask user: old\nrm b", {"old": ["b"]}),
+    ("rm a  # ask user: old\nrm b  # Ask the user： copies", {"old": ["a"], "copies": ["b"]}),
+    # longer ones
+    ("# ask user: old,\n#   3 GB\n# ------\nrm a\n# not for the user\nrm b", {"old,\n3 GB": ["a", "b"]}),
+    ("# ask user: old\n# ask user: copies\nrm a", {"old\ncopies": ["a"]}),
+    ("# ask user:\n# old\nrm a", {"old": ["a"]}),
+    # in commands inside commands
+    ("ssh x bash <<'EOF'\n# ask user: old\nrm -rf /h/a\nEOF", {"old": ["/h/a"]}),
+    ("# ask user: old\nif true; then (sudo rm a); fi", {"old": ["a"]}),
+    # what it does isn't known, but it doesn't run without the user
+    ("# ask user: old\npython3 clean.py", {"old": [""], "": [""]}),
+    ("# ask user: old\nmv a b", {"old": [""], "": [""]}),
+    ("# ask user: old\necho hi", {"old": [""]}),
+    ("# ask user: old\nrm a\n# ask user: more\npython3 clean.py", {"old": ["a"], "more": [""], "": [""]}),
+    ("python3 - <<'EOF'\n# ask user: old\nshutil.rmtree('a')\nEOF", {"old": [""], "": [""]}),
+    # only text
+    ("cat > clean.sh <<'EOF'\n# ask user: old\nrm -rf /x/y\nEOF", {}),
+    ("echo '# ask user: old'; rm -rf a", {}),
+    ("# asks user: old\nrm -rf a", {}),
+])
+def test_what_belongs_to_a_reason(command, found):
+    assert reasons(command) == found
+
+
+@pytest.mark.parametrize("command, reason", [
+    ("rm -rf ~", "this project is inside it"),
+    ("rm -rf .", "whole project"),
+    ("rm -rf .git", "repository's history"),
+    ("rm -rf .claude/worktrees/a", "git worktree remove"),
+    ("rm -rf /tmp/*", "scratchpad"),
+    ("rm -rf /data", "top-level folder"),
+    ("rm -rf /data/sets", "whole directory"),
+    ("rm -rf ~/runs", "whole directory"),
+    ("rm -rf ~/runs/*", "whole directory"),
+    ('rm -rf ~/runs/"$NAME"', "whole directory"),  # NAME may be empty
+    ("ssh cluster 'rm -rf /scratch/me'", "whole directory"),
+    ("ssh cluster 'rm -rf /scratch/me/a /home/me'", "home or top-level folder"),
+    ("ssh cluster 'rm -rf /scratch'", "home or top-level folder"),
+    ("rm -rf ~/runs/a; git push --force", "forced git push"),
+    ("rm $FILES", "write the path out literally"),
+    ("cat list | xargs rm", "from a pipe"),
+    ("rm -rf 'oops", "can't be parsed"),
+    ("python3 'oops", "can't be parsed"),
+])
+def test_a_reason_does_not_lift_every_block(listed, command, reason):
+    listed("~/runs, cluster:/scratch/me", "/data/sets")
+    problem = check("Bash", f"# ask user: old\n{command}")[0]
+    assert reason in problem.replace("Write the path", "write the path")
+
+
+@pytest.mark.parametrize("command", ["# ask user:\nrm -rf build", "# ask user: \nmake", "make # ask user:"])
+def test_the_reason_must_not_be_empty(command):
+    assert "write the reason" in bash(command)
+
+
 @pytest.fixture
 def xylocopa(listed, monkeypatch, capsys):
     """Runs the hook for a call that the user has to confirm, against a stand-in
@@ -316,7 +439,7 @@ def xylocopa(listed, monkeypatch, capsys):
     a number: it does so after that many seconds."""
     received = []
 
-    def run(*answers, arguments=None, call=("Bash", {"command": "rm -rf ~/runs/a"})):
+    def run(*answers, arguments=None, call=("Bash", {"command": "# ask user: old\nrm -rf ~/runs/a"})):
         answers = list(answers)
 
         class Handler(BaseHTTPRequestHandler):
@@ -356,8 +479,9 @@ def test_the_call_runs_if_the_user_allows_it(xylocopa, monkeypatch):
     [(path, headers, body)] = xylocopa.received
     assert path == "/api/hooks/agent-outside-change"
     assert (headers["X-Tmux-Pane"], headers["X-Xy-Hook-Nonce"]) == ("%7", "n1")
-    assert body == {"tool_name": "Bash", "tool_input": {"command": "rm -rf ~/runs/a"}, "cwd": ROOT, "tool_use_id": "t1",
-                    "changes": [["delete", "/home/u/runs/a", "/home/u/runs", ""]]}
+    assert body == {"tool_name": "Bash", "tool_input": {"command": "# ask user: old\nrm -rf ~/runs/a"},
+                    "cwd": ROOT, "tool_use_id": "t1",
+                    "changes": [["delete", "/home/u/runs/a", "/home/u/runs", "", "old"]]}
 
 
 def test_waiting_goes_on_after_a_restart_of_xylocopa(xylocopa):
@@ -407,8 +531,8 @@ def test_blocked_if_it_cannot_ask(xylocopa, arguments, reason):
 
 
 def test_the_user_is_not_asked_about_a_blocked_call(xylocopa):
-    code, stderr = xylocopa(call=("Bash", {"command": "rm -rf ~/runs/a ~/other"}))
-    assert code == 2 and "/home/u/other" in stderr
+    code, stderr = xylocopa(call=("Bash", {"command": "# ask user: old\nrm -rf ~/runs/a ~"}))
+    assert code == 2 and "this project is inside it" in stderr
     assert xylocopa.received == []
 
 
@@ -425,6 +549,13 @@ def test_block_is_exit_code_2_with_the_reason_on_stderr():
     done = _run({"tool_name": "Bash", "tool_input": {"command": "rm -rf ~/other"}, "cwd": ROOT})
     assert done.returncode == 2
     assert done.stderr.startswith("BLOCKED: rm -rf /home/u/other")
+
+
+def test_the_transcript_tells_when_the_session_began(tmp_path):
+    payload = {"tool_name": "Bash", "tool_input": {"command": "rm /usr/bin/env"}, "cwd": ROOT}
+    assert _run(payload).returncode == 0
+    done = _run({**payload, "transcript_path": _transcript(tmp_path)})
+    assert done.returncode == 2 and "before this session" in done.stderr
 
 
 def test_everything_else_is_silent():

@@ -1659,28 +1659,32 @@ async def _update_permission_card(agent_id: str, request_id: str, only_open: boo
 
 @router.post("/api/hooks/agent-outside-change")
 async def hook_agent_outside_change(request: Request):
-    """The safety hook asks before a change in XY_SAFETY_ASK_DIRS. It sends the
-    PreToolUse input plus the "changes", and blocks the call unless "allow" is
-    true. Answers once the user has answered the card."""
+    """The safety hook asks before a change that needs the user's consent. It
+    sends the PreToolUse input plus the "changes", and blocks the call unless
+    "allow" is true. Answers once the user has answered the card."""
     body = await request.json()
+    tool_name, tool_input, call_id = body["tool_name"], body["tool_input"], body.get("tool_use_id", "")
     agent_id = _resolve_agent_for_hook(request, body)
     from database import SessionLocal
     db = SessionLocal()
     try:
         agent = db.get(Agent, agent_id) if agent_id else None
         agent_name, agent_project = (agent.name or "", agent.project or "") if agent else ("", "")
+        has_card = db.query(Message.id).filter(
+            Message.agent_id == agent_id, Message.tool_use_id == f"hookperm-{call_id}").first()
     finally:
         db.close()
     if not agent:
-        return {"allow": False, "reason": "the user confirms changes there in Xylocopa, which doesn't manage "
+        return {"allow": False, "reason": "the user has to agree to this in Xylocopa, which doesn't manage "
                                           "this session. Nothing was changed. Ask the user to do it."}
 
-    tool_name, tool_input, call_id = body["tool_name"], body["tool_input"], body.get("tool_use_id", "")
     changes = outside_changes.from_hook(body["changes"])
     pm = request.app.state.permission_manager
     edited = changes[0].path if changes[0].kind == "edit" else None
     if not (edited and pm.outside.folder_for(agent_id, edited)):
         review = await asyncio.to_thread(outside_changes.review, tool_name, tool_input, changes)
+        if not has_card and pm.outside.check_again(agent_id, changes):
+            return {"allow": False, "reason": outside_changes.second_look(review)}
         req = pm.create_request(agent_id, tool_name, tool_input, review["summary"], request_id=call_id)
         req.outside, req.folder = True, outside_changes.folder_of(changes[0])
         options = [{"label": "Allow", "decision": "allow",
@@ -1688,17 +1692,20 @@ async def hook_agent_outside_change(request: Request):
         if req.folder:
             options.append({"label": f"Allow all edits in {os.path.basename(req.folder)}", "decision": "allow_always",
                             "description": "Until this agent stops. They will be listed here"})
+        several = sum(change.kind == "delete" for change in changes) > 1
         options.append({"label": "Deny", "decision": "deny",
-                        "description": "The agent is told that you don't want it"})
+                        "description": "If only some of it should stay, say so in the chat" if several
+                        else "The agent is told that you don't want it"})
         decision, reason = await _ask_with_card(request, pm, req, agent_name, agent_project, {
             "tool_input": {}, "review": review,
-            "questions": [{"header": "Outside the project", "question": review["title"], "options": options}],
+            "questions": [{"header": review["header"], "question": review["title"], "options": options}],
         })
         if decision != "allow":
             return {"allow": False, "reason": (
                 f"{reason or 'The user said no'}. Nothing was changed. Don't make this change in another way; "
-                "go on without it, or tell the user why it is needed.")}
-        pm.outside.add_call(agent_id, call_id)
+                "go on without it, or tell the user why it is needed."
+                + ("" if edited else " If they say what should stay, run the command again without that."))}
+        pm.outside.add_call(agent_id, call_id, changes)
     grant = edited and pm.outside.folder_for(agent_id, edited)
     if grant:
         await asyncio.to_thread(grant.remember_before, edited)
@@ -1709,15 +1716,16 @@ async def _note_outside_change(allowed: outside_changes.Allowed, agent_id: str, 
     """After a call the user allowed: write into its card what became of it."""
     tool_input, call_id = body.get("tool_input") or {}, body.get("tool_use_id", "")
     done = body.get("hook_event_name") == "PostToolUse"
-    had_card, grant = allowed.end_call(agent_id, call_id), None
+    changes, grant = allowed.end_call(agent_id, call_id), None
     if body.get("tool_name") in outside_changes.EDITS:
         path = os.path.realpath(os.path.join(body.get("cwd") or "/", tool_input.get("file_path") or ""))
         grant = allowed.folder_for(agent_id, path)
     if grant and done:
         await asyncio.to_thread(grant.note_edit, path)
         await _update_permission_card(agent_id, grant.request_id, changed=grant.listed())
-    elif had_card and not grant and not tool_input.get("run_in_background"):
-        await _update_permission_card(agent_id, call_id, done=done)
+    elif changes and not grant and not tool_input.get("run_in_background"):
+        left = await asyncio.to_thread(outside_changes.still_there, changes)
+        await _update_permission_card(agent_id, call_id, done=done, left=left)
 
 
 @router.post("/api/agents/{agent_id}/permission/{request_id}/respond")
