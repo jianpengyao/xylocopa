@@ -22,6 +22,9 @@ _rt_max_backups = MAX_BACKUPS
 # Event to wake the backup loop early (manual backup / config change)
 _wake_event = asyncio.Event()
 
+# With a backup overdue at startup, let the backend settle first (seconds)
+_OVERDUE_DELAY = 300
+
 
 def get_runtime_config():
     """Return current runtime backup config."""
@@ -46,6 +49,22 @@ def update_runtime_config(*, enabled=None, interval_hours=None, max_backups=None
                 _rt_enabled, _rt_interval_hours, _rt_max_backups)
 
 
+def _first_wait() -> float:
+    """Seconds from startup to the first backup.
+
+    Counted from the newest backup on disk: counted from startup, a backend that
+    is restarted every day would never make one.
+    """
+    made = []
+    for path in glob.glob(os.path.join(BACKUP_DIR, "backup_*", "orchestrator.db")):
+        ts = re.fullmatch(r"backup_(\d{8}_\d{6})", os.path.basename(os.path.dirname(path)))
+        if ts:
+            made.append(datetime.strptime(ts[1], "%Y%m%d_%H%M%S").replace(tzinfo=timezone.utc))
+    interval = _rt_interval_hours * 3600
+    age = (datetime.now(timezone.utc) - max(made)).total_seconds() if made else interval
+    return min(max(interval - age, _OVERDUE_DELAY), interval)
+
+
 async def run_backup_loop():
     """Run periodic backups on a schedule.  Respects runtime config changes."""
     global _rt_enabled
@@ -55,15 +74,16 @@ async def run_backup_loop():
         "Backup loop started (interval=%dh, max_backups=%d, dir=%s)",
         _rt_interval_hours, _rt_max_backups, BACKUP_DIR,
     )
+    wait = _first_wait()
     while True:
         try:
             _wake_event.clear()
-            interval = _rt_interval_hours * 3600
             try:
-                await asyncio.wait_for(_wake_event.wait(), timeout=interval)
+                await asyncio.wait_for(_wake_event.wait(), timeout=wait)
                 # Woken early — config changed or manual trigger; loop continues
             except asyncio.TimeoutError:
                 pass  # Normal timer expiry
+            wait = _rt_interval_hours * 3600
 
             if _rt_enabled:
                 do_backup()
