@@ -2532,6 +2532,8 @@ Here are the day's conversations (with timestamps):
 
         if task.status != TaskStatus.EXECUTING:
             return  # already transitioned
+        if task.agent_id and task.agent_id != agent.id:
+            return  # started again meanwhile: another agent works on it
 
         if target_status is None:
             if agent.status == AgentStatus.ERROR:

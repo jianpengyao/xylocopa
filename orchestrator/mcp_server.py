@@ -2013,9 +2013,9 @@ def webapp_present(target: str, title: str = "", description: str = "",
                             f"({proj.path}) — static apps must live inside "
                             f"the project directory.")
                 t = rt[len(ppath) + 1:]
-            target = t.lstrip("./") or t
+            target = os.path.normpath(t)
             meta["target"] = target
-            if not os.path.isfile(os.path.join(ppath, target)):
+            if target.startswith("../") or not os.path.isfile(os.path.join(ppath, target)):
                 return (f"Error: {target} not found in project {project}. "
                         f"Create the file first.")
         elif kind == "port":

@@ -123,3 +123,16 @@ async def test_subagents_end_with_their_agent(db_session, dispatcher, launches, 
     prompts = db_session.query(Message).filter(Message.role == MessageRole.USER).order_by(Message.agent_id)
     assert [m.error_message for m in prompts] == ["Agent stopped by user", "Agent stopped by user" if cascade else None]
     assert db_session.query(Message).filter(Message.role == MessageRole.SYSTEM).count() == 1
+
+
+@pytest.mark.anyio
+@pytest.mark.parametrize("end", ["stop", "error"])
+async def test_the_end_of_an_old_agent_leaves_the_task_of_a_newer_one(db_session, dispatcher, agent, end):
+    """The task was started again, and the agent of the first try ends later."""
+    db_session.add(Agent(id="cccc11112222", project="app", name="b", status=AgentStatus.EXECUTING, task_id="task1"))
+    db_session.flush()
+    db_session.get(Task, "task1").agent_id = "cccc11112222"
+    db_session.commit()
+    getattr(dispatcher, f"{end}_agent_cleanup")(db_session, agent, "It broke")
+    db_session.commit()
+    assert db_session.get(Task, "task1").status == TaskStatus.EXECUTING
