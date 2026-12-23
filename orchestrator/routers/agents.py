@@ -1,6 +1,7 @@
 """Agent routes — create, launch, list, update, messages, interactive answers."""
 
 import asyncio
+import glob
 import json
 import logging
 import os
@@ -2373,6 +2374,16 @@ async def permanently_delete_agent(agent_id: str, request: Request, db: Session 
     }
 
 
+def _own_session(session_dirs: list[str], agent_id: str) -> str | None:
+    """The newest session in these folders that belongs to the agent."""
+    from cc_session_discovery import find_owner_for_top_session
+    own = [
+        path for sdir in session_dirs for path in glob.glob(os.path.join(glob.escape(sdir), "*.jsonl"))
+        if find_owner_for_top_session(os.path.basename(path)[:-6], sdir) == agent_id
+    ]
+    return os.path.basename(max(own, key=os.path.getmtime))[:-6] if own else None
+
+
 @router.post("/api/agents/{agent_id}/resume", response_model=AgentOut)
 async def resume_agent(agent_id: str, request: Request, db: Session = Depends(get_db)):
     """Resume a stopped or errored agent."""
@@ -2412,7 +2423,10 @@ async def resume_agent(agent_id: str, request: Request, db: Session = Depends(ge
         pass  # Empty body or no content-type — use defaults
     resume_mode = body.get("mode")  # "tmux" | None
 
-    wm.ensure_project_ready(project)
+    try:
+        wm.ensure_project_ready(project)
+    except FileNotFoundError as e:  # for example a disk that is not mounted
+        raise HTTPException(status_code=409, detail=str(e))
 
     if resume_mode == "tmux":
         await require_allowed(project, agent.worktree)
@@ -2505,40 +2519,13 @@ async def resume_agent(agent_id: str, request: Request, db: Session = Depends(ge
             sid = agent.session_id
 
             # If session_id was never assigned (e.g. tmux launch failed
-            # before detecting the JSONL), discover it from the project's
-            # session directory by picking the most recently modified file.
-            # Check both project root and worktree session dirs.
+            # before detecting the JSONL), find it by the .owner file that
+            # every launch writes next to its JSONL.
             if not sid:
-                sdirs = [session_source_dir(project.path)]
+                folders = [project.path]
                 if agent.worktree:
-                    wt_path = os.path.join(project.path, ".claude", "worktrees", agent.worktree)
-                    wt_sdir = session_source_dir(wt_path)
-                    if os.path.isdir(wt_sdir) and wt_sdir not in sdirs:
-                        sdirs.append(wt_sdir)
-                best, best_mtime = None, 0.0
-                for sdir in sdirs:
-                    if not os.path.isdir(sdir):
-                        continue
-                    try:
-                        for fname in os.listdir(sdir):
-                            if not fname.endswith(".jsonl"):
-                                continue
-                            fpath = os.path.join(sdir, fname)
-                            mt = os.path.getmtime(fpath)
-                            if mt > best_mtime:
-                                best, best_mtime = fname.replace(".jsonl", ""), mt
-                    except OSError as e:
-                        logger.warning(
-                            "resume_agent: failed to scan session dir %s for agent %s: %s",
-                            sdir, agent.id, e,
-                        )
-                if best:
-                    sid = best
-                    agent.session_id = sid
-                    logger.info(
-                        "Discovered session %s for agent %s on resume",
-                        sid, agent.id,
-                    )
+                    folders.append(os.path.join(project.path, ".claude", "worktrees", agent.worktree))
+                sid = agent.session_id = _own_session([session_source_dir(f) for f in folders], agent.id)
 
             if sid:
                 jsonl_path = _resolve_session_jsonl(sid, project.path, agent.worktree)
