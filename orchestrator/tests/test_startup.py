@@ -68,6 +68,17 @@ async def test_starts_serves_and_ends(home, client, db_session, tmp_path):
 
 
 @pytest.mark.anyio
+async def test_settings_with_a_former_name(home, tmp_path, monkeypatch, caplog):
+    monkeypatch.setattr("env_file.ENV_PATH", str(tmp_path / ".env"))
+    (tmp_path / ".env").write_text("XY_ALLOWED_HOSTS=*\n# XY_PORT=1\nAHIVE_URL=x\nTIDIER_TELEMETRY=0\n")  # rename_brand: keep
+    async with main.app.router.lifespan_context(main.app):
+        pass
+    assert [r.message for r in caplog.records if " in .env has no effect" in r.message] == [
+        "XY_ALLOWED_HOSTS in .env has no effect. Its name is now TIDIER_ALLOWED_HOSTS.",  # rename_brand: keep
+        "AHIVE_URL in .env has no effect. Its name is now TIDIER_URL."]  # rename_brand: keep
+
+
+@pytest.mark.anyio
 async def test_what_an_interrupted_server_left(home, db_session, tmp_path):
     db_session.add(Project(name="app", display_name="App", path=str(tmp_path)))
     db_session.flush()

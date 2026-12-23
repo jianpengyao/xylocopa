@@ -13,6 +13,7 @@ from logging.handlers import RotatingFileHandler
 os.environ.pop("CLAUDECODE", None)
 os.environ.pop("CLAUDE_CODE_ENTRYPOINT", None)
 
+from dotenv import dotenv_values
 from fastapi import FastAPI, Request
 from fastapi.middleware.cors import CORSMiddleware
 from fastapi.middleware.gzip import GZipMiddleware
@@ -21,6 +22,7 @@ from sqlalchemy.exc import SQLAlchemyError
 from sqlalchemy.orm import Session
 
 import brand
+import env_file
 from config import BACKEND_HOST, CORS_ORIGINS, PORT, PROJECT_CONFIGS_PATH, CC_MODEL, VALID_MODELS, TIDIER_ALLOWED_HOSTS
 from database import SessionLocal, init_db
 from log_config import LOG_DIR, setup_logging
@@ -177,6 +179,15 @@ def _migrate_pre_sent_legacy():
         db.close()
 
 
+def _report_former_settings():
+    """A setting in .env that still has a former name: nothing reads it, so its default counts."""
+    former = tuple(f"{prefix}_" for b in brand.PREVIOUS for prefix in b.env)
+    for name in dotenv_values(env_file.ENV_PATH):
+        if name.startswith(former):
+            logger.error("%s in .env has no effect. Its name is now %s_%s.",
+                         name, brand.NOW.env[-1], name.split("_", 1)[1])
+
+
 TMUX_UNIT = f"{brand.NOW.slug}-tmux.service"  # run.sh installs it
 
 
@@ -234,6 +245,7 @@ async def lifespan(app: FastAPI):
     # DISABLE_AUTH in .env is the source of truth (Monitor > Security
     # rewrites it); pm2 may hand us an older snapshot of it.
     sync_disable_auth_from_env_file()
+    _report_former_settings()
 
     from push import ensure_vapid_keys
     ensure_vapid_keys()
