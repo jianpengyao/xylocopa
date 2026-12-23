@@ -230,7 +230,7 @@ export default function ProjectDetailPage({ theme, onToggleTheme }) {
   const location = useLocation();
   const visible = usePageVisible();
   // Read shared folder list from context — no per-mount fetchAllFolders.
-  const { folders, seeded: foldersSeeded } = useFolders();
+  const { folders, seeded: foldersSeeded, error: foldersError } = useFolders();
   const { refetch: refetchFolders } = useFoldersActions();
   const renamed = useRef(null); // { from, folders } until the list and the address have the new name
 
@@ -1017,12 +1017,12 @@ export default function ProjectDetailPage({ theme, onToggleTheme }) {
     return <ProjectDetailSkeleton />;
   }
 
-  if (!project && loadError) {
+  if (!project && (loadError || foldersError)) {
     return (
       <div className="px-4 py-10">
         <div className="danger-tint-10 border danger-edge-40 rounded-xl p-4">
-          <p className="text-danger text-sm">Couldn't load the project: {loadError}</p>
-          <button type="button" onClick={loadData} className="mt-2 text-xs text-danger underline hover:opacity-80">
+          <p className="text-danger text-sm">Couldn't load the project: {loadError || foldersError}</p>
+          <button type="button" onClick={() => { refetchFolders(); loadData(); }} className="mt-2 text-xs text-danger underline hover:opacity-80">
             Retry
           </button>
         </div>

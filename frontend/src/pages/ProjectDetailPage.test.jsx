@@ -117,6 +117,16 @@ describe("the project itself", () => {
     expect(where()).toBe("/projects/demo");
   });
 
+  it("says why it can't be shown, and opens after a retry", async () => {
+    const working = server.routes["GET /api/projects/folders"];
+    server.routes["GET /api/projects/folders"] = () => { throw new Refused(500, "Database is locked"); };
+    await open();
+    expect(screen.getByText("Couldn't load the project: Database is locked")).toBeVisible();
+    server.routes["GET /api/projects/folders"] = working;
+    await tap(visibleButtons("Retry")[0]);
+    expect(heading()).toHaveTextContent("demo");
+  });
+
   const rename = async (to) => {
     await act(async () => fireEvent.doubleClick(heading()));
     await type(document.querySelector("input[maxlength='100']"), to);
