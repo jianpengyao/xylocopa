@@ -45,6 +45,9 @@ def world(db_session, db_engine, tmp_path, monkeypatch):
     monkeypatch.setattr(mcp_server, "DB_PATH", db_engine.url.database)
     monkeypatch.setattr(mcp_server, "_WriteSession", None)
     monkeypatch.setattr(mcp_server, "CLAUDE_HOME", str(tmp_path / "claude"))
+    # What the process remembers of the waiting messages of other tests with the same ids
+    monkeypatch.setattr("display_writer._pre_sent_index", {})
+    monkeypatch.setattr("display_writer._pre_sent_index_ready", set())
     monkeypatch.setenv("PORT", "1")  # nobody listens there
     for name in ("TMUX_PANE", "XY_AGENT_ID", "AHIVE_AGENT_ID", "XYLOCOPA_PUBLIC_URL"):
         monkeypatch.delenv(name, raising=False)

@@ -31,7 +31,10 @@ def pushes(monkeypatch):
 
 
 @pytest.fixture()
-def agent(db_session, tmp_path):
+def agent(db_session, tmp_path, monkeypatch):
+    # What the process remembers of the waiting messages of other tests with the same ids
+    monkeypatch.setattr("display_writer._pre_sent_index", {})
+    monkeypatch.setattr("display_writer._pre_sent_index_ready", set())
     for name in ("app", "web"):
         db_session.add(Project(name=name, display_name=name, path=str(tmp_path / name)))
     db_session.flush()
