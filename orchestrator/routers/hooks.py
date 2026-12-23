@@ -971,6 +971,8 @@ async def hook_agent_tool_activity(request: Request):
                 and tool_name in ("Write", "Edit", "MultiEdit", "NotebookEdit", "Bash")):
             asyncio.ensure_future(_note_dropbox_activity(agent_id, "write"))
         pm = getattr(request.app.state, "permission_manager", None)
+        if pm:
+            pm.end_call(agent_id, body.get("tool_use_id", ""))
         if pm and tool_name in outside_changes.EDITS and not is_error:
             asyncio.ensure_future(_show_edit(request, pm.outside, agent_id, body))
         elif pm and tool_name == "Bash":
@@ -1435,6 +1437,27 @@ async def hook_agent_permission(request: Request):
         body = await request.json()
     except (ValueError, UnicodeDecodeError):
         body = {}
+    try:
+        return await _decide_permission(request, body)
+    except HTTPException:
+        raise
+    except Exception:
+        # Claude Code takes an error for "no objection" and goes on by its own
+        # rules. So deny, except for agents that may do everything and for the
+        # user's own sessions in the project, which have no agent id.
+        logger.exception("hook_agent_permission: could not check a call")
+        if body.get("permission_mode") == "bypassPermissions" or not request.headers.get("X-Agent-Id"):
+            return {}
+        return {"hookSpecificOutput": {
+            "hookEventName": "PreToolUse",
+            "permissionDecision": "deny",
+            "permissionDecisionReason": "Xylocopa could not check this call because of an error of its own. "
+                                        "Nothing was run. Wait a moment and try again.",
+        }}
+
+
+async def _decide_permission(request: Request, body: dict) -> dict:
+    """The reply to a PreToolUse hook."""
     agent_id = _resolve_agent_for_hook(request, body)
     if not agent_id:
         logger.warning("hook_agent_permission: no agent match (pane=%s sid=%s)",
@@ -1461,7 +1484,7 @@ async def hook_agent_permission(request: Request):
         tool_use_id = body.get("tool_use_id", "")
         return await _handle_ask_user_question(request, agent_id, tool_input, tool_use_id)
 
-    from permissions import PermissionManager, SAFE_TOOLS
+    from permissions import SAFE_TOOLS
 
     # Auto-allow safe read-only tools BEFORE any DB access.
     # This avoids SQLite contention when the parallel tool_activity
@@ -1469,10 +1492,7 @@ async def hook_agent_permission(request: Request):
     if tool_name in SAFE_TOOLS:
         return {"hookSpecificOutput": {"hookEventName": "PreToolUse", "permissionDecision": "allow"}}
 
-    pm: PermissionManager | None = getattr(request.app.state, "permission_manager", None)
-    if not pm:
-        logger.warning("hook_agent_permission: no permission_manager on app.state for agent %s", agent_id[:8])
-        return {}
+    pm = request.app.state.permission_manager
 
     # Check if the agent actually needs permission gating
     from database import SessionLocal
@@ -1483,24 +1503,35 @@ async def hook_agent_permission(request: Request):
             return {}
         agent_name = agent.name or ""
         agent_project = agent.project or ""
-    except Exception:
-        logger.exception("hook_agent_permission: DB error for agent %s", agent_id[:8])
-        return {}
     finally:
         db.close()
 
     # One card is enough: the safety hook also asks (hook_agent_outside_change).
-    if await asyncio.to_thread(outside_changes.hook_asks, tool_name, tool_input, body.get("cwd") or ""):
+    decision, reason = "allow", None
+    if not await asyncio.to_thread(outside_changes.hook_asks, tool_name, tool_input, body.get("cwd") or ""):
+        decision, reason = await _ask_permission(
+            request, pm, agent_id, agent_name, agent_project, tool_name, tool_input)
+    if decision == "allow":
+        pm.begin_call(agent_id, body.get("tool_use_id", ""), tool_name)
         return {"hookSpecificOutput": {"hookEventName": "PreToolUse", "permissionDecision": "allow"}}
+    return {"hookSpecificOutput": {
+        "hookEventName": "PreToolUse",  # without it Claude Code ignores the reply and runs the call
+        "permissionDecision": "deny",
+        "permissionDecisionReason": reason or "Denied by user",
+    }}
 
+
+async def _ask_permission(request: Request, pm, agent_id: str, agent_name: str, agent_project: str,
+                          tool_name: str, tool_input: dict) -> tuple:
+    """Ask the user about a call: ("allow" or "deny", reason)."""
     # Check session "always allow" rules
     if pm.check_always_allow(agent_id, tool_name):
-        return {"hookSpecificOutput": {"hookEventName": "PreToolUse", "permissionDecision": "allow"}}
+        return "allow", None
 
     from websocket import _tool_input_summary
     summary = _tool_input_summary(tool_name, tool_input) if tool_input else ""
     req = pm.create_request(agent_id, tool_name, tool_input, summary)
-    decision, reason = await _ask_with_card(request, pm, req, agent_name, agent_project, {
+    return await _ask_with_card(request, pm, req, agent_name, agent_project, {
         "tool_input": tool_input,
         "questions": [{
             "header": "Permission",
@@ -1512,13 +1543,6 @@ async def hook_agent_permission(request: Request):
             ],
         }],
     })
-    if decision == "allow":
-        return {"hookSpecificOutput": {"hookEventName": "PreToolUse", "permissionDecision": "allow"}}
-    return {"hookSpecificOutput": {
-        "hookEventName": "PreToolUse",  # without it Claude Code ignores the reply and runs the call
-        "permissionDecision": "deny",
-        "permissionDecisionReason": reason or "Denied by user",
-    }}
 
 
 async def _await_call_entry(ad, agent_id: str, tool_use_id: str):
@@ -1854,14 +1878,16 @@ async def respond_permission(
 
 @router.post("/api/hooks/agent-permission-request")
 async def hook_agent_permission_request(request: Request):
-    """PermissionRequest hook — auto-allow native CC permission prompts.
+    """PermissionRequest hook — answer native CC permission prompts.
 
-    For supervised agents, the user already approved the tool via our PreToolUse
-    permission hook.  When CC's own ask rules still trigger a native permission
-    prompt, this hook auto-allows it to avoid a "double prompt".
+    For supervised agents, the user normally has approved the tool via our
+    PreToolUse permission hook.  When CC's own ask rules still trigger a native
+    permission prompt, this hook auto-allows it to avoid a "double prompt".  A
+    call that got here without that approval, because our hook failed or timed
+    out, is asked about now.
 
-    For skip_permissions agents, this hook never fires (they use
-    --dangerously-skip-permissions which bypasses all CC permission checks).
+    For skip_permissions agents, this hook hardly ever fires (they use
+    --dangerously-skip-permissions which bypasses CC permission checks).
     """
     try:
         body = await request.json()
@@ -1879,15 +1905,21 @@ async def hook_agent_permission_request(request: Request):
     if _is_subprocess_session(agent_id, hook_sid, request):
         return {}
 
-    tool_name = body.get("tool_name", "")
-    logger.info(
-        "PermissionRequest auto-allow for agent %s: %s",
-        agent_id[:8], tool_name,
-    )
+    from database import SessionLocal
+    from permissions import SAFE_TOOLS
+    tool_name, pm = body.get("tool_name", ""), request.app.state.permission_manager
+    with SessionLocal() as db:
+        agent = db.get(Agent, agent_id)
+    decision, reason = "allow", None
+    if not (agent.skip_permissions or tool_name in SAFE_TOOLS or pm.call_allowed(agent_id, tool_name)):
+        decision, reason = await _ask_permission(
+            request, pm, agent_id, agent.name or "", agent.project or "", tool_name, body.get("tool_input") or {})
+    logger.info("PermissionRequest %s for agent %s: %s", decision, agent_id[:8], tool_name)
 
     return {"hookSpecificOutput": {
         "hookEventName": "PermissionRequest",
-        "decision": {"behavior": "allow"},
+        "decision": {"behavior": "allow"} if decision == "allow"
+        else {"behavior": "deny", "message": reason or "Denied by user"},
     }}
 
 
