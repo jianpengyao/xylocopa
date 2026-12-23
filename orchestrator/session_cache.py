@@ -10,7 +10,9 @@ Prevents session loss on orchestrator restart by:
 """
 
 import asyncio
+import glob
 import hashlib
+import itertools
 import json
 import logging
 import os
@@ -28,6 +30,14 @@ CACHE_DIR = os.path.join(BACKUP_DIR, "session-cache")
 # Process-level cache: project_path -> resolved encoded dir name.
 # Only populated when a matching directory is confirmed on disk.
 _encoded_name_cache: dict[str, str] = {}
+
+
+_CWD_RE = re.compile(r'"cwd"\s*:\s*("(?:[^"\\]|\\.)*")')
+
+
+def _alnum(name: str) -> str:
+    """Letters and digits only: equal for one path in every encoding Claude Code has used."""
+    return re.sub(r"[^a-zA-Z0-9]", "", name).lower()
 
 
 def encode_project_path(path: str) -> str:
@@ -82,10 +92,10 @@ def _resolve_session_dir_name(project_path: str) -> str:
         return predicted
 
     # Scan for matching directory by stripping all non-alphanumeric chars
-    path_norm = re.sub(r'[^a-zA-Z0-9]', '', project_path).lower()
+    path_norm = _alnum(project_path)
     try:
         for entry in os.listdir(projects_root):
-            if re.sub(r'[^a-zA-Z0-9]', '', entry).lower() == path_norm:
+            if _alnum(entry) == path_norm:
                 if os.path.isdir(os.path.join(projects_root, entry)):
                     logger.info(
                         "Discovered session dir for %s: %s (predicted: %s)",
@@ -122,18 +132,31 @@ def session_cache_dir(project_path: str) -> str:
     return os.path.join(CACHE_DIR, name)
 
 
+def _recorded_path(session_dir: str) -> str | None:
+    """The project path that a Claude session folder belongs to, read from its
+    transcripts. The folder name alone is ambiguous: ``/`` and ``-`` both become ``-``."""
+    name = os.path.basename(session_dir)
+    for transcript in glob.glob(os.path.join(glob.escape(session_dir), "*.jsonl")):
+        with open(transcript, encoding="utf-8", errors="replace") as f:
+            for line in itertools.islice(f, 200):
+                match = _CWD_RE.search(line)
+                cwd = json.loads(match[1]) if match else ""
+                # After a `cd` the recorded path can be another one.
+                if cwd and _alnum(encode_project_path(cwd)) == _alnum(name):
+                    return cwd
+    return None
+
+
 def migrate_session_dirs(project_path: str) -> bool:
-    """Find and migrate existing Claude session dirs for a project.
+    """Take over the Claude session folder of a project that was moved.
 
     When a project is registered at a new path (e.g. moved from
     ~/Work/mast3r to ~/xylocopa-projects/mast3r), the old session
     directory under ~/.claude/projects/ still uses the old path encoding.
 
-    This scans for any existing session dir whose name ends with the same
-    project folder name (e.g. '-mast3r') and migrates it to match the
-    current project path encoding.  Matching is done with normalized
-    (alphanumeric-only) comparison so it works regardless of the separator
-    characters used by different CLI versions.
+    A folder qualifies only if its transcripts name a path with the same last part
+    ('mast3r'), and that path is gone or leads to this project. With several such
+    folders none is taken, because nothing says which one is right.
 
     Returns True if a migration was performed.
     """
@@ -142,53 +165,48 @@ def migrate_session_dirs(project_path: str) -> bool:
         return False  # Already exists, nothing to do
 
     project_basename = os.path.basename(project_path.rstrip("/"))
-    if not project_basename:
-        return False
-
-    # Also migrate session cache if source is found
-    target_cache = session_cache_dir(project_path)
-    # Normalize suffix for matching: e.g. "google_map_fusion" -> "-google-map-fusion"
-    suffix_normalized = "-" + re.sub(r'[^a-zA-Z0-9]', '-', project_basename)
     projects_root = os.path.join(CLAUDE_HOME, "projects")
-    target_name = encode_project_path(project_path)
-
-    if not os.path.isdir(projects_root):
+    if not project_basename or not os.path.isdir(projects_root):
         return False
 
+    # The name only narrows the choice; e.g. "google_map_fusion" -> "-google-map-fusion"
+    suffix = re.sub(r"[^a-zA-Z0-9]", "-", "/" + project_basename)
+    candidates = []
     for entry in os.listdir(projects_root):
-        # Normalize the entry the same way before comparing suffix
-        entry_normalized = re.sub(r'[^a-zA-Z0-9]', '-', entry)
-        if not entry_normalized.endswith(suffix_normalized):
+        folder = os.path.join(projects_root, entry)
+        if not re.sub(r"[^a-zA-Z0-9]", "-", entry).endswith(suffix) or not os.path.isdir(folder):
             continue
-        candidate = os.path.join(projects_root, entry)
-        if not os.path.isdir(candidate) or candidate == target_dir:
-            continue
+        old_path = _recorded_path(folder)
+        if old_path and os.path.basename(old_path) == project_basename and (
+            not os.path.isdir(old_path) or os.path.realpath(old_path) == os.path.realpath(project_path)
+        ):
+            candidates.append(entry)
+    if len(candidates) != 1:
+        if candidates:
+            logger.warning("Several old session dirs for %s, none taken: %s", project_path, candidates)
+        return False
 
-        # Found an old session dir for the same project basename
+    entry = candidates[0]
+    try:
+        os.rename(os.path.join(projects_root, entry), target_dir)
+    except OSError:
+        logger.warning("Failed to migrate session dir %s → %s", entry, target_dir)
+        return False
+    logger.info("Migrated session dir for %s: %s → %s", project_basename, entry, target_dir)
+
+    # Also migrate the corresponding session cache dir
+    old_cache = os.path.join(CACHE_DIR, entry)
+    target_cache = os.path.join(CACHE_DIR, os.path.basename(target_dir))
+    if os.path.isdir(old_cache) and not os.path.exists(target_cache):
         try:
-            os.rename(candidate, target_dir)
-            logger.info(
-                "Migrated session dir for %s: %s → %s",
-                project_basename, entry, target_name,
-            )
+            os.rename(old_cache, target_cache)
+            logger.info("Migrated session cache: %s → %s", entry, target_cache)
         except OSError:
-            logger.warning("Failed to migrate session dir %s → %s", entry, target_dir)
-            return False
+            logger.warning("Failed to migrate session cache %s", entry)
 
-        # Also migrate the corresponding session cache dir
-        old_cache = os.path.join(CACHE_DIR, entry)
-        if os.path.isdir(old_cache) and not os.path.exists(target_cache):
-            try:
-                os.rename(old_cache, target_cache)
-                logger.info("Migrated session cache: %s → %s", entry, target_name)
-            except OSError:
-                logger.warning("Failed to migrate session cache %s", entry)
-
-        # Invalidate cache so next lookup picks up the new name
-        invalidate_path_cache(project_path)
-        return True
-
-    return False
+    # Invalidate cache so next lookup picks up the new name
+    invalidate_path_cache(project_path)
+    return True
 
 
 def ensure_cleanup_disabled() -> None:
