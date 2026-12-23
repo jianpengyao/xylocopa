@@ -1,0 +1,187 @@
+"""Settings that Xylocopa shares with Claude Code and the user: nothing of theirs gets lost."""
+
+import json
+import os
+import threading
+
+import pytest
+
+import session_cache
+from routers import agents as agents_router
+from settings_file import update_json
+
+
+@pytest.fixture()
+def home(tmp_path, monkeypatch):
+    monkeypatch.setenv("HOME", str(tmp_path))
+    monkeypatch.setattr("config.CLAUDE_HOME", str(tmp_path / ".claude"))
+    monkeypatch.setattr(session_cache, "CLAUDE_HOME", str(tmp_path / ".claude"))
+    (tmp_path / ".claude").mkdir()
+    return tmp_path
+
+
+def read(path):
+    return json.loads(path.read_text())
+
+
+# ---- update_json ----
+
+def test_keeps_the_rest_the_mode_and_a_link(tmp_path):
+    real = tmp_path / "real.json"
+    real.write_text('{"mine": "ü"}')
+    real.chmod(0o640)
+    link = tmp_path / "link.json"
+    link.symlink_to(real)
+    assert update_json(str(link), lambda d: d.update(new=1) or True) is True
+    assert read(real) == {"mine": "ü", "new": 1}
+    assert link.is_symlink() and real.stat().st_mode & 0o777 == 0o640
+    assert sorted(os.listdir(tmp_path)) == ["link.json", "real.json"]
+
+
+def test_creates_the_file_and_its_folder(tmp_path):
+    path = tmp_path / ".claude" / "settings.json"
+    assert update_json(str(path), lambda d: d.update(a=1) or True) is True
+    assert read(path) == {"a": 1}
+
+
+def test_writes_nothing_without_a_change(tmp_path):
+    path = tmp_path / "s.json"
+    assert update_json(str(path), lambda d: False) is False
+    assert not path.exists()
+
+
+@pytest.mark.parametrize("content", ["", '{"mine": 1,}', "[1]", "null"])
+def test_a_file_it_does_not_understand_stays(tmp_path, content):
+    path = tmp_path / "s.json"
+    path.write_text(content)
+    assert update_json(str(path), lambda d: d.update(new=1) or True) is False
+    assert path.read_text() == content
+
+
+def test_a_failed_write_leaves_the_old_file_and_no_rest(tmp_path, monkeypatch):
+    path = tmp_path / "s.json"
+    path.write_text('{"mine": 1}')
+
+    def full(*args):
+        raise OSError(28, "No space left on device")
+
+    monkeypatch.setattr(os, "replace", full)
+    assert update_json(str(path), lambda d: d.update(new=1) or True) is False
+    assert read(path) == {"mine": 1} and os.listdir(tmp_path) == ["s.json"]
+
+
+def test_tries_again_when_asked(tmp_path, monkeypatch):
+    path = tmp_path / "s.json"
+    path.write_text('{"half')
+    monkeypatch.setattr("time.sleep", lambda _: path.write_text('{"half": 1}'))
+    assert update_json(str(path), lambda d: d.update(new=1) or True, attempts=2) is True
+    assert read(path) == {"half": 1, "new": 1}
+
+
+def test_a_reader_never_sees_half_a_file(tmp_path):
+    path = tmp_path / "s.json"
+    path.write_text("{}")
+    stop, broken = threading.Event(), []
+
+    def reader():
+        while not stop.is_set():
+            try:
+                read(path)
+            except ValueError as e:
+                broken.append(e)
+
+    thread = threading.Thread(target=reader)
+    thread.start()
+    for i in range(300):
+        update_json(str(path), lambda d: d.update(n=i, long="x" * 20000) or True)
+    stop.set()
+    thread.join()
+    assert broken == []
+
+
+# ---- What Xylocopa writes ----
+
+def test_other_session_hooks_of_the_user_stay(home):
+    """The list used to be replaced at every start."""
+    settings = home / ".claude" / "settings.json"
+    mine = {"matcher": "startup", "hooks": [{"type": "command", "command": "~/bin/greet.sh"}]}
+    old = {"hooks": [{"type": "command", "command": "/old/orchestrator/routers/../hooks/session-start.sh"}]}
+    settings.write_text(json.dumps({"model": "opus", "hooks": {"SessionStart": [old, mine], "Stop": [mine]}}))
+
+    agents_router._write_global_session_hook()
+    written = read(settings)
+    first, own = written["hooks"]["SessionStart"]
+    assert first == mine and written["hooks"]["Stop"] == [mine] and written["model"] == "opus"
+    assert os.path.isfile(own["hooks"][0]["command"])
+
+    before = settings.stat()
+    agents_router._write_global_session_hook()
+    assert (settings.stat().st_ino, settings.stat().st_mtime_ns) == (before.st_ino, before.st_mtime_ns)
+
+
+def test_unreadable_settings_are_not_replaced(home):
+    """A stray comma used to cost the user the whole file."""
+    settings = home / ".claude" / "settings.json"
+    settings.write_text('{"model": "opus",}')
+    session_cache.ensure_cleanup_disabled()
+    agents_router._write_global_session_hook()
+    assert settings.read_text() == '{"model": "opus",}'
+
+
+def test_cleanup_of_old_chats_is_switched_off(home):
+    settings = home / ".claude" / "settings.json"
+    settings.write_text('{"cleanupPeriodDays": 30, "model": "opus"}')
+    session_cache.ensure_cleanup_disabled()
+    assert read(settings) == {"cleanupPeriodDays": 36500, "model": "opus"}
+
+
+def test_preflight_answers_the_dialogs_once(home):
+    state = home / ".claude.json"
+    state.write_text(json.dumps({"userID": "u", "projects": {
+        "/other": {"hasTrustDialogAccepted": False},
+        "/p": {"projectOnboardingSeenCount": 4, "allowedTools": ["x"]},
+    }}))
+    project = home / "p"
+    project.mkdir()
+    agents_router._preflight_claude_project("/p")
+    written = read(state)
+    assert written["userID"] == "u" and written["hasCompletedOnboarding"] is True
+    assert written["projects"]["/other"] == {"hasTrustDialogAccepted": False}
+    assert written["projects"]["/p"] == {
+        "projectOnboardingSeenCount": 4, "allowedTools": ["x"],
+        "hasTrustDialogAccepted": True, "hasTrustDialogHooksAccepted": True,
+        "hasCompletedProjectOnboarding": True, "hasClaudeMdExternalIncludesApproved": True,
+        "hasClaudeMdExternalIncludesWarningShown": True,
+    }
+    assert read(home / ".claude" / "settings.json") == {
+        "skipDangerousModePermissionPrompt": True, "cleanupPeriodDays": 36500,
+    }
+
+    before = state.stat().st_mtime_ns
+    agents_router._preflight_claude_project("/p")
+    assert state.stat().st_mtime_ns == before
+
+
+def test_project_hooks_only_the_old_session_hook_goes(tmp_path):
+    path = tmp_path / ".claude" / "settings.local.json"
+    path.parent.mkdir()
+    old = {"hooks": [{"type": "command", "command": "/x/orchestrator/hooks/session-start.sh"}]}
+    mine = {"hooks": [{"type": "command", "command": "./setup.sh"}]}
+    path.write_text(json.dumps({"hooks": {"SessionStart": [old, mine], "Notification": [mine]}}))
+    agents_router._write_agent_hooks_config(str(tmp_path), approve_mcp_servers=True)
+    written = read(path)
+    assert written["hooks"]["SessionStart"] == [mine] and written["hooks"]["Notification"] == [mine]
+    assert written["enableAllProjectMcpServers"] is True and "PreToolUse" in written["hooks"]
+
+
+def test_mcp_entry_next_to_the_users_servers(tmp_path):
+    path = tmp_path / ".mcp.json"
+    path.write_text(json.dumps({"mcpServers": {"mine": {"command": "x"}, "agenthive": {"args": ["/gone.py"]}}}))
+    agents_router._write_mcp_config(str(tmp_path))
+    servers = read(path)["mcpServers"]
+    assert servers["mine"] == {"command": "x"} and set(servers) == {"mine", "agenthive", "xylocopa"}
+
+    servers["agenthive"] = servers.pop("xylocopa")  # our own server under the older name
+    path.write_text(json.dumps({"mcpServers": servers}))
+    agents_router._write_mcp_config(str(tmp_path))
+    assert set(read(path)["mcpServers"]) == {"mine", "xylocopa"}

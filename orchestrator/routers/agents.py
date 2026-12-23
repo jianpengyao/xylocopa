@@ -30,6 +30,7 @@ from agent_dispatcher import ACTIVE_STATUSES, ALIVE_STATUSES, TERMINAL_STATUSES
 from plat import platform as _platform
 from outside_changes import HOOK_ARGUMENTS
 from project_programs import require_allowed
+from settings_file import update_json
 from schemas import (
     AgentBrief, AgentCreate, AgentInsightSuggestionOut, AgentOut,
     DisplayEntry, PreSentDisplayResponse, SentDisplayResponse,
@@ -315,33 +316,21 @@ def _write_agent_hooks_config(project_path: str, approve_mcp_servers: bool = Fal
     without its own dialog. Only for a project whose programs the user has
     allowed (project_programs.py).
     """
-    desired_hooks = _agent_hooks()
+    own_hooks = _agent_hooks()
 
-    settings_local_dir = os.path.join(project_path, ".claude")
-    settings_local_path = os.path.join(settings_local_dir, "settings.local.json")
-    try:
-        os.makedirs(settings_local_dir, exist_ok=True)
+    def change(settings: dict):
+        before = settings.get("hooks") or {}
+        hooks = {**before, **own_hooks}
+        # Older versions put the SessionStart hook here; it is global now.
+        if others := _without_own_session_hook(hooks.pop("SessionStart", [])):
+            hooks["SessionStart"] = others
+        approve = approve_mcp_servers and settings.get("enableAllProjectMcpServers") is not True
+        settings["hooks"] = hooks
+        if approve:
+            settings["enableAllProjectMcpServers"] = True
+        return approve or hooks != before
 
-        existing = {}
-        if os.path.isfile(settings_local_path):
-            with open(settings_local_path, "r") as f:
-                existing = json.load(f)
-
-        current_hooks = existing.get("hooks", {})
-        # Remove stale SessionStart from project-level (now global)
-        current_hooks.pop("SessionStart", None)
-        merged_hooks = {**current_hooks, **desired_hooks}
-        approve = approve_mcp_servers and existing.get("enableAllProjectMcpServers") is not True
-
-        if existing.get("hooks") != merged_hooks or approve:
-            existing["hooks"] = merged_hooks
-            if approve:
-                existing["enableAllProjectMcpServers"] = True
-            with open(settings_local_path, "w") as f:
-                json.dump(existing, f, indent=2)
-            logger.info("Preflight: wrote agent hooks to %s", settings_local_path)
-    except (json.JSONDecodeError, OSError) as e:
-        logger.warning("Preflight: failed to write agent hooks config: %s", e)
+    update_json(os.path.join(project_path, ".claude", "settings.local.json"), change)
 
 
 def _write_mcp_config(project_path: str):
@@ -366,40 +355,29 @@ def _write_mcp_config(project_path: str):
     if not os.path.isfile(mcp_server_path):
         return
 
-    mcp_json_path = os.path.join(project_path, ".mcp.json")
-    desired_entry = {
-        "command": "python3",
-        "args": [mcp_server_path],
-    }
+    own_entry = {"command": "python3", "args": [mcp_server_path]}
 
-    try:
-        existing = {}
-        if os.path.isfile(mcp_json_path):
-            with open(mcp_json_path, "r") as f:
-                existing = json.load(f)
-
-        # Merge — don't clobber other MCP servers the project may have
-        servers = existing.get("mcpServers", {})
-        changed = False
-
-        # Migrate legacy "agenthive" key when it points at our mcp_server.py
+    def change(config: dict):
+        config["mcpServers"] = servers = config.get("mcpServers") or {}
         legacy = servers.get("agenthive")
-        if isinstance(legacy, dict) and mcp_server_path in (legacy.get("args") or []):
-            servers.pop("agenthive", None)
-            changed = True
+        is_ours = isinstance(legacy, dict) and mcp_server_path in (legacy.get("args") or [])
+        if is_ours:
+            del servers["agenthive"]
+        if servers.get("xylocopa") == own_entry:
+            return is_ours
+        servers["xylocopa"] = own_entry
+        return True
 
-        if servers.get("xylocopa") != desired_entry:
-            servers["xylocopa"] = desired_entry
-            changed = True
+    update_json(os.path.join(project_path, ".mcp.json"), change)
 
-        if changed:
-            existing["mcpServers"] = servers
-            with open(mcp_json_path, "w") as f:
-                json.dump(existing, f, indent=2)
-                f.write("\n")
-            logger.info("Preflight: wrote MCP config to %s", mcp_json_path)
-    except (json.JSONDecodeError, OSError) as e:
-        logger.warning("Preflight: failed to write MCP config: %s", e)
+
+def _without_own_session_hook(groups: list) -> list:
+    """The SessionStart hooks that the user or another program added."""
+    def is_own(hook):
+        path = os.path.normpath(str(hook.get("command")))
+        return path.endswith("/orchestrator/hooks/session-start.sh")
+
+    return [group for group in groups if not any(is_own(hook) for hook in group.get("hooks", []))]
 
 
 def _write_global_session_hook():
@@ -415,32 +393,15 @@ def _write_global_session_hook():
         "..", "hooks", "session-start.sh",
     )
 
-    desired_hook = [{
-        "hooks": [{
-            "type": "command",
-            "command": hook_script,
-        }],
-    }]
+    own = {"hooks": [{"type": "command", "command": hook_script}]}
 
-    claude_home = os.path.expanduser("~/.claude")
-    settings_path = os.path.join(claude_home, "settings.json")
-    try:
-        existing = {}
-        if os.path.isfile(settings_path):
-            with open(settings_path, "r") as f:
-                existing = json.load(f)
+    def change(settings: dict):
+        settings["hooks"] = hooks = settings.get("hooks") or {}
+        before = hooks.get("SessionStart") or []
+        hooks["SessionStart"] = [*_without_own_session_hook(before), own]
+        return hooks["SessionStart"] != before
 
-        current_hooks = existing.get("hooks", {})
-        if current_hooks.get("SessionStart") == desired_hook:
-            return  # Already configured
-
-        current_hooks["SessionStart"] = desired_hook
-        existing["hooks"] = current_hooks
-        with open(settings_path, "w") as f:
-            json.dump(existing, f, indent=2)
-        logger.info("Wrote global SessionStart hook to %s", settings_path)
-    except (json.JSONDecodeError, OSError) as e:
-        logger.warning("Failed to write global session hook: %s", e)
+    update_json(os.path.expanduser("~/.claude/settings.json"), change)
 
 
 def _preflight_claude_project(project_path: str):
@@ -471,76 +432,32 @@ def _preflight_claude_project(project_path: str):
     from config import CLAUDE_HOME
 
     # --- 1. ~/.claude.json (global state + per-project trust) ---
-    claude_json_path = os.path.join(os.path.expanduser("~"), ".claude.json")
-    for _ in range(3):
-        try:
-            data = {}
-            if os.path.isfile(claude_json_path):
-                with open(claude_json_path, "r") as f:
-                    data = json.load(f)
+    def skip_dialogs(state: dict):
+        project = state.setdefault("projects", {}).setdefault(project_path, {})
+        before = state.get("hasCompletedOnboarding"), dict(project)
+        state["hasCompletedOnboarding"] = True  # dialog 1
+        for flag in (  # dialogs 3-5, 8
+            "hasTrustDialogAccepted",
+            "hasTrustDialogHooksAccepted",
+            "hasCompletedProjectOnboarding",
+            "hasClaudeMdExternalIncludesApproved",
+            "hasClaudeMdExternalIncludesWarningShown",
+        ):
+            project[flag] = True
+        project["projectOnboardingSeenCount"] = project.get("projectOnboardingSeenCount") or 1
+        return before != (True, project)
 
-            changed = False
-
-            # Global onboarding (dialog 1)
-            if data.get("hasCompletedOnboarding") is not True:
-                data["hasCompletedOnboarding"] = True
-                changed = True
-
-            projects = data.setdefault("projects", {})
-
-            # Per-project flags (dialogs 3-5, 8)
-            proj_cfg = projects.setdefault(project_path, {})
-            _trust_fields = {
-                "hasTrustDialogAccepted": True,
-                "hasTrustDialogHooksAccepted": True,
-                "hasCompletedProjectOnboarding": True,
-                "hasClaudeMdExternalIncludesApproved": True,
-                "hasClaudeMdExternalIncludesWarningShown": True,
-            }
-            for field, value in _trust_fields.items():
-                if proj_cfg.get(field) is not value:
-                    proj_cfg[field] = value
-                    changed = True
-            if not proj_cfg.get("projectOnboardingSeenCount"):
-                proj_cfg["projectOnboardingSeenCount"] = 1
-                changed = True
-
-            if changed:
-                with open(claude_json_path, "w") as f:
-                    json.dump(data, f, indent=2)
-                logger.info("Preflight: updated ~/.claude.json for %s", project_path)
-            break
-        except (json.JSONDecodeError, OSError) as e:
-            # Retry after brief delay — concurrent Claude agents may be writing
-            # to the same ~/.claude.json file, causing transient read/write races
-            logger.warning("Preflight: failed to update ~/.claude.json: %s", e)
-            import time
-            time.sleep(0.1)
+    # Retry: a claude that starts at the same moment may be writing this file.
+    update_json(os.path.expanduser("~/.claude.json"), skip_dialogs, attempts=3)
 
     # --- 2. ~/.claude/settings.json (global settings) ---
-    settings_path = os.path.join(CLAUDE_HOME, "settings.json")
-    try:
-        settings = {}
-        if os.path.isfile(settings_path):
-            with open(settings_path, "r") as f:
-                settings = json.load(f)
+    def set_flags(settings: dict):
+        before = dict(settings)
+        settings["skipDangerousModePermissionPrompt"] = True  # dialog 6
+        settings["cleanupPeriodDays"] = 36500  # prevent session cleanup
+        return settings != before
 
-        changed = False
-        _global_flags = {
-            "skipDangerousModePermissionPrompt": True,   # dialog 6
-            "cleanupPeriodDays": 36500,                  # prevent session cleanup
-        }
-        for flag, value in _global_flags.items():
-            if settings.get(flag) != value:
-                settings[flag] = value
-                changed = True
-
-        if changed:
-            with open(settings_path, "w") as f:
-                json.dump(settings, f, indent=2)
-            logger.info("Preflight: updated ~/.claude/settings.json")
-    except (json.JSONDecodeError, OSError) as e:
-        logger.warning("Preflight: failed to update settings.json: %s", e)
+    update_json(os.path.join(CLAUDE_HOME, "settings.json"), set_flags)
 
     # --- 3. .claude/settings.local.json (agent hooks, dialog 7) ---
     _write_agent_hooks_config(project_path, approve_mcp_servers=True)
@@ -558,33 +475,14 @@ def drop_blanket_trust():
     """
     from config import CLAUDE_HOME, PROJECTS_DIR
 
-    def update(path: str, change):
-        path = os.path.realpath(path)
-        try:
-            with open(path) as f:
-                data = json.load(f)
-            if not change(data):
-                return
-            # Agents read these files at any time: replace, never truncate.
-            temp = f"{path}.xylocopa-tmp"
-            with open(temp, "w", opener=lambda p, flags: os.open(p, flags, 0o600)) as f:
-                json.dump(data, f, indent=2)
-            os.chmod(temp, os.stat(path).st_mode & 0o777)
-            os.replace(temp, path)
-            logger.info("Removed blanket trust from %s", path)
-        except FileNotFoundError:
-            pass
-        except (ValueError, OSError) as e:
-            logger.warning("Could not remove blanket trust from %s: %s", path, e)
-
     def untrust_projects_dir(data: dict):
         entry = data.get("projects", {}).get(PROJECTS_DIR or "", {})
         entry.pop("hasTrustDialogHooksAccepted", None)
         return entry.pop("hasTrustDialogAccepted", None)
 
-    update(os.path.join(os.path.expanduser("~"), ".claude.json"), untrust_projects_dir)
-    update(os.path.join(CLAUDE_HOME, "settings.json"),
-           lambda data: data.pop("enableAllProjectMcpServers", None))
+    update_json(os.path.expanduser("~/.claude.json"), untrust_projects_dir)
+    update_json(os.path.join(CLAUDE_HOME, "settings.json"),
+                lambda data: data.pop("enableAllProjectMcpServers", None))
 
 
 # ---------------------------------------------------------------------------

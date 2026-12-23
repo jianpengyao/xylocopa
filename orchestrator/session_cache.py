@@ -18,10 +18,10 @@ import logging
 import os
 import re
 import shutil
-import tempfile
 from typing import Callable
 
 from config import BACKUP_DIR, CLAUDE_HOME, SESSION_CACHE_INTERVAL
+from settings_file import update_json
 
 logger = logging.getLogger("orchestrator.session_cache")
 
@@ -214,37 +214,12 @@ def ensure_cleanup_disabled() -> None:
 
     This prevents Claude Code from auto-deleting old session files.
     """
-    settings_path = os.path.join(CLAUDE_HOME, "settings.json")
-    settings = {}
-    if os.path.exists(settings_path):
-        try:
-            with open(settings_path, "r") as f:
-                settings = json.load(f)
-        except (json.JSONDecodeError, OSError) as e:
-            logger.warning("Failed to read settings.json: %s", e)
+    def change(settings: dict):
+        before = settings.get("cleanupPeriodDays")
+        settings["cleanupPeriodDays"] = 36500
+        return before != 36500
 
-    current = settings.get("cleanupPeriodDays")
-    if current == 36500:
-        logger.debug("cleanupPeriodDays already set to 36500")
-        return
-
-    settings["cleanupPeriodDays"] = 36500
-    try:
-        os.makedirs(os.path.dirname(settings_path), exist_ok=True)
-        fd, tmp_path = tempfile.mkstemp(
-            dir=os.path.dirname(settings_path), suffix=".tmp"
-        )
-        try:
-            with os.fdopen(fd, "w") as f:
-                json.dump(settings, f, indent=2)
-                f.write("\n")
-            os.replace(tmp_path, settings_path)
-            logger.info("Set cleanupPeriodDays=36500 in %s", settings_path)
-        except Exception:
-            os.unlink(tmp_path)
-            raise
-    except OSError:
-        logger.exception("Failed to write settings.json")
+    update_json(os.path.join(CLAUDE_HOME, "settings.json"), change)
 
 
 def cache_session(session_id: str, project_path: str) -> bool:
