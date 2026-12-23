@@ -20,6 +20,7 @@ PAGES = [
     "app/index.html", "app/data.json", "app/my.keys.js", "app/environment.json", "app/keyboard.csv",
     "app/.assets/a.css", ".well-known/x", ".tmp/plot.html",
     ".claude/worktrees/w1/app/index.html", ".xylocopa/uploads/ab12_report.html",
+    ".github/pages/index.html", ".gitbook/assets/plan.svg",
 ]
 SECRETS = [
     ".env", ".env.local", ".envrc", "sub/.env", "prod.env", ".ENV", ".env/bin/activate",
@@ -68,6 +69,17 @@ async def test_page_can_not_read_secrets(page, folder, path):
     for url in (path, "app/data.txt"):
         response = await page(url)
         assert response.status_code == 403 and "password" not in response.text
+
+
+@pytest.mark.anyio
+async def test_page_loads_the_light_of_a_3d_scene(page, folder):
+    """Babylon.js calls these files .env, like the files that hold passwords."""
+    light = b"\x86\x16\x87\x96\xf6\xd6\x96\x36" + b"{}"
+    (folder / "studio.env").write_bytes(light)
+    assert (await page("studio.env")).content == light
+    (folder / ".git").mkdir()
+    (folder / ".git" / "studio.env").write_bytes(light)
+    assert (await page(".git/studio.env")).status_code == 403
 
 
 @pytest.mark.anyio

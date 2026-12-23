@@ -46,12 +46,14 @@ PREVIEW_TOKEN_TTL_MINUTES = 12 * 60
 # Lower case, and compared with every part of a path. Other hidden folders are
 # open: pages lie in .claude/worktrees and .xylocopa/uploads, too.
 _SECRET_NAMES = (
-    ".env*", "*.env", ".git*", ".mcp.json", "settings.local.json",
+    ".env*", "*.env", ".git", ".git.*", ".git-credentials*", ".gitconfig*", ".gitmodules", ".mcp.json", "settings.local.json",
     ".ssh", "id_rsa*", "id_ed25519*", "id_ecdsa*", "*.pem", "*.key", "*.p12", "*.pfx", ".gnupg",
     ".aws", ".kube", ".docker", ".netrc", ".npmrc", ".pypirc", ".pgpass",
     "credentials", "credentials.json", ".credentials", ".credentials.json",
     "secrets.json", "secrets.yaml", "secrets.yml", "secrets.toml",
 )
+# Babylon.js keeps the light of a 3D scene in files that end in .env, too.
+_BABYLON_ENV = b"\x86\x16\x87\x96\xf6\xd6\x96\x36"
 # Xylocopa's folder can be a project as well. Its database holds the chats of all
 # projects and the key that signs the tokens.
 _OWN_DATA = (
@@ -188,8 +190,18 @@ def _inject_console_capture(html: str) -> str:
 
 def _may_hold_secrets(full_path: str, base_dir: str) -> bool:
     names = os.path.relpath(full_path, base_dir).lower().split(os.sep)
+    if names[-1].endswith(".env") and _starts_with(full_path, _BABYLON_ENV):
+        del names[-1]
     return full_path.startswith(_OWN_DATA) or any(
         fnmatchcase(name, pattern) for name in names for pattern in _SECRET_NAMES)
+
+
+def _starts_with(path: str, magic: bytes) -> bool:
+    try:
+        with open(path, "rb") as f:
+            return f.read(len(magic)) == magic
+    except OSError:
+        return False
 
 
 @router.post("/api/preview/token")
