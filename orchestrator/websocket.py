@@ -57,6 +57,19 @@ class ConnectionManager:
         self._primary.pop(ws, None)
         logger.info("WebSocket client disconnected (%d total)", len(self.active))
 
+    def _drop(self, ws: WebSocket):
+        """Give up a client that takes nothing. Its socket is closed, so that the
+        page connects again: open and without events it would look alive."""
+        self.disconnect(ws)
+
+        async def _close():
+            try:
+                await ws.close()
+            except Exception:
+                logger.debug("WS close failed for %s", ws.client, exc_info=True)
+
+        asyncio.ensure_future(_close())  # can take as long as the send that failed
+
     def set_viewing(self, ws: WebSocket, agent_ids: set[str],
                     has_focus: bool | None = None,
                     primary_agent_id: str | None | type = ...):
@@ -78,12 +91,11 @@ class ConnectionManager:
             )
 
     def is_agent_viewed(self, agent_id: str) -> bool:
-        """True if any connected client is currently viewing this agent."""
-        return any(agent_id in v for v in self._viewing.values())
-
-    def is_any_client_focused(self) -> bool:
-        """True if any connected client's browser window has focus."""
-        return any(self._has_focus.get(ws, False) for ws in self.active)
+        """True if a browser window that has focus shows this agent."""
+        return any(
+            self._has_focus.get(ws, False) and agent_id in self._viewing.get(ws, ())
+            for ws in self.active
+        )
 
     def active_primary_agents(self) -> set[str]:
         """Deduplicated set of agent IDs currently being actively viewed
@@ -118,9 +130,9 @@ class ConnectionManager:
                 return ws, False
 
         results = await asyncio.gather(*[_send(ws) for ws in list(self.active)])
-        disconnected = [ws for ws, ok in results if not ok]
-        for ws in disconnected:
-            self.disconnect(ws)
+        for ws, ok in results:
+            if not ok:
+                self._drop(ws)
         sent_count = sum(1 for _, ok in results if ok)
         if event_type in _LOGGED_BROADCAST_TYPES:
             _key = (data.get("agent_id") or data.get("project")
@@ -141,7 +153,7 @@ class ConnectionManager:
                 disconnected.append(ws)
         if disconnected:
             for ws in disconnected:
-                self.disconnect(ws)
+                self._drop(ws)
             logger.info("Pruned %d stale WebSocket connections", len(disconnected))
 
 
