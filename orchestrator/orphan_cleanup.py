@@ -21,14 +21,57 @@ from session_cache import CACHE_DIR
 STALE_AGENT_DAYS = 30
 
 
+def _folder_is_gone(path: str) -> bool:
+    """Whether a project folder was deleted. A link whose target is missing, or a
+    missing parent folder, points to a disk that isn't mounted."""
+    return not os.path.lexists(path) and os.path.isdir(os.path.dirname(path.rstrip("/")))
+
+
+def _scan_sessions(projects_dir: str, agent_ids: set[str], live_sessions: set[str]) -> list[dict]:
+    """Transcripts of agents that were deleted, with the subagents' files below them.
+
+    Claude Code keeps ``<folder>/<session>.jsonl`` and everything that belongs to it
+    in ``<folder>/<session>/``. A session counts only if its ``.owner`` file names an
+    agent that is no longer in the database: other transcripts are the user's own.
+    """
+    from cc_session_discovery import find_owner_for_top_session
+
+    orphans, live = [], 0
+    for transcript in glob.glob(os.path.join(glob.escape(projects_dir), "*", "*.jsonl")):
+        base = transcript.removesuffix(".jsonl")
+        folder, session_id = os.path.split(base)
+        owner = find_owner_for_top_session(session_id, folder)
+        if session_id in live_sessions or owner in agent_ids:
+            live += 1
+        elif owner:
+            below = glob.glob(glob.escape(base) + "/**/*.jsonl", recursive=True)
+            orphans += [
+                {"path": path, "size": os.path.getsize(path), "session_id": session_id}
+                for path in [transcript, *below] if os.path.isfile(path)
+            ]
+
+    count = len({f["session_id"] for f in orphans})
+    if count > live:
+        # An empty, new or foreign database knows none of the agents.
+        logger.warning(
+            "Orphan scan: %d sessions without an agent, but only %d with one. "
+            "This database doesn't belong to %s, so no session is an orphan.",
+            count, live, projects_dir,
+        )
+        return []
+    return orphans
+
+
 def scan_orphans() -> dict:
     """Walk ~/.claude/projects/ and tempdir/claude-output-*.log, return orphan
     file list with sizes.  Does NOT delete anything."""
     with engine.connect() as conn:
-        rows = conn.execute(
-            text("SELECT session_id FROM agents WHERE session_id IS NOT NULL")
-        ).fetchall()
-        live_sessions = {r[0] for r in rows}
+        rows = conn.execute(text("SELECT id, session_id FROM agents")).fetchall()
+        agent_ids = {r[0] for r in rows}
+        # cc_sessions: the earlier sessions of an agent, before a /clear
+        live_sessions = {r[1] for r in rows if r[1]} | {
+            r[0] for r in conn.execute(text("SELECT session_id FROM cc_sessions"))
+        }
 
         rows = conn.execute(text("SELECT id FROM messages")).fetchall()
         live_msg_ids = {r[0] for r in rows}
@@ -38,33 +81,16 @@ def scan_orphans() -> dict:
         # folder exists on disk, so a missing-folder row is invisible everywhere.
         rows = conn.execute(text("SELECT name, path FROM projects")).fetchall()
         orphan_projects = [
-            {"name": r[0], "path": r[1]} for r in rows if not os.path.isdir(r[1])
+            {"name": r[0], "path": r[1]} for r in rows if _folder_is_gone(r[1])
         ]
 
     # 1. Session JSONL files
     projects_dir = os.path.join(CLAUDE_HOME, "projects")
-    orphan_sessions = []
-    total_sessions = 0
-    if os.path.isdir(projects_dir):
-        for dirpath, _, filenames in os.walk(projects_dir):
-            for fname in filenames:
-                if not fname.endswith(".jsonl"):
-                    continue
-                total_sessions += 1
-                session_id = fname[:-6]
-                if session_id not in live_sessions:
-                    fp = os.path.join(dirpath, fname)
-                    try:
-                        sz = os.path.getsize(fp)
-                    except OSError:
-                        sz = 0
-                    orphan_sessions.append({"path": fp, "size": sz})
+    orphan_sessions = _scan_sessions(projects_dir, agent_ids, live_sessions)
 
     # 2. Output log files in system temp dir
     orphan_logs = []
-    total_logs = 0
     for log_path in glob.glob(os.path.join(tempfile.gettempdir(), "claude-output-*.log")):
-        total_logs += 1
         basename = os.path.basename(log_path)
         msg_id = basename.replace("claude-output-", "").replace(".log", "")
         if msg_id not in live_msg_ids:
@@ -126,10 +152,7 @@ def delete_orphans(scan_result: dict) -> dict:
 
     # Evict orphan sessions from session cache (mirrors ~/.claude/projects/ layout)
     evicted_cache = 0
-    orphan_sids = set()
-    for f in scan_result.get("orphan_sessions", []):
-        sid = os.path.basename(f["path"]).replace(".jsonl", "")
-        orphan_sids.add(sid)
+    orphan_sids = {f["session_id"] for f in scan_result.get("orphan_sessions", [])}
     if orphan_sids and os.path.isdir(CACHE_DIR):
         for dirpath, _, filenames in os.walk(CACHE_DIR):
             for fname in filenames:
