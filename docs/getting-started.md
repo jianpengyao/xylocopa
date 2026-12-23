@@ -4,7 +4,7 @@ Here is how to give an agent its first job, and what to try after that. If Tidie
 
 ## Give an agent something to do
 
-Tap the plus and write what you want done, the way you would tell a friend. Tap **Pick a project** and take `random-things`. It's there from the start, for everything that doesn't need a project of its own. Then tap the paper plane.
+Tap the plus and write what you want done, the way you would tell a friend. Tap **Pick a project** and take `random-things`. It's there from the start, for everything that doesn't need a project of its own. Then tap **Start**.
 
 <p align="center">
 <picture><source media="(prefers-color-scheme: dark)" srcset="pictures/guide-new-idea-dark.webp"><img src="pictures/guide-new-idea-light.webp" alt="The sheet behind the plus. It says: Make a web page with a clock on it. The project is random-things, and a ring marks the paper plane." width="392" align="top"></picture>
@@ -18,7 +18,7 @@ Either way, the app puts its own rules for agents into the project's `CLAUDE.md`
 
 ## Or save it for later
 
-If you have an idea but no time, tap the inbox icon instead of the plane. When you're ready, open **Inbox**, tap the idea, pick a project, and tap the plane there.
+If you have an idea but no time, tap **Save** instead. When you're ready, open **Inbox**, tap the idea, pick a project, and tap **Start** there.
 
 <p align="center">
 <picture><source media="(prefers-color-scheme: dark)" srcset="pictures/guide-pick-project-dark.webp"><img src="pictures/guide-pick-project-light.webp" alt="An idea in the Inbox. The list of projects is open below it." width="392" align="top"></picture>
@@ -93,7 +93,7 @@ If you'd rather ask than look, [connect Claude Duet](remote-mcp.md).
 - Hold the round button to see up to four chats side by side.
 - Hold a card to pick several at once.
 - Double-tap a message to copy it, or to start a second chat from there.
-- The clock next to the paper plane sends a message later.
+- In a chat, the clock next to the paper plane sends a message later.
 - The search on the Chats page finds words in old chats, too.
 - **Worktree** gives the agent its own copy of the code, if the project uses git.
 - **Auto** means it doesn't ask before each step.

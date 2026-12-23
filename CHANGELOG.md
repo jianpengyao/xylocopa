@@ -10,13 +10,13 @@ Xylocopa is now called Tidier. It has its own folder, its own address and its ow
 
 ### New
 
-- New colors, light and dark. Orange is only for what needs you. The other themes are still there.
+- A new logo and new colors, light and dark. Orange is only for what needs you. The other themes are still there.
 - `./tidier move` takes over what you have in Xylocopa: `check` only looks, `run` does it, and `back` undoes it.
 - [A guide with pictures](docs/getting-started.md), a page for [your phone](docs/phone.md), and one about [what an agent may do](docs/safety.md).
 
 ### Changed
 
-- "Agents" is called "Chats" now, "Insights" are "Lessons", and you "Start" a task where you had to "Dispatch" it. Many other texts are shorter and plainer.
+- "Agents" is called "Chats" now, "Insights" are "Lessons", and you "Start" a task where you had to "Dispatch" it. The buttons for a new task say Start and Save. Many other texts are shorter and plainer.
 - The page is on port 8439. That's TIDY on a phone keypad. The two ports behind it are 8440 and 8441.
 - New projects are in `~/tidier-projects`. Settings in `.env` begin with `TIDIER_`, and the names of tmux sessions with `td-`.
 - `./tidier` has all commands: `start`, `stop`, `restart`, `status`, `logs`, `password`, `update`, `startup` and `move`.

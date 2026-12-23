@@ -4,7 +4,7 @@
 
 ## 让 agent 干活
 
-点中间的加号，想让它做什么就写什么，像跟朋友说话一样。点 **Pick a project**，选 `random-things`。这个项目装好就有，不值得单独建项目的事都可以放这儿。然后点纸飞机。
+点中间的加号，想让它做什么就写什么，像跟朋友说话一样。点 **Pick a project**，选 `random-things`。这个项目装好就有，不值得单独建项目的事都可以放这儿。然后点 **Start**。
 
 <p align="center">
 <picture><source media="(prefers-color-scheme: dark)" srcset="pictures/guide-new-idea-dark.webp"><img src="pictures/guide-new-idea-light.webp" alt="点加号后弹出的面板。上面写着：做一个带时钟的网页。项目选的是 random-things，纸飞机上画了个圈。" width="392" align="top"></picture>
@@ -18,7 +18,7 @@ agent 这就开工了，聊天在 **Chats** 里。不用一直盯着。
 
 ## 先记下来，以后再说
 
-有想法但没空，就别点纸飞机，点旁边的收件箱图标。等有空了，打开 **Inbox**，点那条想法，选个项目，再点那里的纸飞机。
+有想法但没空，就别点 **Start**，点旁边的 **Save**。等有空了，打开 **Inbox**，点那条想法，选个项目，再点那里的 **Start**。
 
 <p align="center">
 <picture><source media="(prefers-color-scheme: dark)" srcset="pictures/guide-pick-project-dark.webp"><img src="pictures/guide-pick-project-light.webp" alt="Inbox 里的一条想法，下面展开了项目列表。" width="392" align="top"></picture>
@@ -93,7 +93,7 @@ Projects 页上的时钟会告诉你，每个项目的聊天你开着看了多�
 - 长按圆按钮，最多可以并排看四个聊天。
 - 长按一张卡片，可以一次选好几个。
 - 双击一条消息，可以复制，也可以从那里另开一个聊天。
-- 纸飞机旁边的时钟：晚点再发。
+- 聊天里，纸飞机旁边的时钟：晚点再发。
 - Chats 页的搜索连以前聊天里的话也找得到。
 - **Worktree**：agent 在自己的一份代码里改，前提是项目用了 git。
 - **Auto**：agent 不用每一步都问你。
