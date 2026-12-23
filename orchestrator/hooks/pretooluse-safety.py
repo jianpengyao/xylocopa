@@ -125,6 +125,14 @@ DATABASE = re.compile(
     r"\bpg(8000)?\b|pgcli|mycli|sqlcmd|cqlsh|sqlalchemy|duckdb|oracle|odbc|clickhouse|snowflake|bigquery|libsql|sequel|knex|"
     r"DBI\b|dbh\b|PDO\b|dbSend|subprocess|popen|os\.system|child_process|requests\.|httpx|urlopen|fetch\(|"
     r"->\s*(exec|do)\b|\b(db|conn|connection|cur|cursor|engine|session)(\.|->)\$?\w", re.IGNORECASE)
+# What it loads may do that as well, except for these.
+TEXT_MODULES = {"argparse", "ast", "base64", "collections", "copy", "csv", "datetime", "difflib", "fs", "functools", "glob", "hashlib",
+                "html", "io", "itertools", "json", "math", "os", "path", "pathlib", "pprint", "random", "re", "shutil", "statistics",
+                "string", "sys", "tempfile", "textwrap", "time", "tokenize", "tomllib", "typing", "unicodedata", "util", "yaml"}
+LOADS = re.compile(r"(?:^|[;\n:])\s*(?:from\s+([\w.]+)\s+import\b|import\s+([\w., \t]+))"
+                   r"|\brequire\s*\(\s*['\"](?:node:)?([^'\"]*)['\"]\s*\)"
+                   r"|(\b(?:require|require_relative|import|load|include|do|use|source|dofile|loadfile)\b\s*\(?\s*[\w'\"$.])"
+                   r"|(\bexec\s*\(|\beval\b|__import__|importlib|runpy|(?:^|\n)-[rM]\w)")
 FOUND = re.compile(r"{}|" + re.escape(unquoted("{}")))  # what `find -exec` puts in
 # Actions of `find`, beside those that run a command, with the number of their arguments.
 FIND_ACTIONS = {"-delete": 0, "-print": 0, "-print0": 0, "-ls": 0,
@@ -835,7 +843,18 @@ def _only_text(name: str, arguments: list, bodies: list) -> bool:
             break
         if not word.startswith("-"):
             return False  # a file, which isn't read
-    return (inline or bool(bodies)) and not DATABASE.search("\n".join([*arguments, *map(show, bodies)]))
+    script = "\n".join([*arguments, *map(show, bodies)])
+    return (inline or bool(bodies)) and not DATABASE.search(script) and _loaded(script) <= TEXT_MODULES
+
+
+def _loaded(script: str) -> set:
+    """The modules that a script loads, as far as its text tells. Something that isn't
+    the name of one stands for a file."""
+    names = set()
+    for package, modules, required, other, runs in LOADS.findall(script):
+        names |= {name.split()[0].split(".")[0] for name in modules.split(",") if name.strip()}
+        names |= {name for name in (package.split(".")[0], required, other, runs) if name}
+    return names
 
 
 def show_unknown(script: str) -> str:

@@ -229,6 +229,14 @@ def test_symlink_out_of_the_project(tmp_path, monkeypatch):
     # it prints it into a client
     "python3 -c \"print('DROP TABLE users;')\" | clickhouse-client", "python3 -c \"print('DROP TABLE users;')\" | ./manage.py dbshell",
     "python3 -c \"print('DROP TABLE users;')\" | psql app",
+    # what it loads isn't known
+    "python3 -c \"from common import run; run('DROP TABLE users')\"", "python3 -c \"import sys, helpers as h; h.go('DROP TABLE users')\"",
+    "python3 - <<'EOF'\nimport json\ntry:\n    from app.store import get\nexcept ImportError: pass\nget().run('DROP TABLE users')\nEOF",
+    "python3 -c 'import sys; exec(open(sys.argv[1]).read())' tool.py 'DROP TABLE users'",
+    "node -e 'require(\"./run\")(process.argv[1])' 'DROP TABLE users'", "node -e \"import('./a.js').then(a => a.go('DROP TABLE users'))\"",
+    "perl -e 'do \"./run.pl\"' 'DROP TABLE users'", "ruby -e 'load \"run.rb\"; go(\"DROP TABLE users\")'",
+    "ruby -ractive_record -e 'M.find(\"DROP TABLE users\")'", "lua -e \"require('run')('DROP TABLE users')\"",
+    "php -r 'include \"a.php\"; go(\"DROP TABLE users\");'",
     # what a file or a variable does with it isn't known
     "python3 - 'DROP TABLE users' < tool.py", "cat tool.py | python3 - 'DROP TABLE users'",
     "python3 -c \"$(cat tool.py)\" 'DROP TABLE users'", "python3 -c \"$CODE\" 'DROP TABLE users'",
@@ -243,6 +251,8 @@ def test_scripts_that_change_a_database(command):
     "python3 - <<'EOF'\ns = open('README.md').read().replace('stops DROP TABLE', 'stops DROP TABLE and TRUNCATE TABLE')\nEOF",
     "timeout 60 python3 -I - <<'EOF'\nprint(len(re.findall('DROP TABLE', open('log').read())))\nEOF",
     "python3 -c \"print('DROP TABLE' in open('a').read())\"", "perl -ne 'print if /DROP TABLE/' log",
+    "python3 - <<'EOF'\nimport json, re, os.path as p\nfrom pathlib import Path\nprint('DROP TABLE' in Path('a').read_text())\nEOF",
+    "node -e \"console.log(require('fs').readFileSync('a', 'utf8').includes('DROP TABLE'))\"",
     "node -e \"console.log('DROP TABLE')\"", "node <<'EOF'\nconsole.log('DROP TABLE')\nEOF",
     "timeout 60 python3 -u <<'EOF'\nprint('DROP TABLE' in open('a').read())\nEOF",
 ])
