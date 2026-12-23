@@ -83,14 +83,14 @@ class _Allowed:
     command: str
     changes: list
     since: float   # when the user answered. For a day it can cover other calls
-    ended: set = field(default_factory=set)  # deletes that need a new answer
+    ended: set = field(default_factory=set)  # deletes that need a new answer, unless nothing is there
 
     def covers(self, command: str, changes: list) -> bool:
         """Whether the user has agreed to all of this already: the same command, or
         one that only deletes some of the same paths. Not if it may hit something
         else this time, as `git reset --hard`, a path with a variable or a delete in
         another container can."""
-        if (time.time() >= self.since + _ALLOWED_SECONDS or _deletes(changes) & self.ended
+        if (time.time() >= self.since + _ALLOWED_SECONDS or any(map(self._is_over, changes))
                 or any(map(_in_container, changes))):
             return False
         if (command, changes) == (self.command, self.changes):
@@ -99,6 +99,22 @@ class _Allowed:
         listed = _deletes(self.changes)
         return all(change.kind == "delete" and not _found_later(change) and (change.host, change.path) in listed
                    for change in changes)
+
+    def _is_over(self, change) -> bool:
+        return (change.host, change.path) in self.ended and bool(change.host or _found_later(change) or _hits(change))
+
+    def end(self, command: str, changes: list):
+        """These deletes of a command need a new answer. The `x/{}` of a `find` doesn't
+        say what it deletes there, so only the same command ends it."""
+        self.ended |= _deletes(change for change in changes if not _found_later(change) or command == self.command)
+
+    def finished(self, changes: list) -> list:
+        """Which of its deletes a call has done that succeeded. The status alone doesn't
+        tell, it can be that of an `ls` after them, so what it left still can be
+        deleted. Where nobody can look, all is done if nothing is left here."""
+        left = _leftovers(changes, self.since)
+        return [change for change in changes
+                if change not in left and not (left and (change.host or _found_later(change)))]
 
     def result(self, done: bool) -> dict:
         """After a call: what the card shows then."""
@@ -169,17 +185,17 @@ class Record:
                 return allowed.card
         return None
 
-    def end_answers(self, agent_id: str, changes: list):
-        """A call has succeeded: what it has deleted needs a new card, also if it is made
-        again. What it left out, or a call that failed, can still be done."""
+    def end_answers(self, agent_id: str, command: str, changes: list):
+        """These deletes of a call are done, or the user has denied it. If there is
+        something again, it needs a new card."""
         for allowed in self._allowed.get(agent_id, []):
-            allowed.ended |= _deletes(changes)
+            allowed.end(command, changes)
 
-    def deny(self, agent_id: str, changes: list):
+    def deny(self, agent_id: str, command: str, changes: list):
         """The user has denied this call, which counts more than an earlier answer for
         the same paths. If it does something else, too, the no may be about that."""
         if all(change.kind == "delete" and "$?" not in change.path for change in changes):
-            self.end_answers(agent_id, changes)
+            self.end_answers(agent_id, command, changes)
 
     def take_back(self, agent_id: str):
         """The user has interrupted the agent, so it has to ask again."""
@@ -353,17 +369,21 @@ def _deletes(changes: list) -> set:
 def still_there(changes: list, since: float) -> list:
     """After a command that the user allowed at `since`: which of its deletes on
     this machine left something."""
-    left = [_place(change) for change in changes
+    return list(dict.fromkeys(map(_place, _leftovers(changes, since))))[:_MAX_TARGETS]
+
+
+def _leftovers(changes: list, since: float) -> list:
+    return [change for change in changes
             if change.kind == "delete" and not change.host and _any_older(_left_by(change), since)]
-    return list(dict.fromkeys(left))[:_MAX_TARGETS]
 
 
 def _left_by(change) -> list:
     """What is there now where the delete was. `rm -r link/` leaves the link and the
     folder behind it, so there it is what is in the folder."""
     paths = []
-    for path in _hits(change):
-        if _is_link(path):
+    behind = change.pattern.endswith("/") and not change.path.endswith("/")  # a `link/`, which may be gone now
+    for path in [change.path] if behind else _hits(change):
+        if behind or _is_link(path):
             with contextlib.suppress(OSError):
                 paths += [entry.path for entry in itertools.islice(os.scandir(path), _MAX_TARGETS)]
         else:
@@ -449,13 +469,16 @@ def _is_link(path: str) -> bool:
 
 def _behind_links(change) -> list:
     """The deletes to list for one. `rm -r x*/` empties the folders behind the links
-    that x* finds, so these are listed, and the pattern only if it finds others."""
+    that x* finds, so these are listed, and the pattern only if it finds others.
+    One that it finds anyway, as with `latest -> run2`, is only listed there."""
     if change.kind != "delete" or change.host or _found_later(change):
         return [change]
     change, paths = change._replace(pattern=change.pattern or change.path), _hits(change)
-    folders = [os.path.realpath(path) for path in paths if _is_link(path)]
-    others = [change] if len(folders) < len(paths) or not paths else []
-    return others + [change._replace(path=folder, pattern=glob.escape(folder)) for folder in folders]
+    links = [path for path in paths if _is_link(path)]
+    others = [change] if len(links) < len(paths) or not paths else []
+    found = tuple(os.path.realpath(path) + "/" for path in paths if path not in links)
+    return others + [change._replace(path=folder, pattern=glob.escape(folder))
+                     for folder in map(os.path.realpath, links) if not f"{folder}/".startswith(found)]
 
 
 def _find(change, deadline: float) -> _Found:

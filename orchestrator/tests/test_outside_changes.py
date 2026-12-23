@@ -232,10 +232,17 @@ async def test_cleanup_goes_on_piece_by_piece(world):
     b.mkdir()
     assert (await ask(world, bash(f"rm -rf {b}", call=2), "deny"))[0]["allow"] is False
     assert await before_call(world, bash(f"rm -rf {a}")) == ALLOWED
-    # it says that it is done, but a is still there: the user sees that, and answers again
-    await after_call(world, bash(f"rm -rf {a}"))
+    # the whole command can run again as long as there is nothing new at b
+    b.rmdir()
+    assert await before_call(world, bash(first[1]["command"], None, call=2)) == ALLOWED
+    # it says that it is done, as with an `ls` after it, but a is still there: the user sees that, and it can go on
+    await after_call(world, bash(first[1]["command"], None, call=2))
     assert state(world)[0] == (True, [str(a)])
-    assert (await ask(world, bash(f"rm -rf {a}", call=2), "deny"))[0]["allow"] is False
+    assert await before_call(world, bash(f"rm -rf {a}", call=2)) == ALLOWED
+    a.rmdir()
+    await after_call(world, bash(f"rm -rf {a}", call=2))
+    a.mkdir()
+    assert (await ask(world, bash(f"rm -rf {a}", call=3), "deny"))[0]["allow"] is False
 
 
 @pytest.mark.anyio
@@ -246,9 +253,46 @@ async def test_a_deletion_ends_every_answer_for_it(world):
     await ask(world, both, "allow")
     await after_call(world, both, "PostToolUseFailure")
     await ask(world, one, "allow")
+    a.rmdir()
     await after_call(world, one)
+    a.mkdir()
     assert (await ask(world, bash(f"rm -rf {a}"), "deny"))[0]["allow"] is False
     assert await before_call(world, bash(f"rm -rf {b}")) == ALLOWED
+
+
+@pytest.mark.anyio
+async def test_what_is_out_of_sight_goes_with_the_rest(world):
+    """Nobody can look on another machine, so after a success it is done, unless something is left here."""
+    a, there = world.path / "runs/a", "ssh cluster 'rm -rf /scratch/x'"
+    both = bash(f"rm -rf {a}; {there}; echo done")
+    await before_call(world, both)
+    await ask(world, both, "allow")
+    await after_call(world, both)
+    assert state(world) == [(True, [str(a)])]
+    for call in (2, 3):
+        again = bash(both[1]["command"], None, call=call)
+        assert await before_call(world, again) == ALLOWED
+        if call == 3:
+            a.rmdir()
+        await after_call(world, again)
+    assert state(world) == [(True, [])]
+    assert (await ask(world, bash(there), "deny"))[0]["allow"] is False
+
+
+@pytest.mark.anyio
+@pytest.mark.parametrize("decision", ["allow", "deny"])
+async def test_find_in_the_same_folder(world, decision):
+    """Both are `a/{}`, but they delete different files."""
+    tmp, log = (bash(f"find {world.path}/runs/a -name '*.{kind}' -delete") for kind in ("tmp", "log"))
+    await ask(world, tmp, "allow")
+    await after_call(world, tmp, "PostToolUseFailure")
+    await ask(world, log, decision)
+    if decision == "allow":
+        await after_call(world, log)
+    again = bash(tmp[1]["command"], None, call=2)
+    assert await before_call(world, again) == ALLOWED
+    await after_call(world, again)
+    assert (await ask(world, bash(tmp[1]["command"], None, call=3), "deny"))[0]["allow"] is False
 
 
 def test_what_was_there_before_is_left_over(world, monkeypatch):
@@ -680,6 +724,21 @@ def test_an_emptied_link_leaves_nothing(world, target):
     assert len(outside_changes.still_there(changes, time.time() + 1)) == 1
     (other / "x").unlink()
     assert outside_changes.still_there(changes, time.time() + 1) == []
+    (runs / "link").unlink()  # as in `rm -rf link/ && rm link`
+    assert outside_changes.still_there(changes, time.time() + 1) == []
+
+
+def test_a_link_beside_what_it_points_to(world):
+    """`latest -> run2`: a glob finds both, but it is one folder."""
+    exp = world.path / "runs/exp"
+    for name, size in (("run1/x", 100), ("run2/deep/x", 1500)):
+        (exp / name).parent.mkdir(parents=True)
+        (exp / name).write_text("x" * size)
+    for link, target in (("latest", "run2"), ("part", "run2/deep")):
+        (exp / link).symlink_to(target)
+    shown = review(world, bash(f"rm -rf {exp}/*/"))
+    assert listed(shown) == [(f"{exp}/*", "2 files, 1.6 KB")]
+    assert shown["title"] == f"Delete * in {exp}?"
 
 
 def test_review_of_names_with_brackets(world):

@@ -1729,7 +1729,7 @@ async def hook_agent_outside_change(request: Request):
         ]}],
     })
     if decision != "allow":
-        pm.outside.deny(agent_id, changes)
+        pm.outside.deny(agent_id, tool_input["command"], changes)
         return {"allow": False, "reason": (
             f"{reason or 'The user said no'}. Nothing was changed. Don't do it in another way; go on without it, or "
             "tell the user why it is needed. If they say what should stay, run the command again without that.")}
@@ -1744,7 +1744,8 @@ async def _show_result(record: outside_changes.Record, agent_id: str, body: dict
     if allowed and not (body.get("tool_response") or {}).get("backgroundTaskId"):
         done = body["hook_event_name"] == "PostToolUse"
         if done:
-            record.end_answers(agent_id, changes)
+            finished = await asyncio.to_thread(allowed.finished, changes)
+            record.end_answers(agent_id, body["tool_input"]["command"], finished)
         result = await asyncio.to_thread(allowed.result, done)
         await _update_permission_card(agent_id, allowed.card, **result)
 

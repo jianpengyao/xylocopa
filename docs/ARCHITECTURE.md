@@ -275,9 +275,11 @@ the background.
 
 One answer is enough for a cleanup, also if it stops halfway: until everything is
 gone, but at most for a day, the agent can run the same command again, or one that
-only deletes some of the same paths (`_Allowed.covers`). A path counts as gone once
-a call that deletes it has succeeded, also if it is made again, as in `rm -rf x &&
-mkdir x`. The agent has to ask again for what may hit something else the next time,
+only deletes some of the same paths (`_Allowed.covers`). Once a call has
+deleted a path, whatever is made there later needs a new answer, as after `rm -rf x
+&& mkdir x`. A call that ends with status 0 can have left something, if it was the
+status of an `ls` after the `rm`. So Xylocopa looks when the folder that is there now
+was made. The agent has to ask again for what may hit something else the next time,
 a `git reset --hard`, a path with a variable in it or a delete in a container, and
 after the user has interrupted it. A "Deny" takes back earlier answers for the paths
 on its card, unless that command does more than delete them: the no may be about the
