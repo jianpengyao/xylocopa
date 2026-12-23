@@ -494,6 +494,39 @@ def test_globs_and_braces_beside_the_place_for_a_name(own):
     assert own.problem(f"ls | xargs -I{{}} rm -rf {own.runs}/run1/{{}}") is None
 
 
+@pytest.mark.parametrize("command", [
+    'for d in {0}/%s*; do R="$d/ckpt"; rm -rf "$R"; done', 'for d in {0}/%s*/; do R=$d; [ -d "$R" ] && rm -rf "$R/ckpt"; done',
+    'F=({0}/%s*); rm -rf "${{F[@]}}"', 'F=({0}/gone {0}/%s*); for d in "${{F[@]}}"; do rm -rf "$d/ckpt"; done',
+    'for f in {0}/%s*/log; do d=$(dirname "$f"); rm -rf "$d/ckpt"; done',
+    'for d in {0}/%s*; do n=$(basename "$d"); rm -rf "{0}/$n"; done',
+    'for f in {0}/%s*/log; do R=$f; rm "$R"; done',
+    "ssh cluster 'for d in {0}/%s*; do R=$d/ckpt; rm -rf \"$R\"; done'", "ssh cluster 'F=({0}/%s*); rm -rf \"${{F[@]}}\"'",
+])
+def test_a_glob_in_a_variable(own, command):
+    """It stands for what it finds, also if the variable is in quotes later."""
+    assert "the user has to agree first" in (own.problem((command % "old").format(own.runs)) or "")
+    assert own.problem((command % "run").format(own.runs)) is None
+    assert own.problem((command % "gone").format(own.runs)) is None
+
+
+def test_cd_into_a_glob_in_a_variable(own):
+    """Which of the folders it is in isn't known, so it can't be checked."""
+    for command in ('for d in {0}/old*/; do cd "$d" && rm -rf *; done', 'for d in {0}/old*/; do D=$d; cd "$D" && rm -rf *; done'):
+        assert "the directory it runs in is unknown" in own.problem(command.format(own.runs)), command
+
+
+def test_a_star_in_quotes_is_no_glob(own):
+    """There is no `old*`, and `rm -rf "old*"` doesn't delete old1."""
+    for command in ('P="{0}/old*"; rm -rf "$P"', "P='{0}/old*'; rm -rf \"$P\"", 'F=("{0}/old*"); rm -rf "${{F[@]}}"'):
+        assert own.problem(command.format(own.runs)) is None, command
+    assert "the user has to agree first" in own.problem(f'P="{own.runs}/old*"; rm -rf $P')
+
+
+@pytest.mark.parametrize("command", ['for d in *; do R=$d; rm -rf "$R"; done', 'F=(*); rm -rf "${F[@]}"', 'F=(./*); rm -rf "${F[@]}"'])
+def test_the_whole_project_through_a_variable(command):
+    assert "whole project" in bash(command)
+
+
 def test_one_old_file_is_enough(own):
     old = own.runs / "run1/ckpt/1.pt"
     os.utime(old, (1, 1))
@@ -549,6 +582,7 @@ def large(own):
     "rm old/*.pt", "rm old?.pt", "rm *",
     # only together
     "rm old/a.pt old/b.pt", "rm old/a.pt; rm -rf old/b.pt", "rm -rf deep\nrm old1.pt",
+    'D=(o*); rm -rf "${D[@]}"', 'for d in o*; do R=$d; rm -rf "$R"; done', 'for f in o*/log; do D=$(dirname $f); rm -rf "$D"; done',
     # a variable counts as everything that it could stand for
     "rm -rf old/$NAME", "find old -name $NAME -delete",
     "mv old new && rm -rf new", "mkdir trash; mv old1.pt old2.pt trash/; rm -rf trash",

@@ -543,7 +543,7 @@ class Scope:
             values = [v for t in rest[1][1] if t[0] == "word" for v in self.expand(t[1])] or [""]
         else:
             values = [v.replace(SPLIT, " ") for v in self.expand(rest)]
-        values = [v.translate(_FROM_GLOB) for v in values]
+        # Glob markers stay, so "$x" is judged as what the glob finds.
         name, appends = match.group(1), match.group().endswith("+=")
         old = self.variables.get(name, [])
         if appends:
