@@ -1499,7 +1499,10 @@ async def delete_trash_folder(name: str):
     if not os.path.isdir(target):
         raise HTTPException(status_code=404, detail=f"Trash folder '{name}' not found")
     try:
-        shutil.rmtree(target)
+        if os.path.islink(target):  # the project was a link: its folder is the user's
+            os.unlink(target)
+        else:
+            shutil.rmtree(target)
     except OSError as e:
         logger.error("Failed to delete trash folder %s: %s", target, e)
         raise HTTPException(status_code=500, detail=f"Failed to delete: {e}")
@@ -2000,44 +2003,34 @@ async def list_project_agents(
 
 # ---- Sessions (from ~/.claude/history.jsonl) ----
 
+def _unix_ms(moment: datetime | None) -> int:
+    """Milliseconds for a time of the database, which is UTC without saying so."""
+    return int(moment.replace(tzinfo=timezone.utc).timestamp() * 1000) if moment else 0
+
+
 @router.get("/api/projects/{name}/sessions", response_model=list[SessionSummary])
 async def list_project_sessions(name: str, db: Session = Depends(get_db)):
     """List all past Claude conversations for a project from history.jsonl."""
-    import json
     from config import CLAUDE_HISTORY_PATH, PROJECTS_DIR
 
-    projects_dir = PROJECTS_DIR or "/projects"
-    history_path = CLAUDE_HISTORY_PATH
-
-    if not os.path.isfile(history_path):
-        return []
+    proj = db.get(Project, name)
+    folder = (proj.path if proj else os.path.join(PROJECTS_DIR or "/projects", name)).rstrip("/")
 
     # Group entries by sessionId
     sessions: dict[str, list[dict]] = {}
-    with open(history_path) as f:
-        for line in f:
-            line = line.strip()
-            if not line:
-                continue
-            try:
-                entry = json.loads(line)
-            except json.JSONDecodeError:
-                logger.debug("Skipped malformed JSONL line in session history")
-                continue
-            sid = entry.get("sessionId")
-            if not sid:
-                continue
-            sessions.setdefault(sid, []).append(entry)
+    for line in _read_file(CLAUDE_HISTORY_PATH).split("\n"):  # splitlines() also splits at U+2028
+        try:
+            entry = json.loads(line)
+        except json.JSONDecodeError:  # also an empty line
+            continue
+        if isinstance(entry, dict) and entry.get("sessionId"):
+            sessions.setdefault(entry["sessionId"], []).append(entry)
 
     # Filter sessions matching this project by path basename or full path
     matched: dict[str, list[dict]] = {}
     for sid, entries in sessions.items():
-        project_path = entries[0].get("project", "")
-        if not project_path:
-            continue
-        basename = os.path.basename(project_path.rstrip("/"))
-        canonical = os.path.join(projects_dir, name)
-        if basename == name or project_path.rstrip("/") == canonical.rstrip("/"):
+        project_path = (entries[0].get("project") or "").rstrip("/")
+        if project_path == folder or os.path.basename(project_path) == name:
             matched[sid] = entries
 
     # Build agent session_id lookup for linking
@@ -2099,8 +2092,8 @@ async def list_project_sessions(name: str, db: Session = Depends(get_db)):
         if msg_count == 0:
             continue
 
-        created_ms = int(agent.created_at.timestamp() * 1000) if agent.created_at else 0
-        last_ms = int(agent.last_message_at.timestamp() * 1000) if agent.last_message_at else created_ms
+        created_ms = _unix_ms(agent.created_at)
+        last_ms = _unix_ms(agent.last_message_at or agent.created_at)
 
         results.append(SessionSummary(
             session_id=sid,
@@ -2108,7 +2101,7 @@ async def list_project_sessions(name: str, db: Session = Depends(get_db)):
             message_count=msg_count,
             created_at=created_ms,
             last_activity_at=last_ms,
-            project_path=os.path.join(projects_dir, name),
+            project_path=folder,
             linked_agent_id=agent.id,
         ))
 
@@ -2616,13 +2609,12 @@ async def get_project_tree(name: str, depth: int = 3, db: Session = Depends(get_
             return []
         try:
             entries = sorted(os.listdir(dirpath))
-        except PermissionError:
+        except OSError:  # not allowed, or an agent has just deleted it
             return []
         items = []
         for entry in entries:
-            if entry.startswith(".") and entry not in (".env.example",):
-                if entry not in (".env",):
-                    continue
+            if entry.startswith(".") and entry not in (".env", ".env.example"):
+                continue
             full = os.path.join(dirpath, entry)
             rel = os.path.relpath(full, project_path)
             if os.path.isdir(full):
