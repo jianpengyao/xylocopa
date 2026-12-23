@@ -331,9 +331,23 @@ def test_no_probe_from_wrong_values(world, db_session, wrong, says):
     assert db_session.query(Probe).count() == 0
 
 
+def test_ten_probes_of_an_agent(world, db_session):
+    for _ in range(10):
+        assert "created" in call("probe_create", agent_id=APP, message="Done")
+    assert "limit 10" in call("probe_create", agent_id=APP, message="Done")
+    assert "created" in call("probe_create", agent_id=WEB, message="Done")
+    # Cancelled ones don't count
+    first = db_session.query(Probe).filter_by(agent_id=APP).first()
+    call("probe_update", probe_id=first.id, expires_at="1970-01-01T00:00:00Z")
+    assert call("probe_list", agent_id=APP).startswith("Found 9")
+    assert f"**{first.id}** agent=`aaaa1111` [EXPIRED" in call("probe_list", agent_id=APP, include_fired=True)
+    assert "created" in call("probe_create", agent_id=APP, message="Done")
+
+
 @pytest.mark.parametrize("given, stored", [
     ("2030-05-10T10:00:00Z", datetime(2030, 5, 10, 10)), ("2030-05-10T10:00:00", datetime(2030, 5, 10, 10)),
-    ("tomorrow", None), ("", None),
+    # Kept the hour and lost the time zone: over seven hours early
+    ("2030-05-10T10:00:00-07:00", datetime(2030, 5, 10, 17)), ("tomorrow", None), ("", None),
 ])
 def test_when_a_probe_ends(world, db_session, given, stored):
     call("probe_create", agent_id=APP, message="Done")

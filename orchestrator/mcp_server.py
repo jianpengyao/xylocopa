@@ -1644,7 +1644,7 @@ def probe_list(agent_id: str = "", include_fired: bool = False) -> str:
         q = sess.query(Probe)
         if agent_id:
             q = q.filter(Probe.agent_id == agent_id)
-        now = _utcnow()
+        now = _utcnow().replace(tzinfo=None)  # the database has UTC without a time zone
         if not include_fired:
             q = q.filter(Probe.fired_at.is_(None), Probe.expires_at > now)
         rows = q.order_by(Probe.created_at.desc()).limit(50).all()
@@ -1719,7 +1719,7 @@ def probe_update(
     sess = _get_write_session()
     try:
         from models import Probe
-        from datetime import datetime as _dt
+        from datetime import datetime as _dt, timezone
 
         probe = sess.get(Probe, probe_id)
         if probe is None:
@@ -1731,9 +1731,11 @@ def probe_update(
             return f"No fields to update for probe {probe_id}."
 
         try:
-            probe.expires_at = _dt.fromisoformat(expires_at.replace("Z", "+00:00"))
+            ends = _dt.fromisoformat(expires_at.replace("Z", "+00:00"))
         except ValueError:
             return f"Error: invalid expires_at ISO timestamp: {expires_at!r}"
+        # The database has UTC without a time zone, and drops another one
+        probe.expires_at = ends.astimezone(timezone.utc).replace(tzinfo=None) if ends.tzinfo else ends
 
         sess.commit()
         return f"Probe {probe_id} updated: expires_at={probe.expires_at.isoformat()}"
