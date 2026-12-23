@@ -613,32 +613,33 @@ def task_update(
 
     Only fields you pass (non-empty for strings, non-None for priority) are
     updated. Status is intentionally NOT mutable here — use task_dispatch to
-    queue a task, or other dedicated tools for status changes.
-
-    Common use case: a task was created without explicit model/effort tags
-    (or with wrong ones) and you want to backfill them. See task_create for
-    the full guidance on picking model tier (haiku/sonnet/opus) and effort
-    bucket (low → max) — the same rules apply here.
+    queue a task. An agent that already works on the task doesn't see the
+    change.
 
     Args:
         task_id: ID of the task to update (required).
         title: New title. Empty = leave unchanged.
-        description: New description. Empty = leave unchanged.
+        description: New description. It replaces the whole old one: to add
+            to it, read it with task_get and pass all of it. Empty = leave
+            unchanged.
         project: New project name. Must exist in the Project table.
             Empty = leave unchanged.
-        model: New Claude model id (claude-haiku-4-5-20251001 |
-            claude-haiku-5-5 | claude-sonnet-5 | claude-sonnet-5-5 |
-            claude-sonnet-5-6 | claude-opus-4-6 |
-            claude-opus-4-7 | claude-opus-4-8 | claude-opus-5 |
-            claude-opus-5-5 | claude-opus-5-6 | claude-fable-5 |
-            claude-fable-5-1 | claude-fable-5-2).
-            Empty = leave unchanged.
-        effort: New effort level (low|medium|high|xhigh|max|ultracode).
-            Empty = leave unchanged.
+        model: New Claude model id, chosen as for task_create. Empty = leave
+            unchanged.
+        effort: New effort level (low|medium|high|xhigh|max|ultracode),
+            chosen as for task_create. Empty = leave unchanged.
         priority: New priority (0 normal, 1 high). None = leave unchanged.
     """
     # Lazy imports so read-only callers don't pay the cost
+    from pydantic import ValidationError
+
     from models import Project, Task
+    from schemas import TaskCreate
+
+    try:  # the limits of task_create: an unknown model would silently run as another one
+        TaskCreate(title=title, description=description or None, model=model or None, effort=effort or None)
+    except ValidationError as e:
+        return f"Validation error:\n{e}"
 
     with _get_write_session() as db:
         task = db.get(Task, task_id)
@@ -824,7 +825,7 @@ def task_list(project: str = "", status: str = "", limit: int = 30) -> str:
 def task_get(task_id: str) -> str:
     """Get full detail for a single task by ID.
 
-    Includes title, description, status, project, model, effort, priority,
+    Includes title, whole description, status, project, model, effort, priority,
     timestamps, attempt count, error message (if any), and worktree info.
 
     Args:
@@ -849,9 +850,8 @@ def task_get(task_id: str) -> str:
     if row is None:
         return f"Task `{task_id}` not found."
 
+    # Whole: task_update replaces it, so what is cut here would be lost there.
     desc = row["description"] or "(no description)"
-    if len(desc) > 1000:
-        desc = desc[:1000] + "\n... (truncated)"
     summary = row["agent_summary"] or ""
     if summary and len(summary) > 1000:
         summary = summary[:1000] + "\n... (truncated)"
