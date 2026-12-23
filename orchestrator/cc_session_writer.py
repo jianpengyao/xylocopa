@@ -22,6 +22,7 @@ from datetime import datetime
 
 from sqlalchemy.exc import DatabaseError, IntegrityError
 
+from cc_session_discovery import link_sub_to_parent, parse_jsonl_metadata
 from database import SessionLocal
 from models import CCSession
 from utils import utcnow as _utcnow
@@ -308,73 +309,27 @@ def detect_and_record_subsessions(
     parent's value is reused when not given.
 
     Returns the count of sub-sessions newly recorded (i.e. that were
-    not already in the cc_sessions table). Returns 0 silently when the
-    sibling discovery module isn't importable yet.
+    not already in the cc_sessions table).
     """
     if not parent_jsonl_path or not parent_session_id or not parent_agent_id:
         return 0
-    if not os.path.isfile(parent_jsonl_path):
+    parent_meta = parse_jsonl_metadata(parent_jsonl_path)
+    if not parent_meta:  # missing, unreadable or empty
         return 0
 
-    # Lazy import — sibling subagent owns this module. If it isn't
-    # ready yet (or imports raise), bail silently so the live hooks
-    # don't crash.
-    try:
-        import cc_session_discovery as _disc  # type: ignore[import-not-found]
-    except Exception:  # noqa: BLE001
-        logger.debug(
-            "detect_and_record_subsessions: cc_session_discovery not available"
-        )
-        return 0
-    parse_meta = getattr(_disc, "parse_jsonl_metadata", None)
-    link_sub = getattr(_disc, "link_sub_to_parent", None)
-    if parse_meta is None or link_sub is None:
-        logger.debug(
-            "detect_and_record_subsessions: required helpers not exported"
-        )
-        return 0
-
+    # Metadata of all JSONLs in the same session_dir, the parent's included:
+    # link_sub_to_parent looks for the parent among them.
     session_dir = os.path.dirname(parent_jsonl_path)
-    if not os.path.isdir(session_dir):
-        return 0
-
-    # Pull parent metadata once — also serves as the fast-fail check
-    # that the parent JSONL parses.
-    try:
-        parent_meta = parse_meta(parent_jsonl_path) or {}
-    except Exception as exc:  # noqa: BLE001
-        logger.debug(
-            "detect_and_record_subsessions: parent meta parse failed: %s", exc,
-        )
-        return 0
-    if not parent_meta:
-        return 0
-
-    # Enumerate all sibling JSONLs in the same session_dir, parsing
-    # metadata for each so we can call link_sub_to_parent.
-    try:
-        entries = os.listdir(session_dir)
-    except OSError as exc:
-        logger.debug(
-            "detect_and_record_subsessions: listdir failed for %s: %s",
-            session_dir, exc,
-        )
-        return 0
-
     sibling_metas: list[dict] = []
-    for fname in entries:
+    for fname in os.listdir(session_dir):
         if not fname.endswith(".jsonl"):
             continue
-        jsonl_path = os.path.join(session_dir, fname)
         try:
-            md = parse_meta(jsonl_path)
-        except Exception:  # noqa: BLE001
+            md = parse_jsonl_metadata(os.path.join(session_dir, fname))
+        except Exception:  # noqa: BLE001 — one odd file doesn't hide the others
             continue
         if md:
             sibling_metas.append(md)
-
-    if not sibling_metas:
-        return 0
 
     db = SessionLocal()
     try:
@@ -398,11 +353,7 @@ def detect_and_record_subsessions(
             # Confirm the parent linkage. link_sub_to_parent accepts
             # the candidate list and returns the parent's session_id
             # if a UUID match is found in any candidate's JSONL.
-            try:
-                linked_parent_sid = link_sub(sub_meta, sibling_metas)
-            except Exception:  # noqa: BLE001
-                continue
-            if linked_parent_sid != parent_session_id:
+            if link_sub_to_parent(sub_meta, sibling_metas) != parent_session_id:
                 continue
 
             sub_proj = project_path or parent_meta.get("project_path") or ""
