@@ -9,6 +9,69 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [0.21.0] - 2026-12-23
+
+When an agent wants to delete something outside its project that it didn't make, it can now ask you, where it was blocked before. A card in the chat lists what would go and why, and the command runs only after you allow it. Claude Duet and claude.ai can use Xylocopa through an optional endpoint, which a card on the Monitor page sets up; the page is now called Monitor & Settings. Fixes include a backend that no longer started once a task had no project, automatic backups that were never made when the backend was restarted every day, agents stuck in EXECUTING, and answers that reached the chat late.
+
+### Upgrade notes
+
+- **Backend and frontend both change.** `./upgrade.sh` or `./run.sh restart` applies them. There is no database migration.
+- **The new rules of the safety hook apply when the files are updated, before the restart, also to agents that are already running.** Until the restart there is no card, so a deletion that needs one is blocked.
+- **Some deletions that ran before now need your OK**: `rm -r`, `find -delete` and a plain `rm` outside the project if the agent didn't make the files itself, and more than 10 GB in the project. The agent waits for your answer; two hours without one count as **Deny**. To let agents delete in a directory without asking, list it in `XY_SAFETY_ALLOW_DIRS`.
+- **Nothing new is reachable from the internet.** The endpoint for Claude Duet is off until you turn it on.
+- **If automatic backups are on (`BACKUP_ENABLED=1`; they are off by default) and the newest backup is older than `BACKUP_INTERVAL_HOURS`, one is made 5 minutes after the start.** As before, only the newest `MAX_BACKUPS` are kept.
+- **Before you go back to 0.20.2, turn off Claude Duet** if you have turned it on, or run `pm2 delete xylocopa-remote-mcp && pm2 save`. The old version doesn't stop that process.
+
+### Added
+
+- **A card for deletions that need your consent.**
+  - An agent puts `# ask user: <reason>` above the deletions in one Bash command. The card lists the paths that the command deletes, grouped by reason, on this computer with size and date. **Allow** runs the command, **Deny** blocks it.
+  - Before you see a list of several items, the agent gets it back once, with what was measured, and has to check it again.
+  - One answer covers the listed paths until they are gone, for at most a day, so a cleanup that stopped halfway goes on without a second card. Afterwards the card says what is still there.
+  - The card opens the command if it does more than delete, or deletes in a container.
+  - `git clean -f`, `DROP TABLE`, `TRUNCATE` and a `git reset --hard` that would lose something can be allowed the same way; they were always blocked before. A forced push and the deletion of whole places, such as the project itself, stay blocked.
+  - (1e640f04, ff9eef82, 69784612, 08101e1f, f5e864d5, 9bc88be5)
+- **`XY_SAFETY_ASK_DIRS` in `.env`.** Directories outside the project in which agents may edit files, but delete only what they made themselves. A card in the chat lists the edits there, with a diff for each file. With `host:/dir` the hook also checks a plain `rm` there over ssh. (0c346c95, dac2c301, 792e04a0)
+- **Xylocopa as a connector for Claude Duet and claude.ai.**
+  - A separate process serves a part of Xylocopa's MCP tools. It runs without the keys from `.env` and by default accepts only Anthropic's addresses, together with a token, of which it stores a hash.
+  - Four access levels: `read`, `inbox` (default: may also create and change tasks), `dispatch` (may also start them) and `act` (may also write to agents and answer their questions). No level has a tool that deletes or stops anything, but with the last two Claude gives orders to agents, which can. Approval cards can only be answered in the web UI.
+  - Monitor & Settings > Claude Duet has the setup in four steps that check themselves. You run one command that makes the endpoint public, and only it, through Tailscale Funnel. Another HTTPS tunnel to its port works, too.
+  - Details: `docs/remote-mcp.md`.
+  - (036ee5c4, 418041ab, 40e57570, ac053dc5, 80f14f43)
+- **A pre-push hook for contributors.** It stops a push that would publish a secret of this installation, a string with the shape of a common key, the path of the home folder, or a file such as `.env` or a database, in any new file version or commit message. `tools/install-git-hooks.sh` installs it; run it again if you have used it before. (e657d53c, ad8c8d55)
+
+### Changed
+
+- **What agents may delete without asking.**
+  - What an agent made itself in this session, also outside the project and over ssh. The hook compares the dates of the files with the time at which the session first mentioned them. It can't look into containers, so a deletion there needs a card, except in `/tmp`.
+  - In its project everything, as before, unless one command deletes more than 10 GB that the agent didn't make in this session. That needs a card now.
+  - In temp directories and in `XY_SAFETY_ALLOW_DIRS`, as before. What lies directly in a listed directory can now be deleted with a card.
+  - Outside the project, `rm -r`, `find -delete` and a plain `rm` now follow the same rule as `rm -rf`. They weren't checked before. A plain `rm` on another machine is only checked in the directories that `XY_SAFETY_ASK_DIRS` lists for it.
+  - `git reset --hard`, `git checkout .` and `git restore .` only need consent if they would discard uncommitted changes or commits.
+  - (dac2c301, e7938393, 1e640f04, 2923355a)
+- **The Monitor page is now Monitor & Settings.** (ac053dc5)
+- **After a redo, the next agent gets the whole summary of what was tried**, up to 8,000 characters instead of 2,000, and is told how to read the earlier conversation. (2ebded5c)
+- **A queued task that goes back to the inbox because its project starts programs that you have not allowed now sends a push with the reason.** Before, only the open web app was told. (882aa1b5)
+- **The backend starts faster with many messages.** It no longer renumbers all of them, searches them for duplicates and rebuilds their index each time, which together took about 7 seconds with 1.2 million messages. (5f7d3bf9)
+- **`upgrade.sh` moves `origin` to the repository's current address** if it still has the former account name. GitHub redirects the old address only until somebody else takes that name. This upgrade still runs the old script, so it happens at the next one. To do it now: `git remote set-url origin https://github.com/jianpengyao/xylocopa.git`. (45264d44, 1c19fd6e)
+
+### Fixed
+
+- **The backend no longer started after a restart if a task had no project**, such as an idea in the inbox, or a task whose project had been archived. Installs with an older database were not affected. (85fac6a5)
+- **Automatic backups, if turned on, were never made when the backend was restarted within a day.** The time counted from the start. It now counts from the last backup. (fd52e55d, ef3cae49)
+- **Some deletions passed the safety hook because it read the command differently from the shell**: a `cd` that fails or is skipped, an empty variable, a link behind a glob or a slash, a second action of `find`, a glob in a variable. (4d7608f7, 01bcab07, e2143626, 1733702c)
+- **Python, Node and similar scripts in which SQL is only text are no longer blocked** as database operations, unless they load something that could run it. (41122c53, f3f96d55)
+- **An agent showed EXECUTING while it was waiting for you**, and messages from the web stayed in the queue. The cause: when a background subagent ran out of context, its hook was taken for one of the agent. (7c7153b9)
+- **An answer reached the chat only with the agent's next activity** if a restart had swallowed its hook, or if the turn ended while Claude Code was compacting. (a0f6a34b, 1e7fb22b)
+- **Question and permission cards.** A card with several questions stayed open for good if the agent was stopped after the first answer. The card of a background subagent was closed when its agent's own turn ended, although the subagent still waited. If a call was interrupted, its request stayed open until the timeout. A permission card could appear above the text that explains it. (a977dbd2, d353b60c, 38464079)
+- **Messages could show up to 10 seconds late** when two agents worked in one project. (b0181706)
+- **The backend paused for up to 3 seconds with transcripts of 300 MB**, and kept 1-2 GB of memory. (83974bfe)
+- **A summary for the next agent could be overwritten by insights** after a redo, and one that a restart interrupted stayed at "Generating summary...". (2ebded5c)
+- **MCP tools counted running agents as 0** and offered statuses that don't exist as filters. `session_read` and `session_tail` showed an empty message where a permission card is; now they show its text and answer. (c454f978, 645c5d09)
+- **Dropbox sync never got a file of up to 150 MB through if sending it took more than 5 seconds**, and still recorded the run as "ok". Files above `chunk_mb` (8 MB by default) now go up in chunks, and a send may take 5 minutes. A run in which something failed is recorded as "partial", with the reason, which `dropbox_get` shows. (37c7424f)
+- **A chat with many pictures from a scratch folder kept other requests waiting.** (13f099d9)
+- **`./run.sh restart` left the processes with the former AgentHive names running** if an install had only those. (4fd2c9f8)
+
 ## [0.20.2] - 2026-12-21
 
 Security fixes. In all earlier releases the safety hook's blocks had no effect, and a call ran anyway when its approval request timed out. Both are fixed. Agents no longer inherit the server's keys and tokens. Programs that a project's own files start, such as MCP servers and hooks, now run only after you allow them.
