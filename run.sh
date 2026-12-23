@@ -145,6 +145,7 @@ After=default.target
 [Service]
 Type=oneshot
 RemainAfterExit=yes
+OOMPolicy=continue
 ExecStart=/bin/sh -c 'exec tmux start-server \; set-option -g exit-empty off'
 
 [Install]
