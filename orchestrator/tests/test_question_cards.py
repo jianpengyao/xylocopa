@@ -129,6 +129,32 @@ async def test_remote_client_finishes_a_card(world, remote):
 
 
 @pytest.mark.anyio
+async def test_the_last_question_can_be_answered_first(world):
+    """The agent gets the answers when it has all of them, in whatever order they come."""
+    hook = await ask(world)
+    assert await tap(1, 0) == (200, {"detail": "ok", "partial": True, "question_index": 1})
+    await asyncio.sleep(0.1)
+    assert not hook.done()
+
+    assert await tap(0, 1) == (200, {"detail": "ok", "method": "updatedInput"})
+    reply = (await hook)[2]["hookSpecificOutput"]
+    assert reply["updatedInput"] == {
+        "questions": QUESTIONS, "answers": {"Which plan?": "Plan B", "Push after?": "Yes"}}
+    assert world.keys == []
+
+
+@pytest.mark.anyio
+@pytest.mark.parametrize("order", [(0, 1), (1, 0)])
+async def test_two_answers_at_the_same_time(world, order):
+    hook = await ask(world)
+    replies = await asyncio.gather(*(tap(question, 0) for question in order))
+    assert [status for status, _reply in replies] == [200, 200]
+    assert (await hook)[2]["hookSpecificOutput"]["updatedInput"]["answers"] == {
+        "Which plan?": "Plan A", "Push after?": "Yes"}
+    assert world.keys == []
+
+
+@pytest.mark.anyio
 @pytest.mark.parametrize("answers", [[], [(0, 1)]])
 async def test_card_is_open_as_long_as_its_hook_waits(world, answers):
     """A turn can end while a subagent asks, or a new one asks before the end of the last is imported."""

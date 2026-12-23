@@ -4,6 +4,10 @@ import { getVoiceJob, saveVoiceJob, deleteVoiceJob, claimVoiceJob } from "../lib
 
 export const DEFAULT_MAX_RECORDING_MS = 300000; // 5 minutes
 
+// Pipelines that are still running, by persistKey. One goes on after its page
+// was left, and the same page opened again waits for it.
+const running = new Map();
+
 export default function useVoiceRecorder({ onTranscript, onError, maxDurationMs, persistKey }) {
   const limit = maxDurationMs || DEFAULT_MAX_RECORDING_MS;
   const [recording, setRecording] = useState(false);
@@ -26,6 +30,8 @@ export default function useVoiceRecorder({ onTranscript, onError, maxDurationMs,
   // instance so the pipeline routes the transcript back to the conversation
   // it was recorded in, even if the user navigates mid-pipeline.
   const recordingKeyRef = useRef(null);
+  // A recording whose transcription failed. The next tap sends it again.
+  const failedRef = useRef(null);
 
   const mountedRef = useRef(true);
   useEffect(() => { return () => { mountedRef.current = false; }; }, []);
@@ -49,13 +55,10 @@ export default function useVoiceRecorder({ onTranscript, onError, maxDurationMs,
   // Persists intermediate results to IndexedDB so the pipeline can
   // survive page freeze / kill and resume on next mount.
 
-  const runPipeline = useCallback(async (audioBlob, mimeType, rawText, capturedKey) => {
-    // capturedKey is the persistKey that was active when this pipeline started
-    // (recording-start or recovery). Use it so navigation mid-pipeline can't
-    // misroute the transcript. Falls back to the current ref only when caller
-    // didn't pass one (defensive — all internal call sites do).
-    const key = capturedKey !== undefined ? capturedKey : persistKeyRef.current;
-
+  // `key` is the persistKey that was active when this pipeline started
+  // (recording-start or recovery), so navigation mid-pipeline can't misroute
+  // the transcript.
+  const runPipeline = useCallback(async (audioBlob, mimeType, rawText, key) => {
     // Step 1 — transcribe (skip if we already have rawText)
     if (!rawText) {
       if (!audioBlob || audioBlob.size < 100) {
@@ -63,8 +66,10 @@ export default function useVoiceRecorder({ onTranscript, onError, maxDurationMs,
         return;
       }
       setVoiceLoading(true);
+      if (key) await saveVoiceJob(key, { status: "pending", audioBlob, mimeType }).catch(() => {});
       try {
         const result = await transcribeVoice(audioBlob, mimeType);
+        failedRef.current = null;
         rawText = (result.text || "").trim();
         if (!rawText) {
           if (key) deleteVoiceJob(key).catch(() => {});
@@ -73,11 +78,15 @@ export default function useVoiceRecorder({ onTranscript, onError, maxDurationMs,
         // Persist transcription — blob no longer needed
         if (key) saveVoiceJob(key, { status: "transcribed", rawText }).catch(() => {});
       } catch (err) {
+        const again = failedRef.current !== null;
+        failedRef.current = again ? null : [audioBlob, mimeType, null, key];
         const msg = err?.message || "";
         if (msg.includes("503") || msg.toLowerCase().includes("api key")) {
           onErrorRef.current?.("Voice input unavailable — OpenAI API key not configured. Add OPENAI_API_KEY to .env");
         } else {
-          onErrorRef.current?.("Transcription failed — try again.");
+          onErrorRef.current?.(again
+            ? "Transcription failed again — the next tap makes a new recording."
+            : "Transcription failed — tap the microphone to send the recording again.");
         }
         return;
       } finally {
@@ -103,12 +112,7 @@ export default function useVoiceRecorder({ onTranscript, onError, maxDurationMs,
       }
     }
 
-    // Step 3 — persist + deliver. The caller is responsible for routing the
-    // transcript to a destination structurally bound to `key` (e.g. ChatInput
-    // derives `draft:chat:<id>` from the persistKey and writes localStorage
-    // directly), so misroute is structurally impossible regardless of where
-    // the user is currently viewing. We pass `key` through onTranscript as
-    // the routing identifier.
+    // Step 3 — persist + deliver.
     if (!key) {
       // No persistKey — fallback caller (NewPage etc.) gets direct delivery.
       if (mountedRef.current) onTranscriptRef.current?.(finalText, key);
@@ -118,8 +122,8 @@ export default function useVoiceRecorder({ onTranscript, onError, maxDurationMs,
       console.warn("[voice] failed to save done entry:", e);
     });
 
-    // Atomic claim: read-and-delete in a single IDB transaction. If recovery
-    // (re-mounted after A→B→A) already claimed this job, claimVoiceJob returns
+    // Atomic claim: read-and-delete in a single IDB transaction. If the
+    // recovery of another tab already claimed this job, claimVoiceJob returns
     // null and we yield. IDB is the single source of truth for "this
     // transcript still needs delivering."
     const claimed = await claimVoiceJob(key).catch((e) => {
@@ -131,8 +135,8 @@ export default function useVoiceRecorder({ onTranscript, onError, maxDurationMs,
       return;
     }
     if (!mountedRef.current) {
-      // Hook itself unmounted (whole ChatInput torn down — rare). Re-save so
-      // the next mount's recovery can pick it up.
+      // The page was left meanwhile. Re-save so the next mount's recovery can
+      // pick it up.
       console.log("[voice] hook unmounted post-claim; re-saving for recovery");
       await saveVoiceJob(key, { status: "done", text: claimed.text }).catch(() => {});
       return;
@@ -140,6 +144,10 @@ export default function useVoiceRecorder({ onTranscript, onError, maxDurationMs,
     console.log("[voice] pipeline claimed, delivering to", key);
     onTranscriptRef.current?.(claimed.text, key);
   }, []);
+
+  const startPipeline = useCallback((audioBlob, mimeType, rawText, key) => {
+    running.set(key, runPipeline(audioBlob, mimeType, rawText, key).finally(() => running.delete(key)));
+  }, [runPipeline]);
 
   // --------------- recovery on mount ---------------
 
@@ -149,10 +157,14 @@ export default function useVoiceRecorder({ onTranscript, onError, maxDurationMs,
     const recoveryKey = persistKey;
 
     console.log("[voice] recovery check for key:", persistKey);
-    // Peek (read-only) first so we can branch on status. Only the "done"
-    // branch races with the pipeline — for "transcribed" and "pending" we
-    // resume the pipeline; the pipeline's atomic claim is the arbiter.
-    getVoiceJob(persistKey).then(async (job) => {
+    (async () => {
+      if (running.has(persistKey)) {
+        setVoiceLoading(true);
+        await running.get(persistKey);
+        setVoiceLoading(false);
+      }
+      // Peek (read-only) first so we can branch on status.
+      const job = await getVoiceJob(persistKey);
       if (cancelled) { console.log("[voice] recovery cancelled (effect re-ran)"); return; }
       if (!job) { console.log("[voice] no pending job found"); return; }
       console.log("[voice] recovery found job:", job.status, "text:", (job.text || job.rawText || "")?.slice(0, 40));
@@ -181,14 +193,14 @@ export default function useVoiceRecorder({ onTranscript, onError, maxDurationMs,
         console.log("[voice] recovery claimed, delivering to", recoveryKey);
         onTranscriptRef.current?.(claimed.text, recoveryKey);
       } else if (job.status === "transcribed") {
-        runPipeline(null, null, job.rawText, recoveryKey);
+        startPipeline(null, null, job.rawText, recoveryKey);
       } else if (job.status === "pending" && job.audioBlob) {
-        runPipeline(job.audioBlob, job.mimeType, null, recoveryKey);
+        startPipeline(job.audioBlob, job.mimeType, null, recoveryKey);
       }
-    }).catch((e) => { console.warn("[voice] recovery error:", e); });
+    })().catch((e) => { console.warn("[voice] recovery error:", e); });
 
     return () => { cancelled = true; };
-  }, [persistKey, runPipeline]);
+  }, [persistKey, startPipeline]);
 
   // --------------- wake lock ---------------
 
@@ -236,6 +248,10 @@ export default function useVoiceRecorder({ onTranscript, onError, maxDurationMs,
 
   const startRecording = useCallback(async () => {
     if (startingRef.current || voiceLoading) return;
+    if (failedRef.current) {
+      startPipeline(...failedRef.current);
+      return;
+    }
     startingRef.current = true;
     setMicError(null);
     chunksRef.current = [];
@@ -243,9 +259,6 @@ export default function useVoiceRecorder({ onTranscript, onError, maxDurationMs,
     // Snapshot persistKey for this recording instance. Used by recorder.onstop
     // and the pipeline so navigation mid-recording can't reroute the result.
     recordingKeyRef.current = persistKeyRef.current;
-
-    // Clear any stale pending job for this key
-    if (recordingKeyRef.current) deleteVoiceJob(recordingKeyRef.current).catch(() => {});
 
     if (!navigator.mediaDevices || !navigator.mediaDevices.getUserMedia) {
       startingRef.current = false;
@@ -304,18 +317,9 @@ export default function useVoiceRecorder({ onTranscript, onError, maxDurationMs,
         chunksRef.current = [];
         if (chunks.length === 0) return;
         const blob = new Blob(chunks, { type: recorder.mimeType || "audio/webm" });
-        const mime = recorder.mimeType || "audio/webm";
         // Use the snapshot from startRecording, not the live ref — the user
         // may have navigated between recorder.stop() and onstop firing.
-        const key = recordingKeyRef.current;
-
-        if (key) {
-          saveVoiceJob(key, { status: "pending", audioBlob: blob, mimeType: mime })
-            .then(() => runPipeline(blob, mime, null, key))
-            .catch(() => runPipeline(blob, mime, null, key));
-        } else {
-          runPipeline(blob, mime, null, key);
-        }
+        startPipeline(blob, blob.type, null, recordingKeyRef.current);
       };
 
       recorder.start(1000);
@@ -343,7 +347,7 @@ export default function useVoiceRecorder({ onTranscript, onError, maxDurationMs,
     } finally {
       startingRef.current = false;
     }
-  }, [voiceLoading, cleanup, runPipeline, acquireWakeLock]);
+  }, [voiceLoading, cleanup, startPipeline, acquireWakeLock]);
 
   const stopRecordingInternal = useCallback(() => {
     releaseWakeLock();

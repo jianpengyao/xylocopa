@@ -3745,68 +3745,28 @@ def _dismiss_pending_interactive_cards(db: Session, agent_id: str, interrupted: 
     return patched
 
 
-def _count_interactive_questions(db: Session, agent_id: str, tool_use_id: str) -> int:
-    """Return the total number of questions for an interactive item."""
+def _question_card(db: Session, agent_id: str, tool_use_id: str) -> dict:
+    """A question card with the answers it has so far, {} if there is none."""
     msgs = db.query(Message).filter(
         Message.agent_id == agent_id,
-        Message.meta_json.is_not(None),
-    ).order_by(Message.created_at.desc()).limit(50).all()
-    for msg in msgs:
-        try:
-            meta = json.loads(msg.meta_json)
-        except (json.JSONDecodeError, TypeError):
-            logger.debug("Skipped unparseable meta_json in _count_interactive_questions, msg_id=%s", msg.id)
-            continue
-        for item in meta.get("interactive", []):
-            if item.get("tool_use_id") == tool_use_id:
-                return len(item.get("questions", []))
-    return 1
+        Message.meta_json.contains(tool_use_id, autoescape=True),
+    ).order_by(Message.created_at.desc())
+    return next((
+        item for msg in msgs for item in json.loads(msg.meta_json).get("interactive", [])
+        if item.get("tool_use_id") == tool_use_id
+    ), {})
 
 
-def _build_answers_from_metadata(db: Session, agent_id: str, tool_use_id: str) -> dict:
-    """Build {question_text: selected_label} from accumulated per-question answers."""
-    msgs = db.query(Message).filter(
-        Message.agent_id == agent_id,
-        Message.tool_use_id == tool_use_id,
-    ).order_by(Message.created_at.desc()).all()
-    for msg in msgs:
-        try:
-            meta = json.loads(msg.meta_json or "{}")
-        except (json.JSONDecodeError, TypeError):
-            logger.debug("Skipped unparseable meta_json in _build_answers_from_metadata, msg_id=%s", msg.id)
-            continue
-        for item in meta.get("interactive", []):
-            if item.get("tool_use_id") != tool_use_id:
-                continue
-            answers = {}
-            questions = item.get("questions", [])
-            sel_indices = item.get("selected_indices", {})
-            for qi, q in enumerate(questions):
-                idx = sel_indices.get(str(qi))
-                if idx is not None:
-                    options = q.get("options", [])
-                    if idx < len(options):
-                        answers[q["question"]] = options[idx]["label"]
-            return answers
-    return {}
-
-
-def _get_questions_from_metadata(db: Session, agent_id: str, tool_use_id: str) -> list:
-    """Get the original questions array from interactive metadata."""
-    msgs = db.query(Message).filter(
-        Message.agent_id == agent_id,
-        Message.tool_use_id == tool_use_id,
-    ).order_by(Message.created_at.desc()).all()
-    for msg in msgs:
-        try:
-            meta = json.loads(msg.meta_json or "{}")
-        except (json.JSONDecodeError, TypeError):
-            logger.debug("Skipped unparseable meta_json in _get_questions_from_metadata, msg_id=%s", msg.id)
-            continue
-        for item in meta.get("interactive", []):
-            if item.get("tool_use_id") == tool_use_id:
-                return item.get("questions", [])
-    return []
+def _chosen_labels(card: dict) -> dict:
+    """{question_text: selected_label} of the questions that have an answer."""
+    answers = {}
+    sel_indices = card.get("selected_indices", {})
+    for qi, q in enumerate(card.get("questions", [])):
+        idx = sel_indices.get(str(qi))
+        options = q.get("options", [])
+        if idx is not None and idx < len(options):
+            answers[q["question"]] = options[idx]["label"]
+    return answers
 
 
 @router.post("/api/agents/{agent_id}/answer")
@@ -3840,15 +3800,17 @@ async def answer_agent_interactive(
 
         # Patch DB immediately for instant UI feedback
         patched = _patch_interactive_answer(db, agent_id, body.tool_use_id, body.selected_index, body.type, body.question_index)
+        # Read before the first await: of two answers at the same time, only
+        # the one that completes the card goes on below.
+        card = _question_card(db, agent_id, body.tool_use_id)
         if not patched:
             logger.warning("Interactive patch missed: tool_use_id=%s agent=%s", body.tool_use_id, agent_id)
         else:
             from websocket import emit_metadata_update
             await emit_metadata_update(agent_id, patched["message_id"])
 
-        # Multi-Q: accumulate answers until all questions are answered
-        total_questions = _count_interactive_questions(db, agent_id, body.tool_use_id)
-        if total_questions > 1 and body.question_index < total_questions - 1:
+        # Multi-Q: accumulate answers until all questions are answered, in any order
+        if card_text.open_questions(card):
             return {"detail": "ok", "partial": True, "question_index": body.question_index}
 
         # All questions answered — try updatedInput path (hook-based, no tmux keys)
@@ -3871,9 +3833,8 @@ async def answer_agent_interactive(
 
         if pending_id:
             # Build updatedInput payload: {questions: [...], answers: {q_text: label}}
-            answers = _build_answers_from_metadata(db, agent_id, body.tool_use_id)
-            questions = _get_questions_from_metadata(db, agent_id, body.tool_use_id)
-            updated_input = {"questions": questions, "answers": answers}
+            answers = _chosen_labels(card)
+            updated_input = {"questions": card.get("questions", []), "answers": answers}
             pm.respond(pending_id, "allow", reason="Answered from Xylocopa", updated_input=updated_input)
             logger.info("AskUserQuestion resolved via updatedInput for agent %s: %s", agent_id[:8], list(answers.keys()))
             return {"detail": "ok", "method": "updatedInput"}
@@ -3881,7 +3842,7 @@ async def answer_agent_interactive(
             # Fallback: tmux keys (no pending hook request — race condition or old CC)
             if not has_tmux:
                 return {"detail": "ok", "method": "tmux", "keys_sent": 0, "auto_approved": True}
-            if total_questions > 1:
+            if len(card.get("questions", [])) > 1:
                 if not patched:
                     # The card was over before this answer, so there is no picker,
                     # and an Escape would interrupt what the agent does now.

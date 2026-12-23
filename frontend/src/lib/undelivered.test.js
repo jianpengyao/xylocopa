@@ -1,0 +1,55 @@
+import { beforeEach, describe, expect, it, vi } from "vitest";
+import { act, renderHook } from "@testing-library/react";
+
+let undelivered;
+/** The page starts: nothing is left but what was stored. */
+async function load() {
+  vi.resetModules();
+  undelivered = await import("./undelivered.js");
+}
+beforeEach(async () => {
+  localStorage.clear();
+  await load();
+});
+
+const offline = () => Promise.reject(new Error("Failed to fetch"));
+const texts = (chat) => renderHook(() => undelivered.useUndelivered(chat)).result.current.map((m) => m.content);
+
+describe("undelivered messages", () => {
+  it("are shown in their chat only, and again after a reload", async () => {
+    const { result } = renderHook(() => undelivered.useUndelivered("a"));
+    await act(async () => { expect(await undelivered.deliver("a", "one", offline)).toBe(false); });
+    await act(async () => { await undelivered.deliver("a", "two", offline); });
+    expect(result.current.map((m) => m.content)).toEqual(["one", "two"]);
+    expect(texts("b")).toEqual([]);
+
+    act(() => undelivered.dropUndelivered("a", result.current[0].id));
+    expect(result.current.map((m) => m.content)).toEqual(["two"]);
+    await load();
+    expect(texts("a")).toEqual(["two"]);
+    expect(texts("b")).toEqual([]);
+  });
+
+  it("are the ones on their way, too, if the app was closed before the answer", async () => {
+    undelivered.deliver("a", "sent on the train", () => new Promise(() => {}));
+    expect(texts("a")).toEqual([]); // still on its way
+    await load();
+    expect(texts("a")).toEqual(["sent on the train"]);
+  });
+
+  it("leave nothing behind when they arrive", async () => {
+    expect(await undelivered.deliver("a", "one", async () => {})).toBe(true);
+    expect(texts("a")).toEqual([]);
+    expect(localStorage.length).toBe(0);
+  });
+
+  it("are shown also if the storage is full", async () => {
+    const full = vi.spyOn(Storage.prototype, "setItem").mockImplementation(() => {
+      throw new DOMException("full", "QuotaExceededError");
+    });
+    vi.spyOn(console, "warn").mockImplementation(() => {});
+    await undelivered.deliver("a", "one", offline);
+    expect(texts("a")).toEqual(["one"]);
+    full.mockRestore();
+  });
+});

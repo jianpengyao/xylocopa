@@ -29,10 +29,9 @@ export default function useDraft(key, initialValue = "") {
 
   const [value, _setValue] = useState(_readFromStorage);
 
-  // Reload value when storageKey changes (e.g. ChatInput is reused across
-  // agentId navigation without remounting). Without this, the in-memory state
-  // from the previous key leaks into the new chat's textarea — including any
-  // voice transcript that just landed before navigation.
+  // Reload value when storageKey changes (e.g. ProjectDetailPage is reused for
+  // another project without remounting). Without this, the in-memory state from
+  // the previous key leaks into the new page.
   const lastKeyRef = useRef(storageKey);
   useEffect(() => {
     if (lastKeyRef.current === storageKey) return;
