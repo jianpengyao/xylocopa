@@ -11,12 +11,20 @@ sys.path.insert(0, os.path.join(os.path.dirname(__file__), ".."))
 
 # Disable auth for all tests
 os.environ["DISABLE_AUTH"] = "1"
-# Use in-memory DB
-os.environ["DB_PATH"] = ":memory:"
-# Keep Dropbox sync state (token/config/state.db) out of the real data dir.
-os.environ["DROPBOX_SYNC_DIR"] = tempfile.mkdtemp(prefix="xylocopa-dropbox-test-")
-# Log lines of tests don't belong into the log of the running server.
-os.environ["LOG_DIR"] = tempfile.mkdtemp(prefix="xylocopa-log-test-")
+# Everything the server writes goes to a folder of this run, never to the data of
+# the running server or the user's ~/.claude. config.py reads these before .env.
+RUN_DIR = tempfile.mkdtemp(prefix="xylocopa-test-")
+os.environ["DB_PATH"] = os.path.join(RUN_DIR, "server.db")
+os.environ.setdefault("GIT_CONFIG_GLOBAL", os.path.expanduser("~/.gitconfig"))
+for _name in ("HOME", "PROJECTS_DIR", "HOST_PROJECTS_DIR", "PROJECT_CONFIGS_PATH", "UPLOADS_DIR",
+              "DISPLAY_DIR", "BACKUP_DIR", "LOG_DIR", "DROPBOX_SYNC_DIR"):
+    os.environ[_name] = os.path.join(RUN_DIR, _name.lower())
+    os.makedirs(os.environ[_name])
+os.environ["CLAUDE_HOME"] = os.path.join(os.environ["HOME"], ".claude")
+os.makedirs(os.environ["CLAUDE_HOME"])
+# Tests start real tmux sessions, but no real Claude Code, and ask nothing of OpenAI.
+os.environ["CLAUDE_BIN"] = "true"
+os.environ["OPENAI_API_KEY"] = ""
 # A tmux server of their own: tests start real sessions, and the user's agents
 # run on the normal server. Short, because a socket path has at most 107 characters.
 TMUX_DIR = tempfile.mkdtemp(prefix="xy-tmux-", dir="/tmp")
@@ -44,7 +52,7 @@ def _stop_test_tmux_server():
     # By its socket: a bare `kill-server` could reach the user's agents.
     socket = os.path.join(TMUX_DIR, f"tmux-{os.getuid()}", "default")
     subprocess.run(["tmux", "-S", socket, "kill-server"], capture_output=True, timeout=5)
-    for folder in (TMUX_DIR, os.environ["LOG_DIR"]):
+    for folder in (TMUX_DIR, RUN_DIR):
         shutil.rmtree(folder, ignore_errors=True)
 
 
@@ -81,7 +89,11 @@ def db_engine(_empty_database, tmp_path_factory):
     path = tmp_path_factory.mktemp("db") / "test.db"
     shutil.copy(_empty_database, path)
     engine = _open_database(path)
+    # Background work opens its sessions with the SessionLocal of database.py.
+    import database
+    database.SessionLocal.configure(bind=engine)
     yield engine
+    database.SessionLocal.configure(bind=database.engine)
     engine.dispose()
 
 

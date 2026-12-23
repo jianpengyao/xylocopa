@@ -37,13 +37,11 @@ from datetime import datetime, timezone
 
 from sqlalchemy import func, text
 
-from config import _resolve
+from config import DISPLAY_DIR
 from database import SessionLocal
 from models import Agent, AgentStatus, Message, MessageRole, MessageStatus
 
 logger = logging.getLogger("orchestrator.display_writer")
-
-DISPLAY_DIR = _resolve("data/display")
 
 
 # ---- Pre-delivery in-memory index ----
