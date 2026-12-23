@@ -20,9 +20,8 @@ Your projects and chats stay where they are. The list of tasks, the settings, th
 Stop your agents in the app first. They run in tmux and would go on without it.
 
 ```bash
-pm2 delete tidier-backend tidier-frontend
-pm2 delete tidier-remote-mcp   # only if you connected Claude Duet
-pm2 save
+~/tidier/tidier kill
+pm2 save --force
 rm -rf ~/tidier ~/.tidier
 ```
 
@@ -30,8 +29,9 @@ rm -rf ~/tidier ~/.tidier
 
 These things stay when the folder is gone. The setup made the first two, the app made the others.
 
-- pm2, the program that keeps the app running. If nothing else of yours uses it: `npm uninstall -g pm2`. If the app started with the computer, run `pm2 unstartup` before that, with the command it shows you, and on Linux also `systemctl --user disable tidier-tmux.service`.
+- pm2, the program that keeps the app running. If nothing else of yours uses it: `npm uninstall -g pm2`. If the app started with the computer, run `pm2 unstartup` before that, with the command it shows you, and on Linux also `systemctl --user disable tidier-tmux.service` and `rm ~/.config/systemd/user/tidier-tmux.service`.
 - The certificate called "tidier". On a Mac, delete it in Keychain Access. On Linux, run `sudo rm /usr/local/share/ca-certificates/tidier.crt` and `sudo update-ca-certificates --fresh`. And take it [off your phone](phone.md#2-open-it).
 - In `~/.claude/settings.json`: a `SessionStart` hook, `skipDangerousModePermissionPrompt` and `cleanupPeriodDays`. Careful with the last one. Without it, Claude Code deletes old chats by itself again.
 - In `~/.claude.json`: the mark that you trust your projects.
 - In each project: the hooks in `.claude/settings.local.json`, the entry `tidier` in `.mcp.json`, the line `working_logs/` in `.gitignore`, and the folders `working_logs` and `.tidier`. Also `PROGRESS.md`, and in `CLAUDE.md` everything above "Project-Specific Rules". If your own `CLAUDE.md` was long, its text is at the end of `README.md`.
+- In a project where you merged a branch in the app, git now writes "Tidier" as the author of your commits. Run `git config --unset user.name` and `git config --unset user.email` there.

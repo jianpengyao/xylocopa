@@ -13,7 +13,7 @@ cd ~/tidier
 ./tidier move check
 ```
 
-This changes nothing. It tells you what would move and how much that is, which files it would change, and what is still in the way. That can be a question from an agent that you haven't answered yet.
+This changes nothing. It tells you what would move and how much that is, which files it would change, and what is still in the way. That can be a question from an agent that you haven't answered yet, or a Xylocopa older than 0.21.0.
 
 The chats and tasks from your trial don't come along. They are set aside, not deleted, and the files in those projects stay. So finish there first, and stop the agents you started in Tidier.
 
@@ -45,6 +45,6 @@ Take your time, a week or two. Until then, don't delete the old folder, because 
 ./tidier move remove-old
 ```
 
-It looks whether anything still needs the old folder and tells you what. If nothing does, it asks once more and puts the folder in the trash. After that you can't go back.
+It looks whether anything still needs the old folder and tells you what. If nothing does, you type the name of the folder to confirm, and it goes to the trash. After that you can't go back.
 
 Two things keep their old name: the folder with your projects, and `~/.xylocopa`. Leave both. Old chats find their pictures there.

@@ -10,7 +10,7 @@ Tap the plus and write what you want done, the way you would tell a friend. Tap 
 <picture><source media="(prefers-color-scheme: dark)" srcset="pictures/guide-new-idea-dark.webp"><img src="pictures/guide-new-idea-light.webp" alt="The sheet behind the plus. It says: Make a web page with a clock on it. The project is random-things, and a ring marks the paper plane." width="392" align="top"></picture>
 </p>
 
-The agent starts, and its chat is under **Chats**. You don't have to watch.
+The agent starts, and its chat is under **Agents**. You don't have to watch.
 
 For a project of your own, hold the plus, give it a name and paste its GitHub address. Folders that are already in `~/tidier-projects` show up when you tap the round arrow on the Projects page.
 
@@ -59,7 +59,7 @@ The terminal icon at the top of a chat opens the same conversation in Claude Cod
 <picture><source media="(prefers-color-scheme: dark)" srcset="pictures/guide-terminal-dark.webp"><img src="pictures/guide-terminal-light.webp" alt="The terminal of a chat, on a phone." width="392" align="top"></picture>
 </p>
 
-If you started Claude Code yourself inside one of your projects, it's listed at the top of Chats. Tap **Add**. If it says **Move here**, tap that. The session closes in your terminal and goes on in the app.
+If you started Claude Code yourself inside one of your projects, it's listed at the top of Agents. Tap **Add**. If it says **Move here**, tap that. The session closes in your terminal and goes on in the app.
 
 ## Talk to it
 
@@ -71,7 +71,7 @@ This needs an OpenAI key, and your recordings go to OpenAI. Put the key into `~/
 
 ## Change the colors
 
-Tap the small **OK** at the top of Chats. That's Monitor & Settings, and the themes are a bit further down. You can mix your own there, or make the text bigger.
+Tap the small **OK** at the top of Agents. That's Monitor & Settings, and the themes are a bit further down. You can mix your own there, or make the text bigger.
 
 <p align="center">
 <picture><source media="(prefers-color-scheme: dark)" srcset="pictures/guide-theme-picker-dark.webp"><img src="pictures/guide-theme-picker-light.webp" alt="The list of themes, light ones and dark ones." width="392" align="top"></picture>
@@ -94,7 +94,7 @@ If you'd rather ask than look, [connect Claude Duet](remote-mcp.md).
 - Hold a card to pick several at once.
 - Double-tap a message to copy it, or to start a second chat from there.
 - In a chat, the clock next to the paper plane sends a message later.
-- The search on the Chats page finds words in old chats, too.
+- The search on the Agents page finds words in old chats, too.
 - **Worktree** gives the agent its own copy of the code, if the project uses git.
 - **Auto** means it doesn't ask before each step.
 - Claude Code's own settings for Bedrock, Vertex or LiteLLM apply here, too.

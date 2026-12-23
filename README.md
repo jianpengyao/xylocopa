@@ -32,7 +32,7 @@ git clone -b main https://github.com/jianpengyao/xylocopa.git ~/tidier
 cd ~/tidier && ./setup.sh
 ```
 
-Choose a password when it asks. For the rest, Enter is fine. Then open https://localhost:8439 (the certificate warning is normal) and [set up your phone](docs/phone.md).
+Choose a password when it asks, 8 characters or more. For the rest, Enter is fine, but with Tailscale you type in [its address](docs/phone.md#1-pick-an-address). Then open https://localhost:8439 (a certificate warning is normal) and [set up your phone](docs/phone.md).
 
 - Agents don't ask before each step, only before some deletions. [Change that](docs/safety.md)
 - It runs on your own computer, which has to stay on.
@@ -43,7 +43,7 @@ Choose a password when it asks. For the rest, Enter is fine. Then open https://l
 
 ## Make it yours
 
-Pick a theme, or mix your own. See where your week went and how much of it worked. Tell [Claude Duet](docs/remote-mcp.md) something while you cook, and your agent gets it.
+Pick a theme, or mix your own. See where your week went and how much of it worked. Tell [Claude Duet](docs/remote-mcp.md) an idea while you cook, and it lands in your Inbox. If you allow it, it passes messages on to your agents, too.
 
 <p align="center">
 <picture><source media="(prefers-color-scheme: dark)" srcset="docs/pictures/themes-dark.webp"><img src="docs/pictures/themes-light.webp" alt="The same list of chats on three phones: one yellow, one light blue, one dark teal." width="405"></picture>
