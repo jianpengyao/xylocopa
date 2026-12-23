@@ -14,14 +14,14 @@ import * as api from "../lib/api";
 const HOST = "machine.tail1234.ts.net";
 const ago = (s) => new Date(Date.now() - s * 1000).toISOString();
 const STATUS = ({ tailscale, ...over } = {}) => ({
-  enabled: false, running: false, public_host: "", url: "", tier: "inbox", port: 8092,
+  enabled: false, running: false, applied: true, running_tier: null, public_host: "", url: "", tier: "inbox", port: 8092,
   token_created_at: null, last_used_at: null, last_refused_at: null,
-  tailscale: { installed: true, host: HOST, published: false, in_the_way: "", ...tailscale },
+  tailscale: { installed: true, command: "sudo tailscale", host: HOST, published: false, in_the_way: "", others: [], ...tailscale },
   ...over,
 });
-const ON = (over) => STATUS({
-  enabled: true, running: true, public_host: HOST, url: `https://${HOST}/mcp`, token_created_at: ago(600),
-  tailscale: { published: true }, ...over,
+const ON = ({ tailscale, ...over } = {}) => STATUS({
+  enabled: true, running: true, running_tier: over.tier || "inbox", public_host: HOST, url: `https://${HOST}/mcp`, token_created_at: ago(600),
+  tailscale: { published: true, ...tailscale }, ...over,
 });
 
 const show = async (status, button) => {
@@ -109,9 +109,74 @@ describe("Claude Duet setup", () => {
     expect(screen.getByText("sudo tailscale funnel --https=443 off")).toBeInTheDocument();
   });
 
-  it("notices that the process is down", async () => {
-    await show(ON({ running: false, last_used_at: ago(30) }));
-    expect(await screen.findByText("Not running")).toBeInTheDocument();
+  it("doesn't offer to unpublish the address in a first setup", async () => {
+    await show(STATUS({ tailscale: { published: true } }), "Set up");
+    expect(done()).toEqual([true, false, false, false]);
+    expect(screen.queryByText(/--https=443 off/)).toBeNull();
+  });
+
+  it("notices that the process is down, and can start it again", async () => {
+    await show(ON({ running: false, applied: false, last_used_at: ago(30) }), "Open");
+    expect(screen.getByText("Not running")).toBeInTheDocument();
+    expect(screen.getByRole("button", { name: "Turn on" })).toBeEnabled();
+  });
+
+  it("never says off, or a lower level, while more is still possible", async () => {
+    await show(STATUS({ running: true, applied: false, running_tier: "act", token_created_at: ago(600), tailscale: { published: true } }), "Open");
+    expect(screen.getByText("Still running")).toBeInTheDocument();
+    expect(screen.getByText(/Claude may still: talk to agents/)).toBeInTheDocument();
+    expect(screen.getByRole("button", { name: "Turn off" })).toBeEnabled();
+    expect(screen.queryByText(/nothing answers/)).toBeNull();
+  });
+
+  it("lets a level that didn't get through be saved again", async () => {
+    await show(ON({ tier: "read", running_tier: "act", applied: false, last_used_at: ago(30) }), "Open");
+    expect(screen.getByText("Running with other settings")).toBeInTheDocument();
+    expect(done()).toEqual([true, false, true, true]);
+    expect(screen.getByRole("button", { name: "Save" })).toBeEnabled();
+  });
+
+  it("isn't connected any more once the address leads elsewhere", async () => {
+    await show(ON({ last_used_at: ago(90), tailscale: { published: false, in_the_way: "http://127.0.0.1:3000" } }), "Open");
+    expect(screen.getByText("Not reachable")).toBeInTheDocument();
+    expect(done()).toEqual([false, true, true, true]);
+  });
+
+  it("names what is public at the same address", async () => {
+    await show(ON({ tailscale: { others: ["/app → http://127.0.0.1:3000"] } }), "Continue");
+    expect(screen.getByText(/public at the same address, too: \/app/)).toBeInTheDocument();
+    expect(screen.queryByText(/nothing else/)).toBeNull();
+  });
+
+  it("offers the new address after the computer got another name", async () => {
+    await show(ON({ last_used_at: ago(90), tailscale: { host: "new.tail1234.ts.net" } }), "Open");
+    fireEvent.click(screen.getByRole("button", { name: "Put the new address into step 2" }));
+    expect(screen.getByLabelText("Address")).toHaveValue("new.tail1234.ts.net");
+    expect(screen.getByRole("button", { name: "Save" })).toBeEnabled();
+  });
+
+  it("leaves another tunnel to the user", async () => {
+    await show(ON({ public_host: "duet.example.com", tailscale: { published: false } }), "Continue");
+    expect(screen.getByText("Now add it in Claude.")).toBeInTheDocument();
+    expect(screen.queryByText(/tailscale funnel/)).toBeNull();
+  });
+
+  it("says just now also with a clock that is a little ahead", async () => {
+    await show(ON({ last_used_at: ago(-20) }));
+    expect(await screen.findByText(/last used it just now/)).toBeInTheDocument();
+  });
+
+  it("doesn't blame the token once Claude is connected", async () => {
+    await show(ON({ last_used_at: ago(60), last_refused_at: ago(30) }), "Settings");
+    expect(screen.queryByText(/with a wrong token/)).toBeNull();
+  });
+
+  it("stays there if its state can't be loaded", async () => {
+    api.fetchRemoteMcp.mockRejectedValueOnce(new Error("500"));
+    render(<RemoteMcpSettings />);
+    api.fetchRemoteMcp.mockResolvedValue(ON());
+    fireEvent.click(await screen.findByRole("button", { name: "Try again" }));
+    expect(await screen.findByText("Almost there")).toBeInTheDocument();
   });
 
   it("turns off after a question", async () => {

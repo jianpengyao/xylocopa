@@ -7,6 +7,7 @@ backend, so nothing that the user or an agent is doing gets interrupted.
 """
 
 import asyncio
+import http.client
 import json
 import logging
 import os
@@ -22,7 +23,6 @@ from fastapi.responses import JSONResponse
 
 import env_file
 from auth import normalize_ip
-from config import LOG_DIR
 
 logger = logging.getLogger("orchestrator")
 router = APIRouter(prefix="/api/remote-mcp", tags=["remote-mcp"])
@@ -34,17 +34,21 @@ TIERS = ("read", "inbox", "dispatch", "act")
 DEFAULT_TIER = "inbox"
 DEFAULT_PORT = 8092
 STATE_DIR = os.environ.get("XY_REMOTE_MCP_STATE_DIR") or os.path.join(ROOT, "data", "remote_mcp")
+MAC_APP = "/Applications/Tailscale.app/Contents/MacOS/Tailscale"
 
 _HOST = re.compile(r"(?=.{4,253}$)([a-z0-9]([a-z0-9-]{0,61}[a-z0-9])?\.)+[a-z][a-z0-9-]*[a-z0-9]")
 _TOKEN = re.compile(r"\bxyr_[\w-]{20,}")
-_REQUEST = re.compile(r"(\d{4}-\d\d-\d\d \d\d:\d\d:\d\d),\d+ (?:INFO (ok) ip=(?!127\.|::1).* status=2"
-                      r"|WARNING unauthorized ip=(?!127\.|::1))")
-_LOG_TAIL = 512 * 1024  # strangers' scanners fill this log, too
 _change = asyncio.Lock()
 
 
 def _setting(name: str) -> str:
-    return (env_file.read_key(env_file.ENV_PATH, f"XY_REMOTE_MCP_{name}") or "").strip()
+    value = (env_file.read_key(env_file.ENV_PATH, f"XY_REMOTE_MCP_{name}") or "").strip()
+    return "" if value.startswith("#") else value  # only a comment, as in ecosystem.config.cjs
+
+
+def _tier() -> str:
+    tier = _setting("TIER")
+    return tier if tier in TIERS else DEFAULT_TIER
 
 
 def _port() -> int:
@@ -52,22 +56,33 @@ def _port() -> int:
     return int(value) if value.isdigit() else DEFAULT_PORT
 
 
-def _utc(timestamp: float) -> str:
-    return datetime.fromtimestamp(timestamp, timezone.utc).isoformat()
-
-
-def _running(port: int) -> bool:
+def _serving(port: int) -> dict | None:
+    """The settings that the process on the port really runs with; None: it isn't there."""
     try:
         with urllib.request.urlopen(f"http://127.0.0.1:{port}/healthz", timeout=1) as answer:
-            return json.load(answer).get("ok") is True
-    except (OSError, ValueError, AttributeError):
-        return False
+            health = json.load(answer)
+    except (OSError, ValueError, http.client.HTTPException):
+        return None
+    return health if isinstance(health, dict) and health.get("ok") is True else None
+
+
+def _as_set(serving: dict | None) -> bool:
+    """Whether what runs is what .env says."""
+    host = _setting("PUBLIC_HOST")
+    if not host or serving is None:
+        return not host and serving is None
+    return serving.get("public_host") == host and serving.get("tier") == _tier()
 
 
 def _tailscale(port: int) -> dict:
-    """Whether Tailscale can publish the port, and whether it does."""
-    state = {"installed": False, "host": "", "published": False, "in_the_way": ""}
-    program = shutil.which("tailscale") or "/Applications/Tailscale.app/Contents/MacOS/Tailscale"
+    """Whether Tailscale can publish the port, whether it does, and what else it
+    has at the same address: Funnel makes a port public with everything on it."""
+    state = {"installed": False, "command": "sudo tailscale", "host": "", "published": False, "in_the_way": "", "others": []}
+    program = shutil.which("tailscale")
+    if sys.platform == "darwin" and os.path.exists(MAC_APP):
+        program = state["command"] = MAC_APP  # works without the CLI integration, and without sudo
+    if not program:
+        return state
 
     def ask(*arguments) -> dict:
         try:
@@ -77,8 +92,6 @@ def _tailscale(port: int) -> dict:
             return {}
         return answer if isinstance(answer, dict) else {}
 
-    if not os.path.exists(program):
-        return state
     state["installed"] = True
     myself = ask("status", "--peers=false")
     if myself.get("BackendState") == "Running":
@@ -86,52 +99,41 @@ def _tailscale(port: int) -> dict:
     if state["host"]:
         served = ask("funnel", "status")
         address = f"{state['host']}:443"
-        root = (((served.get("Web") or {}).get(address) or {}).get("Handlers") or {}).get("/")
-        if root:
-            target = root.get("Proxy") or root.get("Path") or "something else"
-            if re.fullmatch(rf"http://(127\.0\.0\.1|localhost):{port}/?", target):
+        for path, handler in (((served.get("Web") or {}).get(address) or {}).get("Handlers") or {}).items():
+            target = handler.get("Proxy") or handler.get("Path") or "something else"
+            if path != "/":
+                state["others"].append(f"{path} → {target}")
+            elif re.fullmatch(rf"http://(127\.0\.0\.1|localhost):{port}/?", target):
                 state["published"] = (served.get("AllowFunnel") or {}).get(address) is True
             else:
                 state["in_the_way"] = target
     return state
 
 
-def _last_requests() -> dict:
-    """When Claude last got in, and when it was last refused for its token."""
-    found = {"last_used_at": None, "last_refused_at": None}
+def _time_of(name: str) -> str | None:
+    """When the file in the state directory was last written."""
     try:
-        with open(os.path.join(LOG_DIR, "mcp-remote.log"), "rb") as log:
-            log.seek(max(0, os.fstat(log.fileno()).st_size - _LOG_TAIL))
-            lines = log.read().decode("utf-8", "replace").splitlines()
+        return datetime.fromtimestamp(os.stat(os.path.join(STATE_DIR, name)).st_mtime, timezone.utc).isoformat()
     except OSError:
-        return found
-    for line in reversed(lines):
-        request = _REQUEST.match(line)
-        if request:
-            name = "last_used_at" if request[2] else "last_refused_at"
-            if not found[name]:
-                found[name] = _utc(datetime.strptime(request[1], "%Y-%m-%d %H:%M:%S").timestamp())
-            if all(found.values()):
-                break
-    return found
+        return None
 
 
 def _status() -> dict:
-    port, host, tier = _port(), _setting("PUBLIC_HOST"), _setting("TIER")
-    try:
-        token_created = _utc(os.stat(os.path.join(STATE_DIR, "token.sha256")).st_mtime)
-    except OSError:
-        token_created = None
+    port, host = _port(), _setting("PUBLIC_HOST")
+    serving = _serving(port)
     return {
         "enabled": bool(host),
-        "running": _running(port),
+        "running": serving is not None,
+        "applied": _as_set(serving),
+        "running_tier": (serving or {}).get("tier"),  # what Claude may do now, applied or not
         "public_host": host,
         "url": f"https://{host}/mcp" if host else "",
-        "tier": tier if tier in TIERS else DEFAULT_TIER,
+        "tier": _tier(),
         "port": port,
-        "token_created_at": token_created,
+        "token_created_at": _time_of("token.sha256"),
+        "last_used_at": _time_of("last-used"),  # both written by mcp_remote.py
+        "last_refused_at": _time_of("last-refused"),
         "tailscale": _tailscale(port),
-        **_last_requests(),
     }
 
 
@@ -146,8 +148,8 @@ def _pm2(*arguments) -> bool:
     return done.returncode == 0
 
 
-def _apply(host: str, tier: str) -> None:
-    """Write it to .env, then start, restart or stop the process."""
+def _apply(host: str, tier: str) -> bool:
+    """Write it to .env, then have pm2 start, restart or stop the process."""
     try:
         if host:
             env_file.set_key(env_file.ENV_PATH, "XY_REMOTE_MCP_TIER", tier)
@@ -159,20 +161,24 @@ def _apply(host: str, tier: str) -> None:
     if host:
         done = _pm2("startOrRestart", os.path.join(ROOT, "ecosystem.config.cjs"), "--only", PROCESS, "--update-env")
     else:
-        done = _pm2("delete", PROCESS) or not _running(_port())
-    if not done:
-        raise HTTPException(status_code=503, detail="Saved. Restart Xylocopa to apply it.")
-    _pm2("save")  # for the next boot
+        done = _pm2("delete", PROCESS)
+    return done and _pm2("save")  # for the next boot
 
 
-async def _wait_for(running: bool) -> dict:
-    """The status, as soon as the process has started or ended (about 2 s)."""
+async def _applied(patience: int) -> dict:
+    """The status, as soon as the process runs with the new settings or has ended (about 2 s)."""
     port = _port()
-    for _ in range(40):
-        if await asyncio.to_thread(_running, port) is running:
-            break
-        await asyncio.sleep(0.25)
-    return await asyncio.to_thread(_status)
+    for left in range(patience, -1, -1):
+        serving = await asyncio.to_thread(_serving, port)
+        if _as_set(serving):
+            return await asyncio.to_thread(_status)
+        if left:
+            await asyncio.sleep(0.25)
+    if serving is None:
+        raise HTTPException(status_code=503, detail="Saved, but it didn't start. Restart Xylocopa to apply it. "
+                                                    "If that doesn't help, see logs/mcp-remote-error.log.")
+    raise HTTPException(status_code=503, detail=f"Saved, but what runs on port {port} didn't change. Restart Xylocopa to "
+                                                "apply it. If you started that process by hand, stop it.")
 
 
 def _caller(request: Request) -> str:
@@ -203,9 +209,9 @@ async def change_remote_mcp(request: Request):
         if tier not in TIERS:
             raise HTTPException(status_code=400, detail=f"tier must be one of {', '.join(TIERS)}")
     async with _change:
-        await asyncio.to_thread(_apply, host, tier)
+        done = await asyncio.to_thread(_apply, host, tier)
         logger.info("REMOTE_MCP %s ip=%s", f"on host={host} tier={tier}" if host else "off", _caller(request))
-        return await _wait_for(running=bool(host))
+        return await _applied(patience=50 if done else 0)
 
 
 @router.post("/token")

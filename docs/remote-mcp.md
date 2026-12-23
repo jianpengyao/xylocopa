@@ -74,18 +74,24 @@ XY_REMOTE_MCP_TIER=inbox
 ./run.sh restart
 
 # 4. Publish 127.0.0.1:8092 on https://<machine>.<tailnet>.ts.net (port 443)
-tailscale funnel --bg 8092
+sudo tailscale funnel --bg 8092
 ```
 
-Funnel needs HTTPS certificates and the `funnel` node attribute enabled for the
+Funnel makes the whole port public: whatever else `tailscale serve` has on 443,
+under another path, is then on the internet, too. It needs HTTPS certificates and the `funnel` node attribute enabled for the
 tailnet; the first `tailscale funnel` run prints a link to the admin console if
 they are off.
 
-5. In Claude: **Settings → Connectors → Add custom connector**, URL
+5. In Claude: [**Connectors**](https://claude.ai/customize/connectors) **→ Add → Add custom connector**, URL
    `https://<machine>.<tailnet>.ts.net/mcp`, sign-in method **API key**, sent as
    **Authorization: Bearer**, paste the token. Duet uses the connectors on your
    Claude account. Claude can't change the key of a connector: after a new token,
    remove the connector there and add it again.
+
+On a Team or Enterprise plan only an owner can add it (**Organization settings →
+Connectors**), and then everyone in the organization can use it with that one token:
+they see your chats and, depending on the tier, give orders to your agents. Use a
+personal account if only you should have access.
 
 ## Turning it off
 
@@ -94,7 +100,7 @@ refuse the token as well:
 
 ```bash
 .venv/bin/python orchestrator/mcp_remote.py revoke   # refuse every request now, sign out the bridge
-tailscale funnel reset                                # unpublish (clears all serve/funnel config)
+sudo tailscale funnel reset                           # unpublish (clears all serve/funnel config)
 ```
 
 Then remove `XY_REMOTE_MCP_PUBLIC_HOST` from `.env` and restart Xylocopa.

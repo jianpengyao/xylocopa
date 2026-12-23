@@ -153,6 +153,17 @@ def token_ok(presented: str) -> bool:
     return hmac.compare_digest(_hash_token(presented), stored)
 
 
+def _mark(name: str) -> None:
+    """Note in the state directory that a request got in ("last-used") or came with
+    a wrong token ("last-refused"). The web UI shows when: the time of the file."""
+    path = os.path.join(STATE_DIR, name)
+    try:
+        with open(path, "a"):
+            os.utime(path)
+    except OSError:
+        pass
+
+
 # ---------------------------------------------------------------------------
 # Bridge session — how the `act` tools reach the backend
 # ---------------------------------------------------------------------------
@@ -311,8 +322,9 @@ def _parse_cidrs(spec: str | None):
 class RemoteGuard:
     """IP allowlist → path → throttle → bearer token, before any MCP code runs."""
 
-    def __init__(self, app, allowed_nets, mcp_path: str = MCP_PATH):
+    def __init__(self, app, allowed_nets, mcp_path: str = MCP_PATH, serving: dict | None = None):
         self.app = app
+        self.serving = serving or {}  # for /healthz: with which settings this process runs
         self.allowed_nets = allowed_nets
         self.mcp_path = mcp_path
         self._fails: dict[str, deque] = {}
@@ -382,7 +394,7 @@ class RemoteGuard:
             return await self._reply(send, 403, {"error": "forbidden"})
 
         if path == "/healthz" and not via_proxy:
-            return await self._reply(send, 200, {"ok": True})
+            return await self._reply(send, 200, {"ok": True, **self.serving})
 
         if path.rstrip("/") != self.mcp_path:
             if via_proxy:
@@ -401,6 +413,8 @@ class RemoteGuard:
         if not token_ok(token):
             if throttle:
                 self._record_fail(ip, now)
+            if token and via_proxy:
+                _mark("last-refused")
             logger.warning("unauthorized ip=%s %s %s (%s)", ip, method, path,
                            "bad token" if token else "no token")
             return await self._reply(send, 401, {"error": "unauthorized"},
@@ -432,6 +446,8 @@ class RemoteGuard:
         try:
             await self.app(scope, recv, snd)
         finally:
+            if 200 <= (state["status"] or 0) < 300 and self.client_ip(scope)[1]:
+                _mark("last-used")
             rpc = ",".join(_RPC_METHOD_RE.findall(req.decode("utf-8", "replace"))) or "-"
             extra = ""
             if rpc.startswith("initialize"):
@@ -940,7 +956,8 @@ def build_app(tier: str = "inbox", public_host: str | None = None,
     if tier not in TIERS:
         raise ValueError(f"tier must be one of {TIERS}")
     mcp = build_server(tier, public_host, port)
-    return RemoteGuard(mcp.streamable_http_app(), _parse_cidrs(allow_cidrs))
+    return RemoteGuard(mcp.streamable_http_app(), _parse_cidrs(allow_cidrs),
+                       serving={"tier": tier, "public_host": public_host or ""})
 
 
 # ---------------------------------------------------------------------------
@@ -964,8 +981,16 @@ def _without_secrets() -> dict[str, str]:
     return {**kept, **{k: "" for k in dotenv_values(env_file.ENV_PATH) if _SECRET_NAME.search(k)}, _NO_SECRETS: "1"}
 
 
+class _OneLine(logging.Formatter):
+    """Strangers choose the path that gets logged: a line break in it (%0a) would
+    let them write lines of their own into the log."""
+
+    def formatMessage(self, record):
+        return re.sub(r"[\x00-\x1f\x7f-\x9f\u2028\u2029]", lambda m: repr(m[0])[1:-1], super().formatMessage(record))
+
+
 def _setup_logging() -> None:
-    fmt = logging.Formatter("%(asctime)s %(levelname)s %(message)s")
+    fmt = _OneLine("%(asctime)s %(levelname)s %(message)s")
     logger.setLevel(logging.INFO)
     logger.propagate = False
     os.makedirs(LOG_DIR, exist_ok=True)

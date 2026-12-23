@@ -21,7 +21,14 @@ const LEVELS = [
 const smallButton = "shrink-0 px-2 py-1 rounded text-xs font-medium accent-tint-15 text-accent hover:accent-tint-25 transition-colors disabled:opacity-50";
 const mainButton = "min-h-[36px] px-4 rounded-lg bg-accent hover:opacity-90 text-accent-ink font-semibold text-xs transition-colors disabled:opacity-50 disabled:cursor-not-allowed";
 
+const ago = (time) => (Date.now() - new Date(time) < 60_000 ? "just now" : relativeTime(time));
+const labelOf = (tier) => LEVELS.find((level) => level.tier === tier)?.label.toLowerCase() || "unknown";
+
 const later = (a, b) => Boolean(a) && (!b || new Date(a) > new Date(b));
+
+function Warning({ children }) {
+  return <p className="mt-2 text-amber-600 dark:text-amber-400 [overflow-wrap:anywhere]">{children}</p>;
+}
 
 function CopyLine({ value, label }) {
   const [copied, setCopied] = useState(false);
@@ -60,6 +67,7 @@ function Step({ number, title, done, children }) {
 
 export default function RemoteMcpSettings() {
   const [status, setStatus] = useState(null);
+  const [unreachable, setUnreachable] = useState(false);
   const [open, setOpen] = useState(false);
   const [error, setError] = useState("");
   const [busy, setBusy] = useState(""); // "save" | "off" | "token"
@@ -68,8 +76,12 @@ export default function RemoteMcpSettings() {
   const [host, setHost] = useState(null);
   const [tier, setTier] = useState(null);
 
-  const load = useCallback(() => fetchRemoteMcp().then(setStatus).catch((e) => {
+  const load = useCallback(() => fetchRemoteMcp().then((found) => {
+    setStatus(found);
+    setUnreachable(false);
+  }).catch((e) => {
     console.warn("Claude Duet status fetch failed:", e);
+    setUnreachable(true);
   }), []);
 
   useEffect(() => {
@@ -92,18 +104,32 @@ export default function RemoteMcpSettings() {
     }
   };
 
-  if (!status) return null;
+  if (!status) {
+    return unreachable && (
+      <section>
+        <h2 className="text-xs font-semibold text-dim uppercase tracking-wider mb-2">Claude Duet</h2>
+        <div className="rounded-xl bg-surface shadow-card p-4 flex items-center justify-between gap-4">
+          <p className="text-xs text-dim">Couldn&apos;t load its state.</p>
+          <button type="button" onClick={load} className={smallButton}>Try again</button>
+        </div>
+      </section>
+    );
+  }
 
   const { tailscale } = status;
-  const connected = later(status.last_used_at, status.token_created_at) && Boolean(status.token_created_at);
-  const refused = later(status.last_refused_at, status.token_created_at) && later(status.last_refused_at, status.last_used_at);
-  const published = connected || (tailscale.published && (!status.enabled || status.public_host === tailscale.host));
-  const working = status.enabled && status.running;
-  const ready = published && working && Boolean(status.token_created_at);
+  const hasToken = Boolean(status.token_created_at);
+  const connected = hasToken && later(status.last_used_at, status.token_created_at);
+  const refused = !connected && later(status.last_refused_at, status.token_created_at);
+  const working = status.enabled && status.running && status.applied;
+  // Only Tailscale can be asked whether the address leads here. Any other tunnel is up to the user.
+  const otherTunnel = status.enabled && !(tailscale.installed && status.public_host.endsWith(".ts.net"));
+  const renamed = status.enabled && !otherTunnel && tailscale.host && tailscale.host !== status.public_host;
+  const published = otherTunnel ? connected : tailscale.published && !renamed;
+  const reachable = published || otherTunnel;
 
   const shownHost = host ?? (status.public_host || tailscale.host);
   const shownTier = tier ?? status.tier;
-  const unsaved = !status.enabled || shownHost !== status.public_host || shownTier !== status.tier;
+  const unsaved = !working || shownHost !== status.public_host || shownTier !== status.tier;
 
   const save = () => run("save", async () => {
     setStatus(await setRemoteMcp({ enabled: true, public_host: shownHost.trim(), tier: shownTier }));
@@ -115,7 +141,7 @@ export default function RemoteMcpSettings() {
     run("off", async () => setStatus(await setRemoteMcp({ enabled: false })));
   };
   const newToken = () => {
-    if (status.token_created_at && !confirm(
+    if (hasToken && !confirm(
       "Replace the token? The connector in Claude stops working until you remove it there and add it again with the new token.",
     )) return;
     run("token", async () => {
@@ -133,23 +159,33 @@ export default function RemoteMcpSettings() {
   let headline = "Not set up";
   let subline = "Ask Claude Duet or claude.ai what your agents are doing, give them tasks and answer their questions, also by voice.";
   let action = "Set up";
-  if (!status.enabled && status.token_created_at) {
-    headline = "Off";
+  if (status.running && !status.applied) {
+    dot = "bg-danger";
+    headline = status.enabled ? "Running with other settings" : "Still running";
+    subline = `It didn't take over what you chose. Until it does, Claude may still: ${labelOf(status.running_tier)}.`;
     action = "Open";
   } else if (status.enabled && !status.running) {
     dot = "bg-danger";
     headline = "Not running";
-    subline = "It is turned on, but it doesn't answer. Turn it off and on again.";
+    subline = "It is turned on, but it doesn't answer. Turn it on again in step 2.";
     action = "Open";
-  } else if (working && connected) {
+  } else if (!status.enabled && hasToken) {
+    headline = "Off";
+    action = "Open";
+  } else if (working && connected && reachable) {
     dot = "bg-ok";
     headline = "Connected";
-    subline = `Claude last used it ${relativeTime(status.last_used_at)}. It may: ${LEVELS.find((l) => l.tier === status.tier).label.toLowerCase()}.`;
+    subline = `Claude last used it ${ago(status.last_used_at)}. It may: ${labelOf(status.tier)}.`;
     action = "Settings";
+  } else if (working && connected) {
+    dot = "bg-attn";
+    headline = "Not reachable";
+    subline = `Claude last used it ${ago(status.last_used_at)}, but its public address doesn't lead here now.`;
+    action = "Open";
   } else if (working) {
     dot = "bg-attn";
     headline = "Almost there";
-    subline = ready ? "Now add it in Claude." : "Some steps are left.";
+    subline = reachable && hasToken ? "Now add it in Claude." : "Some steps are left.";
     action = "Continue";
   }
 
@@ -173,36 +209,66 @@ export default function RemoteMcpSettings() {
         {open && (
           <>
             <ol className="mt-4 pt-4 border-t border-divider space-y-5">
-              <Step number={1} title="Publish this computer" done={published}>
-                {published ? (
-                  <p>The public address leads to this connector only. Xylocopa itself stays private.</p>
+              <Step number={1} title="Get a public address" done={published}>
+                {otherTunnel ? (
+                  <p>
+                    You use <span className="font-mono text-body [overflow-wrap:anywhere]">{status.public_host}</span>. Its tunnel has to
+                    forward to port {status.port} of the computer that Xylocopa runs on, and to nothing else there.
+                  </p>
+                ) : published ? (
+                  <p>The address leads to this connector{!tailscale.others.length && " and to nothing else"}.</p>
                 ) : (
                   <p>
-                    Claude connects from Anthropic&apos;s servers, so it needs a public address. Tailscale Funnel gives you
-                    one, for this connector only. Xylocopa itself stays private.
+                    Claude connects from Anthropic&apos;s servers, so the connector needs a public address. Tailscale Funnel
+                    gives it one.{!tailscale.others.length && " Xylocopa itself stays private."}
                   </p>
                 )}
-                {!published && !tailscale.installed && (
+                {published && !otherTunnel && tailscale.others.length > 0 && (
+                  <Warning>
+                    This is public at the same address, too: {tailscale.others.join(", ")}. If it should stay private, give
+                    it another port in Tailscale.
+                  </Warning>
+                )}
+                {renamed && (
+                  <>
+                    <Warning>
+                      The Tailscale address of this Xylocopa is {tailscale.host}, but step 2 has {status.public_host}. After
+                      you change it, add the connector in Claude again, with the new URL.
+                    </Warning>
+                    <button type="button" onClick={() => setHost(tailscale.host)} className={`${smallButton} mt-2`}>
+                      Put the new address into step 2
+                    </button>
+                  </>
+                )}
+                {!published && !otherTunnel && !tailscale.installed && (
                   <p className="mt-2">
-                    Tailscale isn&apos;t installed.{" "}
+                    Tailscale isn&apos;t installed on the computer that Xylocopa runs on.{" "}
                     <a href={TAILSCALE_URL} target="_blank" rel="noopener noreferrer" className="text-accent hover:underline">Get Tailscale</a>
-                    , or use another tunnel that forwards an HTTPS address to port {status.port} of this computer.
+                    , or use another tunnel that forwards an HTTPS address to port {status.port} there.
                   </p>
                 )}
-                {!published && tailscale.installed && !tailscale.host && (
-                  <p className="mt-2">Tailscale is installed, but not connected. Run this first:</p>
+                {!published && !otherTunnel && tailscale.installed && !tailscale.host && (
+                  <>
+                    <p className="mt-2">Tailscale isn&apos;t connected. Run this on the computer that Xylocopa runs on:</p>
+                    <CopyLine value={`${tailscale.command} up`} label="the command" />
+                  </>
                 )}
-                {!published && tailscale.installed && !tailscale.host && <CopyLine value="sudo tailscale up" label="the command" />}
-                {!published && tailscale.host && (
+                {!published && !otherTunnel && !renamed && tailscale.host && (
                   <>
                     {tailscale.in_the_way && (
-                      <p className="mt-2 text-amber-600 dark:text-amber-400">
-                        This address already leads to <span className="font-mono break-all">{tailscale.in_the_way}</span>.
-                        The command below replaces that.
-                      </p>
+                      <Warning>
+                        This address already leads to <span className="font-mono">{tailscale.in_the_way}</span>. The command
+                        below replaces that.
+                      </Warning>
                     )}
-                    <p className="mt-2">Run this in a terminal on this computer:</p>
-                    <CopyLine value={`sudo tailscale funnel --bg ${status.port}`} label="the command" />
+                    {tailscale.others.length > 0 && (
+                      <Warning>
+                        The command below makes this public, too, because it has the same address:{" "}
+                        {tailscale.others.join(", ")}. If it should stay private, give it another port in Tailscale first.
+                      </Warning>
+                    )}
+                    <p className="mt-2">Run this in a terminal on the computer that Xylocopa runs on:</p>
+                    <CopyLine value={`${tailscale.command} funnel --bg ${status.port}`} label="the command" />
                     <p className="mt-2">The first time, it may print a link where you have to allow Funnel.</p>
                   </>
                 )}
@@ -239,26 +305,29 @@ export default function RemoteMcpSettings() {
                     ))}
                   </div>
                 </fieldset>
-                <p className="mt-1">Claude can never delete or stop anything here, or approve a deletion for you.</p>
+                <p className="mt-1">
+                  Claude itself can&apos;t delete or stop anything here, or approve a deletion for you. But with the last two
+                  levels it gives orders to agents, and they can.
+                </p>
                 <div className="mt-3 flex items-center gap-3">
                   <button type="button" onClick={save} disabled={Boolean(busy) || !unsaved || !shownHost.trim()} className={mainButton}>
-                    {busy === "save" ? "Starting…" : status.enabled ? "Save" : "Turn on"}
+                    {busy === "save" ? "Starting…" : status.enabled && status.running ? "Save" : "Turn on"}
                   </button>
-                  {status.enabled && (
+                  {(status.enabled || status.running) && (
                     <button type="button" onClick={turnOff} disabled={Boolean(busy)} className="text-xs text-danger hover:underline disabled:opacity-50">
                       {busy === "off" ? "Stopping…" : "Turn off"}
                     </button>
                   )}
                 </div>
-                {!status.enabled && tailscale.published && (
+                {!status.enabled && !status.running && hasToken && tailscale.published && (
                   <>
                     <p className="mt-3">While it is off, nothing answers at the public address. To take the address down as well:</p>
-                    <CopyLine value="sudo tailscale funnel --https=443 off" label="the command to unpublish" />
+                    <CopyLine value={`${tailscale.command} funnel --https=443 off`} label="the command to unpublish" />
                   </>
                 )}
               </Step>
 
-              <Step number={3} title="Create a token" done={Boolean(status.token_created_at)}>
+              <Step number={3} title="Create a token" done={hasToken}>
                 {token ? (
                   <>
                     <p>Copy it now and treat it like a password. Xylocopa can&apos;t show it again.</p>
@@ -267,12 +336,12 @@ export default function RemoteMcpSettings() {
                 ) : (
                   <>
                     <p>
-                      {status.token_created_at
-                        ? `Created ${relativeTime(status.token_created_at)}. If you no longer have it, create a new one.`
+                      {hasToken
+                        ? `Created ${ago(status.token_created_at)}. If you no longer have it, create a new one.`
                         : "Claude signs in with it. Without the token, nobody gets in."}
                     </p>
                     <button type="button" onClick={newToken} disabled={Boolean(busy)} className={`${smallButton} mt-2`}>
-                      {busy === "token" ? "Creating…" : status.token_created_at ? "New token" : "Create token"}
+                      {busy === "token" ? "Creating…" : hasToken ? "New token" : "Create token"}
                     </button>
                   </>
                 )}
@@ -284,22 +353,32 @@ export default function RemoteMcpSettings() {
                   <a href={CONNECTORS_URL} target="_blank" rel="noopener noreferrer" className="text-accent hover:underline">Connectors</a>
                   , choose <b className="text-body">Add</b>, then <b className="text-body">Add custom connector</b>, and enter:
                 </p>
-                {status.url ? <CopyLine value={status.url} label="the URL" /> : <p className="mt-2">The URL appears here after step 2.</p>}
+                {status.url && !unsaved ? <CopyLine value={status.url} label="the URL" /> : <p className="mt-2">The URL appears here after step 2.</p>}
                 <ul className="mt-2 space-y-0.5">
                   <li>Sign-in method: <b className="text-body">API key</b></li>
                   <li>Send as: <b className="text-body">Authorization: Bearer</b></li>
                   <li>API key: the token from step 3</li>
                 </ul>
-                <p className="mt-2">On a Team or Enterprise plan, an owner has to add it.</p>
+                <p className="mt-2">
+                  If there is no API key to choose: take <b className="text-body">No sign-in</b> and add the request
+                  header <b className="text-body">Authorization</b> with <b className="text-body">Bearer</b>, a space and the
+                  token. A new address can take 10 minutes until Claude finds it.
+                </p>
+                <p className="mt-2">On the Free plan you can have only one custom connector.</p>
+                <Warning>
+                  On a Team or Enterprise plan only an owner can add it, under Organization settings &gt; Connectors, and
+                  then everyone in the organization can use it with your token. If that isn&apos;t what you want, use a personal
+                  account.
+                </Warning>
                 {refused && (
-                  <p className="mt-2 text-amber-600 dark:text-amber-400">
-                    Claude was here {relativeTime(status.last_refused_at)}, but with a wrong token. Remove the connector in
-                    Claude and add it again: its key can&apos;t be changed there.
-                  </p>
+                  <Warning>
+                    Claude was here {ago(status.last_refused_at)}, but with a wrong token. Remove the connector in Claude and
+                    add it again: its key can&apos;t be changed there.
+                  </Warning>
                 )}
                 <p className="mt-2">
                   Then ask Duet: <span className="text-body">&ldquo;What are my agents doing?&rdquo;</span>{" "}
-                  {!connected && ready && "This step gets its check mark as soon as Claude connects."}
+                  {!connected && working && "This step gets its check mark as soon as Claude connects."}
                 </p>
               </Step>
             </ol>

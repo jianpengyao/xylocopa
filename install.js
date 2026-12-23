@@ -111,7 +111,7 @@ async function setWebPassword(port, fport) {
     return;
   }
   if (check.auth_disabled) {
-    warn('Password protection is off (DISABLE_AUTH=1 in .env) — turn it on in Monitor > Security');
+    warn('Password protection is off (DISABLE_AUTH=1 in .env) — turn it on in Monitor & Settings > Security');
     return;
   }
   if (!check.needs_setup) {
@@ -159,7 +159,7 @@ async function setWebPassword(port, fport) {
     if (r.data.token) {
       await backendPost(port, '/api/auth/logout', {}, r.data.token).catch(() => {});
     }
-    info('Web UI password set — change it later in Monitor > Security');
+    info('Web UI password set — change it later in Monitor & Settings > Security');
     return;
   }
   openWarning();

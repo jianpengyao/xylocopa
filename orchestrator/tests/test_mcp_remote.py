@@ -644,6 +644,10 @@ def test_logs_go_where_the_settings_say(setting, folder):
     ("PORT=8081\nOPENAI_API_KEY=s1\nXY_REMOTE_MCP_PUBLIC_HOST=box.example.ts.net\nXY_REMOTE_MCP_TIER=act\n", {
         "PORT": "8081", "XY_REMOTE_MCP_PUBLIC_HOST": "box.example.ts.net", "XY_REMOTE_MCP_TIER": "act",
         "XY_REMOTE_MCP_PORT": "", "XY_REMOTE_MCP_ALLOW_CIDRS": ""}),
+    ("XY_REMOTE_MCP_PUBLIC_HOST=  # my workstation\n", None),
+    ("XY_REMOTE_MCP_PUBLIC_HOST=box.example.ts.net  # my workstation\nXY_REMOTE_MCP_TIER=read # for now\n", {
+        "PORT": "8080", "XY_REMOTE_MCP_PUBLIC_HOST": "box.example.ts.net", "XY_REMOTE_MCP_TIER": "read",
+        "XY_REMOTE_MCP_PORT": "", "XY_REMOTE_MCP_ALLOW_CIDRS": ""}),
 ])
 def test_runs_only_if_the_settings_have_its_host(tmp_path, settings, expect):
     config = os.path.join(os.path.dirname(__file__), "..", "..", "ecosystem.config.cjs")

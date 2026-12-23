@@ -70,7 +70,7 @@ Agents call back into the orchestrator through a built-in MCP server that lets t
 
 ## Telemetry
 
-One anonymous event per day, containing a random install id, version, platform, and timestamp. Nothing user-generated, no IPs, no prompts, no paths. Sent by [`telemetry.py`](orchestrator/telemetry.py) to a [Cloudflare Worker](https://github.com/jianpengyao/xylocopa-telemetry) owned by the author, with no third-party analytics. Disable it with the toggle in **Monitor → Help improve Xylocopa** or `XYLOCOPA_TELEMETRY=0`.
+One anonymous event per day, containing a random install id, version, platform, and timestamp. Nothing user-generated, no IPs, no prompts, no paths. Sent by [`telemetry.py`](orchestrator/telemetry.py) to a [Cloudflare Worker](https://github.com/jianpengyao/xylocopa-telemetry) owned by the author, with no third-party analytics. Disable it with the toggle in **Monitor & Settings → Help improve Xylocopa** or `XYLOCOPA_TELEMETRY=0`.
 
 ## More
 
