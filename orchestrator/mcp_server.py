@@ -1810,40 +1810,20 @@ def _lookup_agent(db: sqlite3.Connection, identifier: str) -> dict | None:
 
     Returns a dict with agent fields + project path, or None.
     """
-    # Join with projects to get path in one query
-    base_query = (
-        "SELECT a.id, a.name, a.project, a.session_id, p.path "
-        "FROM agents a JOIN projects p ON a.project = p.name "
-    )
-
-    # Exact session_id match
-    row = db.execute(
-        base_query + "WHERE a.session_id = ?", (identifier,)
-    ).fetchone()
-    if row:
-        return row
-
-    # Exact agent_id match
-    row = db.execute(
-        base_query + "WHERE a.id = ?", (identifier,)
-    ).fetchone()
-    if row:
-        return row
-
-    # Prefix match on session_id
-    row = db.execute(
-        base_query + "WHERE a.session_id LIKE ? ORDER BY a.last_message_at DESC LIMIT 1",
-        (f"{identifier}%",),
-    ).fetchone()
-    if row:
-        return row
-
-    # Prefix match on agent_id
-    row = db.execute(
-        base_query + "WHERE a.id LIKE ? ORDER BY a.last_message_at DESC LIMIT 1",
-        (f"{identifier}%",),
-    ).fetchone()
-    return row
+    if not identifier:  # the start of every id
+        return None
+    # The exact id wins over the start of another one. No LIKE: "_" and "%" are no wildcards here.
+    for matches in ("a.session_id = ?1", "a.id = ?1",
+                    "substr(a.session_id, 1, length(?1)) = ?1", "substr(a.id, 1, length(?1)) = ?1"):
+        row = db.execute(
+            "SELECT a.id, a.name, a.project, a.session_id, p.path "
+            "FROM agents a JOIN projects p ON a.project = p.name "
+            f"WHERE {matches} ORDER BY a.last_message_at DESC LIMIT 1",
+            (identifier,),
+        ).fetchone()
+        if row:
+            return row
+    return None
 
 
 # ---------------------------------------------------------------------------

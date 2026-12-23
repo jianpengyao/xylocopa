@@ -285,7 +285,8 @@ def test_which_agents_an_agent_sees(world):
 @pytest.mark.parametrize("tool, argument", [("agent_get", "agent_id"), ("session_read", "session_id")])
 @pytest.mark.parametrize("given, found", [
     (WEB, "bbbb"), ("sid-bbbb", "bbbb"), ("bbbb", "bbbb"), ("sid-b", "bbbb"),
-    ("none", None),
+    # Each of these gave the agent that had the last message
+    ("", None), ("%", None), ("_", None), ("sid_bbbb", None), ("none", None),
 ])
 def test_only_the_agent_that_was_asked_for(world, tool, argument, given, found):
     answer = call(tool, **{argument: given})
