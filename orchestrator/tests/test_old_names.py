@@ -30,10 +30,12 @@ AGENT = "aaaa11112222"
 @pytest.fixture
 def moved(monkeypatch, tmp_path):
     """The data of an installation of Xylocopa was moved here. Returns its folder."""
-    root = str(tmp_path / "xylocopa")
+    root = tmp_path / "xylocopa"
+    (root / "orchestrator").mkdir(parents=True)
+    (root / "orchestrator" / "mcp_server.py").touch()
     monkeypatch.setattr(brand, "OWN", brand.ALL[:2])
-    monkeypatch.setattr(brand, "OWN_ROOTS", [brand.ROOT, root])
-    return root
+    monkeypatch.setattr(brand, "OWN_ROOTS", [brand.ROOT, str(root)])
+    return str(root)
 
 
 # ---- Logins and tokens ----
@@ -173,6 +175,11 @@ def test_an_installation_that_runs_beside_this_one_keeps_its_mcp_entry(tmp_path)
     assert mcp_entries(tmp_path, {"xylocopa": theirs}) == {"xylocopa": theirs, "tidier": mcp_entry(brand.ROOT)}
 
 
+def test_the_old_repository_keeps_the_mcp_entry_that_it_was_published_with(moved):
+    published = {"xylocopa": {"command": "python3", "args": ["orchestrator/mcp_server.py"]}}
+    assert mcp_entries(Path(moved), published) == published
+
+
 def test_what_xylocopa_wrote_needs_no_permission(tmp_path, moved):
     """After a move, the first launch in a project comes before the new entries are written."""
     hook = {"type": "command", "command": f"{moved}/orchestrator/routers/../hooks/pretooluse-safety.py"}
@@ -292,18 +299,6 @@ def test_after_a_move_its_agents_are_ours(db_session, moved):
 
 
 @pytest.mark.parametrize("after_a_move", [False, True])
-def test_web_servers_that_its_agents_started(request, monkeypatch, after_a_move):
-    import webapp_reaper
-    if after_a_move:
-        request.getfixturevalue("moved")
-    server = MagicMock(pid=0, **{"environ.return_value": {"XY_AGENT_ID": AGENT}, "children.return_value": []})
-    monkeypatch.setattr(webapp_reaper, "_listener_procs", lambda port: [server])
-    monkeypatch.setattr("psutil.wait_procs", lambda procs, timeout: (procs, []))
-    webapp_reaper._kill_port(5173, AGENT)
-    assert server.terminate.called is after_a_move
-
-
-@pytest.mark.parametrize("after_a_move", [False, True])
 def test_the_web_terminal_that_is_still_open(request, monkeypatch, after_a_move):
     if after_a_move:
         request.getfixturevalue("moved")
@@ -317,6 +312,18 @@ def test_the_web_terminal_that_is_still_open(request, monkeypatch, after_a_move)
     monkeypatch.setattr("subprocess.run", tmux)
     for _ in range(2):
         assert terminal._ensure_shell_session() == ("xylocopa-shell" if after_a_move else "tidier-shell")
+
+
+@pytest.mark.parametrize("after_a_move", [False, True])
+def test_web_servers_that_its_agents_started(request, monkeypatch, after_a_move):
+    import webapp_reaper
+    if after_a_move:
+        request.getfixturevalue("moved")
+    server = MagicMock(pid=0, **{"environ.return_value": {"XY_AGENT_ID": AGENT}, "children.return_value": []})
+    monkeypatch.setattr(webapp_reaper, "_listener_procs", lambda port: [server])
+    monkeypatch.setattr("psutil.wait_procs", lambda procs, timeout: (procs, []))
+    webapp_reaper._kill_port(5173, AGENT)
+    assert server.terminate.called is after_a_move
 
 
 @pytest.mark.parametrize("after_a_move", [False, True])
