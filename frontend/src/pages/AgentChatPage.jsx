@@ -74,6 +74,7 @@ import { WebAppCardBubble } from "../components/WebAppPreview";
 import BookmarkNotePrompt from "../components/BookmarkNotePrompt";
 import DivergePrompt from "../components/DivergePrompt";
 import { safeSetItem } from "../lib/safeStorage";
+import { deliver, dropUndelivered, useUndelivered } from "../lib/undelivered";
 import ImageLightbox from "../components/ImageLightbox";
 import {
   AGENT_STATUS_COLORS, AGENT_STATUS_TEXT_COLORS, modelDisplayName,
@@ -2144,17 +2145,20 @@ function ChatInput({ agentId, project, onSend, onSendLater, disabled, disabledRe
     const uploaded = attachments.filter((a) => a.uploadedPath);
     if (!text.trim() && uploaded.length === 0) return;
     const msg = buildMessageText(text.trim(), uploaded);
-    const savedText = text;
     setText("");
     clearAttachments();
     setShowPicker(false);
     pendingSendRef.current = null;
     try {
       await onSendLater(msg, scheduledAt);
-    } catch (_) {
-      if (!textareaRef.current?.value) setText(savedText);
+    } catch {
+      // Back into the stored draft, too: the chat may have been left by now.
+      appendVoiceDraft(`draft:chat:${agentId}`, text);
+      const files = uploaded.map(draftAttachmentForCache);
+      safeSetItem(attachmentCacheKey, JSON.stringify(files));
+      setAttachments((prev) => [...files.map((a) => restoreDraftAttachment(a, draftUploadUrl)), ...prev]);
     }
-  }, [text, attachments, onSendLater, setText, buildMessageText, clearAttachments]);
+  }, [agentId, text, attachments, attachmentCacheKey, onSendLater, setText, buildMessageText, clearAttachments]);
 
   // Commit an edit — parent updates the queued/scheduled message and
   // clears editingMessage, which drops the composer back to the draft.
@@ -2601,7 +2605,7 @@ export default function AgentChatPage({ theme, onToggleTheme, agentId: propAgent
   // correct source state directly.
   const [sentMessages, setSentMessages] = useState([]);
   const [preSentMessages, setPreSentMessages] = useState([]);
-  const [failedMessages, setFailedMessages] = useState([]);
+  const failedMessages = useUndelivered(id);
   const messages = useMemo(
     () => [...sentMessages, ...preSentMessages],
     [sentMessages, preSentMessages],
@@ -4098,19 +4102,9 @@ export default function AgentChatPage({ theme, onToggleTheme, agentId: propAgent
 
   // Send message — backend decides tmux-immediate (QUEUED) vs PENDING
   const handleSend = async (content) => {
-    try {
-      activeToolRef.current = (null);
-      toolStartTimeRef.current = (null);
-      await sendMessage(id, content);
-      refreshMessages();
-    } catch (err) {
-      setFailedMessages((prev) => [...prev, {
-        id: `failed-${Date.now()}-${Math.random().toString(36).slice(2, 6)}`,
-        content,
-        created_at: new Date().toISOString(),
-        error: err.message || "Send failed",
-      }]);
-    }
+    activeToolRef.current = (null);
+    toolStartTimeRef.current = (null);
+    if (await deliver(id, content, () => sendMessage(id, content))) refreshMessages();
   };
 
   // Send later (queued with scheduled_at)
@@ -4166,15 +4160,9 @@ export default function AgentChatPage({ theme, onToggleTheme, agentId: propAgent
   };
   const handleCancelMessageEdit = () => setEditingMessage(null);
 
-  const handleRetryFailed = async (failedId) => {
-    const msg = failedMessages.find((m) => m.id === failedId);
-    if (!msg) return;
-    setFailedMessages((prev) => prev.filter((m) => m.id !== failedId));
-    await handleSend(msg.content);
-  };
-
-  const handleDismissFailed = (failedId) => {
-    setFailedMessages((prev) => prev.filter((m) => m.id !== failedId));
+  const handleRetryFailed = (msg) => {
+    dropUndelivered(id, msg.id);
+    handleSend(msg.content);
   };
 
   // Send a scheduled message immediately — pre-sent transition (still
@@ -4335,6 +4323,7 @@ export default function AgentChatPage({ theme, onToggleTheme, agentId: propAgent
   const isError = agent.status === "ERROR";
   const isStarting = agent.status === "STARTING";
   const compactHeader = embedded && !headerExpanded;
+  const isEmpty = messages.length + failedMessages.length === 0;
 
   let disabledReason = "";
   if (isStarting) disabledReason = "Agent is starting…";
@@ -4720,9 +4709,9 @@ export default function AgentChatPage({ theme, onToggleTheme, agentId: propAgent
           // the scroll area blank until /display/sent + /display/pre-sent
           // resolve — no placeholder bubbles.
           null
-        ) : messages.length === 0 && agent.status === "STARTING" ? (
+        ) : isEmpty && agent.status === "STARTING" ? (
           <InitializingIndicator />
-        ) : messages.length === 0 && agent.status === "IDLE" ? (
+        ) : isEmpty && agent.status === "IDLE" ? (
           <SyncPrompt agentId={id} onSync={refreshMessages} />
         ) : (
           <>
@@ -4957,11 +4946,11 @@ export default function AgentChatPage({ theme, onToggleTheme, agentId: propAgent
                         </div>
                         <div className="flex gap-2 mt-1 mr-1">
                           <button
-                            onClick={() => handleRetryFailed(msg.id)}
+                            onClick={() => handleRetryFailed(msg)}
                             className="text-xs text-accent hover:opacity-80 transition-colors"
                           >Retry</button>
                           <button
-                            onClick={() => handleDismissFailed(msg.id)}
+                            onClick={() => dropUndelivered(id, msg.id)}
                             className="text-xs text-dim hover:text-body transition-colors"
                           >Dismiss</button>
                         </div>
