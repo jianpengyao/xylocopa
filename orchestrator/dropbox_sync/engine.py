@@ -971,6 +971,19 @@ async def _record_failure(state: SyncState, progress: RunProgress, project: str,
     await asyncio.to_thread(state.error_add, project, rel, message)
 
 
+async def _has_files(client: DropboxClient, name: str) -> bool:
+    """Whether the project's folder in Dropbox has files."""
+    try:
+        answer = await client.list_folder("/" + name, recursive=True)
+    except DropboxAuthError:
+        raise
+    except DropboxError as exc:
+        if "not_found" in exc.summary:
+            return False
+        raise
+    return any(entry.get(".tag") == "file" for entry in answer["entries"])
+
+
 async def sync_project(project: dict, run_progress: RunProgress) -> None:
     """Sync a single project to Dropbox."""
     name = project["name"]
@@ -1045,6 +1058,15 @@ async def sync_project(project: dict, run_progress: RunProgress) -> None:
     )
 
     client = await _get_client()
+    # Another installation can be linked to the same account and have a project
+    # with this name. Its copy is not ours to overwrite.
+    if not known and entries and await _has_files(client, name):
+        msg = (f"Dropbox already has a folder \"{name}\" that was not made here. "
+               "Rename or delete it in Dropbox, or give this project another name.")
+        await asyncio.to_thread(state.project_stats_update, name, last_error=msg)
+        await _record_failure(state, run_progress, name, None, msg)
+        run_progress.errors += 1
+        return
     errors = 0
     files_uploaded = 0
     bytes_uploaded = 0

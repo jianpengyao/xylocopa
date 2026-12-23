@@ -142,6 +142,30 @@ async def test_fresh_upload_small_tree(tmp_path, sync_dir, fake, client_for_fake
 
 
 @pytest.mark.anyio
+async def test_the_copy_of_another_installation_stays(tmp_path, sync_dir, fake, client_for_fake):
+    """Two installations, one Dropbox account, one project name."""
+    from dropbox_sync import engine
+
+    async def sync(text):
+        engine.set_client_factory(client_for_fake)
+        project = {"name": "things", "path": _make_project(tmp_path, "things", {"a.txt": text}),
+                   "dropbox_folders": None, "dropbox_ignore": None}
+        state = engine.get_state()
+        progress = engine.RunProgress(run_id=state.run_start("test"), started_at=engine._utcnow())
+        await engine.sync_project(project, progress)
+        return fake.files["/things/a.txt"]["data"], state.project_stats_all().get("things", {}).get("last_error")
+
+    assert await sync("first") == (b"first", None)
+    assert await sync("first, changed") == (b"first, changed", None)
+
+    second = str(tmp_path / "second")
+    _seed_token(second)
+    engine.reset_for_tests(second)
+    data, error = await sync("second")
+    assert data == b"first, changed" and error.startswith('Dropbox already has a folder "things" that was not made here.')
+
+
+@pytest.mark.anyio
 async def test_unchanged_second_run(tmp_path, sync_dir, fake, client_for_fake):
     """Second sync of unchanged tree uploads nothing."""
     from dropbox_sync import engine
