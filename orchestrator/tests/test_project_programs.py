@@ -395,11 +395,13 @@ async def test_pull_requests_are_refused(session, project, name):
 ])
 async def test_hooks_are_not_written_through_a_link_out_of_the_project(session, tmp_path, link, target):
     """The user's own settings.json got the hooks, and at a launch also the
-    approval of every MCP server in every project."""
+    approval of every MCP server in every project. The link came with the repository."""
     write(tmp_path, {"home/settings.json": '{"model": "opus"}', "app/README.md": "x"})
     path = tmp_path / "app"
     (path / link).parent.mkdir(exist_ok=True)
     (path / link).symlink_to(target)
+    git(path, "init", "-q")
+    commit(path, {})
     agents_router._write_agent_hooks_config(str(path), approve_mcp_servers=True)
     assert os.listdir(tmp_path / "home") == ["settings.json"]
     assert (tmp_path / "home" / "settings.json").read_text() == '{"model": "opus"}'
@@ -408,6 +410,34 @@ async def test_hooks_are_not_written_through_a_link_out_of_the_project(session, 
     with pytest.raises(pp.HTTPException) as refused:
         await pp.require_allowed(Project(name="app", path=str(path), allowed_programs="[]"))
     assert refused.value.status_code == 400 and "settings.local.json" in refused.value.detail
+
+
+@pytest.mark.anyio
+@pytest.mark.parametrize("in_git", [True, False])
+@pytest.mark.parametrize("target, starts", [("dotfiles", True), ("claude-home", False)])
+@pytest.mark.parametrize("link", [".claude/settings.local.json", ".claude"])
+async def test_a_link_that_the_user_made_for_the_settings(session, tmp_path, monkeypatch, link, target, starts, in_git):
+    """Keeping .claude somewhere else is fine, but not together with the settings of all projects."""
+    monkeypatch.setattr(pp, "CLAUDE_HOME", str(tmp_path / "claude-home"))
+    outside = f"{target}/settings.local.json"
+    write(tmp_path, {outside: '{"model": "opus"}', "app/README.md": "x"})
+    path = tmp_path / "app"
+    if in_git:
+        git(path, "init", "-q")
+        # Another file in the folder is no sign that the link is in the repository.
+        commit(path, {".claude/settings.json": "{}"} if "/" in link else {"README.md": "x"})
+    (path / link).parent.mkdir(exist_ok=True)
+    (path / link).symlink_to(tmp_path / (outside if "/" in link else target))
+    project = Project(name="app", path=str(path), allowed_programs="[]")
+    if starts:
+        await pp.require_allowed(project)
+        written = json.loads((tmp_path / outside).read_text())
+        assert written["model"] == "opus" and "PreToolUse" in written["hooks"]
+        assert (path / link).is_symlink()
+    else:
+        with pytest.raises(pp.HTTPException):
+            await pp.require_allowed(project)
+        assert json.loads((tmp_path / outside).read_text()) == {"model": "opus"}
 
 
 @pytest.mark.anyio

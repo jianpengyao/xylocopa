@@ -29,7 +29,7 @@ from models import (
 )
 from plat import platform as _platform
 from outside_changes import HOOK_ARGUMENTS
-from project_programs import AGENT_SETTINGS, require_allowed
+from project_programs import AGENT_SETTINGS, require_allowed, settings_not_its_own
 from project_scaffolder import link_out_of_project
 from settings_file import update_claude_settings, update_json
 from schemas import (
@@ -308,7 +308,7 @@ def _write_agent_hooks_config(project_path: str, approve_mcp_servers: bool = Fal
     without its own dialog. Only for a project whose programs the user has
     allowed (project_programs.py).
     """
-    if link_out_of_project(project_path, AGENT_SETTINGS):
+    if settings_not_its_own(project_path):
         logger.warning("No hooks written in %s: %s is a link out of the project", project_path, AGENT_SETTINGS)
         return  # require_allowed() refuses every launch here
     own_hooks = _agent_hooks()
