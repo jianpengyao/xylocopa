@@ -12,6 +12,7 @@ import os
 import shutil
 import stat
 import subprocess
+import sys
 import threading
 from datetime import datetime, timedelta, timezone
 
@@ -602,6 +603,17 @@ def test_serves_without_secrets(tmp_path, monkeypatch):
     assert {env[name] for name in ("OPENAI_API_KEY", "VAPID_PRIVATE_KEY", "ANTHROPIC_API_KEY")} == {""}
     assert env["XY_REMOTE_MCP_TIER"] == "read" and env["PATH"] == os.environ["PATH"]
     assert "XY_REMOTE_MCP_NO_SECRETS" in env  # so that it isn't started a third time
+
+
+@pytest.mark.parametrize("setting, folder", [
+    (None, "/box/logs"), ("my-logs", "/box/my-logs"), ("/var/log/xylocopa", "/var/log/xylocopa")])
+def test_logs_go_where_the_settings_say(setting, folder):
+    """The same folder as that of the backend (log_config.py)."""
+    env = {**os.environ, "XYLOCOPA_ROOT": "/box", "LOG_DIR": setting}
+    done = subprocess.run([sys.executable, "-c", "import mcp_remote; print(mcp_remote.LOG_DIR)"],
+                          env={k: v for k, v in env.items() if v is not None}, capture_output=True, text=True,
+                          timeout=30, check=True, cwd=os.path.dirname(mcp_remote.__file__))
+    assert done.stdout.strip() == folder
 
 
 @pytest.mark.skipif(shutil.which("node") is None, reason="needs node")

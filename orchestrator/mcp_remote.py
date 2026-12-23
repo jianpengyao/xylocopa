@@ -71,7 +71,7 @@ import mcp_server as base  # noqa: E402
 
 STATE_DIR = (os.environ.get("XY_REMOTE_MCP_STATE_DIR")
              or os.path.join(base.XYLOCOPA_ROOT, "data", "remote_mcp"))
-LOG_DIR = os.path.join(base.XYLOCOPA_ROOT, "logs")
+LOG_DIR = os.path.join(base.XYLOCOPA_ROOT, os.environ.get("LOG_DIR", "logs"))  # as in log_config.py
 MCP_PATH = "/mcp"
 DEFAULT_PORT = 8092
 TOKEN_PREFIX = "xyr_"
