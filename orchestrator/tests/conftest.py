@@ -36,6 +36,9 @@ from sqlalchemy import create_engine, event
 from sqlalchemy.pool import NullPool
 from sqlalchemy.orm import sessionmaker
 
+# These keep the SessionLocal of their first import. If that happened in a test that
+# replaces it, all later tests of the run would get the database of that test.
+import cc_session_reconcile, cc_session_writer, display_writer, main, sync_engine, view_tracking  # noqa: E401, F401
 from models import Agent, AgentMode, AgentStatus, Base, Message, MessageRole, MessageStatus, Project, Task, TaskStatus
 
 
