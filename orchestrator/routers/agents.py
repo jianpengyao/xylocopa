@@ -2057,7 +2057,8 @@ async def stop_agent(agent_id: str, request: Request,
     # Transition linked task based on user choice
     if agent.task_id:
         _linked_task = db.get(Task, agent.task_id)
-        if _linked_task and _linked_task.status in (TaskStatus.EXECUTING, TaskStatus.COMPLETE):
+        if (_linked_task and _linked_task.agent_id in (None, agent.id)  # else a newer agent works on it
+                and _linked_task.status in (TaskStatus.EXECUTING, TaskStatus.COMPLETE)):
             if task_drop:
                 TaskStateMachine.transition(_linked_task, TaskStatus.CANCELLED, strict=False)
                 if incomplete_reason:
