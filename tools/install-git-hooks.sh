@@ -23,6 +23,9 @@
 #   post-commit — auto-rebuilds frontend/dist/ when a commit touches
 #                 frontend/ sources. Closes the "commit → forgot to
 #                 restart → serving stale dist" gap.
+#   pre-push    — stops a push that would publish a secret of this
+#                 installation (.env, tokens, keys), your home folder's
+#                 path or a file such as .env or a database.
 
 set -e
 

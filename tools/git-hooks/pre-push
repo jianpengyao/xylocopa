@@ -1,0 +1,163 @@
+#!/usr/bin/env python3
+"""Stops a push that would publish a secret, or something private, of this installation.
+
+Looks at everything that the push adds to the remote: every version of every file
+and every commit message, also of commits that a later one cleans up again. It
+stops the push at
+  - a secret in use here: from .env, the database, data/ and certs/
+  - what has the shape of a key: OpenAI, GitHub, Google, Telegram, a private key, …
+  - files that never belong into the repository: .env, keys, databases
+  - your home folder's path and the public host name of the Duet endpoint
+It says what and where, never the value itself. Installed by
+tools/install-git-hooks.sh; one push without it: git push --no-verify
+"""
+
+import glob
+import json
+import os
+import re
+import sqlite3
+import subprocess
+import sys
+import threading
+
+SECRET_NAME = re.compile(r"KEY|SECRET|TOKEN|PASSW|PASSPHRASE|WEBHOOK|CREDENTIAL", re.I)
+NOT_SECRET = re.compile(r"PUBLIC|MAX_|_TOKENS$", re.I)
+SHAPES = [(name, start.encode(), re.compile(shape.encode())) for name, start, shape in (
+    ("an OpenAI or Anthropic key", "sk-", r"\bsk-[A-Za-z0-9_-]{32,}"),
+    ("a GitHub token", "gh", r"\bgh[pousr]_[A-Za-z0-9]{36}\b"),
+    ("a GitHub token", "github_pat_", r"\bgithub_pat_[A-Za-z0-9_]{60,}"),
+    ("a Google key", "AIza", r"\bAIza[0-9A-Za-z_-]{35}"),
+    ("a Google client secret", "GOCSPX-", r"\bGOCSPX-[A-Za-z0-9_-]{28}"),
+    ("a Telegram bot token", ":AA", r"\b\d{8,10}:AA[A-Za-z0-9_-]{33}"),
+    ("a Hugging Face token", "hf_", r"\bhf_[A-Za-z0-9]{34}\b"),
+    ("a W&B key", "wandb_v", r"\bwandb_v\d_[A-Za-z0-9_]{40,}"),
+    ("an Overleaf token", "olp_", r"\bolp_[A-Za-z0-9]{30,}"),
+    ("an AWS key", "AKIA", r"\bAKIA[0-9A-Z]{16}\b"),
+    ("a Slack token", "xox", r"\bxox[abprs]-[A-Za-z0-9-]{20,}"),
+    ("a Tailscale key", "tskey-", r"\btskey-[a-z]+-[A-Za-z0-9]+-[A-Za-z0-9]+"),
+    ("a Dropbox token", "sl.", r"\bsl\.[A-Za-z0-9_.-]{100,}"),
+    ("a Duet token", "xyr_", r"\bxyr_[A-Za-z0-9_-]{43}(?![A-Za-z0-9_-])"),
+    ("a private key", "PRIVATE KEY-----", r"-----BEGIN (?:[A-Z]+ )?PRIVATE KEY-----\s*(?:\\n)?\s*[A-Za-z0-9+/=]{40,}"),
+)]
+MADE_UP = re.compile(rb"(.)\1{5}|123456|abcdef|example|placeholder|fake|dummy", re.I)
+NEVER = re.compile(r"(^|/)\.env(\.(?!example$)[^/]*)?$|\.(pem|key|p12|pfx|crt|db|sqlite3?)$", re.I)
+
+
+def git(*arguments: str) -> str:
+    return subprocess.run(["git", *arguments], stdout=subprocess.PIPE, check=True).stdout.decode("utf-8", "replace")
+
+
+def main_checkout() -> str:
+    """Where .env and data/ are, also for a push from a worktree."""
+    return os.path.dirname(os.path.abspath(git("rev-parse", "--git-common-dir").strip()))
+
+
+def in_use(root: str) -> dict:
+    """{value: what it is} of everything here that must stay private."""
+    found = {}
+
+    def add(value, what, shortest=12):
+        value = str(value or "").strip().strip("\"'")
+        if len(value) >= shortest and not re.search(r"\s", value):
+            found.setdefault(value.encode(), what)
+
+    def read(*path) -> str:
+        try:
+            with open(os.path.join(root, *path), encoding="utf-8", errors="replace") as file:
+                return file.read()
+        except OSError:
+            return ""
+
+    for line in read(".env").splitlines():
+        name, equals, value = line.strip().removeprefix("export ").partition("=")
+        name = name.strip()
+        if equals and not name.startswith("#"):
+            if name == "XY_REMOTE_MCP_PUBLIC_HOST":
+                add(value.split(" #")[0], "the public host name of the Duet endpoint")
+            elif SECRET_NAME.search(name) and not NOT_SECRET.search(name):
+                add(value.split(" #")[0], f"{name} from .env")
+    for path in (("data", "remote_mcp", "backend_session.json"), ("data", "dropbox", "token.json")):
+        try:
+            values = json.loads(read(*path) or "{}")
+        except ValueError:
+            continue
+        for name, value in values.items() if isinstance(values, dict) else ():
+            if re.search("token|secret", name) and isinstance(value, str):
+                add(value, f"{name} from {'/'.join(path)}", shortest=20)
+    database = os.path.join(root, "data", "orchestrator.db")
+    if os.path.exists(database):
+        try:
+            with sqlite3.connect(f"file:{database}?mode=ro", uri=True, timeout=5) as db:
+                for name, value in db.execute("SELECT key, value FROM system_config WHERE key IN ('jwt_secret', 'password_hash')"):
+                    add(value, f"{name} from the database")
+        except sqlite3.Error as error:
+            print(f"pre-push: the secrets in the database were not compared ({error})", file=sys.stderr)
+    for path in glob.glob(os.path.join(root, "certs", "*.key")):
+        lines = [line for line in read(path).splitlines() if "-----" not in line]
+        add(lines[len(lines) // 2] if lines else "", f"the key in certs/{os.path.basename(path)}", shortest=40)
+    home = os.path.expanduser("~")
+    if home.count("/") > 1 and os.path.basename(home) not in ("user", "ubuntu", "you", "runner"):  # as in sample paths
+        add(home, "the path of your home folder", shortest=8)
+    return found
+
+
+def problems(data: bytes, private: dict) -> set:
+    found = {what for value, what in private.items() if value in data}
+    for what, start, shape in SHAPES:
+        if start in data:
+            values = [match[0] for match in shape.finditer(data)]
+            # One that is in use has its name in the list already.
+            if any(not MADE_UP.search(value) and not any(known in value for known in private) for value in values):
+                found.add(f"what looks like {what}")
+    return found
+
+
+def new_objects(remote: str, pushed: list) -> dict:
+    """{object: path} of what the remote doesn't have yet."""
+    known = [f"--remotes={remote}"] if remote in git("remote").split() else []
+    there = subprocess.run(["git", "cat-file", "--batch-check=%(objectname)"], input="\n".join(r for _, r in pushed).encode(),
+                           stdout=subprocess.PIPE, check=True).stdout.decode().splitlines()
+    out = git("rev-list", "--objects", *(local for local, _ in pushed), "--not", *known,
+              *(line for line in there if " " not in line))
+    return {name: path for name, _, path in (line.partition(" ") for line in out.splitlines())}
+
+
+def main() -> int:
+    remote = sys.argv[1] if len(sys.argv) > 1 else "origin"
+    pushed = [(line[1], line[3]) for line in map(str.split, sys.stdin) if len(line) == 4 and line[1].strip("0")]
+    if not pushed:
+        return 0  # only deletes
+    objects = new_objects(remote, pushed)
+    # An annotated tag has a message, too; rev-list lists it as an object.
+    private = in_use(main_checkout())
+    found = {}
+    reader = subprocess.Popen(["git", "cat-file", "--batch"], stdin=subprocess.PIPE, stdout=subprocess.PIPE)
+
+    def ask():
+        with reader.stdin as pipe:
+            pipe.write("".join(f"{name}\n" for name in objects).encode())
+    threading.Thread(target=ask, daemon=True).start()
+    for name, path in objects.items():
+        _, kind, size = reader.stdout.readline().split()
+        data = reader.stdout.read(int(size) + 1)
+        if kind == b"tree":
+            continue
+        where = f"{path} ({name[:10]})" if kind == b"blob" else f"the message of {kind.decode()} {name[:10]}"
+        for what in problems(data, private):
+            found.setdefault(what, []).append(where)
+        if kind == b"blob" and NEVER.search(path):
+            found.setdefault("a file that must stay here", []).append(where)
+    if not found:
+        return 0
+    print("\nPush stopped. It would publish:", file=sys.stderr)
+    for what, places in sorted(found.items()):
+        print(f"  - {what}: {', '.join(places[:5])}{f' and {len(places) - 5} more' if len(places) > 5 else ''}", file=sys.stderr)
+    print("\nTake it out of the commits that aren't pushed yet; one more commit on top isn't enough, because the\n"
+          "earlier ones get published, too. `git log --find-object=<id>` names the commit of a file.\n"
+          "If this is a false alarm: git push --no-verify (agents: ask the user first).\n", file=sys.stderr)
+    return 1
+
+
+if __name__ == "__main__":
+    sys.exit(main())
