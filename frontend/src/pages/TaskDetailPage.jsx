@@ -88,13 +88,16 @@ export default function TaskDetailPage({ theme, onToggleTheme }) {
   }, [id]);
 
   const toast = useToast();
+  /** Returns whether it worked. */
   const doAction = async (fn, ...args) => {
     setActionLoading(true);
     try {
       await fn(...args);
       await load();
+      return true;
     } catch (err) {
       toast.error(err.message);
+      return false;
     } finally {
       setActionLoading(false);
     }
@@ -119,9 +122,7 @@ export default function TaskDetailPage({ theme, onToggleTheme }) {
     if (editProject && editProject !== task.project_name) updates.project_name = editProject;
     const origNotify = toLocalInputValue(task.notify_at);
     if (editNotifyAt !== origNotify) updates.notify_at = editNotifyAt ? new Date(editNotifyAt).toISOString() : null;
-    if (Object.keys(updates).length > 0) {
-      await doAction(updateTaskV2, id, updates);
-    }
+    if (Object.keys(updates).length > 0 && !(await doAction(updateTaskV2, id, updates))) return;
     clearAllDrafts();
     setEditMode(false);
   };
