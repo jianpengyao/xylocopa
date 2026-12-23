@@ -101,6 +101,7 @@ import { useToast } from "../contexts/ToastContext";
 import ChatSkeleton from "../components/skeletons/ChatSkeleton";
 import { agentBriefCache, processedSuggestionsCache, pendingSuggestionsCache } from "../lib/detailCache";
 import { consumePrefetch } from "../lib/chatPrefetch";
+import { createFreshFetch } from "../lib/freshFetch";
 import { focusTargetId } from "../lib/chatFocus";
 import { designPx } from "../lib/textScale";
 
@@ -2565,6 +2566,7 @@ function AgentChat({ id, embedded, onClose, onNavigateAgent }) {
   // immediately without waiting for fetchAgent. Full agent data still
   // arrives via loadData() and overwrites this seed.
   const [agent, setAgent] = useState(() => agentBriefCache.get(id) || null);
+  const [freshFetch] = useState(createFreshFetch);
   const [taskData, setTaskData] = useState(null);
   // Split source-of-truth: sentMessages mirrors /display/sent (file-backed,
   // append-only, byte-incremental); preSentMessages mirrors /display/pre-sent
@@ -2912,7 +2914,7 @@ function AgentChat({ id, embedded, onClose, onNavigateAgent }) {
       // status to old values (root cause of the apply-bubble disappearing
       // and the Generating/Ready bubble jumping).
       if (cachedBrief && !initialLoadDone.current) {
-        setAgent(cachedBrief);
+        setAgent((prev) => (prev?.id === id ? prev : cachedBrief));
         // briefCache already has task_id — fetch the task in parallel with
         // the background fetchAgent so the Task chip lands at the same time
         // as messages, not a frame later.
@@ -2940,7 +2942,7 @@ function AgentChat({ id, embedded, onClose, onNavigateAgent }) {
       // "Failed to load" toast when display data already rendered fine.
       let agentData = null;
       try {
-        agentData = await fetchAgent(id, { includeSubagents: false });
+        agentData = await freshFetch.fetch(() => fetchAgent(id, { includeSubagents: false }));
       } catch (err) {
         if (controller.signal.aborted) return;
         if (!cachedBrief) throw err; // cold cache → propagate to outer catch
@@ -2981,7 +2983,7 @@ function AgentChat({ id, embedded, onClose, onNavigateAgent }) {
     } finally {
       if (!controller.signal.aborted) setLoading(false);
     }
-  }, [id, showToast, location.search]);
+  }, [id, showToast, location.search, freshFetch]);
 
   // Load older sent messages (scroll-up pagination). Pre-sent state is
   // unaffected — it's a fixed-size snapshot, not paginated.
@@ -3082,7 +3084,7 @@ function AgentChat({ id, embedded, onClose, onNavigateAgent }) {
   // into one render — the user advances the cursor via loadNewerMessages.
   const refreshMessages = useCallback(async () => {
     try {
-      const agentData = await fetchAgent(id, { includeSubagents: false });
+      const agentData = await freshFetch.fetch(() => fetchAgent(id, { includeSubagents: false }));
       if (!agentData || !agentData.id) return;
       setAgent((prev) => (sameAgentRecord(prev, agentData) ? prev : agentData));
 
@@ -3101,7 +3103,7 @@ function AgentChat({ id, embedded, onClose, onNavigateAgent }) {
     } catch {
       // Transient errors during polling — silently ignore
     }
-  }, [id, applySentData, applyPreSentData]);
+  }, [id, applySentData, applyPreSentData, freshFetch]);
 
   // Initial load + clear notification flag for this agent
   useEffect(() => {
@@ -3956,6 +3958,7 @@ function AgentChat({ id, embedded, onClose, onNavigateAgent }) {
           patch.name = event.data.name;
         }
         setAgent((prev) => prev ? { ...prev, ...patch } : prev);
+        freshFetch.told(id, patch);
       }
       if (status !== "EXECUTING" && status !== "IDLE") {
         activeToolRef.current = (null);
