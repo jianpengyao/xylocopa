@@ -78,6 +78,21 @@ async def test_link_to_endless_data(client, folder, little_memory, target):
 
 
 @pytest.mark.anyio
+async def test_wildcards_in_a_long_line(client, folder):
+    line = '{"name": "item", "value": 1, "type": "point"}, ' * 120
+    (folder / "a.json").write_text(line)
+    (folder / "later").mkdir()
+    (folder / "later" / "b.json").write_text(line + "zebra")
+
+    found = await _search(client, "name*val?e*type*zebra")
+
+    # The search gives up after 4 seconds.
+    assert found["truncated"] is False
+    assert found["content_matches"] == [{"path": "later/b.json", "matches": [{"line": 1, "text": line + "zebra"}]}]
+    assert (await _search(client, "*?"))["content_matches"] == []
+
+
+@pytest.mark.anyio
 async def test_named_pipe(client, folder):
     """Opening one waits until somebody writes to it."""
     pipe = folder / "notes.txt"

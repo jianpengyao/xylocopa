@@ -2732,29 +2732,27 @@ def search_project_files(
     ql = q.lower()
     deadline = _time.monotonic() + _SEARCH_TIME_BUDGET_SEC
 
-    # Wildcard handling: glob-style * and ? compiled to a regex once.
-    has_wildcard = "*" in q or "?" in q
-    pattern_re = None
-    if has_wildcard and q.strip("*?"):
-        # Translate glob to regex: escape literal chars, then * → .*?, ? → .
-        parts = q.replace("?", "*").split("*")  # split on either wildcard
-        # Re-derive piece boundaries handling both wildcards
-        import re as _re
-        regex_parts = []
-        i = 0
-        for ch in q:
-            if ch == "*":
-                regex_parts.append(".*?")
-            elif ch == "?":
-                regex_parts.append(".")
-            else:
-                regex_parts.append(_re.escape(ch))
-        pattern_re = _re.compile("".join(regex_parts), _re.IGNORECASE)
+    # "*" stands for any text and "?" for one character. The parts between "*" are
+    # looked for one after the other: as one pattern with ".*?" between them, a long
+    # line took minutes, and the whole server stood still.
+    parts = []
+    if ("*" in q or "?" in q) and q.strip("*?"):
+        parts = [re.compile(".".join(map(re.escape, part.split("?"))), re.IGNORECASE)
+                 for part in q.split("*") if part]
 
-    def _matches(text: str) -> bool:
-        if pattern_re is not None:
-            return pattern_re.search(text) is not None
-        return ql in text.lower()
+    def _find(text: str) -> tuple[int, int] | None:
+        """Start and end of the first match."""
+        if not parts:
+            start = text.lower().find(ql)
+            return (start, start + len(q)) if start >= 0 else None
+        start, end = None, 0
+        for part in parts:
+            m = part.search(text, end)
+            if m is None:
+                return None
+            start = m.start() if start is None else start
+            end = m.end()
+        return start, end
 
     name_matches: list[str] = []
     content_matches: list[dict] = []
@@ -2782,7 +2780,7 @@ def search_project_files(
                 continue
 
             # File-name match (any file, not just text)
-            if _matches(rel) and len(name_matches) < limit:
+            if _find(rel) and len(name_matches) < limit:
                 name_matches.append(rel)
 
             # Content match (text-like files only, size-limited)
@@ -2802,19 +2800,13 @@ def search_project_files(
                     # Files in /proc say they are empty and may never end, too.
                     lines = io.StringIO(f.read(_SEARCH_MAX_FILE_SIZE))
                     for i, line in enumerate(lines, 1):
-                        if _matches(line):
+                        found = _find(line)
+                        if found:
                             text = line.rstrip("\n")
                             if len(text) > 240:
                                 # Center snippet around first match
-                                if pattern_re is not None:
-                                    m = pattern_re.search(text)
-                                    idx, mlen = (m.start(), m.end() - m.start()) if m else (0, 0)
-                                else:
-                                    idx, mlen = text.lower().find(ql), len(q)
-                                if idx < 0:
-                                    idx, mlen = 0, 0
-                                start = max(0, idx - 80)
-                                end = min(len(text), idx + mlen + 160)
+                                start = max(0, found[0] - 80)
+                                end = min(len(text), found[1] + 160)
                                 text = ("..." if start > 0 else "") + text[start:end] + ("..." if end < len(line) else "")
                             matches.append({"line": i, "text": text})
                             if len(matches) >= 3:
