@@ -489,58 +489,32 @@ def task_create(
 ) -> str:
     """Create a task in the Xylocopa inbox.
 
-    Tasks land in INBOX status. The user can promote/queue them in the web UI.
+    It waits there (status INBOX) until the user starts it in the web app, or
+    task_dispatch does. The agent that then works on it sees only the title and
+    the description, usually in a new git worktree without uncommitted changes.
+    Write down what it needs from this chat: the files, what was decided, and
+    how to tell that it is done.
 
-    IMPORTANT — always set the classification tags (model, effort) when
-    creating a task. Leaving them empty falls back to project defaults, which
-    loses the per-task judgment about complexity and which model tier fits
-    the work. Pick deliberately:
+    Set model and effort by how hard this task is.
 
       model:
-        - claude-haiku-4-5-20251001  → trivial scripts, single-file edits,
-                                       no cross-module reasoning needed
-        - claude-haiku-5-5            → latest Haiku: same trivial/scoped
-                                       work, 1M context, $0.10/$0.50 for
-                                       prompts up to 100K tokens (5x above
-                                       that, per request)
-        - claude-sonnet-5             → previous Sonnet tier; same price as
-                                       Sonnet 5.6
-        - claude-sonnet-5-5           → previous Sonnet tier; same price as
-                                       Sonnet 5.6
-        - claude-sonnet-5-6           → latest Sonnet: most implementation
-                                       work — bug fixes, small features,
-                                       refactors with clear scope, frontend
-                                       tweaks; 1M context, $2/$10
-        - claude-opus-4-6             → architectural decisions, multi-file
-                                       redesigns, debugging across layers,
-                                       anything needing deep reasoning
-        - claude-opus-4-7             → same as 4-6, a newer tier
-        - claude-opus-4-8             → previous Opus tier; high-stakes work
-        - claude-opus-5               → previous Opus tier; same price as 4.8
-        - claude-opus-5-5             → previous Opus tier; same price as
-                                       Opus 5.6
-        - claude-opus-5-6             → latest Opus tier and the default:
-                                       1M context, cheaper than Opus 5
-                                       ($4/$20 vs $5/$25), go-to for
-                                       complex agentic coding
-        - claude-fable-5              → earlier flagship (~2.5x cost of
-                                       Opus 5.6)
-        - claude-fable-5-1            → previous flagship point release;
-                                       same price tier as Fable 5
-        - claude-fable-5-2            → latest flagship and most capable,
-                                       for the hardest tasks; cheaper than
-                                       Fable 5.1 ($8/$40 vs $10/$50),
-                                       ~2x cost of Opus 5.6
+        - claude-haiku-5-5   → trivial, contained edits; by far the cheapest
+        - claude-sonnet-5-6  → bug fixes, small features and refactors with a
+                               clear scope; half the price of Opus
+        - claude-opus-5-6    → the default: work across files and layers,
+                               design decisions, anything not clear yet
+        - claude-fable-5-2   → only the hardest tasks; twice the price of Opus
+      Older models work, too, if the user names one, e.g. claude-opus-4-8. For
+      an unknown id you get the list of valid ones.
 
-      effort:
-        - low      → < 1 hour, well-scoped (~30 lines or contained tweak)
-        - medium   → 1-3 hours, multiple files but bounded
-        - high     → half-day, cross-cutting changes with research
-        - xhigh    → full day, requires design + implementation + testing
-        - max      → multi-day, needs scope decomposition
-        - ultracode → xhigh + standing multi-agent workflow orchestration
-                     (claude --effort ultracode). Very token-heavy — pick
-                     only when the user explicitly asks for ultracode
+      effort is how much the model thinks, not how long a person would need:
+        - low        → simple and fully described
+        - medium     → normal work; the default of the models above
+        - high       → hard problems, or several parts that must fit together
+        - xhigh      → the hardest long tasks
+        - max        → far more tokens than xhigh, often for a small gain
+        - ultracode  → xhigh and many agents at once; very token-heavy, only
+                       when the user asks for ultracode
 
     Args:
         title: Short task title (required, max 300 chars).
@@ -549,10 +523,12 @@ def task_create(
             which covers worktree subdirectories). Pass explicitly if you
             want a task in a project other than the one you're in.
         description: Longer task body (optional, markdown supported).
-        model: Claude model id (see guidance above). Empty = project default.
-        effort: low | medium | high | xhigh | max | ultracode (see
-            guidance above). Empty = project default.
-        priority: 0 (normal) or 1 (high). Default 0.
+        model: Claude model id. Empty = the project's default model, which may
+            be an older one (see project_get).
+        effort: low | medium | high | xhigh | max | ultracode. Empty = Claude
+            Code's default for the model.
+        priority: 0 (normal) or 1 (high). Only a note: it doesn't change when
+            the task starts.
     """
     # Lazy imports so read-only callers don't pay the cost
     from pydantic import ValidationError
@@ -723,9 +699,10 @@ def task_dispatch(task_id: str) -> str:
     """Queue a task for execution by transitioning it to PENDING.
 
     The orchestrator's background poller picks up PENDING tasks within a
-    few seconds and spawns a tmux agent to run them. Use this after a task
-    has been created (INBOX) and fully specified, or to retry a FAILED/
-    TIMEOUT task (the state machine permits FAILED/TIMEOUT → PENDING).
+    few seconds and spawns a tmux agent to run them. Use this when the user
+    wants a task from the INBOX to run, or to retry a FAILED/TIMEOUT task
+    (the state machine permits FAILED/TIMEOUT → PENDING). A task that was only
+    to be noted down stays in the INBOX.
 
     If the project's own files start programs that the user has not allowed,
     the task goes back to INBOX and task_get shows why. Only the user can
@@ -733,7 +710,7 @@ def task_dispatch(task_id: str) -> str:
 
     Prerequisites:
         - task must exist
-        - task must have a project_name
+        - task must have a project
         - task must have a title
         - current status must be one that can transition to PENDING
           (typically INBOX, FAILED, TIMEOUT)
@@ -751,7 +728,7 @@ def task_dispatch(task_id: str) -> str:
             return f"Task {task_id} not found."
 
         if not task.project_name:
-            return f"Task {task_id} has no project_name set; cannot dispatch."
+            return f"Task {task_id} has no project; cannot dispatch. Set one with task_update."
         if not task.title:
             return f"Task {task_id} has no title set; cannot dispatch."
 
