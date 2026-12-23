@@ -66,6 +66,19 @@ async def test_what_claude_code_writes_for_itself_is_not_shown(claude):  # noqa:
 
 
 @pytest.mark.anyio
+async def test_a_text_that_grows_stays_one_message(claude):  # noqa: F811
+    claude.write(user("u2", "Go on"), says("a2", "First."))
+    await claude.hook("PreToolUse", tool_name="Read", tool_use_id="t2")
+    await until(lambda: claude.chat()[-1] == "First.")
+    claude.write(says("a3", "Second."), turn_end("s2"))
+    await claude.hook("Stop")
+    await until(lambda: claude.pushes)
+    assert claude.chat()[2:] == ["Go on", "First.\n\nSecond."]
+    assert claude.pushes == ["First.\n\nSecond."]
+    assert claude.agent().last_message_preview == "First.\n\nSecond."
+
+
+@pytest.mark.anyio
 async def test_a_limit_that_is_reached_is_told(claude):  # noqa: F811
     limit = {**says("a2", "You've hit your limit, resets 3am"), "isApiErrorMessage": True, "error": "rate_limit"}
     claude.write(user("u2", "Go on"), limit, turn_end("s2"))
