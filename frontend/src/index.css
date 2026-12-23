@@ -756,11 +756,11 @@ html { font-size: calc(var(--td-text-scale, 1) * 100%); }
   --color-zinc-500: #546259;
   --color-blue-300: #2b5f86;
   --color-blue-400: #2b5f86;
-  --color-indigo-400: #4b4f9e;
-  --color-indigo-500: #4b4f9e;
+  --color-indigo-400: #2b6455;   /* "Save" and "set aside" are the app's green */
+  --color-indigo-500: #2b6455;
   --color-violet-400: #6d4a94;
-  --color-purple-400: #7a4a7e;
-  --color-purple-500: #7a4a7e;
+  --color-purple-400: #4c5b54;   /* the worktree chip needs nobody */
+  --color-purple-500: #4c5b54;
 }
 
 .theme-pine {
@@ -841,9 +841,11 @@ html { font-size: calc(var(--td-text-scale, 1) * 100%); }
   --color-red-400: #ff8fa0;
   --color-blue-300: #8fbbdd;
   --color-blue-400: #8fbbdd;
-  --color-indigo-400: #a9b0f0;
+  --color-indigo-400: #7cc4ae;
+  --color-indigo-500: #2f7a67;   /* only filled, under white */
   --color-violet-400: #bfa6ea;
-  --color-purple-400: #cfa3d3;
+  --color-purple-400: #b0bbb3;
+  --color-purple-500: #b0bbb3;
 }
 
 /* What needs the user now. The other palettes keep the colors of the classes
@@ -866,6 +868,7 @@ html:is(.theme-cream, .theme-pine):not(.eink) .needs-you .bg-amber-400 { backgro
 html:is(.theme-cream, .theme-pine):not(.eink) .ring-amber-400 { --tw-ring-color: var(--color-attn); }
 /* "Auto" and "Task" are on nearly every row and need nobody. */
 html:is(.theme-cream, .theme-pine):not(.eink) .tag-quiet { background-color: var(--color-elevated); color: var(--color-label); }
+html.theme-pine:not(.eink) .bg-indigo-500:hover { background-color: #368070; }
 html.theme-cream:not(.eink) .icon-gold { color: #a77c10; }
 html.theme-cream:not(.eink) .bg-amber-500:not(.needs-you, .needs-you *) { background-color: #8f6a0c; }
 /* half-transparent small print would be too pale on cream */
