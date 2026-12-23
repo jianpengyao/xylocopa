@@ -112,6 +112,16 @@ async def test_the_switch_on_the_page(received, client, before):
     assert ("other: 1" in telemetry.CONFIG_FILE.read_text()) == ("other" in before)
 
 
+@pytest.mark.anyio
+@pytest.mark.parametrize("body", [{}, {"enabled": "false"}, {"enabled": None}, []])
+async def test_only_a_clear_yes_turns_it_on(received, client, body):
+    """An empty request, or one with a text, turned it on."""
+    await client.post("/api/telemetry", json={"enabled": False})
+    assert (await client.post("/api/telemetry", json=body)).status_code == 400
+    _heartbeat()
+    assert not received
+
+
 @pytest.mark.parametrize("trouble", ["nobody listens", "server error", "no folder"])
 def test_a_failure_disturbs_nobody(received, monkeypatch, tmp_path, capsys, trouble):
     if trouble == "nobody listens":

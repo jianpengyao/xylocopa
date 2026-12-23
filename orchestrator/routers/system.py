@@ -392,7 +392,9 @@ async def set_telemetry_status(request: Request):
     """Toggle telemetry via ~/.xylocopa/config.yaml. Body: {"enabled": bool}."""
     import telemetry
     body = await request.json()
-    enabled = bool(body.get("enabled", True))
+    enabled = body.get("enabled") if isinstance(body, dict) else None
+    if not isinstance(enabled, bool):
+        raise HTTPException(status_code=400, detail="enabled must be true or false")
     return telemetry.set_enabled(enabled)
 
 
