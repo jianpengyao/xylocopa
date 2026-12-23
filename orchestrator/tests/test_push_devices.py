@@ -59,8 +59,8 @@ def sent(db_engine, monkeypatch):
 
     monkeypatch.setattr(database, "SessionLocal",
                         sessionmaker(bind=db_engine, autoflush=False, expire_on_commit=False))
-    monkeypatch.setattr(push, "VAPID_PRIVATE_KEY", "test-private")
-    monkeypatch.setattr(push, "VAPID_PUBLIC_KEY", "test-public")
+    monkeypatch.setattr(push.config, "VAPID_PRIVATE_KEY", "test-private")
+    monkeypatch.setattr(push.config, "VAPID_PUBLIC_KEY", "test-public")
     monkeypatch.setattr(push, "_push_pool", _InlinePool())
 
     calls = _Calls()
@@ -357,7 +357,7 @@ async def test_test_push_unknown_endpoint_404(client, sent):
 
 @pytest.mark.anyio
 async def test_test_push_without_vapid_503(client, db_session, sent, monkeypatch):
-    monkeypatch.setattr(push, "VAPID_PRIVATE_KEY", "")
+    monkeypatch.setattr(push.config, "VAPID_PRIVATE_KEY", "")
     _add_sub(db_session, "https://push.example/dev")
     resp = await client.post("/api/push/test", json={"endpoint": "https://push.example/dev"})
     assert resp.status_code == 503

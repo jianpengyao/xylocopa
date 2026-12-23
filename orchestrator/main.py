@@ -236,6 +236,9 @@ async def lifespan(app: FastAPI):
     # rewrites it); pm2 may hand us an older snapshot of it.
     sync_disable_auth_from_env_file()
 
+    from push import ensure_vapid_keys
+    ensure_vapid_keys()
+
     # Ensure a tmux server is running before any agent resume/launch.
     #
     # Root cause (confirmed May 2026): tmux servers forked from pm2's
