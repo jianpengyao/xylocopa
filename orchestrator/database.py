@@ -657,28 +657,38 @@ def init_db():
                 ))
             conn.commit()
 
+        # The two fixes below read every message, so they only run until the
+        # unique index is in place. With it there can be no duplicates.
+        _uq_sql = ("CREATE UNIQUE INDEX uq_messages_agent_jsonl_uuid "
+                   "ON messages(agent_id, jsonl_uuid) WHERE jsonl_uuid IS NOT NULL")
+        _uq_now = conn.execute(text(
+            "SELECT sql FROM sqlite_master WHERE type = 'index' AND name = 'uq_messages_agent_jsonl_uuid'"
+        )).scalar()
+        _uq_missing = " ".join((_uq_now or "").split()) != _uq_sql
+
         # --- Fix 5: Deduplicate existing rows with same (agent_id, jsonl_uuid) ---
         # Keep the best row per group: prefer non-null metadata, longer content,
         # later timestamps, smaller id as tie-breaker.
-        conn.execute(text("""
-            DELETE FROM messages WHERE id IN (
-                SELECT id FROM (
-                    SELECT id,
-                        ROW_NUMBER() OVER (
-                            PARTITION BY agent_id, jsonl_uuid
-                            ORDER BY
-                                CASE WHEN metadata IS NOT NULL THEN 0 ELSE 1 END,
-                                LENGTH(content) DESC,
-                                completed_at DESC NULLS LAST,
-                                delivered_at DESC NULLS LAST,
-                                id ASC
-                        ) AS rn
-                    FROM messages
-                    WHERE jsonl_uuid IS NOT NULL
-                ) ranked WHERE rn > 1
-            )
-        """))
-        conn.commit()
+        if _uq_missing:
+            conn.execute(text("""
+                DELETE FROM messages WHERE id IN (
+                    SELECT id FROM (
+                        SELECT id,
+                            ROW_NUMBER() OVER (
+                                PARTITION BY agent_id, jsonl_uuid
+                                ORDER BY
+                                    CASE WHEN metadata IS NOT NULL THEN 0 ELSE 1 END,
+                                    LENGTH(content) DESC,
+                                    completed_at DESC NULLS LAST,
+                                    delivered_at DESC NULLS LAST,
+                                    id ASC
+                            ) AS rn
+                        FROM messages
+                        WHERE jsonl_uuid IS NOT NULL
+                    ) ranked WHERE rn > 1
+                )
+            """))
+            conn.commit()
 
         # Clean up any remaining hook-* UUID messages (legacy from when
         # hooks created messages directly)
@@ -690,15 +700,10 @@ def init_db():
         # --- Fix 2: Unique partial index on (agent_id, jsonl_uuid) ---
         # Prevents duplicate message rows even if application-level dedup fails.
         # Drop the old index (with hook-% exclusion) and create a simpler one.
-        conn.execute(text("""
-            DROP INDEX IF EXISTS uq_messages_agent_jsonl_uuid
-        """))
-        conn.execute(text("""
-            CREATE UNIQUE INDEX IF NOT EXISTS uq_messages_agent_jsonl_uuid
-            ON messages(agent_id, jsonl_uuid)
-            WHERE jsonl_uuid IS NOT NULL
-        """))
-        conn.commit()
+        if _uq_missing:
+            conn.execute(text("DROP INDEX IF EXISTS uq_messages_agent_jsonl_uuid"))
+            conn.execute(text(_uq_sql))
+            conn.commit()
 
         # --- Add tool_use_id and session_seq columns to messages ---
         msg_cols_new = _table_columns(conn, "messages")
@@ -762,22 +767,24 @@ def init_db():
             logger.warning("Could not backfill tool_use_id (JSON1 unavailable?): %s", e)
 
         # --- Backfill session_seq from existing ordering ---
+        # New messages of the web UI have none, so this runs at every start:
+        # only number the agents that have such messages.
         _unfilled_seq = conn.execute(text(
             "SELECT COUNT(*) FROM messages WHERE session_seq IS NULL"
         )).scalar()
         if _unfilled_seq:
             conn.execute(text("""
-                UPDATE messages SET session_seq = (
-                    SELECT rn - 1 FROM (
-                        SELECT id,
-                            ROW_NUMBER() OVER (
-                                PARTITION BY agent_id
-                                ORDER BY COALESCE(delivered_at, '9999-12-31'), created_at
-                            ) AS rn
-                        FROM messages
-                    ) ranked
-                    WHERE ranked.id = messages.id
-                )
+                UPDATE messages SET session_seq = sub.rn - 1
+                FROM (
+                    SELECT id,
+                           ROW_NUMBER() OVER (
+                               PARTITION BY agent_id
+                               ORDER BY COALESCE(delivered_at, '9999-12-31'), created_at
+                           ) AS rn
+                    FROM messages
+                    WHERE agent_id IN (SELECT agent_id FROM messages WHERE session_seq IS NULL)
+                ) sub
+                WHERE messages.id = sub.id
             """))
             conn.commit()
             logger.info("Backfilled session_seq for %d messages", _unfilled_seq)
