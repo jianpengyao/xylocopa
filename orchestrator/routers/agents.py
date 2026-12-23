@@ -669,7 +669,7 @@ async def launch_tmux_agent(request: Request, db: Session = Depends(get_db)):
     """
     body = await request.json()
     project_name = body.get("project")
-    prompt = body.get("prompt", "").strip()
+    prompt = (body.get("prompt") or "").strip()
     model = body.get("model")
     effort = body.get("effort")
     worktree = body.get("worktree")
@@ -690,6 +690,8 @@ async def launch_tmux_agent(request: Request, db: Session = Depends(get_db)):
         raise HTTPException(status_code=400, detail="Project is required")
 
     proj = get_project_or_404(db, project_name)
+    if proj.archived:
+        raise HTTPException(status_code=400, detail="Cannot create agents for archived projects — activate first")
     if not os.path.isdir(proj.path):
         raise HTTPException(status_code=400, detail="Project directory not found on disk")
 
@@ -700,7 +702,7 @@ async def launch_tmux_agent(request: Request, db: Session = Depends(get_db)):
     tmux_session = tmux_session_name(agent_hex)
 
     # Resolve worktree name: "auto" → GPT-generated branch name
-    if worktree == "auto" and prompt:
+    if worktree == "auto":
         worktree = _generate_worktree_name_local(prompt)
 
     await require_allowed(proj, worktree)
