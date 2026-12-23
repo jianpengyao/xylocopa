@@ -14,6 +14,7 @@ import pytest
 import agent_dispatcher
 import main
 import session_cache
+import sync_engine  # noqa: F401  now, not first in a test that has another database.SessionLocal
 from display_writer import _display_path
 from models import Agent, AgentStatus, Message, MessageRole, Project
 from permissions import PermissionManager
