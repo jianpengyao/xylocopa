@@ -548,7 +548,7 @@ def pre_sent_update(agent_id: str, msg_id: str, patch: dict) -> None:
         if not (current.get("_pre_sent") or current.get("_pre")):
             raise KeyError(
                 f"pre_sent_update: msg {msg_id} is not a pre-sent "
-                "entry (no _pre_sent marker) — caller must use update_last"
+                "entry (no _pre_sent marker), caller must use update_last"
             )
         merged = dict(current)
         # Drop legacy field if present so the rewritten line carries the

@@ -500,7 +500,7 @@ def main(argv: list[str] | None = None) -> int:
     parser.add_argument("--apply", action="store_true",
                         help="Delete orphan project rows, FK orphans, and "
                              "starred_sessions with missing JSONL. Files and "
-                             "stale agents are NOT touched — see orphan_cleanup.")
+                             "stale agents are NOT touched, see orphan_cleanup.")
     parser.add_argument("--json", action="store_true",
                         help="Emit scan result as JSON (no text report).")
     parser.add_argument("--trash-days", type=int, default=TRASH_STALE_DAYS,
@@ -529,7 +529,7 @@ def main(argv: list[str] | None = None) -> int:
             for k, v in applied.items():
                 print(f"  {k}: {v}")
         else:
-            print("\n(dry run — re-run with --apply to delete orphan rows)")
+            print("\n(dry run: run it again with --apply to delete orphan rows)")
     finally:
         db.close()
 

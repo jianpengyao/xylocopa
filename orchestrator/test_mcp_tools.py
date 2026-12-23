@@ -202,7 +202,7 @@ def main() -> int:
         _expect_in("task_counts: filter by project", "INBOX: 1", out)
 
         out = mcp.task_dispatch(task_id=task_id)
-        _expect_in("task_dispatch: queues task", "queued for dispatch", out)
+        _expect_in("task_dispatch: queues task", "waiting to start", out)
 
         out = mcp.task_dispatch(task_id=task_id)
         _expect_in("task_dispatch: idempotent on PENDING", "already PENDING", out)
@@ -270,7 +270,7 @@ def main() -> int:
         out_old_dispatch = mcp.dispatch_task(task_id=alias_task2)
         _check(
             "alias: dispatch_task behaves like task_dispatch",
-            "queued for dispatch" in out_old_dispatch,
+            "waiting to start" in out_old_dispatch,
             out_old_dispatch,
         )
 

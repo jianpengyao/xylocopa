@@ -67,7 +67,7 @@ def test_exactly_what_is_sent(received, capsys):
     assert set(headers) == {"Host", "Connection", "Accept-Encoding", "Content-Type", "Content-Length", "User-Agent"}
     assert headers["User-Agent"] == f"Tidier/{first['version']}"
     assert second["install_id"] == first["install_id"]
-    assert capsys.readouterr().out.count("anonymous heartbeat") == 1  # says so, the first time
+    assert capsys.readouterr().out.count("anonymous ping") == 1  # says so, the first time
 
 
 @pytest.mark.parametrize("value", ["0", "false", "No", " OFF "])

@@ -669,7 +669,7 @@ async def batch_process_tasks(request: Request, db: Session = Depends(get_db)):
     )
     inbox_tasks = query.order_by(Task.sort_order, Task.created_at.desc()).all()
     if not inbox_tasks:
-        raise HTTPException(400, "No inbox tasks to process")
+        raise HTTPException(400, "Your Inbox is empty.")
 
     # Gather available projects
     from routers.projects import active_projects
@@ -726,7 +726,7 @@ Inbox:
 
 First show the user what you propose for each task: title, project, whether it is ready, and the full new description where you rewrite it, because it replaces the user's own text. Where a task could mean different things or belong to several projects, ask instead of guessing. Change nothing until the user agrees.
 
-Then use the tidier MCP tools, and no other way to reach the orchestrator:
+Then use the tidier MCP tools, and no other way to reach Tidier:
 - `mcp__tidier__task_update` with task_id and only the fields that change (title, description, project).
 - `mcp__tidier__task_dispatch` for each task that is ready. An agent starts on it within seconds.
 - `mcp__tidier__session_list` and `mcp__tidier__session_read` if a task refers to earlier work, `mcp__tidier__task_create` if one has to be split.
@@ -788,7 +788,7 @@ async def update_task_v2(task_id: str, body: TaskUpdate, db: Session = Depends(g
     # All other fields require INBOX/PLANNING
     non_note_fields = body.model_fields_set - {"note"}
     if non_note_fields and task.status not in (TaskStatus.INBOX, TaskStatus.PLANNING):
-        raise HTTPException(400, f"Cannot edit task in {task.status.value} status")
+        raise HTTPException(400, f"This task can't be changed now. It is {task.status.value.lower()}.")
     # Support status transitions (e.g. PLANNING → INBOX)
     if hasattr(body, "status") and body.status is not None:
         try:
@@ -834,12 +834,12 @@ async def dispatch_task_v2(task_id: str, request: Request, db: Session = Depends
     """
     task = get_task_or_404(db, task_id)
     if not task.project_name:
-        raise HTTPException(400, "Task requires a project_name before dispatch")
+        raise HTTPException(400, "Pick a project for this task first.")
     if not task.title:
-        raise HTTPException(400, "Task requires a title before dispatch")
+        raise HTTPException(400, "This task needs a title first.")
     # Validate transition
     if not can_transition(task.status, TaskStatus.EXECUTING):
-        raise HTTPException(409, f"Invalid task transition: {task.status.value} -> executing (task {task.id})")
+        raise HTTPException(409, "This task can't be started now. Reload the page to see how it stands.")
 
     proj = db.query(Project).filter(Project.name == task.project_name).first()
     if not proj:
@@ -853,7 +853,7 @@ async def dispatch_task_v2(task_id: str, request: Request, db: Session = Depends
     # All tasks dispatch via tmux
     agent_id = await _dispatch_task_tmux(db, task, proj, ad, **next_attempt(task))
     if not agent_id:
-        raise HTTPException(409, "Task status changed concurrently")
+        raise HTTPException(409, "The task changed in the meantime. Look at it and try again.")
     asyncio.ensure_future(emit_task_update(
         task.id, task.status.value, task.project_name or "",
         title=task.title, agent_id=agent_id,
@@ -898,9 +898,9 @@ async def cancel_task_v2(task_id: str, request: Request, db: Session = Depends(g
     """Cancel a task. Stops agent if running."""
     task = get_task_or_404(db, task_id)
     if not can_transition(task.status, TaskStatus.CANCELLED):
-        raise HTTPException(409, f"Invalid task transition: {task.status.value} -> cancelled (task {task.id})")
+        raise HTTPException(409, "This task can't be stopped or deleted any more.")
     ad = getattr(request.app.state, "agent_dispatcher", None)
-    _stop_task_agents(db, task, ad, "Agent stopped — task cancelled")
+    _stop_task_agents(db, task, ad, "Stopped. Task dropped.")
     TaskStateMachine.transition(task, TaskStatus.CANCELLED)
     proj = db.query(Project).filter(Project.name == task.project_name).first()
     kept = _remove_own_worktree(db, task, proj.path) if proj and task.worktree_name else None
@@ -920,9 +920,9 @@ async def complete_task_v2(task_id: str, request: Request, db: Session = Depends
     """Manually complete a task. Stops agent and marks COMPLETE."""
     task = get_task_or_404(db, task_id)
     if not can_transition(task.status, TaskStatus.COMPLETE):
-        raise HTTPException(409, f"Cannot complete task in {task.status.value} state")
+        raise HTTPException(409, f"This task can't be marked done. It is {task.status.value.lower()}.")
     ad = getattr(request.app.state, "agent_dispatcher", None)
-    _stop_task_agents(db, task, ad, "Agent stopped — task completed")
+    _stop_task_agents(db, task, ad, "Stopped. Task done.")
     TaskStateMachine.transition(task, TaskStatus.COMPLETE)
     task.completed_at = _utcnow()
     db.commit()
@@ -939,7 +939,7 @@ async def regenerate_task_summary(task_id: str, db: Session = Depends(get_db)):
     """Manually re-trigger retry summary generation for a task."""
     task = get_task_or_404(db, task_id)
     if task.attempt_number < 2:
-        raise HTTPException(409, "No previous attempt to summarize")
+        raise HTTPException(409, "There is no earlier try to sum up.")
 
     # Find the most recent stopped agent for this task
     prev_agent = (
@@ -949,11 +949,11 @@ async def regenerate_task_summary(task_id: str, db: Session = Depends(get_db)):
         .first()
     )
     if not prev_agent:
-        raise HTTPException(404, "No previous agent found for this task")
+        raise HTTPException(404, "Couldn't find the earlier agent of this task.")
 
     project_path = resolve_project_path(task.project_name, db) if task.project_name else None
     if not project_path:
-        raise HTTPException(404, "Project path not found")
+        raise HTTPException(404, "Couldn't find the project's folder.")
 
     # Reset marker
     task.agent_summary = ":::generating:::"

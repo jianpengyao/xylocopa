@@ -351,7 +351,7 @@ def test_terminal_unknown_agent_keeps_4404_after_auth(Session, fake_terminal):
     token, _sid = _new_session(Session)
     with _connect(f"/ws/terminal/nosuchagent?ticket={_ticket_http(token)}") as ws:
         msg = _recv(ws)
-        assert msg["type"] == "websocket.send" and "Unknown agent" in msg["text"]
+        assert msg["type"] == "websocket.send" and "This agent is gone" in msg["text"]
         assert _close_of(ws)[0] == 4404
 
 

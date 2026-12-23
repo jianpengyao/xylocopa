@@ -305,7 +305,7 @@ async def test_open_question_is_notified_once(loop):
     loop.write(ask)
     loop.start()
     await loop.until(lambda: loop.pushes)
-    assert loop.pushes == ["[interactive cards] Which one?"]
+    assert loop.pushes == ["Which one?"]
 
     loop.ctx().last_turn_count = 0
     loop.write(_user("u2", "never mind", 9), _tool("t2", 10))

@@ -261,7 +261,7 @@ async def test_stop_agent_already_stopped(client, db_engine):
 
     resp = await client.delete("/api/agents/stop22222222")
     assert resp.status_code == 400
-    assert "already stopped" in resp.json()["detail"].lower()
+    assert "stopped already" in resp.json()["detail"].lower()
 
 
 @pytest.mark.anyio

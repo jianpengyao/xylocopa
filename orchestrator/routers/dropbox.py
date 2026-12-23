@@ -148,7 +148,7 @@ async def link_start(request: Request):
     if not app_key:
         raise HTTPException(
             status_code=400,
-            detail="No Dropbox app key configured — set DROPBOX_APP_KEY in .env",
+            detail="Dropbox needs an app key. Put DROPBOX_APP_KEY into .env, then restart.",
         )
     if not APP_KEY_RE.match(app_key):
         raise HTTPException(status_code=400, detail="Invalid app_key")

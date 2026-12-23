@@ -200,7 +200,7 @@ class LinkFlow:
         Raises LinkError if Dropbox rejects the code.
         """
         if self._pending is None:
-            raise LinkStateError("No pending link flow — call start() first")
+            raise LinkStateError("This sign-in to Dropbox is no longer open. Start again.")
 
         if state is not None and state != self._pending["state"]:
             self._pending = None

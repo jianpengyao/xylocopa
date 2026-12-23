@@ -161,7 +161,7 @@ async def test_for_a_task(client, db_session, project, launches, status, linked)
 @pytest.mark.parametrize("body, change, code, detail", [
     ({}, {}, 400, "Project is required"),
     ({"project": "none"}, {}, 404, "not found"),
-    ({"project": "app"}, {"path": "/not/mounted"}, 400, "Project directory not found on disk"),
+    ({"project": "app"}, {"path": "/not/mounted"}, 400, "Couldn't find the project's folder."),
     ({"project": "app"}, {"archived": True}, 400, "archived"),
 ])
 async def test_no_launch(client, db_session, project, launches, body, change, code, detail):
@@ -208,7 +208,7 @@ async def test_import_a_session(client, db_session, project, dispatcher, launche
 
 
 @pytest.mark.anyio
-@pytest.mark.parametrize("project_name, archived, detail", [("none", False, "not found"), ("app", True, "activate first")])
+@pytest.mark.parametrize("project_name, archived, detail", [("none", False, "not found"), ("app", True, "Unarchive it first")])
 async def test_no_agent(client, db_session, project, launches, project_name, archived, detail):
     project.archived = archived
     db_session.commit()

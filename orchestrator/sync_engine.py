@@ -181,10 +181,10 @@ def _notify_interactive(ad, agent, new_turns):
 
     # Plan takes precedence (preserves original elif ordering).
     if _plan_content is not None:
-        body = f"[interactive cards] {_plan_content}" if _plan_content else "[interactive cards] plan ready"
+        body = f"Plan to check: {_plan_content}" if _plan_content else "Has a plan for you to check"
         ad._bump_unread_and_notify_interactive(agent.id, body)
     elif _question_content is not None:
-        body = f"[interactive cards] {_question_content}" if _question_content else "[interactive cards] question"
+        body = _question_content or "Has a question for you"
         ad._bump_unread_and_notify_interactive(agent.id, body)
 
 
@@ -1115,11 +1115,11 @@ async def sync_import_new_turns(ad, ctx: SyncContext, hook: bool = True):
                             _qs = _first.get("questions") or []
                             if _qs:
                                 _q = _qs[0].get("question", "").strip()
-                                _preview_text = f"[interactive cards] {_q}" if _q else "[interactive cards] question"
+                                _preview_text = _q or "Has a question for you"
                                 break
                         elif _first.get("type") == "exit_plan_mode":
                             _plan = (_first.get("plan") or "").strip()
-                            _preview_text = f"[interactive cards] {_plan}" if _plan else "[interactive cards] plan ready"
+                            _preview_text = f"Plan to check: {_plan}" if _plan else "Has a plan for you to check"
                             break
             if _preview_text is not None:
                 agent.last_message_preview = _preview_text[:200]

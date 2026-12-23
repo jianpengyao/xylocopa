@@ -99,6 +99,6 @@ async def test_the_chat_shows_it(client, db_session, commands):
     flush_agent(AGENT)
     shown = (await client.get(f"/api/agents/{AGENT}/display/sent")).json()["messages"]
     assert {m["content"]: bool(m["completed_at"]) for m in shown if m["role"] == "USER"} == {"/clear": True}
-    assert [m["content"] for m in shown if m["role"] == "SYSTEM"] == ["Context cleared — new session"]
+    assert [m["content"] for m in shown if m["role"] == "SYSTEM"] == ["Context cleared. New session."]
     # A made-up id: the new transcript doesn't have the command, so nothing waits for it there.
     assert db_session.get(Message, "m0").jsonl_uuid == "slash-m0"

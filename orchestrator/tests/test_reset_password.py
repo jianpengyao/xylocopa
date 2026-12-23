@@ -72,7 +72,7 @@ def test_password_changed_and_sessions_revoked(cli_db):
     code, out, err = _run("--password-stdin", stdin=NEW_PASSWORD + "\n")
     assert code == 0, err
     assert f"Database: {config.DB_PATH}" in out
-    assert "Signed out 2 device session(s)" in out
+    assert "Signed out 2 device(s)" in out
     db = cli_db()
     try:
         stored = get_password_hash(db)
@@ -112,7 +112,7 @@ def test_rotate_secret(cli_db):
     assert code == 0
     secret = _cfg(cli_db, "jwt_secret")
     assert secret != "s" * 64 and len(secret) == 64
-    assert "port-preview cards and open previews must be re-presented" in out
+    assert "open previews must be presented again" in out
 
 
 def test_keep_sessions(cli_db):

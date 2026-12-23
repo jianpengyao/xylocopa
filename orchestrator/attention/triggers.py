@@ -186,14 +186,14 @@ def _every_advance(job, now: datetime, db) -> datetime | None:
 register_trigger(Trigger(
     name="every",
     description=(
-        "Fire repeatedly — either every N seconds or at a fixed local "
+        "Fire repeatedly, either every N seconds or at a fixed local "
         "time of day, optionally restricted to certain weekdays. Missed "
         "periods after downtime are skipped, not replayed"
     ),
     config_schema=(
         '{"interval_seconds": <int >= 60>}  OR  '
-        '{"daily_at": "HH:MM", "weekdays": [<optional 0=Mon..6=Sun>]}  — '
-        'daily_at is LOCAL wall-clock time, NOT UTC: write the hour the user '
+        '{"daily_at": "HH:MM", "weekdays": [<optional 0=Mon..6=Sun>]}  '
+        'Here daily_at is LOCAL wall-clock time, NOT UTC: write the hour the user '
         'actually said. Weekdays-only is [0,1,2,3,4]. '
         '(both forms accept optional "start_at" and "until" ISO-UTC datetimes)'
     ),
@@ -248,14 +248,14 @@ register_trigger(Trigger(
     name="signal",
     description=(
         "Fire while a JSON condition over named SIGNALS is true. Use op "
-        "'became' for watches — it fires only on the transition INTO the "
+        "'became' for watches: it fires only on the transition INTO the "
         "target value, once per event. 'changed' fires on any movement in "
         "either direction and will spam for multi-step activity"
     ),
     config_schema=(
         '{"condition": {"signal": "<name>", "op": "eq|ne|gt|gte|lt|lte|in|'
         'contains|changed|became", "value": <literal>, ...signal params}, '
-        '"poll_seconds": <optional int >= 5>}  — combine leaves with '
+        '"poll_seconds": <optional int >= 5>}  Combine leaves with '
         '{"all": [...]}, {"any": [...]}, {"not": {...}}'
     ),
     initial=_signal_initial,

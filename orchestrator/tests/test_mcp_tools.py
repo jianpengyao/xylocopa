@@ -195,7 +195,7 @@ def test_dispatch_never_restarts_what_runs_or_is_done(world, db_session, status,
     answer = call("task_dispatch", task_id=task.id)
     db_session.refresh(task)
     assert task.status == after
-    assert ("queued for dispatch" in answer) == (status != after)
+    assert ("waiting to start" in answer) == (status != after)
 
 
 @pytest.mark.anyio

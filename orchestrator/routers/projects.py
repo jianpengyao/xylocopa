@@ -101,8 +101,8 @@ def ensure_internal_project(db: Session) -> Project:
     # fail with a confusing permission error. Loud failure here surfaces the
     # real misconfig (HOST_PROJECTS_DIR not exported) before it propagates.
     assert PROJECTS_DIR, (
-        "PROJECTS_DIR is empty — cannot bootstrap the internal placeholder project. "
-        "Ensure HOST_PROJECTS_DIR or PROJECTS_DIR is exported in the orchestrator "
+        "PROJECTS_DIR is empty, so the internal project can't be made. "
+        "Ensure HOST_PROJECTS_DIR or PROJECTS_DIR is exported in the backend's "
         "process env (run.sh handles this; manual python invocations need it set)."
     )
     internal_path = os.path.join(PROJECTS_DIR, INTERNAL_PROJECT_NAME)
@@ -133,8 +133,8 @@ def ensure_internal_project(db: Session) -> Project:
             f.write(
                 f"# {INTERNAL_PROJECT_NAME}\n\n"
                 "Synthetic host project for Tidier-managed meta-agents "
-                "(e.g. AI triage). Not a user project — do not edit files "
-                "here directly. Only the orchestrator MCP tools "
+                "(e.g. AI triage). Not a user project: do not edit files "
+                "here directly. Only the Tidier MCP tools "
                 f"(`mcp__{brand.NOW.slug}__*`) are expected to be used from this cwd.\n"
             )
 
@@ -219,7 +219,7 @@ def _check_no_active_agents(name: str, db: Session):
     if active_agents > 0:
         raise HTTPException(
             status_code=409,
-            detail=f"Cannot modify project with {active_agents} active agent(s)",
+            detail=f"Stop the project's agents first. Still running: {active_agents}.",
         )
 
 
@@ -272,16 +272,16 @@ def _ask_claude(job: str, key: str, prompt: str, model: str, timeout: int = 600,
     try:
         result = run_claude(prompt, job=job, key=key, model=model, effort="medium", timeout=timeout, started=started)
     except subprocess.TimeoutExpired:
-        raise ClaudeFailed(f"Claude agent timed out (>{timeout // 60}min) — try again")
+        raise ClaudeFailed(f"Claude took longer than {timeout // 60} minutes. Try again.")
     except FileNotFoundError:
-        raise ClaudeFailed("Claude CLI not found")
+        raise ClaudeFailed("Claude Code not found")
     except OSError as e:
-        raise ClaudeFailed(f"Claude CLI could not be started: {e}")
+        raise ClaudeFailed(f"Couldn't start Claude Code: {e}")
     if result.returncode != 0:
         logger.warning("%s failed for %s (rc=%d): %s", job, key, result.returncode, result.stderr[:500])
-        raise ClaudeFailed("Claude agent failed — try again")
+        raise ClaudeFailed("Claude couldn't do it. Try again.")
     if not (answer := result.stdout.strip()):
-        raise ClaudeFailed("Claude agent returned empty output")
+        raise ClaudeFailed("Claude gave an empty answer. Try again.")
     return answer
 
 
@@ -428,9 +428,9 @@ def _refresh_claudemd_background(project_name: str, project_path: str,
     new_part = re.search(r"<new_claude_md>\n?(.*?)</new_claude_md>", answer, re.DOTALL)
     if not new_part:
         logger.warning("refresh-claudemd %s: unusable answer: %.200r", project_name, answer)
-        raise ClaudeFailed("Claude agent gave no usable answer — try again")
+        raise ClaudeFailed("Claude gave no usable answer. Try again.")
     if not new_part[1].strip():
-        raise ClaudeFailed("Claude agent returned empty output")
+        raise ClaudeFailed("Claude gave an empty answer. Try again.")
     proposed = f"{general}{new_part[1].strip()}\n"
 
     if not current_claudemd:
@@ -904,7 +904,7 @@ Good hints:
   "rabbit-holed on the picker"
   "added a new course page"
 
-Bad hints (avoid — too formal, too long, or vague):
+Bad hints (avoid: too formal, too long, or vague):
   "Optimized the project list visuals"
   "Working on the emoji picker"
   "Status: in progress"
@@ -994,7 +994,7 @@ async def _call_llm_for_hint(snapshot: dict) -> tuple[str | None, str | None]:
     )
     parts.append(
         "Summarize what was just worked on. Anchor the summary to the SESSION "
-        "TASK and LATEST USER INTENT — don't drift to whatever tangent the last "
+        "TASK and LATEST USER INTENT: don't drift to whatever tangent the last "
         "turns happen to be about."
     )
     user_prompt = "\n\n".join(parts)
@@ -1288,7 +1288,7 @@ async def delete_trash_folder(name: str):
             shutil.rmtree(target)
     except OSError as e:
         logger.error("Failed to delete trash folder %s: %s", target, e)
-        raise HTTPException(status_code=500, detail=f"Failed to delete: {e}")
+        raise HTTPException(status_code=500, detail=f"Couldn't delete it: {e}")
     logger.info("Permanently deleted trash folder: %s", target)
     return {"status": "deleted", "name": name}
 
@@ -1323,7 +1323,7 @@ async def scan_projects(request: Request, db: Session = Depends(get_db)):
     projects_dir = PROJECTS_DIR or "/projects"
 
     if not os.path.isdir(projects_dir):
-        raise HTTPException(status_code=400, detail=f"PROJECTS_DIR not found: {projects_dir}")
+        raise HTTPException(status_code=400, detail=f"Couldn't find the projects folder: {projects_dir}")
 
     try:
         all_dirs = sorted([
@@ -1332,7 +1332,7 @@ async def scan_projects(request: Request, db: Session = Depends(get_db)):
             and not d.startswith(".")
         ])
     except OSError as e:
-        raise HTTPException(status_code=500, detail=f"Failed to scan: {e}")
+        raise HTTPException(status_code=500, detail=f"Couldn't look through the projects folder: {e}")
 
     from session_cache import migrate_session_dirs
 
@@ -1502,7 +1502,7 @@ async def rename_project(name: str, body: ProjectRename, request: Request, db: S
     if busy > 0:
         raise HTTPException(
             status_code=409,
-            detail=f"Cannot rename project with {busy} active agent(s). Stop them first.",
+            detail=f"Stop the project's agents first. Still running: {busy}.",
         )
 
     old_path = proj.path
@@ -1632,7 +1632,7 @@ async def archive_project(name: str, request: Request, db: Session = Depends(get
 
     proj = get_project_or_404(db, name)
     if proj.archived:
-        raise HTTPException(status_code=400, detail="Project is already archived")
+        raise HTTPException(status_code=400, detail="This project is archived already")
 
     # Guard: block archive if project has any active agents (sessions in flight)
     active_agents = (
@@ -1641,13 +1641,13 @@ async def archive_project(name: str, request: Request, db: Session = Depends(get
         .all()
     )
     if active_agents:
-        names = ", ".join(f"{a.name} ({a.status.value})" for a in active_agents[:5])
-        more = "" if len(active_agents) <= 5 else f" (+{len(active_agents) - 5} more)"
+        names = ", ".join(a.name for a in active_agents[:5])
+        more = "" if len(active_agents) <= 5 else f" and {len(active_agents) - 5} more"
         raise HTTPException(
             status_code=409,
             detail=(
-                f"Cannot archive '{name}' — {len(active_agents)} active session(s): "
-                f"{names}{more}. Stop them first, then retry."
+                f"Can't archive {name} yet, it has agents that aren't stopped: "
+                f"{names}{more}. Stop them first."
             ),
         )
 
@@ -1674,7 +1674,7 @@ async def archive_project(name: str, request: Request, db: Session = Depends(get
     db.commit()
     _remove_from_registry(name)
     logger.info("Project '%s' archived (unassigned %d task(s))", name, unassigned_count)
-    return {"detail": f"Project '{name}' archived — {unassigned_count} task(s) moved to no-project"}
+    return {"detail": f"Project '{name}' archived. {unassigned_count} task(s) have no project now."}
 
 
 @router.delete("/api/projects/{name}", status_code=200)
@@ -1753,7 +1753,7 @@ async def delete_project(name: str, request: Request, db: Session = Depends(get_
             outcome = f"files moved to .trash/{trashed}"
         except OSError as e:
             logger.error("Failed to move project to trash: %s", e)
-            raise HTTPException(status_code=500, detail=f"Failed to move files to trash: {e}")
+            raise HTTPException(status_code=500, detail=f"Couldn't move the files to Trash: {e}")
     elif not proj:
         raise HTTPException(status_code=404, detail=f"Folder '{name}' not found")
 
@@ -1764,7 +1764,7 @@ async def delete_project(name: str, request: Request, db: Session = Depends(get_
         logger.debug("dropbox engine delete notify failed", exc_info=True)
 
     logger.info("Project '%s' deleted (%s)", name, outcome)
-    return {"detail": f"Project '{name}' deleted — {outcome}"}
+    return {"detail": f"Project '{name}' deleted, {outcome}"}
 
 
 @router.get("/api/projects/{name}/agents", response_model=list[AgentBrief])
@@ -2125,7 +2125,7 @@ async def apply_claudemd(name: str, body: ApplyClaudeMdRequest, db: Session = De
 
     job = _claudemd_job_get(name)
     if not job or job["status"] != "complete":
-        raise HTTPException(status_code=410, detail="Proposal expired — run refresh again")
+        raise HTTPException(status_code=410, detail="This proposal is too old. Refresh again.")
 
     proposed = job["data"].get("proposed", "")
     current = job["data"].get("current", "")
@@ -2133,7 +2133,7 @@ async def apply_claudemd(name: str, body: ApplyClaudeMdRequest, db: Session = De
         raise HTTPException(status_code=400, detail="No proposed content")
     if _read_file(claudemd_path) != current:
         _claudemd_job_clear(name)
-        raise HTTPException(status_code=409, detail="CLAUDE.md has changed since this proposal — run refresh again")
+        raise HTTPException(status_code=409, detail="CLAUDE.md has changed since this proposal. Refresh again.")
 
     if body.mode == "accept_all":
         final_content = proposed
@@ -2233,7 +2233,7 @@ async def apply_progress(name: str, db: Session = Depends(get_db)):
 
     job = _progress_job_get(name)
     if not job or job["status"] != "complete":
-        raise HTTPException(status_code=410, detail="Proposal expired — run summary again")
+        raise HTTPException(status_code=410, detail="This proposal is too old. Run the summary again.")
 
     new_section = job["data"].get("proposed", "")
     if not new_section:
@@ -2438,7 +2438,7 @@ async def browse_project_file(name: str, path: str, db: Session = Depends(get_db
         return {"path": path, "content": content, "truncated": False, "size": size}
     except (OSError, UnicodeDecodeError) as e:
         return {"path": path, "content": None, "truncated": False, "size": size,
-                "message": f"Cannot read file: {e}"}
+                "message": f"Couldn't read the file: {e}"}
 
 
 _SEARCH_TEXT_EXTS = {
@@ -2481,7 +2481,7 @@ def search_project_files(
       - content_matches: files containing matching lines, with up to 3 line snippets
     """
     if len(q) < 2:
-        raise HTTPException(status_code=400, detail="Query must be at least 2 characters")
+        raise HTTPException(status_code=400, detail="Type at least 2 characters")
     if limit > 100:
         limit = 100
 
