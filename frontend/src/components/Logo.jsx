@@ -1,5 +1,6 @@
-import logoLight from "../assets/logo-light.svg";
-import logoDark from "../assets/logo-dark.svg";
+// As files, not inline: on e-ink index.css takes the color out of all pictures but .svg files.
+import logoLight from "../assets/logo-light.svg?no-inline";
+import logoDark from "../assets/logo-dark.svg?no-inline";
 import { APP_NAME } from "../lib/brand";
 
 /** The logo without a ground: deep green squares on light themes, cream ones on dark themes. */
