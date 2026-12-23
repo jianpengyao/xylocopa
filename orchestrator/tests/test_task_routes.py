@@ -144,7 +144,7 @@ async def test_retries_lower_the_success_of_a_week(client, add):
 
 @pytest.mark.anyio
 @pytest.mark.parametrize("status, change, code", [
-    ("INBOX", {"title": "New", "priority": 1, "effort": "high", "sort_order": 3}, 200),
+    ("INBOX", {"title": "New", "priority": 1, "effort": "high"}, 200),
     ("INBOX", {"description": None, "worktree_name": "", "notify_at": None, "deferred_to": None}, 200),
     ("INBOX", {"skip_permissions": False, "use_worktree": False}, 200),
     ("INBOX", {"title": ""}, 422),

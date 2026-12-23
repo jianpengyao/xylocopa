@@ -266,9 +266,10 @@ def _mark(agent_id: str, pick, *where, done: bool) -> str | None:
 
 
 def _newest(*commands: str):
-    """Picks the newest message with one of these commands. The whole word:
-    "/compact-notes" is a command of the user's own."""
-    return lambda messages: next((m for m in messages if parse(m.content)[0] in commands), None)
+    """Picks the newest message with one of these commands, whatever follows it.
+    The whole word: "/compact-notes" is a command of the user's own."""
+    names = {parse(command)[0] for command in commands}
+    return lambda messages: next((m for m in messages if parse(m.content)[0] in names), None)
 
 
 def mark_delivered(agent_id: str, command: str) -> str | None:

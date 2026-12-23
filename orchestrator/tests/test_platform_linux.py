@@ -31,7 +31,8 @@ def test_a_process_and_its_files(child, tmp_path):
     assert platform.get_process_cwd(child.pid) == str(tmp_path.resolve())
     assert str(tmp_path.resolve() / "notes.jsonl") in platform.get_open_files(child.pid)
     assert 1 < platform.get_process_memory_mb(child.pid) < 1000
-    assert child.pid in platform.find_pids_by_name("notes.jsonl")
+    assert child.pid in platform.find_pids_by_name("claude")
+    assert child.pid not in platform.find_pids_by_name("notes.jsonl")  # only an argument
 
 
 def test_a_process_that_is_gone():

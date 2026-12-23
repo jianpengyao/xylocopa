@@ -815,8 +815,6 @@ async def update_task_v2(task_id: str, body: TaskUpdate, db: Session = Depends(g
             setattr(task, field, getattr(body, field))
     if "worktree_name" in body.model_fields_set:
         task.worktree_name = body.worktree_name or None
-    if "sort_order" in body.model_fields_set and body.sort_order is not None:
-        task.sort_order = body.sort_order
     # Time fields: allow explicit null to clear
     if "notify_at" in body.model_fields_set:
         task.notify_at = body.notify_at
