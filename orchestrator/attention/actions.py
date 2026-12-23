@@ -12,7 +12,7 @@ manual action:
   notify        → notify.notify() → VAPID web push
   message_agent → display_writer.pre_sent_create (the probe wake path)
   dispatch_task → task_service.build_task + the PENDING dispatch queue
-  run_prompt    → `claude -p --model claude-sonnet-5` (the insights path)
+  run_prompt    → `claude -p --model $SUMMARY_MODEL`, with the user's tools
 """
 
 from __future__ import annotations
@@ -237,30 +237,21 @@ register_action(Action(
 
 
 # ---------------------------------------------------------------------------
-# run_prompt — one headless Sonnet call, result pushed to the user
+# run_prompt — one headless call, result pushed to the user
 # ---------------------------------------------------------------------------
 
 def _claude_p(prompt: str) -> tuple[int, str, str]:
     """Blocking `claude -p` call. Runs in a worker thread via to_thread.
 
-    cwd="/tmp" matches the existing insight/summary invocations: running
-    from a project dir loads that project's hooks, and the PreToolUse
-    permission hook returns {} for non-agent subprocesses, which yields
-    empty output.
+    With the user's tools: the prompt is whatever they asked for, and it may
+    need a web search or one of their MCP servers.
     """
-    from config import CLAUDE_BIN, SUMMARY_MODEL
-    from route_helpers import subprocess_clean_env
+    from claude_call import run_claude
+    from config import SUMMARY_MODEL
 
-    proc = subprocess.run(
-        [CLAUDE_BIN, "-p", "-", "--output-format", "text",
-         "--no-session-persistence", "--model", SUMMARY_MODEL],
-        input=prompt,
-        capture_output=True, text=True,
-        timeout=PROMPT_TIMEOUT_SECONDS,
-        cwd="/tmp",
-        env=subprocess_clean_env(),
-    )
-    return proc.returncode, proc.stdout, proc.stderr
+    result = run_claude(prompt, job="attention_prompt", key="", model=SUMMARY_MODEL,
+                        timeout=PROMPT_TIMEOUT_SECONDS, tools=True)
+    return result.returncode, result.stdout, result.stderr
 
 
 async def _run_run_prompt(job, db) -> str:

@@ -7,7 +7,7 @@ own. It composes primitives that already exist in the orchestrator:
   * `notify.py` delivers push
   * `display_writer.pre_sent_create` injects chat messages
   * `task_service` creates/dispatches tasks
-  * `claude -p --model claude-sonnet-5` is the LLM (no new dependency)
+  * `claude_call.run_claude` (`claude -p`) is the LLM (no new dependency)
 
 Everything user-visible is one `AttentionJob` row = one trigger + one
 action, both resolved through the registries in `registry.py`.

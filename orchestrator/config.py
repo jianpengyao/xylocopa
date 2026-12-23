@@ -70,6 +70,10 @@ ATTENTION_MODEL = os.getenv("ATTENTION_MODEL", "claude-sonnet-5")
 # a strong model per explicit request; the fable id also works here.
 ATTENTION_CHARGEN_MODEL = os.getenv("ATTENTION_CHARGEN_MODEL", "claude-opus-5")
 
+# Asked instead when one of the models above can't be used, for example because
+# the account has no access to it yet. Claude Code 2.1.152 or newer does that.
+FALLBACK_MODEL = "claude-opus-5"
+
 # Valid model names — keep in sync with frontend MODEL_OPTIONS
 VALID_MODELS = {
     "claude-fable-5-2",
