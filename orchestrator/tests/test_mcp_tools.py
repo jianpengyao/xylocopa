@@ -15,6 +15,7 @@ from mcp.server.fastmcp.exceptions import ToolError
 
 import mcp_server
 from auth import get_jwt_secret
+from display_writer import pre_sent_cancel, pre_sent_create, pre_sent_tombstone
 from dropbox_sync.state import SyncState
 from models import Agent, AgentStatus, Message, Probe, Project, Task, TaskStatus, WebApp
 
@@ -291,6 +292,25 @@ def test_which_agents_an_agent_sees(world):
 def test_only_the_agent_that_was_asked_for(world, tool, argument, given, found):
     answer = call(tool, **{argument: given})
     assert (f"agent {found}" in answer) if found else (answer == f"No agent found matching: {given}")
+
+
+def _entry(id, content, **more):
+    return {"id": id, "role": "USER", "content": content, "source": "web", "status": "queued",
+            "created_at": "2026-01-01T10:00:00", **more}
+
+
+def test_read_what_the_chat_shows(world):
+    """A message the user took back isn't there any more, and doesn't count."""
+    for i in range(3):
+        pre_sent_create(APP, _entry(f"m{i}", f"Message {i}"))
+    pre_sent_cancel(APP, "m1")
+    pre_sent_tombstone(APP, "m1")
+    answer = call("session_read", session_id=APP)
+    assert "Messages: 2 total" in answer and answer.count("**[") == answer.count("**[User]**") == 2
+    assert "Message 0" in answer and "Message 1" not in answer
+    last = call("session_tail", session_id=APP, max_turns=1)
+    assert "showing last 1" in last and "Message 2" in last and "Message 0" not in last
+    assert "Message 0" not in call("read_session", session_id=APP, max_turns=0)
 
 
 @pytest.mark.parametrize("folder", ["app", "app/.claude/worktrees/one"])

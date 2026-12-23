@@ -304,6 +304,7 @@ def session_read(session_id: str, max_turns: int = 50) -> str:
     if row is None:
         return f"No agent found matching: {session_id}"
 
+    max_turns = max(max_turns, 1)
     agent_name = row["name"]
     agent_id = row["id"]
     project_name = row["project"]
@@ -348,7 +349,9 @@ def _read_from_display(
         except json.JSONDecodeError:
             continue
         msg_id = obj.get("id")
-        if msg_id:
+        if obj.get("_deleted"):
+            seen.pop(msg_id, None)
+        elif msg_id:
             seen[msg_id] = obj
 
     entries = list(seen.values())
