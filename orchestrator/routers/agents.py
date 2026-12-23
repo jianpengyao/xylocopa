@@ -1611,6 +1611,10 @@ async def convert_and_adopt_unlinked_session(
     return AgentOut.model_validate(agent)
 
 
+# Where hooks/session-start.sh leaves its events while the backend doesn't run.
+PENDING_UNLINKED_DIR = "/tmp/xy-pending-unlinked"
+
+
 def _do_replay_pending_unlinked(db: Session) -> dict:
     """Replay SessionStart events the hook stashed when backend was offline.
 
@@ -1633,7 +1637,7 @@ def _do_replay_pending_unlinked(db: Session) -> dict:
     from routers.projects import active_projects
     from route_helpers import session_signal_path
 
-    stash_dir = "/tmp/xy-pending-unlinked"
+    stash_dir = PENDING_UNLINKED_DIR
     if not os.path.isdir(stash_dir):
         return {"ok": True, "replayed": 0, "rotated": 0, "rejected": 0, "skipped": 0}
 
