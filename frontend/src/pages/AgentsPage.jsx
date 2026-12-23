@@ -24,7 +24,7 @@ const TerminalOverlay = lazy(() => import("../components/TerminalOverlay"));
 const FILTER_TABS = [
   { key: "ALL", label: "All" },
   { key: "ACTIVE", label: "Active" },
-  { key: "INSIGHTS", label: "Insights" },
+  { key: "INSIGHTS", label: "Lessons" },
   { key: "STOPPED", label: "Stopped" },
 ];
 
@@ -188,12 +188,12 @@ export default function AgentsPage({ theme, onToggleTheme, isActive = true }) {
       await adoptUnlinkedSession(fileKey, {
         project: session.project_name,
       });
-      showToast(`Session confirmed → syncing ${session.project_name}`);
+      showToast(`Added. Loading ${session.project_name}`);
       setUnlinked((prev) => prev.filter((s) => s !== session));
       load(); // Refresh agent list
       window.dispatchEvent(new CustomEvent("agents-data-changed"));
     } catch (err) {
-      showToast(err.message || "Failed to adopt session", "error");
+      showToast(err.message || "Couldn't add this session", "error");
     } finally {
       setAdoptingId(null);
     }
@@ -207,7 +207,7 @@ export default function AgentsPage({ theme, onToggleTheme, isActive = true }) {
     try {
       await dropUnlinkedSession(fileKey);
     } catch (err) {
-      showToast(err.message || "Failed to dismiss", "error");
+      showToast(err.message || "Couldn't hide it", "error");
       loadUnlinked();
     }
   }, [showToast, loadUnlinked]);
@@ -216,20 +216,20 @@ export default function AgentsPage({ theme, onToggleTheme, isActive = true }) {
     const fileKey = (session.file || "").replace(/\.json$/, "");
     if (!fileKey) return;
     if (!window.confirm(
-      "This will SIGTERM your terminal's claude process so it can be resumed " +
-      "inside tmux and adopted. Your terminal claude will exit. Continue?"
+      "Claude closes in your terminal and goes on in this app. " +
+      "Move it?"
     )) return;
     setAdoptingId(fileKey);
     try {
       await convertAndAdoptUnlinkedSession(fileKey, {
         project: session.project_name,
       });
-      showToast(`Converted to tmux → syncing ${session.project_name}`);
+      showToast(`Moved. Loading ${session.project_name}`);
       setUnlinked((prev) => prev.filter((s) => s !== session));
       load();
       window.dispatchEvent(new CustomEvent("agents-data-changed"));
     } catch (err) {
-      showToast(err.message || "Failed to convert session", "error");
+      showToast(err.message || "Couldn't move this session", "error");
     } finally {
       setAdoptingId(null);
     }
@@ -533,7 +533,7 @@ export default function AgentsPage({ theme, onToggleTheme, isActive = true }) {
     if (failed > 0) {
       showToast(`Marked ${marked} read, failed ${failed}`, "error");
     } else {
-      showToast(`Marked ${marked} agent${marked !== 1 ? "s" : ""} as read`);
+      showToast(`Marked ${marked} chat${marked !== 1 ? "s" : ""} as read`);
     }
     setSelected(new Set());
     setSelecting(false);
@@ -558,7 +558,7 @@ export default function AgentsPage({ theme, onToggleTheme, isActive = true }) {
     if (failed > 0) {
       showToast(`Stopped ${stopped}, failed ${failed}`, "error");
     } else {
-      showToast(`Stopped ${stopped} agent${stopped !== 1 ? "s" : ""}`);
+      showToast(`Stopped ${stopped} chat${stopped !== 1 ? "s" : ""}`);
     }
     setSelected(new Set());
     setSelecting(false);
@@ -574,7 +574,7 @@ export default function AgentsPage({ theme, onToggleTheme, isActive = true }) {
 
   const handleBulkDelete = async () => {
     if (deletableSelected.length === 0) return;
-    if (!confirm(`Permanently delete ${deletableSelected.length} agent${deletableSelected.length !== 1 ? "s" : ""} and all their messages? This cannot be undone.`)) return;
+    if (!confirm(`Permanently delete ${deletableSelected.length} chat${deletableSelected.length !== 1 ? "s" : ""} and all their messages? This cannot be undone.`)) return;
     setBulkDeleting(true);
     let deleted = 0;
     let failed = 0;
@@ -590,7 +590,7 @@ export default function AgentsPage({ theme, onToggleTheme, isActive = true }) {
     if (failed > 0) {
       showToast(`Deleted ${deleted}, failed ${failed}`, "error");
     } else {
-      showToast(`Deleted ${deleted} agent${deleted !== 1 ? "s" : ""}`);
+      showToast(`Deleted ${deleted} chat${deleted !== 1 ? "s" : ""}`);
     }
     setSelected(new Set());
     setSelecting(false);
@@ -620,7 +620,7 @@ export default function AgentsPage({ theme, onToggleTheme, isActive = true }) {
             <button
               type="button"
               onClick={() => setShowShell(true)}
-              title="Terminal (server shell)"
+              title="Terminal on the server"
               aria-label="Open terminal"
               className="w-8 h-8 flex items-center justify-center rounded-lg hover:bg-input transition-colors"
             >
@@ -643,7 +643,7 @@ export default function AgentsPage({ theme, onToggleTheme, isActive = true }) {
               onClick={allSelected ? deselectAll : selectAll}
               className="justify-self-start text-sm font-medium text-accent hover:opacity-80 transition-colors px-2 py-1"
             >
-              {allSelected ? "Deselect All" : "Select All"}
+              {allSelected ? "Deselect all" : "Select all"}
             </button>
             <span className="justify-self-center text-sm text-label">
               {selected.size > 0 ? `${selected.size} selected` : "Select items"}
@@ -673,7 +673,7 @@ export default function AgentsPage({ theme, onToggleTheme, isActive = true }) {
             autoComplete="off"
             value={search}
             onChange={(e) => setSearch(e.target.value)}
-            placeholder="Search agents & messages..."
+            placeholder="Search chats"
             className="w-full h-9 pl-9 pr-8 rounded-lg bg-surface border border-divider text-sm text-body placeholder-hint focus:outline-none focus:ring-1 focus:ring-accent"
           />
           {search && (
@@ -694,7 +694,7 @@ export default function AgentsPage({ theme, onToggleTheme, isActive = true }) {
       {search.trim().length >= 2 && (
         <div className="px-4 py-2">
           {searchLoading && (
-            <p className="text-xs text-dim animate-pulse">Searching messages...</p>
+            <p className="text-xs text-dim animate-pulse">Searching messages…</p>
           )}
           {searchResults && searchResults.results && searchResults.results.length > 0 && (
             <div className="space-y-1 mb-2">
@@ -767,7 +767,7 @@ export default function AgentsPage({ theme, onToggleTheme, isActive = true }) {
             >
               <Link2 className="w-4 h-4 text-dim shrink-0" />
               <span className="text-sm font-medium text-heading flex-1">
-                {total} session{total !== 1 ? "s" : ""} detected
+                {total} session{total !== 1 ? "s" : ""} in your terminal
               </span>
               {unlinkedOpen
                 ? <ChevronUp className="w-4 h-4 text-faint" />
@@ -801,13 +801,13 @@ export default function AgentsPage({ theme, onToggleTheme, isActive = true }) {
                         disabled={adoptingId === fk}
                         className="shrink-0 px-3 py-1 rounded-full text-xs font-medium accent-tint-15 text-accent hover:accent-tint-25 transition-colors disabled:opacity-50"
                       >
-                        {adoptingId === fk ? "Linking…" : "Adopt"}
+                        {adoptingId === fk ? "Adding…" : "Add"}
                       </button>
                       <button
                         type="button"
                         onClick={() => handleDrop(s)}
                         className="shrink-0 p-1 rounded-full text-faint hover:text-dim hover:bg-hover transition-colors"
-                        title="Dismiss — won't re-appear if detected again"
+                        title="Hide it. It won't come back."
                       >
                         <X className="w-4 h-4" />
                       </button>
@@ -817,8 +817,8 @@ export default function AgentsPage({ theme, onToggleTheme, isActive = true }) {
                 {rejected.map((s) => {
                   const fk = (s.file || "").replace(/\.json$/, "") || s.session_id;
                   const reasonText = s.reason === "missing_tmux_pane"
-                    ? "Running outside tmux — convert to adopt"
-                    : (s.reason || "Cannot adopt");
+                    ? "Not in tmux yet. Move it to add it."
+                    : (s.reason || "Can't add it");
                   return (
                     <div key={fk} className="px-4 py-2.5 flex items-center gap-3">
                       <div className="min-w-0 flex-1">
@@ -840,16 +840,16 @@ export default function AgentsPage({ theme, onToggleTheme, isActive = true }) {
                           onClick={() => handleConvertAndAdopt(s)}
                           disabled={adoptingId === fk}
                           className="shrink-0 px-3 py-1 rounded-full text-xs font-medium bg-amber-500/15 text-amber-500 dark:text-amber-400 hover:bg-amber-500/25 transition-colors disabled:opacity-50"
-                          title="SIGTERM your terminal claude and resume inside tmux"
+                          title="Closes Claude in your terminal and goes on here"
                         >
-                          {adoptingId === fk ? "Moving…" : "Move to tmux"}
+                          {adoptingId === fk ? "Moving…" : "Move here"}
                         </button>
                       )}
                       <button
                         type="button"
                         onClick={() => handleDrop(s)}
                         className="shrink-0 p-1 rounded-full text-faint hover:text-dim hover:bg-hover transition-colors"
-                        title="Dismiss — won't re-appear if detected again"
+                        title="Hide it. It won't come back."
                       >
                         <X className="w-4 h-4" />
                       </button>
@@ -866,7 +866,7 @@ export default function AgentsPage({ theme, onToggleTheme, isActive = true }) {
       <div className={`${selecting ? "pb-32" : "pb-24"} px-4 py-2 space-y-3`}>
         {error && (
           <div className="bg-red-950/40 border border-red-800 rounded-xl p-4">
-            <p className="text-red-400 text-sm">Failed to fetch agents: {error}</p>
+            <p className="text-red-400 text-sm">Couldn't load the chats: {error}</p>
             <button type="button" onClick={load} className="mt-2 text-xs text-red-300 underline hover:text-red-200">
               Retry
             </button>
@@ -878,8 +878,8 @@ export default function AgentsPage({ theme, onToggleTheme, isActive = true }) {
             <svg className="w-12 h-12 mb-3" fill="none" stroke="currentColor" strokeWidth={1.5} viewBox="0 0 24 24">
               <path strokeLinecap="round" strokeLinejoin="round" d="M8 12h.01M12 12h.01M16 12h.01M21 12c0 4.418-4.03 8-9 8a9.863 9.863 0 01-4.255-.949L3 20l1.395-3.72C3.512 15.042 3 13.574 3 12c0-4.418 4.03-8 9-8s9 3.582 9 8z" />
             </svg>
-            <p className="text-sm">No agents yet</p>
-            <p className="text-xs mt-1 text-ghost">Create one from the New tab</p>
+            <p className="text-sm">{agents.length > 0 ? "Nothing here" : "No chats yet"}</p>
+            {agents.length === 0 && <p className="text-xs mt-1 text-ghost">Tap + and tell an agent what to do</p>}
           </div>
         )}
 
@@ -913,7 +913,7 @@ export default function AgentsPage({ theme, onToggleTheme, isActive = true }) {
                 >
                   <path strokeLinecap="round" strokeLinejoin="round" d="M9 5l7 7-7 7" />
                 </svg>
-                Deferred ({deferredAgents.length})
+                Set aside ({deferredAgents.length})
               </span>
             </button>
             {showDeferred && (
@@ -953,7 +953,7 @@ export default function AgentsPage({ theme, onToggleTheme, isActive = true }) {
                 <path strokeLinecap="round" strokeLinejoin="round" d="M5 18h10a2 2 0 002-2V8H3v8a2 2 0 002 2zM17 8h2a2 2 0 010 4h-2M8 2v3M12 2v3" />
               </svg>
               {bulkMarking
-                ? "Marking..."
+                ? "Marking…"
                 : unreadSelected.length === 0
                   ? "Read"
                   : `Read ${unreadSelected.length}`
@@ -969,7 +969,7 @@ export default function AgentsPage({ theme, onToggleTheme, isActive = true }) {
                 <rect x="6" y="6" width="12" height="12" rx="2" />
               </svg>
               {bulkStopping
-                ? "Stopping..."
+                ? "Stopping…"
                 : stoppableSelected.length === 0
                   ? "Stop"
                   : `Stop ${stoppableSelected.length}`
@@ -985,7 +985,7 @@ export default function AgentsPage({ theme, onToggleTheme, isActive = true }) {
                 <path strokeLinecap="round" strokeLinejoin="round" d="M19 7l-.867 12.142A2 2 0 0116.138 21H7.862a2 2 0 01-1.995-1.858L5 7m5 4v6m4-6v6m1-10V4a1 1 0 00-1-1h-4a1 1 0 00-1 1v3M4 7h16" />
               </svg>
               {bulkDeleting
-                ? "Deleting..."
+                ? "Deleting…"
                 : deletableSelected.length === 0
                   ? "Delete"
                   : `Delete ${deletableSelected.length}`

@@ -51,8 +51,8 @@ async def test_the_session_ends(loop, pushes, monkeypatch, alive, muted):
     await loop.until(loop.task.done)
     assert loop.agent().status == AgentStatus.STOPPED
     assert loop.chat()[-1] == "FINAL ANSWER"
-    assert loop.chat(MessageRole.SYSTEM)[-1] == "CLI session ended — sync stopped"
-    assert pushes == ([] if muted else ["CLI session ended — sync complete"])
+    assert loop.chat(MessageRole.SYSTEM)[-1] == "The Claude Code session ended"
+    assert pushes == ([] if muted else ["The Claude Code session ended"])
     assert loop.id not in loop.dispatcher._sync_tasks
 
 

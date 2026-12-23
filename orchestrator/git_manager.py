@@ -272,7 +272,7 @@ class GitManager:
                 self._run_git(project_path, ["merge", "--abort"])
                 return {
                     "success": False,
-                    "error": "Merge conflict — manual resolution required",
+                    "error": "Merge conflict. Solve it by hand.",
                     "detail": result,
                     "current_branch": current,
                     "merged_branch": branch,

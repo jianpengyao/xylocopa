@@ -5,11 +5,11 @@ import { AGENT_STATUS_COLORS, AGENT_STATUS_TEXT_COLORS } from "../lib/constants"
 import { relativeTime } from "../lib/formatters";
 import { forwardState } from "../lib/nav";
 
-// Status dot colors for the tree nodes (hex values matching Tailwind classes)
+// Status dot colors for the tree nodes (chart tokens in index.css, or hex values matching Tailwind classes)
 const STATUS_HEX = {
   STARTING: "#6b7280",
-  IDLE: "#22c55e",
-  EXECUTING: "#06b6d4",
+  IDLE: "var(--chart-good)",
+  EXECUTING: "var(--chart-line)",
   ERROR: "#ef4444",
   STOPPED: "#4b5563",
 };
@@ -17,7 +17,7 @@ const STATUS_HEX = {
 const STATUS_LABEL = {
   STARTING: "Starting",
   IDLE: "Idle",
-  EXECUTING: "Executing",
+  EXECUTING: "Working",
   ERROR: "Error",
   STOPPED: "Stopped",
 };
@@ -26,30 +26,30 @@ const TASK_STATUS_HEX = {
   INBOX: "#3b82f6",
   PLANNING: "#8b5cf6",
   PENDING: "#6b7280",
-  EXECUTING: "#06b6d4",
-  REVIEW: "#f59e0b",
+  EXECUTING: "var(--chart-line)",
+  REVIEW: "var(--chart-review)",
   MERGING: "#a855f7",
   CONFLICT: "#ef4444",
-  COMPLETE: "#22c55e",
-  REJECTED: "#f97316",
+  COMPLETE: "var(--chart-good)",
+  REJECTED: "var(--chart-late)",
   CANCELLED: "#4b5563",
   FAILED: "#ef4444",
-  TIMEOUT: "#f97316",
+  TIMEOUT: "var(--chart-late)",
 };
 
 const TASK_STATUS_LABEL = {
   INBOX: "Inbox",
   PLANNING: "Planning",
-  PENDING: "Pending",
-  EXECUTING: "Running",
+  PENDING: "Waiting",
+  EXECUTING: "Working",
   REVIEW: "Review",
   MERGING: "Merging",
   CONFLICT: "Conflict",
   COMPLETE: "Done",
   REJECTED: "Rejected",
-  CANCELLED: "Cancelled",
+  CANCELLED: "Dropped",
   FAILED: "Failed",
-  TIMEOUT: "Timeout",
+  TIMEOUT: "Timed out",
 };
 
 function buildTree(agents) {
@@ -252,7 +252,7 @@ export default function TaskGraphSection({ projectName, visible }) {
       setAgentTaskMap(taskMap);
       setError(null);
     } catch (err) {
-      setError(err.message || "Failed to load task graph");
+      setError(err.message || "Couldn't load the graph");
     } finally {
       setInitialized(true);
     }
@@ -270,7 +270,7 @@ export default function TaskGraphSection({ projectName, visible }) {
   if (!initialized) {
     return (
       <div className="py-8 text-center">
-        <span className="text-dim text-sm animate-pulse">Loading graph...</span>
+        <span className="text-dim text-sm animate-pulse">Loading graph…</span>
       </div>
     );
   }
@@ -292,7 +292,7 @@ export default function TaskGraphSection({ projectName, visible }) {
   if (roots.length === 0) {
     return (
       <div className="py-8 text-center text-faint text-sm">
-        No agents in this project
+        No chats in this project yet
       </div>
     );
   }

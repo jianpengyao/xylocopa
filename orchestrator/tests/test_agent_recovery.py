@@ -107,7 +107,7 @@ async def test_a_restart_stops_agents_that_have_ended(
     assert _state(db_session, dispatcher, agent) == (STOPPED, None, False)
     db_session.refresh(task)
     assert task.status == TaskStatus.COMPLETE
-    assert [m.content for m in db_session.query(Message)] == ["CLI session ended — sync stopped"]
+    assert [m.content for m in db_session.query(Message)] == ["The Claude Code session ended"]
     assert dispatcher._generating_agents == set()
 
 

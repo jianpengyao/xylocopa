@@ -1310,7 +1310,7 @@ async def _handle_ask_user_question(request, agent_id: str, tool_input: dict, to
         if _ad:
             _ad._bump_unread_and_notify_interactive(
                 agent_id,
-                f"[interactive cards] {q_summary}",
+                q_summary,
             )
     except Exception:
         logger.exception("_handle_ask_user_question: failed to persist card for agent %s", agent_id[:8])
@@ -1477,11 +1477,11 @@ async def _ask_permission(request: Request, pm, agent_id: str, agent_name: str, 
         "tool_input": tool_input,
         "questions": [{
             "header": "Permission",
-            "question": summary or f"{tool_name} requires permission",
+            "question": summary or f"Run {tool_name}?",
             "options": [
-                {"label": "Allow", "description": "Allow this tool call once", "color": "emerald"},
+                {"label": "Allow", "description": "Just this once", "color": "emerald"},
                 {"label": "Always allow", "description": "Don't ask again for this tool", "color": "amber"},
-                {"label": "Deny", "description": "Block this tool call", "color": "red"},
+                {"label": "Deny", "description": "Don't run it", "color": "red"},
             ],
         }],
     })
@@ -1576,7 +1576,7 @@ async def _ask_with_card(request: Request, pm, req, agent_name: str, agent_proje
             if _ad:
                 _ad._bump_unread_and_notify_interactive(
                     agent_id,
-                    f"[interactive cards] {summary or f'{tool_name} requires permission'}",
+                    f"Needs your OK: {summary or tool_name}",
                 )
     except Exception:
         logger.exception("_ask_with_card: failed to persist permission card for agent %s", agent_id[:8])
@@ -1608,8 +1608,8 @@ async def _ask_with_card(request: Request, pm, req, agent_name: str, agent_proje
         await _update_permission_card(agent_id, req.id, only_open=True, answer="Timed out",
                                       selected_index=len(card["questions"][0]["options"]) - 1)
         from notify import notify
-        notify("permission", agent_id, "Permission timed out",
-               f"{agent_name}: {tool_name} auto-denied after timeout",
+        notify("permission", agent_id, agent_name or "Agent",
+               f"No answer from you, so {tool_name} did not run",
                url=f"/agents/{agent_id}")
         return "deny", "Permission request timed out"
     if req.decision != "allow" and not pm.get(req.id):
@@ -2119,7 +2119,7 @@ async def hook_agent_session_start(request: Request):
                     agent_id=agent_id,
                     role=MessageRole.SYSTEM,
                     kind="clear",
-                    content="Context cleared — new session",
+                    content="Context cleared. New session.",
                     source="hook",
                     status=MessageStatus.COMPLETED,
                     jsonl_uuid=f"clear-{_uuid4().hex[:12]}",

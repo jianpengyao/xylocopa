@@ -82,11 +82,11 @@ export default function useVoiceRecorder({ onTranscript, onError, maxDurationMs,
         failedRef.current = again ? null : [audioBlob, mimeType, null, key];
         const msg = err?.message || "";
         if (msg.includes("503") || msg.toLowerCase().includes("api key")) {
-          onErrorRef.current?.("Voice input unavailable — OpenAI API key not configured. Add OPENAI_API_KEY to .env");
+          onErrorRef.current?.("Voice needs an OpenAI key. Put OPENAI_API_KEY into .env, then restart.");
         } else {
           onErrorRef.current?.(again
-            ? "Transcription failed again — the next tap makes a new recording."
-            : "Transcription failed — tap the microphone to send the recording again.");
+            ? "That didn't work again. The next tap makes a new recording."
+            : "Couldn't turn that into text. Tap the microphone to try again.");
         }
         return;
       } finally {
@@ -278,9 +278,9 @@ export default function useVoiceRecorder({ onTranscript, onError, maxDurationMs,
       if (err.name === "NotAllowedError" || err.name === "PermissionDeniedError") {
         setMicError("cert_needed");
       } else if (err.name === "NotFoundError" || err.name === "NotReadableError") {
-        setMicError("No microphone detected — plug one in or check your system audio settings.");
+        setMicError("No microphone found.");
       } else if (err.name === "AbortError") {
-        setMicError("Microphone access was interrupted — try again.");
+        setMicError("The microphone was interrupted. Try again.");
       } else {
         setMicError("cert_needed");
       }
@@ -343,7 +343,7 @@ export default function useVoiceRecorder({ onTranscript, onError, maxDurationMs,
     } catch (err) {
       stream.getTracks().forEach((t) => t.stop());
       if (audioCtxRef.current) audioCtxRef.current.close().catch(() => {});
-      setMicError("Could not start recording — try again.");
+      setMicError("Couldn't start recording. Try again.");
     } finally {
       startingRef.current = false;
     }

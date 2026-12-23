@@ -283,7 +283,7 @@ export default function AssetDetailSheet({ asset, onClose, onOpen, onMark, onOpe
 
           {/* Metadata */}
           <dl>
-            {isFile && <Row label="Size">{asset.size != null ? formatBytes(asset.size) : "—"}</Row>}
+            {isFile && <Row label="Size">{asset.size != null ? formatBytes(asset.size) : "unknown"}</Row>}
             {isFile && asset.mtime != null && <Row label="Modified">{fmtAbs(asset.mtime * 1000)}</Row>}
             {/* An artifact with no publish times (a ref-less mark, or a row
                 rebuilt from its path) keeps the First seen / Last seen rows. */}

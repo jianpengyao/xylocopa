@@ -134,7 +134,7 @@ async def cert_regenerate(request: Request):
     if not ips:
         raise HTTPException(
             status_code=400,
-            detail="ips list cannot be empty — cert needs at least one explicit IP",
+            detail="The certificate needs at least one IP address.",
         )
     # Every name ends up as an mkcert argv entry: a leading "-" would be
     # parsed as a flag (e.g. "-cert-file=<path>" overwrites an arbitrary
@@ -191,7 +191,7 @@ async def cert_regenerate(request: Request):
     except FileNotFoundError:
         raise HTTPException(
             status_code=500,
-            detail="mkcert binary not found — install it from https://github.com/FiloSottile/mkcert",
+            detail="mkcert not found. Install it from https://github.com/FiloSottile/mkcert",
         )
     if proc.returncode != 0:
         logger.error("[cert] mkcert failed: stdout=%s stderr=%s", proc.stdout, proc.stderr)
@@ -1094,12 +1094,12 @@ async def system_restart():
             logger.error("Restart pre-check failed: %s", err_summary)
             raise HTTPException(
                 status_code=400,
-                detail=f"Restart aborted — code has errors: {err_summary}",
+                detail=f"Not restarted. The code has an error: {err_summary}",
             )
     except _sp.TimeoutExpired:
         raise HTTPException(
             status_code=400,
-            detail="Restart aborted — import check timed out",
+            detail="Not restarted. Checking the code took too long.",
         )
 
     # --- Frontend stale-check + auto-rebuild ---
@@ -1118,13 +1118,13 @@ async def system_restart():
             logger.error("Restart pre-check (frontend build) failed: %s", err_summary)
             raise HTTPException(
                 status_code=400,
-                detail=f"Restart aborted — frontend build failed: {err_summary}",
+                detail=f"Not restarted. The page couldn't be built: {err_summary}",
             )
         logger.info("Frontend build-if-stale: %s", (build_check.stdout or "").strip().splitlines()[-1:])
     except _sp.TimeoutExpired:
         raise HTTPException(
             status_code=400,
-            detail="Restart aborted — frontend build timed out",
+            detail="Not restarted. Building the page took too long.",
         )
 
     logger.warning("Restart requested via API — spawning pm2 restart")
@@ -1184,14 +1184,14 @@ def token_usage():
     if not creds:
         raise HTTPException(
             status_code=404,
-            detail="Claude credentials not found (checked platform-specific storage)",
+            detail="You're not signed in to Claude Code on this computer.",
         )
 
     access_token = None
     oauth = creds.get("claudeAiOauth") or {}
     access_token = oauth.get("accessToken")
     if not access_token:
-        raise HTTPException(status_code=400, detail="No OAuth access token found in credentials")
+        raise HTTPException(status_code=400, detail="The Claude Code sign-in on this computer has no token. Sign in again.")
 
     req = urllib.request.Request(
         "https://api.anthropic.com/api/oauth/usage",
@@ -1218,7 +1218,7 @@ def token_usage():
     except (urllib.error.URLError, OSError, TimeoutError) as exc:
         if _token_usage_cache["data"] is not None:
             return _token_usage_cache["data"]
-        raise HTTPException(status_code=502, detail=f"Failed to reach Anthropic API: {exc}")
+        raise HTTPException(status_code=502, detail=f"Couldn't reach the Anthropic API: {exc}")
 
     # Return only the fields the frontend needs
     result = {}

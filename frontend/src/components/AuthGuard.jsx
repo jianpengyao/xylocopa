@@ -259,13 +259,13 @@ export default function AuthGuard({ children }) {
   if (!checked) {
     return (
       <div className="flex flex-col items-center justify-center h-full bg-page gap-4">
-        <div className="animate-pulse text-dim">{slow ? "Still connecting…" : "Loading..."}</div>
+        <div className="animate-pulse text-dim">{slow ? "Still connecting…" : "Loading…"}</div>
         {slow && (
           <>
             <button
               type="button"
               onClick={() => attemptAuth()}
-              className="px-4 py-2 rounded-lg bg-accent text-white text-sm hover:bg-accent transition-colors"
+              className="px-4 py-2 rounded-lg bg-accent text-accent-ink text-sm hover:bg-accent transition-colors"
             >
               Retry
             </button>
@@ -285,11 +285,11 @@ export default function AuthGuard({ children }) {
   if (serverDown) {
     return (
       <div className="flex flex-col items-center justify-center h-full bg-page gap-4">
-        <p className="text-label text-sm animate-pulse">Reconnecting to server...</p>
+        <p className="text-label text-sm animate-pulse">Reconnecting to server…</p>
         <button
           type="button"
           onClick={() => retryNowRef.current?.()}
-          className="px-4 py-2 rounded-lg bg-accent text-white text-sm hover:bg-accent transition-colors"
+          className="px-4 py-2 rounded-lg bg-accent text-accent-ink text-sm hover:bg-accent transition-colors"
         >
           Retry now
         </button>

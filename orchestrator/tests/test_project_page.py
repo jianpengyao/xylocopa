@@ -199,7 +199,7 @@ async def test_archive_and_back(client, home, register, db_session):
     agent(db_session, "a1", AgentStatus.IDLE, said=["hi"])
 
     refused = await client.post("/api/projects/app/archive")
-    assert refused.status_code == 409 and "a1 (IDLE)" in refused.json()["detail"]
+    assert refused.status_code == 409 and ": a1. Stop them first." in refused.json()["detail"]
     db_session.get(Agent, "a1").status = AgentStatus.STOPPED
     db_session.commit()
     assert "2 task(s)" in (await client.post("/api/projects/app/archive")).json()["detail"]

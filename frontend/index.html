@@ -3,12 +3,13 @@
   <head>
     <meta charset="UTF-8" />
     <meta name="viewport" content="width=device-width, initial-scale=1.0, user-scalable=no, viewport-fit=cover" />
-    <meta name="theme-color" content="#06b6d4" />
+    <meta name="theme-color" content="#1f3d36" />
     <meta name="apple-mobile-web-app-capable" content="yes" />
     <meta name="apple-mobile-web-app-status-bar-style" content="black-translucent" />
     <meta name="apple-mobile-web-app-title" content="__APP_NAME__" />
-    <link rel="shortcut icon" type="image/x-icon" href="/favicon.ico" />
-    <link rel="apple-touch-icon" href="https://cdn.jsdelivr.net/gh/__APP_REPO__@v__APP_VERSION__/frontend/public/icon-192.png" />
+    <link rel="icon" type="image/x-icon" sizes="16x16 32x32 48x48" href="/favicon.ico" />
+    <link rel="icon" type="image/svg+xml" href="/icon.svg" />
+    <link rel="apple-touch-icon" href="https://cdn.jsdelivr.net/gh/__APP_REPO__@v__APP_VERSION__/frontend/public/apple-touch-icon.png" />
     <title>__APP_NAME__</title>
     <script>
       // Reload tracing + vite-HMR-reload suppression.
@@ -112,8 +113,8 @@
         var d=window.matchMedia("(prefers-color-scheme:dark)").matches;
         var base=(s==="dark"||(s!=="light"&&d))?"dark":"light";
         if(base==="dark")document.documentElement.classList.add("dark");
-        var p=localStorage.getItem(SHORT+":palette-"+base);
-        if(p&&p!==base){
+        var p=localStorage.getItem(SHORT+":palette-"+base)||(base==="dark"?"pine":"cream");
+        if(p!==base){
           document.documentElement.classList.add("theme-"+p);
           if(p==="custom"){
             // Injected here (mid-<head>) it lands BEFORE the bundled CSS,
@@ -122,7 +123,7 @@
             if(css){var st=document.createElement("style");st.id="td-custom-theme";st.textContent=css;document.head.appendChild(st);}
           }
         }
-        var mc=localStorage.getItem(SHORT+":themecolor-"+base)||(base==="dark"?"#030712":"#ffffff");
+        var mc=localStorage.getItem(SHORT+":themecolor-"+base)||(base==="dark"?"#16211e":"#f3efe6");
         document.querySelector('meta[name="theme-color"]').setAttribute("content",mc);
         // Text size (Settings > Text size), so first paint is already
         // scaled. Mirrors src/lib/textScale.js: range .85-1.5; above 1 the

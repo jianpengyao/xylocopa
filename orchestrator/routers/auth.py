@@ -154,7 +154,7 @@ def _seed_default_project(db: Session, request: Request) -> None:
         name=name,
         display_name=name,
         path=os.path.join(projects_dir, name),
-        description="Default workspace — rename or move tasks anytime.",
+        description="A place to start. Rename it or move its tasks any time.",
     )
     db.add(proj)
     db.commit()
@@ -228,7 +228,7 @@ async def auth_check(request: Request, db: Session = Depends(get_db)):
 async def auth_set_password(request: Request, db: Session = Depends(get_db)):
     """First-time password setup. Only works if no password has been set yet."""
     if get_password_hash(db) is not None:
-        return _error(400, "Password already set")
+        return _error(400, "There is a password already")
     body = await _json_body(request)
     if body is None:
         return _error(400, "Invalid JSON body")
@@ -239,7 +239,7 @@ async def auth_set_password(request: Request, db: Session = Depends(get_db)):
     pw_hash = await hash_password_async(password)
     async with _setup_lock():
         if get_password_hash(db) is not None:
-            return _error(400, "Password already set")
+            return _error(400, "There is a password already")
         store_password_hash(db, pw_hash)
     try:
         _seed_default_project(db, request)
@@ -271,7 +271,7 @@ async def auth_login(request: Request, db: Session = Depends(get_db)):
 
     pw_hash = get_password_hash(db)
     if pw_hash is None:
-        return _error(400, "No password set — use /api/auth/set-password")
+        return _error(400, "No password set yet. Reload the page to pick one.")
 
     body = await _json_body(request)
     if body is None:
@@ -292,7 +292,7 @@ async def auth_login(request: Request, db: Session = Depends(get_db)):
             if limited:
                 now_locked, lock_secs = login_limiter.record_failure(ip, reset_at=reset_at)
                 if now_locked:
-                    detail += f". Locked out for {lock_secs}s."
+                    detail += f". Try again in {lock_secs}s."
                     logger.warning("Login locked for %s after repeated failures (%ds)", ip, lock_secs)
             logger.info("LOGIN_FAIL ip=%s", ip)
             return _error(401, detail)
@@ -362,7 +362,7 @@ async def auth_change_password(request: Request, db: Session = Depends(get_db)):
             if limited:
                 now_locked, lock_secs = change_password_limiter.record_failure(key, reset_at=reset_at)
                 if now_locked:
-                    detail += f". Locked out for {lock_secs}s."
+                    detail += f". Try again in {lock_secs}s."
                     logger.warning("Change-password locked for %s after repeated failures (%ds)",
                                    key if key.startswith("s:") else ip, lock_secs)
             return _error(403, detail)
@@ -517,7 +517,7 @@ async def _verify_server_password(request: Request, db: Session, password: str,
             if limited:
                 now_locked, lock_secs = change_password_limiter.record_failure(key, reset_at=reset_at)
                 if now_locked:
-                    detail += f". Locked out for {lock_secs}s."
+                    detail += f". Try again in {lock_secs}s."
                     logger.warning("Protection switch locked for %s after repeated failures (%ds)",
                                    key if key.startswith("s:") else ip, lock_secs)
             # 403, never 401: a 401 makes the frontend log out.
@@ -591,7 +591,7 @@ async def auth_protection(request: Request, db: Session = Depends(get_db)):
         new_hash = await hash_password_async(new_pw)
         async with _setup_lock():
             if get_password_hash(db) is not None:
-                return _error(400, "Password already set")
+                return _error(400, "There is a password already")
             failed = _write_protection(True)
             if failed is not None:
                 return failed

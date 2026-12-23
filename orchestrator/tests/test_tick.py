@@ -101,5 +101,5 @@ async def test_a_reminder_comes_once(db_session, dispatcher, pushes):
     db_session.commit()
     await dispatcher._tick(db_session)
     await dispatcher._tick(db_session)
-    assert sorted(pushes) == [("notify_at", "Ready to plan", "Task due", "/tasks/due"),
-                              ("notify_at", "Still running", "Task runs", "/tasks/runs")]
+    assert sorted(pushes) == [("notify_at", "Still in your Inbox", "Task due", "/tasks/due"),
+                              ("notify_at", "Still working", "Task runs", "/tasks/runs")]

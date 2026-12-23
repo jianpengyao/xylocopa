@@ -163,20 +163,20 @@ def describe_registries() -> str:
     lines: list[str] = ["TRIGGERS:"]
     for t in TRIGGERS.values():
         tag = " (recurring)" if t.recurring else ""
-        lines.append(f"  {t.name}{tag} — {t.description}")
+        lines.append(f"  {t.name}{tag}: {t.description}")
         lines.append(f"      trigger_config: {t.config_schema}")
 
     lines.append("")
     lines.append("ACTIONS:")
     for a in ACTIONS.values():
         tag = " (spends tokens)" if a.costly else ""
-        lines.append(f"  {a.name}{tag} — {a.description}")
+        lines.append(f"  {a.name}{tag}: {a.description}")
         lines.append(f"      action_config: {a.config_schema}")
 
     lines.append("")
     lines.append("SIGNALS (readable by the `signal` trigger's condition):")
     for s in SIGNALS.values():
         p = f" params: {', '.join(s.params)}" if s.params else ""
-        lines.append(f"  {s.name} -> {s.value_kind} — {s.description}{p}")
+        lines.append(f"  {s.name} -> {s.value_kind}: {s.description}{p}")
 
     return "\n".join(lines)

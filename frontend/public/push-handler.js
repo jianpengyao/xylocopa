@@ -37,9 +37,9 @@ self.addEventListener("push", (event) => {
   if (data.type === "reset") {
     const shownPromise = self.registration
       .showNotification("__APP_NAME__", {
-        body: "Reset done — please re-open the app",
+        body: "Reset done. Please open the app again.",
         icon: "/icon-192.png",
-        badge: "/icon-192.png",
+        badge: "/badge-96.png",
         data: { nid: data.nid },
       })
       .then(() => true, () => false);
@@ -63,7 +63,7 @@ self.addEventListener("push", (event) => {
     .showNotification(data.title, {
       body: data.body,
       icon: "/icon-192.png",
-      badge: "/icon-192.png",
+      badge: "/badge-96.png",
       vibrate: [100, 50, 100],
       data: { url: data.url, nid: data.nid },
     })

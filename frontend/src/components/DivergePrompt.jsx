@@ -39,7 +39,7 @@ export default function DivergePrompt({ agentId, message, onClose, onDiverged })
       });
       onDiverged?.(agent, purpose);
     } catch (err) {
-      toast.error(err?.message || "Failed to diverge");
+      toast.error(err?.message || "Couldn't start the new chat");
       setBusy(false);
     }
   };
@@ -54,12 +54,12 @@ export default function DivergePrompt({ agentId, message, onClose, onDiverged })
             <path strokeLinecap="round" strokeLinejoin="round" d="M18 10l3-3-3-3" />
             <path strokeLinecap="round" strokeLinejoin="round" d="M18 20l3-3-3-3" />
           </svg>
-          Diverge conversation
+          New chat from here
         </p>
         <p className="diverge-hint">
           {isUser
-            ? "Branches before this message — its text will prefill the new chat's composer."
-            : "Branches after this reply — full history and tool context carry over."}
+            ? "The new chat picks up just before this message. Change it and send it again."
+            : "The new chat knows everything up to this reply."}
         </p>
         <textarea
           ref={taRef}
@@ -69,7 +69,7 @@ export default function DivergePrompt({ agentId, message, onClose, onDiverged })
             if (e.key === "Escape" && !busy) onClose?.();
             if (e.key === "Enter" && (e.metaKey || e.ctrlKey)) go();
           }}
-          placeholder="Purpose of this branch (optional — becomes the Task title)"
+          placeholder="What is it for? (optional, becomes the title)"
           rows={2}
           className="diverge-textarea"
           disabled={busy}
@@ -89,7 +89,7 @@ export default function DivergePrompt({ agentId, message, onClose, onDiverged })
             disabled={busy}
             className="diverge-btn-go"
           >
-            {busy ? "Diverging…" : "Diverge"}
+            {busy ? "Starting…" : "Start"}
           </button>
         </div>
       </div>

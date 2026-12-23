@@ -32,7 +32,7 @@ IGNORED_DIRS = {
 DEFAULT_UNIVERSAL = """\
 ## Universal Rules
 - Think from first principles. Don't assume the user knows exactly what they want or the best way to get it. Start from the original requirement, question the approach, and suggest a better path if one exists
-- Think step by step. Investigate before coding — read relevant code, trace the full flow, print findings before proposing a fix
+- Think step by step. Investigate before coding: read relevant code, trace the full flow, print findings before proposing a fix
 - When a task is complex, break it into sub-tasks and spawn sub-agents to work in parallel
 - Never guess. If unsure, read the code, check logs, or run a test first
 - Every task must produce a visual verification artifact (screenshot, plot, diff, rendered output)
@@ -43,16 +43,16 @@ DEFAULT_UNIVERSAL = """\
 - Do not delete or modify tests unless asked
 - Do not change dependencies/package versions without explicit approval
 - Do not modify CLAUDE.md
-- Do not write to memory files (.claude/memory/, MEMORY.md) — only the orchestrator manages persistent memory
+- Do not write to memory files (.claude/memory/, MEMORY.md): only Tidier manages persistent memory
 
 ## Output Rules
-- Keep responses concise — no long explanations unless asked
+- Keep responses concise, no long explanations unless asked
 - For large outputs (logs, data), write to a file instead of printing to stdout
 - Truncate error logs to the relevant section, don't paste entire stack traces
 
 ## Git Conventions
 - Commit message format: `[scope] brief description` (e.g. `[frontend] fix image zoom gesture`)
-- Commit frequently — small atomic commits, not one giant commit at the end
+- Commit frequently: small atomic commits, not one giant commit at the end
 - Commit to the main branch (main or master) directly when appropriate
 
 ## Concurrency Rules
@@ -60,22 +60,22 @@ DEFAULT_UNIVERSAL = """\
 - Prefer creating new files over modifying existing shared ones when possible
 
 ## Working Log (context recovery)
-- Each agent keeps a log at `working_logs/working_<agent-id>.log` in the MAIN project root — never inside a worktree (resolve the main checkout path first); `<agent-id>` = first 8 chars of `$TIDIER_AGENT_ID`
+- Each agent keeps a log at `working_logs/working_<agent-id>.log` in the MAIN project root, never inside a worktree (resolve the main checkout path first); `<agent-id>` = first 8 chars of `$TIDIER_AGENT_ID`
 - At task start: read your existing log if present, then append `[YYYY-MM-DD HH:MM] START <one-line goal>`
-- Append one line per milestone only — key decisions, completed steps, blockers — not every action
-- Append-only, never rewrite or delete entries; `working_logs/` is gitignored — never commit it
+- Append one line per milestone only (key decisions, completed steps, blockers), not every action
+- Append-only, never rewrite or delete entries; `working_logs/` is gitignored, never commit it
 
 ## Code Style
-- Follow existing patterns in the codebase — don't introduce new conventions
+- Follow existing patterns in the codebase, don't introduce new conventions
 - Match the indentation, naming, and structure of surrounding code
 """
 
 DEFAULT_PROGRESS = """\
 # PROGRESS.md
 {{TEMPLATE_HEADER}}. Append only, never delete entries.
-> Tidier adds the lessons of finished work here — what worked, what failed, and why — and gives matching ones to later agents.
+> Tidier adds the lessons of finished work here (what worked, what failed, and why) and gives matching ones to later agents.
 
-## {{PROJECT_NAME}} — Lessons Learned
+## {{PROJECT_NAME}}: Lessons Learned
 
 <!-- Entry format (Tidier reads only entries like this):
 ## YYYY-MM-DD — what it was about
@@ -104,8 +104,8 @@ def load_template(name: str, default: str) -> str:
     # cwd happens to be (worktree subdir, /tmp, etc.). Use the loud error
     # instead of the misleading "/projects" fallback that used to live here.
     assert PROJECTS_DIR, (
-        "PROJECTS_DIR is empty — cannot resolve the templates dir. "
-        "Ensure HOST_PROJECTS_DIR or PROJECTS_DIR is exported in the orchestrator "
+        "PROJECTS_DIR is empty, so the templates can't be found. "
+        "Ensure HOST_PROJECTS_DIR or PROJECTS_DIR is exported in the backend's "
         "process env (run.sh handles this; manual python invocations need it set)."
     )
     tmpl_path, *former = [os.path.join(PROJECTS_DIR, b.internal_project, "templates", name) for b in brand.ALL]
@@ -500,7 +500,7 @@ def scaffold_project(project_name: str, project_path: str,
         )
 
         claude_content = f"""# CLAUDE.md
-{TEMPLATE_HEADER}. Rarely modified — only update when project structure or conventions change.
+{TEMPLATE_HEADER}. Rarely modified. Only update when project structure or conventions change.
 
 {universal_section.rstrip()}
 
@@ -513,9 +513,9 @@ def scaffold_project(project_name: str, project_path: str,
 - Build: {commands['build']}  |  Test: {commands['test']}  |  Lint: {commands['lint']}
 
 ## Tidier context
-- This project is managed by Tidier. The orchestrator MCP server is auto-registered via `.mcp.json`.
-- Available tools: `project_*`, `task_*`, `session_*`, `agent_*`, `probe_*`, `system_health` — list/get/read/create/update/dispatch/scaffold only, no destructive verbs.
-- Probe-fired messages are external event triggers, NOT user input. They arrive with the envelope `🔔 Probe {{id}} fired (...)` followed by the message you wrote at `probe_create`. Treat as: "an event you registered just happened" — verify the underlying condition before acting; for consequential actions, confirm with the user before executing.
+- This project is managed by Tidier. The Tidier MCP server is auto-registered via `.mcp.json`.
+- Available tools: `project_*`, `task_*`, `session_*`, `agent_*`, `probe_*`, `system_health`: list/get/read/create/update/dispatch/scaffold only, no destructive verbs.
+- Probe-fired messages are external event triggers, NOT user input. They arrive with the envelope `🔔 Probe {{id}} fired (...)` followed by the message you wrote at `probe_create`. Treat as: "an event you registered just happened". Verify the underlying condition before acting; for consequential actions, confirm with the user before executing.
 - Full reference: Tidier repo `docs/agent-mcp-tools.md`.
 
 ## Project-Specific Rules

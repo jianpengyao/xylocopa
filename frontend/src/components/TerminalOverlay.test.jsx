@@ -124,7 +124,7 @@ describe("TerminalOverlay auth (tickets, 4001)", () => {
     act(() => sockets()[0]._open());
     act(() => sockets()[0]._drop(4001, "idle"));
     await flush();
-    expect(screen.getByText("Session locked — sign in again")).toBeInTheDocument();
+    expect(screen.getByText("Locked. Sign in again.")).toBeInTheDocument();
     expect(expired).toEqual([{ reason: "idle" }]);
     expect(localStorage.getItem("cc-auth-locked")).toBe("idle");
     expect(localStorage.getItem("cc-auth-token")).toBe("tds_tab");
@@ -141,7 +141,7 @@ describe("TerminalOverlay auth (tickets, 4001)", () => {
     act(() => sockets()[0]._open());
     act(() => sockets()[0]._drop(4001, "revoked"));
     await flush();
-    expect(screen.getByText("Session locked — sign in again")).toBeInTheDocument();
+    expect(screen.getByText("Locked. Sign in again.")).toBeInTheDocument();
     expect(expired).toEqual([{ reason: "revoked" }]);
     expect(localStorage.getItem("cc-auth-token")).toBeNull();
     await advance(10000);
@@ -203,7 +203,7 @@ describe("TerminalOverlay auth (tickets, 4001)", () => {
     renderOverlay();
     await flush();
     expect(sockets()).toHaveLength(0);
-    expect(screen.getByText("Session locked — sign in again")).toBeInTheDocument();
+    expect(screen.getByText("Locked. Sign in again.")).toBeInTheDocument();
     expect(expired).toEqual([{ reason: "idle" }]);
     await advance(10000);
     expect(ticketCalls).toHaveLength(1);

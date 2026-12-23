@@ -180,7 +180,7 @@ export default function ClaudeMdDiffModal({ data, project, onClose, onApplied })
     return (
       <div className="fixed inset-0 z-50 flex flex-col bg-page" style={{ paddingTop: "env(safe-area-inset-top, 44px)" }}>
         <div className="shrink-0 flex items-center justify-between px-4 py-3 border-b border-divider">
-          <h2 className="text-base font-bold text-heading">Proposed CLAUDE.md Updates</h2>
+          <h2 className="text-base font-bold text-heading">Suggested changes to CLAUDE.md</h2>
           <button onClick={onClose} className="text-dim hover:text-heading text-xl leading-none">&times;</button>
         </div>
         <div className="flex-1 flex items-center justify-center">
@@ -215,7 +215,7 @@ export default function ClaudeMdDiffModal({ data, project, onClose, onApplied })
             onClick={handleAcceptAll}
             className="px-4 py-2 rounded-lg bg-accent hover:opacity-90 text-accent-ink text-sm font-semibold transition-colors disabled:opacity-50"
           >
-            {applying ? "Writing..." : "Accept"}
+            {applying ? "Writing…" : "Accept"}
           </button>
           <button onClick={onClose} className="px-4 py-2 text-dim hover:text-body text-sm transition-colors">Discard</button>
         </div>
@@ -229,12 +229,12 @@ export default function ClaudeMdDiffModal({ data, project, onClose, onApplied })
     return (
       <div className="fixed inset-0 z-50 flex flex-col bg-page" style={{ paddingTop: "env(safe-area-inset-top, 44px)" }}>
         <div className="shrink-0 flex items-center justify-between px-4 py-3 border-b border-divider">
-          <h2 className="text-base font-bold text-heading">Edit Final CLAUDE.md</h2>
+          <h2 className="text-base font-bold text-heading">Edit the new CLAUDE.md</h2>
           <button onClick={() => setReviewText(null)} className="text-dim hover:text-heading text-xl leading-none">&times;</button>
         </div>
         <div className="shrink-0 px-4 py-2 bg-surface border-b border-divider">
           <p className="text-xs text-dim">
-            Rearrange, edit, or remove lines as needed. {lineCount} line{lineCount !== 1 ? "s" : ""}.
+            Move, change or remove lines. {lineCount} line{lineCount !== 1 ? "s" : ""}.
           </p>
         </div>
         <div className="flex-1 overflow-y-auto p-4">
@@ -252,10 +252,10 @@ export default function ClaudeMdDiffModal({ data, project, onClose, onApplied })
             onClick={() => handleApplyFinal(reviewText)}
             className="px-4 py-2 rounded-lg bg-accent hover:opacity-90 text-accent-ink text-sm font-semibold transition-colors disabled:opacity-50"
           >
-            {applying ? "Applying..." : "Apply"}
+            {applying ? "Applying…" : "Apply"}
           </button>
           <button onClick={() => setReviewText(null)} className="px-4 py-2 text-dim hover:text-body text-sm transition-colors">
-            Back to Diff
+            Back to the changes
           </button>
         </div>
       </div>
@@ -267,7 +267,7 @@ export default function ClaudeMdDiffModal({ data, project, onClose, onApplied })
     <div className="fixed inset-0 z-50 flex flex-col bg-page" style={{ paddingTop: "env(safe-area-inset-top, 44px)" }}>
       {/* Title bar */}
       <div className="shrink-0 flex items-center justify-between px-4 py-3 border-b border-divider">
-        <h2 className="text-base font-bold text-heading">Proposed CLAUDE.md Updates</h2>
+        <h2 className="text-base font-bold text-heading">Suggested changes to CLAUDE.md</h2>
         <button onClick={onClose} className="text-dim hover:text-heading text-xl leading-none">&times;</button>
       </div>
 
@@ -287,17 +287,17 @@ export default function ClaudeMdDiffModal({ data, project, onClose, onApplied })
             onClick={handleAcceptAll}
             className="px-4 py-2 rounded-lg bg-accent hover:opacity-90 text-accent-ink text-sm font-semibold transition-colors disabled:opacity-50"
           >
-            {applying ? "Applying..." : "Accept All"}
+            {applying ? "Applying…" : "Accept all"}
           </button>
           <button
             disabled={applying || checkedCount === 0}
             onClick={handleEditFinal}
             className="px-4 py-2 rounded-lg border border-divider text-body text-sm font-medium hover:bg-elevated transition-colors disabled:opacity-50"
           >
-            Apply Selected ({checkedCount}/{totalCheckable})
+            Apply selected ({checkedCount}/{totalCheckable})
           </button>
           <button onClick={onClose} className="px-4 py-2 text-dim hover:text-body text-sm transition-colors">
-            Discard All
+            Discard all
           </button>
         </div>
       </div>
@@ -310,7 +310,7 @@ export default function ClaudeMdDiffModal({ data, project, onClose, onApplied })
             onClick={() => setShowPreamble(true)}
             className="text-xs text-dim hover:text-body transition-colors underline"
           >
-            Show raw output ({preambleKeys.size} line{preambleKeys.size !== 1 ? "s" : ""} of agent preamble hidden)
+            Show everything ({preambleKeys.size} line{preambleKeys.size !== 1 ? "s" : ""} of the agent's introduction hidden)
           </button>
         )}
         {preambleKeys.size > 0 && showPreamble && (
@@ -318,7 +318,7 @@ export default function ClaudeMdDiffModal({ data, project, onClose, onApplied })
             onClick={() => setShowPreamble(false)}
             className="text-xs text-dim hover:text-body transition-colors underline"
           >
-            Hide agent preamble
+            Hide the agent's introduction
           </button>
         )}
 
@@ -404,7 +404,7 @@ export default function ClaudeMdDiffModal({ data, project, onClose, onApplied })
                       <span
                         className={`flex-1 min-w-0 py-0.5 px-1 whitespace-pre-wrap break-words text-xs ${canEdit ? "cursor-pointer" : ""} ${fl.type === "removed" ? "line-through" : ""}`}
                         onClick={canEdit ? () => startEdit(fl.key) : undefined}
-                        title={canEdit ? "Click to edit" : undefined}
+                        title={canEdit ? "Tap to edit" : undefined}
                       >
                         {fl.edited ? fl.editValue : fl.content}
                       </span>

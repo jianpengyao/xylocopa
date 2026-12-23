@@ -21,12 +21,12 @@ const STATUS_DOT = {
 
 const STATUS_LABEL = {
   inbox: "Inbox",
-  pending: "Pending",
-  executing: "In Progress",
-  complete: "Complete",
+  pending: "Waiting",
+  executing: "Working",
+  complete: "Done",
   failed: "Failed",
   cancelled: "Dropped",
-  timeout: "Timeout",
+  timeout: "Timed out",
   review: "Review",
   merging: "Merging",
   conflict: "Conflict",
@@ -93,7 +93,7 @@ export default function FloatingTaskCard({ taskId, onClose, onAction }) {
       try {
         setTask(await updateTaskV2(task.id, { [field]: next || null }));
       } catch (e) {
-        toast.error(`Failed to save: ${e.message}`);
+        toast.error(`Couldn't save: ${e.message}`);
         return;
       }
       const now = draftsRef.current[field];
@@ -149,7 +149,7 @@ export default function FloatingTaskCard({ taskId, onClose, onAction }) {
         </div>
 
         {loading ? (
-          <div className="px-5 pb-5 text-center text-dim text-sm">Loading...</div>
+          <div className="px-5 pb-5 text-center text-dim text-sm">Loading…</div>
         ) : task ? (
           <>
             {/* ── Tags (matches InboxCard style) ── */}
@@ -176,7 +176,7 @@ export default function FloatingTaskCard({ taskId, onClose, onAction }) {
               )}
               {/* Auto */}
               {task.skip_permissions && (
-                <span className="text-[10px] font-medium px-1.5 py-px rounded-full bg-amber-500/15 text-amber-500 dark:text-amber-400">
+                <span className="text-[10px] font-medium px-1.5 py-px rounded-full tag-quiet bg-amber-500/15 text-amber-500 dark:text-amber-400">
                   Auto
                 </span>
               )}
@@ -195,7 +195,7 @@ export default function FloatingTaskCard({ taskId, onClose, onAction }) {
               {/* Retry */}
               {task.attempt_number > 1 && (
                 <span className="text-[10px] font-semibold px-1.5 py-px rounded-full bg-orange-500/15 text-orange-500 dark:text-orange-400">
-                  Retry #{task.attempt_number}
+                  Redo #{task.attempt_number}
                 </span>
               )}
             </div>
@@ -211,7 +211,7 @@ export default function FloatingTaskCard({ taskId, onClose, onAction }) {
                   onBlur={() => save("description")}
                   rows={4}
                   className="w-full text-sm text-body bg-transparent px-0 py-0 resize-none focus:outline-none border-0 placeholder-hint"
-                  placeholder="Add description..."
+                  placeholder="Add details"
                 />
               ) : (
                 <div
@@ -221,7 +221,7 @@ export default function FloatingTaskCard({ taskId, onClose, onAction }) {
                   {parsed.text ? (
                     <p className="text-sm text-body leading-relaxed whitespace-pre-wrap">{parsed.text}</p>
                   ) : !parsed.files.length ? (
-                    <p className="text-sm text-hint">Add description</p>
+                    <p className="text-sm text-hint">Add details</p>
                   ) : null}
                 </div>
               )}
@@ -262,7 +262,7 @@ export default function FloatingTaskCard({ taskId, onClose, onAction }) {
 
               return (
                 <div className="px-5 pt-4">
-                  <p className="text-[11px] font-medium text-dim uppercase tracking-wider mb-2">Attempts</p>
+                  <p className="text-[11px] font-medium text-dim uppercase tracking-wider mb-2">Tries</p>
                   <div className="flex items-center gap-1.5 flex-wrap">
                     {task.attempt_agents.map((a, i) => (
                       <button
@@ -271,7 +271,7 @@ export default function FloatingTaskCard({ taskId, onClose, onAction }) {
                         onClick={() => setSelectedPill(i)}
                         className={`px-2.5 py-1 rounded-full text-[11px] font-medium transition-colors ${
                           i === sel
-                            ? "bg-accent text-white"
+                            ? "bg-accent text-accent-ink"
                             : "bg-input text-dim hover:text-body"
                         }`}
                       >
@@ -283,15 +283,15 @@ export default function FloatingTaskCard({ taskId, onClose, onAction }) {
                       onClick={() => { close(); navigate(`/agents/${task.attempt_agents[sel].agent_id}`, { state: forwardState(location) }); }}
                       className="ml-auto text-[11px] font-medium text-accent hover:opacity-80 transition-colors"
                     >
-                      Enter Chat &rarr;
+                      Open chat &rarr;
                     </button>
                   </div>
 
                   {showSummary && (
                     <div className="mt-3">
-                      <p className="text-[11px] font-medium text-dim mb-1">Agent Summary</p>
+                      <p className="text-[11px] font-medium text-dim mb-1">Summary</p>
                       {task.agent_summary === ":::generating:::" ? (
-                        <p className="text-xs text-faint italic">Generating summary...</p>
+                        <p className="text-xs text-faint italic">Writing a summary…</p>
                       ) : (
                         <p className="text-xs text-body leading-relaxed whitespace-pre-wrap">{task.agent_summary}</p>
                       )}
@@ -300,7 +300,7 @@ export default function FloatingTaskCard({ taskId, onClose, onAction }) {
 
                   {showUserFeedback && (
                     <div className="mt-3">
-                      <p className="text-[11px] font-medium text-dim mb-1">User Feedback</p>
+                      <p className="text-[11px] font-medium text-dim mb-1">Your feedback</p>
                       <p className="text-xs text-body leading-relaxed whitespace-pre-wrap">{task.retry_context}</p>
                     </div>
                   )}
@@ -308,9 +308,9 @@ export default function FloatingTaskCard({ taskId, onClose, onAction }) {
               );
             })()}
 
-            {/* ── Quick Note — personal memo, not sent to model ── */}
+            {/* ── Note — personal memo, not sent to model ── */}
             <div className="px-5 pt-4">
-              <p className="text-[11px] font-medium text-dim uppercase tracking-wider mb-2">Quick Note</p>
+              <p className="text-[11px] font-medium text-dim uppercase tracking-wider mb-2">Note</p>
               {editing === "note" || !task.note ? (
                 <textarea
                   autoFocus={editing === "note"}
@@ -321,7 +321,7 @@ export default function FloatingTaskCard({ taskId, onClose, onAction }) {
                   onKeyDown={(e) => { if (e.key === "Escape") leave("note"); }}
                   rows={2}
                   className="w-full text-sm text-body bg-transparent px-0 py-0 resize-none focus:outline-none border-0 placeholder-hint"
-                  placeholder="Jot something down..."
+                  placeholder="Write something down…"
                 />
               ) : (
                 <div
@@ -341,14 +341,14 @@ export default function FloatingTaskCard({ taskId, onClose, onAction }) {
                   onClick={() => onAction("complete")}
                   className="flex-1 px-3 py-2 rounded-lg text-xs font-semibold bg-green-600 text-white hover:bg-green-500 transition-colors"
                 >
-                  Complete
+                  Done
                 </button>
                 <button
                   type="button"
                   onClick={() => onAction("incomplete")}
                   className="flex-1 px-3 py-2 rounded-lg text-xs font-semibold bg-transparent border border-edge text-dim hover:text-body hover:border-ring-hover transition-colors"
                 >
-                  Mark Incomplete
+                  Redo
                 </button>
               </div>
             )}

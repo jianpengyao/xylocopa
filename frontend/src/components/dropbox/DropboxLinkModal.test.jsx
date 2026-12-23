@@ -54,7 +54,7 @@ describe("DropboxLinkModal", () => {
   it("shows not-configured view when linkMode is 'none'", () => {
     setup({ linkMode: "none", appKey: "" });
 
-    expect(screen.getByText("Dropbox app key not configured")).toBeInTheDocument();
+    expect(screen.getByText("Dropbox app key missing")).toBeInTheDocument();
 
     // Shows the computed redirect URI
     const uriInput = screen.getByTestId("redirect-uri");
@@ -68,7 +68,7 @@ describe("DropboxLinkModal", () => {
   it("shows not-configured view when appKey is falsy and linkMode absent", () => {
     setup({ appKey: "", linkMode: undefined });
 
-    expect(screen.getByText("Dropbox app key not configured")).toBeInTheDocument();
+    expect(screen.getByText("Dropbox app key missing")).toBeInTheDocument();
   });
 
   it("Continue to Dropbox calls startDropboxLink with auto mode and prefers relay_start_url", async () => {

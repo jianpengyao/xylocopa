@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Tidier MCP Server — gives Claude Code agents access to orchestrator data.
+"""Tidier MCP Server — gives Claude Code agents access to what Tidier knows.
 
 Read tools: projects, tasks, agents and their conversations, Dropbox status.
 Write tools: create and queue tasks, register projects, wake-up URLs, web-app cards.
@@ -53,7 +53,7 @@ def _setting(name: str) -> str:
 BACKEND_PORT = int(_setting("PORT") or brand.PORTS["backend"])
 
 # Said by task_dispatch; mcp_remote.py takes it out while the backend is down
-STARTS_SOON = "The orchestrator will spawn an agent within a few seconds."
+STARTS_SOON = "An agent starts on it within a few seconds."
 
 logging.basicConfig(level=logging.WARNING)
 logger = logging.getLogger("tidier.mcp")
@@ -181,12 +181,12 @@ server = FastMCP(
         "interactive: data explorers, plots with controls, 3D/point-cloud "
         "viewers, demos, training dashboards. The kind follows from the "
         "target:\n"
-        "- static — an .html file in the project. It loads scripts and data by "
+        "- static: an .html file in the project. It loads scripts and data by "
         "relative paths (./app.js, ./data.json); Vite builds need base:'./'. "
         "Reusable viewers go in webapps/<name>/ at the project root, committed "
         "to git.\n"
-        "- port — a server without login on localhost (TensorBoard, vite dev).\n"
-        "- url — an outside page, or anything with a login (wandb.ai, wandb "
+        "- port: a server without login on localhost (TensorBoard, vite dev).\n"
+        "- url: an outside page, or anything with a login (wandb.ai, wandb "
         "local, jupyter, grafana). Opens in a new tab.\n"
         "A port belongs to the agent that presents it: its server is killed "
         "when that agent stops. So start your own on a free port and don't "
@@ -240,11 +240,11 @@ def session_list(project: str = "") -> str:
     Use this to discover session IDs that can be passed to session_read().
 
     Args:
-        project: Filter by project name (optional — shows all if empty)
+        project: Filter by project name (optional, shows all if empty)
     """
     db = _get_db()
     if db is None:
-        return "Tidier database not found. Is the orchestrator running?"
+        return "Tidier database not found. Is Tidier running?"
 
     try:
         query = (
@@ -274,7 +274,7 @@ def session_list(project: str = "") -> str:
         preview = (r["last_message_preview"] or "")[:100]
         status = r["status"] or "?"
         lines.append(
-            f"- **{r['name']}** [{status}] — {r['project']}\n"
+            f"- **{r['name']}** [{status}] in {r['project']}\n"
             f"  session: `{r['session_id']}`  agent: `{r['id']}`\n"
             f"  {ts}  {preview}\n"
         )
@@ -296,7 +296,7 @@ def session_read(session_id: str, max_turns: int = 50) -> str:
     """
     db = _get_db()
     if db is None:
-        return "Tidier database not found. Is the orchestrator running?"
+        return "Tidier database not found. Is Tidier running?"
 
     try:
         row = _lookup_agent(db, session_id)
@@ -468,7 +468,7 @@ def _read_from_jsonl(
 def session_tail(session_id: str, max_turns: int = 10) -> str:
     """Read just the latest few turns of a Tidier session.
 
-    Same backend as session_read but optimized for "what just happened" —
+    Same backend as session_read but optimized for "what just happened":
     smaller default turn cap. Use session_read when you need fuller history.
 
     Args:
@@ -617,7 +617,7 @@ def task_update(
     """Update fields on an existing Tidier task.
 
     Only fields you pass (non-empty for strings, non-None for priority) are
-    updated. Status is intentionally NOT mutable here — use task_dispatch to
+    updated. Status is intentionally NOT mutable here: use task_dispatch to
     queue a task. An agent that already works on the task doesn't see the
     change.
 
@@ -697,9 +697,9 @@ def task_update(
 def task_dispatch(task_id: str) -> str:
     """Queue a task for execution by transitioning it to PENDING.
 
-    The orchestrator's background poller picks up PENDING tasks within a
-    few seconds and spawns a tmux agent to run them. Use this when the user
-    wants a task from the INBOX to run, or to retry a FAILED/TIMEOUT task
+    Tidier picks up PENDING tasks within a few seconds and starts an agent
+    for each. Use this when the user wants a task from the INBOX to run, or
+    to retry a FAILED/TIMEOUT task
     (the state machine permits FAILED/TIMEOUT → PENDING). A task that was only
     to be noted down stays in the INBOX.
 
@@ -728,13 +728,13 @@ def task_dispatch(task_id: str) -> str:
             return f"Task {task_id} not found."
 
         if not task.project_name:
-            return f"Task {task_id} has no project; cannot dispatch. Set one with task_update."
+            return f"Task {task_id} has no project, so no agent can start on it. Set one with task_update."
         if not task.title:
-            return f"Task {task_id} has no title set; cannot dispatch."
+            return f"Task {task_id} has no title, so no agent can start on it. Set one with task_update."
 
         current_status = task.status
         if current_status == TaskStatus.PENDING:
-            return f"Task {task_id} is already PENDING; awaiting dispatch."
+            return f"Task {task_id} is already PENDING; an agent will start on it."
 
         if not can_transition(current_status, TaskStatus.PENDING):
             return (
@@ -750,10 +750,10 @@ def task_dispatch(task_id: str) -> str:
             .update({"status": TaskStatus.PENDING, **next_attempt(task)}, synchronize_session="fetch")
         )
         if rows == 0:
-            return f"Task {task_id} status changed concurrently; retry."
+            return f"Task {task_id} changed in the meantime. Look at it and try again."
         db.commit()
 
-    return f"Task {task_id} ({title}) queued for dispatch. {STARTS_SOON}"
+    return f"Task {task_id} ({title}) is waiting to start. {STARTS_SOON}"
 
 
 @server.tool()
@@ -763,14 +763,14 @@ def task_list(project: str = "", status: str = "", limit: int = 30) -> str:
     Results are ordered by created_at DESC.
 
     Args:
-        project: Filter by project name (optional — shows all if empty).
+        project: Filter by project name (optional, shows all if empty).
         status: Filter by status, e.g. "INBOX", "PENDING", "EXECUTING",
             "FAILED", "COMPLETE" (case-insensitive). Empty = all statuses.
         limit: Max results (default 30, capped at 100).
     """
     db = _get_db()
     if db is None:
-        return "Tidier database not found. Is the orchestrator running?"
+        return "Tidier database not found. Is Tidier running?"
 
     if limit < 1:
         limit = 1
@@ -814,7 +814,7 @@ def task_list(project: str = "", status: str = "", limit: int = 30) -> str:
         ts = (r["created_at"] or "")[:19]
         title = (r["title"] or "(untitled)")[:120]
         lines.append(
-            f"- **{title}** [{r['status']}] — {r['project_name'] or '(no project)'}\n"
+            f"- **{title}** [{r['status']}] in {r['project_name'] or '(no project)'}\n"
             f"  id: `{r['id']}`  priority: {r['priority']}  created: {ts}"
         )
     return "\n".join(lines)
@@ -832,7 +832,7 @@ def task_get(task_id: str) -> str:
     """
     db = _get_db()
     if db is None:
-        return "Tidier database not found. Is the orchestrator running?"
+        return "Tidier database not found. Is Tidier running?"
 
     try:
         row = db.execute(
@@ -892,7 +892,7 @@ def task_counts(project: str = "") -> str:
     """
     db = _get_db()
     if db is None:
-        return "Tidier database not found. Is the orchestrator running?"
+        return "Tidier database not found. Is Tidier running?"
 
     try:
         if project:
@@ -1007,7 +1007,7 @@ def project_list(include_archived: bool = False) -> str:
     """
     db = _get_db()
     if db is None:
-        return "Tidier database not found. Is the orchestrator running?"
+        return "Tidier database not found. Is Tidier running?"
 
     try:
         # `.` prefix is reserved for synthetic system projects (e.g.
@@ -1035,7 +1035,7 @@ def project_list(include_archived: bool = False) -> str:
     for r in rows:
         archived_tag = " [ARCHIVED]" if r["archived"] else ""
         lines.append(
-            f"- **{r['name']}**{archived_tag} — `{r['path']}`\n"
+            f"- **{r['name']}**{archived_tag}: `{r['path']}`\n"
             f"  model: {r['default_model'] or '(default)'}  "
             f"git: {r['git_remote'] or '(local)'}\n"
             f"  {r['description'] or ''}"
@@ -1055,7 +1055,7 @@ def project_get(name: str) -> str:
     """
     db = _get_db()
     if db is None:
-        return "Tidier database not found. Is the orchestrator running?"
+        return "Tidier database not found. Is Tidier running?"
 
     try:
         row = _project_row(db, name)
@@ -1114,7 +1114,7 @@ def project_create(
 
     The project's directory is created if it is missing, and set up like
     project_scaffold does: a CLAUDE.md that the user wrote is rewritten there.
-    MCP does NOT clone git repos — clone yourself first, then call this.
+    This tool does NOT clone git repos: clone yourself first, then call this.
     `git_url` is recorded as metadata only.
 
     Idempotent:
@@ -1241,7 +1241,7 @@ def project_scaffold(name: str) -> str:
     """
     db = _get_db()
     if db is None:
-        return "Tidier database not found. Is the orchestrator running?"
+        return "Tidier database not found. Is Tidier running?"
 
     try:
         row = _project_row(db, name)
@@ -1289,7 +1289,7 @@ def project_regenerate_claude_md(name: str) -> str:
     """
     db = _get_db()
     if db is None:
-        return "Tidier database not found. Is the orchestrator running?"
+        return "Tidier database not found. Is Tidier running?"
 
     try:
         row = _project_row(db, name)
@@ -1330,7 +1330,7 @@ def agent_list(project: str = "", status: str = "", limit: int = 30) -> str:
     """
     db = _get_db()
     if db is None:
-        return "Tidier database not found. Is the orchestrator running?"
+        return "Tidier database not found. Is Tidier running?"
 
     if limit < 1:
         limit = 1
@@ -1379,7 +1379,7 @@ def agent_list(project: str = "", status: str = "", limit: int = 30) -> str:
         ts = (r["last_message_at"] or r["created_at"] or "")[:19]
         preview = (r["last_message_preview"] or "")[:80]
         lines.append(
-            f"- **{r['name']}** [{r['status']}] — {r['project']}\n"
+            f"- **{r['name']}** [{r['status']}] in {r['project']}\n"
             f"  id: `{r['id']}`  session: `{r['session_id'] or '(none)'}`\n"
             f"  model: {r['model'] or '(default)'}  "
             f"effort: {r['effort'] or '(default)'}  last: {ts}\n"
@@ -1400,7 +1400,7 @@ def agent_get(agent_id: str) -> str:
     """
     db = _get_db()
     if db is None:
-        return "Tidier database not found. Is the orchestrator running?"
+        return "Tidier database not found. Is Tidier running?"
 
     try:
         row = _lookup_agent(db, agent_id)
@@ -1477,7 +1477,7 @@ def probe_create(
     """Register a webhook probe that wakes a chat when externally triggered.
 
     Returns a trigger URL that works once: a POST to it puts your message
-    into the target chat. The body of the POST is ignored — the message is
+    into the target chat. The body of the POST is ignored: the message is
     fixed when you create the probe. Use it when a script, job or monitor can
     call a URL, instead of polling.
 
@@ -1568,7 +1568,7 @@ def probe_create(
 
 @server.tool()
 def probe_list(agent_id: str = "", include_fired: bool = False) -> str:
-    """List probes — by default unfired/unexpired only.
+    """List probes, by default unfired/unexpired only.
 
     Args:
         agent_id: Filter to one agent. Empty = all agents.
@@ -1643,7 +1643,7 @@ def probe_update(
     probe_id: str,
     expires_at: str = "",
 ) -> str:
-    """Update a probe — extend or shrink expiry.
+    """Update a probe: extend or shrink its expiry.
 
     To CANCEL a not-yet-fired probe, set `expires_at` to a past time
     (e.g. "1970-01-01T00:00:00Z"). The MCP whitelist forbids `delete`,
@@ -1663,7 +1663,7 @@ def probe_update(
         if probe is None:
             return f"No probe found matching: {probe_id}"
         if probe.fired_at is not None:
-            return f"Probe {probe_id} already fired — cannot update."
+            return f"Probe {probe_id} already fired, so it can't be changed."
 
         if not expires_at:
             return f"No fields to update for probe {probe_id}."
@@ -1868,7 +1868,7 @@ def webapp_present(target: str, title: str = "", description: str = "",
           committed to git, data alongside (webapps/<name>/data/). Look in
           webapp_list before you build a new one.
         - Uncaught sync exceptions show as muted 'Script error' in the
-          drawer — report failures via console.error for full detail.
+          drawer: report failures via console.error for full detail.
 
     Ports:
         - The proxy strips its prefix: the service sees root-relative
@@ -1876,13 +1876,13 @@ def webapp_present(target: str, title: str = "", description: str = "",
           http.server) work unmodified. The prefix stays the same when
           the service restarts.
         - Launch your own server on a free port (a bind failure means
-          taken — pick another; ports in webapp_list may be dead, the
+          taken: pick another; ports in webapp_list may be dead, the
           registry outlives processes). The app belongs to the agent that
           presented it last, and its process is killed when that agent
           stops. So don't present a port whose service another agent runs.
         - Only services without a login. The sandbox sends no cookies, so
           apps with login sessions (wandb local, jupyter, grafana)
-          render blank or hit a login wall when embedded — present those
+          render blank or hit a login wall when embedded: present those
           as kind="url" pointing at http://<host>:<port>/... instead.
     """
     target = (target or "").strip()
@@ -1924,7 +1924,7 @@ def webapp_present(target: str, title: str = "", description: str = "",
                 rt = os.path.realpath(t)
                 if not rt.startswith(ppath + "/"):
                     return (f"Error: {target} is outside project {project} "
-                            f"({proj.path}) — static apps must live inside "
+                            f"({proj.path}) A static app must be inside "
                             f"the project directory.")
                 t = rt[len(ppath) + 1:]
             target = os.path.normpath(t)
@@ -1938,11 +1938,11 @@ def webapp_present(target: str, title: str = "", description: str = "",
             if not 1024 <= port <= 65535:
                 return "Error: port must be in 1024-65535."
             if port == BACKEND_PORT:
-                return "Error: cannot proxy the orchestrator's own port."
+                return "Error: this is Tidier's own port."
             src = f"/api/preview/p/{_port_proxy_sig(project, port)}/{quote(project)}/{port}/"
             meta["src"] = src
             hint = (f"\n- Stable proxy prefix: `{src}`\n"
-                    f"- Prefix is stripped when proxying — root-served apps "
+                    f"- Prefix is stripped when proxying: root-served apps "
                     f"(TensorBoard, http.server) work as-is; vite dev needs "
                     f"base:'./'.")
         else:
@@ -2027,7 +2027,7 @@ def webapp_list(project: str = "") -> str:
                  + (f" in `{project}`" if project else "") + ":\n"]
         for r in rows:
             label = r.title or r.target
-            lines.append(f"- **{label}** — kind={r.kind}, target=`{r.target}`"
+            lines.append(f"- **{label}**: kind={r.kind}, target=`{r.target}`"
                          + (f", project={r.project}" if not project else ""))
             if r.description:
                 lines.append(f"  {r.description}")
@@ -2063,7 +2063,7 @@ def _format_bytes(n: int) -> str:
 def dropbox_get() -> str:
     """Dropbox sync status: link state, schedule, last run, per-project counts.
 
-    Read-only — never uploads or modifies anything.
+    Read-only: never uploads or modifies anything.
     """
     sync_dir = _dropbox_sync_dir()
     config_path = os.path.join(sync_dir, "config.json")
@@ -2179,7 +2179,7 @@ def dropbox_get() -> str:
             for er in erows:
                 proj = er["project"] or "?"
                 path = er["path"] or ""
-                parts.append(f"- [{er['at']}] {proj}: {path} — {er['message']}")
+                parts.append(f"- [{er['at']}] {proj}: {path}: {er['message']}")
     finally:
         sdb.close()
 
@@ -2188,7 +2188,7 @@ def dropbox_get() -> str:
 
 @server.tool()
 def dropbox_count(project: str) -> str:
-    """Count files/bytes that would be synced per top-level folder — a dry run.
+    """Count files/bytes that would be synced per top-level folder. A dry run.
 
     Nothing is uploaded or modified.
 
@@ -2199,7 +2199,7 @@ def dropbox_count(project: str) -> str:
 
     db = _get_db()
     if db is None:
-        return "Tidier database not found. Is the orchestrator running?"
+        return "Tidier database not found. Is Tidier running?"
 
     try:
         row = db.execute(

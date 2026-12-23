@@ -21,7 +21,7 @@ export default function FilterTabs({ tabs, active, onChange, counts, rightAction
                 onClick={() => onChange(tab.key)}
                 className={`shrink-0 min-h-[36px] px-3 py-1.5 rounded-full text-sm font-medium transition-colors whitespace-nowrap ${
                   isActive
-                    ? "bg-accent text-white"
+                    ? "bg-accent text-accent-ink"
                     : "bg-surface text-label hover:bg-input hover:text-body"
                 }`}
               >

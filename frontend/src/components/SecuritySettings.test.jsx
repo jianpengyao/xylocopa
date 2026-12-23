@@ -85,7 +85,7 @@ describe("SecuritySettings", () => {
   it("under DISABLE_AUTH: shows the banner, keeps the settings, hides sign-out", async () => {
     api.fetchAuthSettings.mockResolvedValue(SETTINGS({ auth_disabled: true }));
     renderCard({ authDisabled: true });
-    expect(screen.getByText(/Password protection is off on this server \(DISABLE_AUTH=1\)/)).toBeInTheDocument();
+    expect(screen.getByText(/^Anyone who can reach this server gets in\. The settings/)).toBeInTheDocument();
     const select = await screen.findByLabelText("Idle timeout");
     await waitFor(() => expect(select).toHaveValue("30"));
     expect(screen.getByText("30 min (default)")).toBeInTheDocument();
@@ -122,18 +122,18 @@ describe("SecuritySettings", () => {
     expect(rows).toHaveLength(2);
     expect(within(rows[0]).getByText("Linux · Chrome")).toBeInTheDocument();
     expect(within(rows[0]).getByText("This device")).toBeInTheDocument();
-    expect(within(rows[0]).queryByRole("button", { name: "Revoke" })).toBeNull();
+    expect(within(rows[0]).queryByRole("button", { name: "Sign out" })).toBeNull();
     expect(within(rows[1]).getByText("iPhone · Safari")).toBeInTheDocument();
     expect(within(rows[1]).getByText("Locked")).toBeInTheDocument();
     expect(within(rows[1]).getByText(/2 h ago · 100\.64\.0\.11/)).toBeInTheDocument();
   });
 
-  it("Revoke signs that device out and refreshes the list", async () => {
+  it("Sign out signs that device out and refreshes the list", async () => {
     api.revokeAuthSession.mockResolvedValue({ ok: true, current: false });
     renderCard();
     const list = await screen.findByTestId("device-list");
     api.fetchAuthSessions.mockResolvedValue({ ...SESSIONS(), sessions: [SESSIONS().sessions[0]] });
-    fireEvent.click(within(list).getByRole("button", { name: "Revoke" }));
+    fireEvent.click(within(list).getByRole("button", { name: "Sign out" }));
     await waitFor(() => expect(api.revokeAuthSession).toHaveBeenCalledWith("phone"));
     await waitFor(() => expect(within(screen.getByTestId("device-list")).getAllByRole("listitem")).toHaveLength(1));
     expect(api.fetchAuthSessions).toHaveBeenCalledTimes(2);
@@ -145,7 +145,7 @@ describe("SecuritySettings", () => {
     api.revokeAuthSession.mockResolvedValue({ ok: true, current: true });
     renderCard();
     const list = await screen.findByTestId("device-list");
-    fireEvent.click(within(list).getByRole("button", { name: "Revoke" }));
+    fireEvent.click(within(list).getByRole("button", { name: "Sign out" }));
     await waitFor(() => expect(mockNavigate).toHaveBeenCalledWith("/login", { replace: true, state: { reason: "signed-out" } }));
     expect(localStorage.getItem("cc-auth-token")).toBeNull();
     expect(cacheDelete).toHaveBeenCalledWith("thumbnail-cache");
@@ -201,7 +201,7 @@ describe("SecuritySettings", () => {
     fireEvent.change(screen.getByLabelText("New password"), { target: { value: "new-password-1" } });
     fireEvent.change(screen.getByLabelText("Confirm new password"), { target: { value: "new-password-1" } });
     fireEvent.click(screen.getByRole("button", { name: "Change password" }));
-    expect(await screen.findByText("Password changed — other devices signed out")).toBeInTheDocument();
+    expect(await screen.findByText("Password changed. Other devices are signed out.")).toBeInTheDocument();
     expect(screen.getByLabelText("Current password")).toHaveValue("");
     expect(screen.getByLabelText("New password")).toHaveValue("");
     expect(refresh).toHaveBeenCalled();

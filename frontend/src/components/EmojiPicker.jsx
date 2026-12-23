@@ -85,7 +85,7 @@ export default function EmojiPicker({ current, onSelect, onClear, onClose, ancho
     >
       {/* Header */}
       <div className="px-4 py-2.5 flex items-center justify-between border-b border-divider shrink-0">
-        <span className="text-sm font-semibold text-heading">Project Icon</span>
+        <span className="text-sm font-semibold text-heading">Project icon</span>
         <div className="flex items-center gap-2">
           {onClear && (
             <button type="button" onClick={handleReset}
@@ -114,7 +114,7 @@ export default function EmojiPicker({ current, onSelect, onClear, onClose, ancho
             type="text"
             value={query}
             onChange={(e) => setQuery(e.target.value)}
-            placeholder="Search..."
+            placeholder="Search…"
             autoFocus
             className="w-full h-8 pl-8 pr-7 rounded-lg bg-elevated text-sm text-body placeholder-hint outline-none focus:ring-1 focus:ring-accent"
           />

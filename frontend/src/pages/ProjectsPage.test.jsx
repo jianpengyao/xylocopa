@@ -36,7 +36,7 @@ const shown = () => [...document.querySelectorAll("[data-project-name]")]
   .filter((el) => !el.closest("[style*='display: none']")).map((el) => el.dataset.projectName);
 
 describe("ProjectsPage", () => {
-  it.each([["All3", 3], ["Active2", 2], ["Inactive1", 1]])("shows under %s what its number counts", async (tab, count) => {
+  it.each([["All3", 3], ["Active2", 2], ["Archived1", 1]])("shows under %s what its number counts", async (tab, count) => {
     await open();
     await tap(button(tab));
     expect(shown()).toHaveLength(count);
@@ -87,7 +87,7 @@ describe("ProjectsPage", () => {
   it("says so when the server can't be reached, and loads after Retry", async () => {
     server.routes["GET /api/projects/folders"] = () => { throw new Refused(500, "disk error"); };
     await open();
-    expect(screen.getByText("Failed to fetch projects: disk error")).toBeInTheDocument();
+    expect(screen.getByText("Couldn't load the projects: disk error")).toBeInTheDocument();
     server.routes["GET /api/projects/folders"] = () => folders;
     await tap(button("Retry"));
     expect(shown()).toHaveLength(3);
@@ -118,7 +118,7 @@ describe("ProjectsPage", () => {
     expect(writes(server)).toEqual([]);
     await tap(button("Archive 2"));
     expect(confirm).toHaveBeenCalledWith("Archive 2 projects?");
-    expect(button("Inactive3")).toBeInTheDocument();
+    expect(button("Archived3")).toBeInTheDocument();
     expect(screen.getByText("Archived 2 projects")).toBeInTheDocument();
   });
 
@@ -126,10 +126,10 @@ describe("ProjectsPage", () => {
     await open();
     await longPress(card("old"));
     expect(button("Archive")).toBeDisabled();
-    await tap(button("Activate 1"));
+    await tap(button("Unarchive 1"));
     expect(button("Active3")).toBeInTheDocument();
     await longPress(card("old"));
-    expect(button("Activate")).toBeDisabled();
+    expect(button("Unarchive")).toBeDisabled();
   });
 });
 
@@ -141,9 +141,9 @@ describe("NewPage", () => {
 
   it("creates the project and opens the list with it", async () => {
     await open("/new");
-    expect(button("Create Project")).toBeDisabled();
+    expect(button("Create project")).toBeDisabled();
     await fill();
-    await tap(button("Create Project"));
+    await tap(button("Create project"));
     expect(server.asked("POST /api/projects")[0].body).toEqual({ name: "mytool", description: "Sorts files." });
     expect(where()).toBe("/projects");
   });
@@ -152,7 +152,7 @@ describe("NewPage", () => {
     server.routes["POST /api/projects"] = () => { throw new Refused(409, "git clone failed"); };
     const first = await open("/new");
     await fill();
-    await tap(button("Create Project"));
+    await tap(button("Create project"));
     expect(screen.getByText("Failed: git clone failed")).toBeInTheDocument();
     expect(where()).toBe("/new");
     first.unmount();
@@ -205,7 +205,7 @@ describe("TrashPage", () => {
   it.each([["Restore", "Restored"], ["Delete", "Deleted"]])("%s of several says how many failed", async (verb, done) => {
     await open("/projects/trash");
     await longPress(row("one"));
-    await tap(button("Select All"));
+    await tap(button("Select all"));
     await tap(button(`${verb} 3`));
     expect(screen.getByText(`${done} 2, failed 1`)).toBeInTheDocument();
     expect(trash).toEqual([{ name: "two" }]);

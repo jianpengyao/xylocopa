@@ -318,7 +318,7 @@ export default function AttentionBubble({
       // 422 detail is the assistant's own words (e.g. "say something
       // first") — show it as a bubble, not an error banner.
       commitMsgs((prev) => [...prev, makeMsg("assistant",
-        err.message || "I could not reach the model — try again.",
+        err.message || "I couldn't reach the model. Try again.",
         { error: true })]);
     } finally {
       setBusyBoth(false);
@@ -346,7 +346,7 @@ export default function AttentionBubble({
       onCelebrate?.();
     } catch (err) {
       commitMsgs((prev) => [...prev, makeMsg("assistant",
-        err.message || "That failed to save.", { error: true })]);
+        err.message || "I couldn't save that.", { error: true })]);
     } finally {
       setConfirmingId(null);
     }
@@ -367,8 +367,8 @@ export default function AttentionBubble({
     commitMsgs(afterUser);
     try {
       const job = await createAttentionJob(presetSpec(preset, text));
-      const when = job.next_run_at ? ` — I'll ping you ${relativeTime(job.next_run_at)}` : "";
-      commitMsgs((prev) => [...prev, makeMsg("assistant", `Got it${when}.`, {
+      const when = job.next_run_at ? ` I'll ping you ${relativeTime(job.next_run_at)}.` : "";
+      commitMsgs((prev) => [...prev, makeMsg("assistant", `Got it.${when}`, {
         specStatus: "created",
         createdRunAt: job.next_run_at,
       })]);
@@ -376,7 +376,7 @@ export default function AttentionBubble({
       onCelebrate?.();
     } catch (err) {
       commitMsgs((prev) => [...prev, makeMsg("assistant",
-        err.message || "That failed to save.", { error: true })]);
+        err.message || "I couldn't save that.", { error: true })]);
     }
   }, [input, busy, msgs, commitMsgs, onCelebrate]);
 
@@ -404,7 +404,7 @@ export default function AttentionBubble({
       const r = await generateAttentionCharacter(t);
       setCharPreview(r.character);
     } catch (err) {
-      setCharError(err.message || "Generation failed — try again.");
+      setCharError(err.message || "Couldn't draw it. Try again.");
     } finally {
       setCharBusy(false);
     }
@@ -704,7 +704,7 @@ export default function AttentionBubble({
             <p className="mt-2 flex items-center gap-2">
               <AttentionOrb mood="thinking" className="w-6 h-6 shrink-0" />
               <span className="text-[11px] text-dim">
-                The designer model is drawing — usually 30–60s.
+                Drawing. This usually takes 30 to 60 seconds.
               </span>
             </p>
           )}
@@ -720,7 +720,7 @@ export default function AttentionBubble({
             <p className="py-6 text-center text-[12px] text-dim animate-pulse">Loading…</p>
           ) : jobs.length === 0 ? (
             <p className="py-6 text-center text-[12px] text-dim">
-              Nothing pending — ask me below.
+              Nothing planned. Ask me below.
             </p>
           ) : (
             jobs.map((job) => (
@@ -747,7 +747,7 @@ export default function AttentionBubble({
             {msgs.length === 0 && (
               <div className="attn-msg-in space-y-1.5">
                 <Assistant>
-                  <p>Hi! Ask me in plain words — reminders, agent watches, scheduled digests.</p>
+                  <p>Hi! Ask me in plain words for a reminder, to watch an agent, or for a daily digest.</p>
                 </Assistant>
                 <div className="flex flex-wrap gap-1 pl-1">
                   {STARTERS.map((s) => (

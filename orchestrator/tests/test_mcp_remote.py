@@ -406,11 +406,11 @@ def test_health_and_dispatch_notice_a_missing_backend(token, remote_db, backend_
         first = _call(c, token, "task_dispatch", {"task_id": "t2inbox000001"})
         again = _call(c, token, "task_dispatch", {"task_id": "t2inbox000001"})
         assert "`t2inbox000001`" in _call(c, token, "task_list", {"status": "PENDING"})
-    queued = "Task t2inbox000001 (later) queued for dispatch."
+    queued = "Task t2inbox000001 (later) is waiting to start."
     if backend_state == "up":
         assert "# Tidier health\n- backend: OK\n- db: OK" in health
-        assert first == f"{queued} The orchestrator will spawn an agent within a few seconds."
-        assert again == "Task t2inbox000001 is already PENDING; awaiting dispatch."
+        assert first == f"{queued} An agent starts on it within a few seconds."
+        assert again == "Task t2inbox000001 is already PENDING; an agent will start on it."
     else:
         assert "- backend: DOWN. The Tidier backend doesn't answer" in health and "\n- db: OK" in health
         assert first.startswith(f"{queued} The Tidier backend doesn't answer") and "few seconds" not in first

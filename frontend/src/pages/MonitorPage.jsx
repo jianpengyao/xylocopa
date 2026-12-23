@@ -17,7 +17,7 @@ import { APP_NAME, APP_SLUG, APP_ENV, APP_REPO } from "../lib/brand";
 const HEALTH_COLORS = {
   ok: "bg-ok",
   error: "bg-danger",
-  degraded: "bg-attn",
+  degraded: "bg-warn",
   unavailable: "bg-danger",
   unknown: "bg-gray-500",
 };
@@ -42,7 +42,7 @@ function formatResetTime(isoStr) {
 
 function UsageBar({ label, pct, detail }) {
   const barColor =
-    pct >= 90 ? "bg-danger" : pct >= 70 ? "bg-attn" : "bg-accent";
+    pct >= 90 ? "bg-danger" : pct >= 70 ? "bg-warn" : "bg-accent";
   return (
     <div>
       <div className="flex items-center justify-between mb-1">
@@ -175,7 +175,7 @@ function StorageChart({ data, onRefresh }) {
                     onClick={handleCleanLogs}
                     disabled={cleaning}
                     className="ml-1 text-dim hover:text-orange-500 transition-colors disabled:opacity-40"
-                    title="Truncate log files"
+                    title="Empty the logs"
                   >
                     {cleaning ? (
                       <svg className="w-3.5 h-3.5 animate-spin" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2"><path d="M12 2v4m0 12v4m-7.07-3.93l2.83-2.83m8.48-8.48l2.83-2.83M2 12h4m12 0h4M4.93 4.93l2.83 2.83m8.48 8.48l2.83 2.83" /></svg>
@@ -204,7 +204,7 @@ function TokenUsageSection({ tokenUsage, onRefresh }) {
   return (
     <section>
       <div className="flex items-center justify-between mb-2">
-        <h2 className="text-xs font-semibold text-dim uppercase tracking-wider">Token Usage</h2>
+        <h2 className="text-xs font-semibold text-dim uppercase tracking-wider">Token usage</h2>
         <button
           type="button"
           onClick={handleRefresh}
@@ -219,7 +219,7 @@ function TokenUsageSection({ tokenUsage, onRefresh }) {
       <div className="rounded-xl bg-surface shadow-card p-4 space-y-3">
         {!tokenUsage || tokenUsage._error ? (
           <p className="text-xs text-faint">
-            {tokenUsage?._error ? "Unable to fetch — tap refresh to retry" : "Loading..."}
+            {tokenUsage?._error ? "Couldn't load it. Tap refresh." : "Loading…"}
           </p>
         ) : (
           <>
@@ -227,14 +227,14 @@ function TokenUsageSection({ tokenUsage, onRefresh }) {
               <UsageBar
                 label="Session (5h)"
                 pct={tokenUsage.session.utilization ?? 0}
-                detail={`${tokenUsage.session.utilization ?? 0}% — resets ${formatResetTime(tokenUsage.session.resets_at)}`}
+                detail={`${tokenUsage.session.utilization ?? 0}%, resets ${formatResetTime(tokenUsage.session.resets_at)}`}
               />
             )}
             {tokenUsage.weekly && (
               <UsageBar
                 label="Weekly (7d)"
                 pct={tokenUsage.weekly.utilization ?? 0}
-                detail={`${tokenUsage.weekly.utilization ?? 0}% — resets ${formatResetTime(tokenUsage.weekly.resets_at)}`}
+                detail={`${tokenUsage.weekly.utilization ?? 0}%, resets ${formatResetTime(tokenUsage.weekly.resets_at)}`}
               />
             )}
             {(tokenUsage.weekly_scoped || []).map((m) => (
@@ -242,7 +242,7 @@ function TokenUsageSection({ tokenUsage, onRefresh }) {
                 key={m.label}
                 label={`Weekly (${m.label})`}
                 pct={m.utilization ?? 0}
-                detail={`${m.utilization ?? 0}% — resets ${formatResetTime(m.resets_at)}`}
+                detail={`${m.utilization ?? 0}%, resets ${formatResetTime(m.resets_at)}`}
               />
             ))}
           </>
@@ -316,7 +316,7 @@ export default function MonitorPage({ theme, onToggleTheme }) {
     <div className="h-full flex flex-col">
       <PageHeader title="Monitor & Settings" hideMonitor theme={theme} onToggleTheme={onToggleTheme}>
         <div className="px-4 pb-2 flex items-center justify-between">
-          <span className="text-xs text-faint">Auto-refreshing every 5s</span>
+          <span className="text-xs text-faint">Updates by itself</span>
           <button
             type="button"
             onClick={handleRefresh}
@@ -332,19 +332,19 @@ export default function MonitorPage({ theme, onToggleTheme }) {
 
       <div className="flex-1 overflow-y-auto overflow-x-hidden">
       <div className="pb-24 p-4 space-y-5 max-w-2xl mx-auto w-full">
-        {/* System Health */}
+        {/* Health */}
         <section>
-          <h2 className="text-xs font-semibold text-dim uppercase tracking-wider mb-2">System Health</h2>
+          <h2 className="text-xs font-semibold text-dim uppercase tracking-wider mb-2">Health</h2>
           {healthError && !health ? (
             <div className="rounded-xl bg-surface shadow-card p-4">
-              <p className="text-sm text-danger">Failed to reach health endpoint.</p>
+              <p className="text-sm text-danger">The server doesn't answer.</p>
             </div>
           ) : (
             <div className="grid grid-cols-3 gap-3">
               <HealthCard label="Overall" status={health?.status || "unknown"} />
               <HealthCard label="Database" status={health?.db || "unknown"} />
               <HealthCard label="Claude CLI" status={health?.claude_cli || "unknown"} />
-              {health?.dispatcher === "error" && <HealthCard label="Dispatcher" status="error" />}
+              {health?.dispatcher === "error" && <HealthCard label="Agents" status="error" />}
             </div>
           )}
         </section>
@@ -414,7 +414,7 @@ export default function MonitorPage({ theme, onToggleTheme }) {
           </section>
         )}
 
-        {/* Token Usage — auto-refreshes every 10 min */}
+        {/* Token usage — auto-refreshes every 10 min */}
         <TokenUsageSection tokenUsage={tokenUsage} onRefresh={refreshTokenUsage} />
 
         {/* Storage */}
@@ -443,11 +443,9 @@ export default function MonitorPage({ theme, onToggleTheme }) {
                 </span>
               </h3>
               <p className="text-xs text-dim mt-1 leading-relaxed">
-                The orb assistant with its chat bubble — talk to it to set up
-                attention jobs (reminders, watchers, scheduled tasks). Still
-                being polished. When off, the corner button is the classic
-                unread badge — tap opens the oldest unread chat, long-press
-                opens split screen.
+                Swaps the corner button for a small face you can talk to.
+                Ask it to remind you of something or to keep an eye on it.
+                Not finished yet.
               </p>
             </div>
             <button
@@ -475,8 +473,7 @@ export default function MonitorPage({ theme, onToggleTheme }) {
             <div className="min-w-0">
               <h3 className="text-sm font-medium text-heading">E-ink mode</h3>
               <p className="text-xs text-dim mt-1 leading-relaxed">
-                Grayscale palette, no animations or blur — for e-paper
-                displays (Bigme, BOOX, Kindle). Also enters fullscreen.
+                For e-paper screens. No colors, no animations, full screen.
               </p>
             </div>
             <button
@@ -502,10 +499,10 @@ export default function MonitorPage({ theme, onToggleTheme }) {
         <section className="rounded-xl bg-surface shadow-card p-4">
           <div className="flex items-start justify-between gap-4">
             <div className="min-w-0">
-              <h3 className="text-sm font-medium text-heading">Help improve {APP_NAME}</h3>
+              <h3 className="text-sm font-medium text-heading">Tell me you use it</h3>
               <p className="text-xs text-dim mt-1 leading-relaxed">
-                A simple anonymous heartbeat helps me know the project is being used.
-                No IPs, prompts, code, or paths.{" "}
+                Sends an anonymous ping when it starts and once a day, so I know
+                somebody uses it. No prompts, no code, no file names.{" "}
                 <a
                   href={`https://github.com/${APP_REPO}#telemetry`}
                   target="_blank"
@@ -517,7 +514,7 @@ export default function MonitorPage({ theme, onToggleTheme }) {
               </p>
               {telemetry?.env_locked && (
                 <p className="text-xs text-amber-500 mt-2">
-                  Locked off via <code className="font-mono">{APP_ENV}_TELEMETRY</code> env var.
+                  Turned off by <code className="font-mono">{APP_ENV}_TELEMETRY</code> in .env.
                 </p>
               )}
             </div>

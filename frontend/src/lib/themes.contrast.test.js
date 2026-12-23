@@ -1,0 +1,86 @@
+import { describe, it, expect, beforeEach } from "vitest";
+/* global process */
+import fs from "node:fs";
+import path from "node:path";
+import { applyPalette, getPaletteId, selectPalette, PRESETS, DEFAULT_PALETTES } from "./themes";
+
+const CSS = fs.readFileSync(path.resolve(process.cwd(), "src/index.css"), "utf8");
+const HTML = fs.readFileSync(path.resolve(process.cwd(), "index.html"), "utf8");
+
+// The tokens of one palette, as they stand in index.css.
+function tokens(id) {
+  const block = CSS.match(new RegExp(`^\\.theme-${id} \\{([\\s\\S]*?)^\\}`, "m"))[1];
+  return Object.fromEntries([...block.matchAll(/--(?:color-)?([\w-]+):\s*(#[0-9a-f]{6});/g)].map((m) => [m[1], m[2]]));
+}
+
+const rgb = (hex) => [1, 3, 5].map((i) => parseInt(hex.slice(i, i + 2), 16));
+const over = (top, ground, alpha) => top.map((v, i) => v * alpha + ground[i] * (1 - alpha));
+function luminance(color) {
+  const [r, g, b] = color.map((v) => (v / 255 <= 0.04045 ? v / 255 / 12.92 : ((v / 255 + 0.055) / 1.055) ** 2.4));
+  return 0.2126 * r + 0.7152 * g + 0.0722 * b;
+}
+function contrast(a, b) {
+  const [hi, lo] = [luminance(a), luminance(b)].sort((x, y) => y - x);
+  return (hi + 0.05) / (lo + 0.05);
+}
+
+describe.each(["cream", "pine"])("the colors of %s", (id) => {
+  const t = tokens(id);
+  const c = (name) => rgb(name.startsWith("#") ? name : t[name]);
+  const TEXT = ["accent", "ok", "danger", "attn-text", "amber-400", "amber-500", "orange-400",
+    "emerald-400", "red-400", "blue-400", "indigo-400", "violet-400", "purple-400"];
+  const pairs = [
+    ...["heading", "body", "label", "dim", "faint", "hint"].flatMap((name) => [[name, "page"], [name, "surface"]]),
+    ...["heading", "body", "label", "dim"].flatMap((name) => [[name, "input"], [name, "elevated"]]),
+    ...TEXT.flatMap((name) => [[name, "page"], [name, "surface"]]),
+    ["accent-ink", "accent"], ["attn-ink", "attn"], ["bubble-ink", "bubble"], ["bubble-dim", "bubble"],
+    ["#ffffff", "amber-600"], ["#ffffff", "green-600"],
+  ];
+
+  it.each(pairs)("%s can be read on %s", (text, ground) => {
+    expect(contrast(c(text), c(ground))).toBeGreaterThanOrEqual(4.5);
+  });
+
+  it.each(TEXT)("%s can be read on a chip of its own color", (name) => {
+    const tint = name === "attn-text" ? "attn" : name;
+    expect(contrast(c(name), over(c(tint), c("surface"), 0.15))).toBeGreaterThanOrEqual(4.5);
+  });
+
+  it.each(["ring-hover", "warn"])("%s stands out from a card", (name) => {
+    expect(contrast(c(name), c("surface"))).toBeGreaterThanOrEqual(3);
+  });
+
+  it("has dots that stand out from a card", () => {
+    expect(contrast(rgb(t["ok-fill"] || t.ok), c("surface"))).toBeGreaterThanOrEqual(3);
+    expect(contrast(c("accent"), c("surface"))).toBeGreaterThanOrEqual(3);
+  });
+
+  it("is the same in the picker", () => {
+    const { core } = PRESETS.find((p) => p.id === id);
+    for (const [name, color] of Object.entries(core)) expect(color).toBe(t[name]);
+  });
+});
+
+describe("the palette of a device", () => {
+  beforeEach(() => { localStorage.clear(); document.documentElement.className = ""; });
+
+  it("is Cream or Pine when nobody has picked one", () => {
+    expect([getPaletteId("light"), getPaletteId("dark")]).toEqual(["cream", "pine"]);
+    applyPalette("dark");
+    expect(document.documentElement.className).toBe("dark theme-pine");
+  });
+
+  it("stays the one that was picked, the stock ones too", () => {
+    for (const id of ["light", "dark", "nord"]) {
+      selectPalette(id);
+      expect(getPaletteId(id === "light" ? "light" : "dark")).toBe(id);
+    }
+    selectPalette("light");
+    expect(document.documentElement.className).toBe("");
+  });
+
+  it("is the same before the first paint", () => {
+    expect(HTML).toContain(`(base==="dark"?"${DEFAULT_PALETTES.dark}":"${DEFAULT_PALETTES.light}")`);
+    expect(HTML).toContain(`(base==="dark"?"${tokens("pine").page}":"${tokens("cream").page}")`);
+  });
+});

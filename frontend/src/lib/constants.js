@@ -178,7 +178,7 @@ export const TASK_STATUS_COLORS = {
   PLANNING: "bg-violet-500",
   PENDING: "bg-gray-500",
   EXECUTING: "bg-accent animate-pulse",
-  REVIEW: "bg-amber-500",
+  REVIEW: "needs-you bg-amber-500",
   MERGING: "bg-purple-500",
   CONFLICT: "bg-danger",
   COMPLETE: "bg-ok",
@@ -193,7 +193,7 @@ export const TASK_STATUS_TEXT_COLORS = {
   PLANNING: "text-violet-600 dark:text-violet-400",
   PENDING: "text-dim",
   EXECUTING: "text-accent",
-  REVIEW: "text-amber-600 dark:text-amber-400",
+  REVIEW: "needs-you text-amber-600 dark:text-amber-400",
   MERGING: "text-purple-600 dark:text-purple-400",
   CONFLICT: "text-danger",
   COMPLETE: "text-ok",
@@ -206,10 +206,16 @@ export const TASK_STATUS_TEXT_COLORS = {
 export const TASK_PERSPECTIVE_TABS = [
   { key: "INBOX", label: "Inbox" },
   { key: "PLANNING", label: "Planning" },
-  { key: "EXECUTING", label: "Executing" },
+  { key: "EXECUTING", label: "Working" },
   { key: "REVIEW", label: "Review" },
   { key: "DONE", label: "Done" },
 ];
+
+/** What a question before cancelling a task has to add: the server then removes its worktree, too. */
+export const worktreeLoss = (task) =>
+  task.worktree_name && (task.attempt_number > 1 || !["INBOX", "PLANNING", "PENDING"].includes(task.status))
+    ? " Its worktree and branch are deleted, too, unless there are uncommitted changes."
+    : "";
 
 // ---- Agent helpers ----
 

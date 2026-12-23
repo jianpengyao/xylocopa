@@ -148,16 +148,16 @@ describe("LoginPage submit", () => {
   it("first-run setup requires at least 8 characters", async () => {
     checkBody = CHECK({ needs_setup: true, reason: null });
     renderLogin();
-    expect(await screen.findByText("Set a password to get started")).toBeInTheDocument();
+    expect(await screen.findByText("Pick a password. You'll need it on every device.")).toBeInTheDocument();
     typePassword("seven77", "New password");
     fireEvent.change(screen.getByPlaceholderText("Confirm password"), { target: { value: "seven77" } });
-    await act(async () => { fireEvent.click(screen.getByRole("button", { name: "Set Password" })); });
+    await act(async () => { fireEvent.click(screen.getByRole("button", { name: "Set password" })); });
     expect(screen.getByText("Password must be at least 8 characters")).toBeInTheDocument();
     expect(posts("/api/auth/set-password")).toHaveLength(0);
 
     typePassword("eight888", "New password");
     fireEvent.change(screen.getByPlaceholderText("Confirm password"), { target: { value: "eight888" } });
-    await act(async () => { fireEvent.click(screen.getByRole("button", { name: "Set Password" })); });
+    await act(async () => { fireEvent.click(screen.getByRole("button", { name: "Set password" })); });
     const [setup] = posts("/api/auth/set-password");
     expect(JSON.parse(setup.opts.body).password).toBe("eight888");
     expect(localStorage.getItem("cc-auth-token")).toBe("tds_new");
@@ -170,9 +170,9 @@ describe("LoginPage mount check timeout", () => {
     vi.useFakeTimers();
     checkBody = "hang";
     renderLogin({ reason: "revoked" });
-    expect(screen.getByText("Loading...")).toBeInTheDocument();
+    expect(screen.getByText("Loading…")).toBeInTheDocument();
     await act(async () => { await vi.advanceTimersByTimeAsync(8000); });
-    expect(screen.getByText(/Server is slow to respond/)).toBeInTheDocument();
+    expect(screen.getByText(/The server is slow to answer/)).toBeInTheDocument();
     expect(screen.getByPlaceholderText("Password")).toBeInTheDocument();
     expect(screen.getByText("Signed out from another device")).toBeInTheDocument();
 
@@ -183,6 +183,6 @@ describe("LoginPage mount check timeout", () => {
     await act(async () => { fireEvent.click(screen.getByRole("button", { name: "Retry" })); });
     await act(async () => { await vi.advanceTimersByTimeAsync(0); });
     expect(posts("/api/auth/check")).toHaveLength(2);
-    expect(screen.queryByText(/Server is slow to respond/)).toBeNull();
+    expect(screen.queryByText(/The server is slow to answer/)).toBeNull();
   });
 });

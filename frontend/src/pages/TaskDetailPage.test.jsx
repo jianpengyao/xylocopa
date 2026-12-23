@@ -159,7 +159,7 @@ describe("TaskDetailPage", () => {
 });
 
 describe("FloatingTaskCard", () => {
-  const field = () => screen.getByPlaceholderText("Jot something down...");
+  const field = () => screen.getByPlaceholderText("Write something down…");
   const leaveField = () => act(async () => fireEvent.blur(field()));
 
   it("leaves no draft behind when it was only looked at", async () => {
@@ -179,7 +179,7 @@ describe("FloatingTaskCard", () => {
     await leaveField();
     expect(updateTaskV2).toHaveBeenCalledExactlyOnceWith("T1", { note: "my note" });
     expect(screen.getByText("my note")).toBeInTheDocument();
-    expect(screen.queryByPlaceholderText("Jot something down...")).toBeNull();
+    expect(screen.queryByPlaceholderText("Write something down…")).toBeNull();
   });
 
   it("saves the note when the card is closed by a tap beside it", async () => {
@@ -203,7 +203,7 @@ describe("FloatingTaskCard", () => {
     await click(screen.getByText("old note"));
     await type(field(), "my note");
     await leaveField();
-    expect(screen.getByText("Failed to save: Failed to fetch")).toBeInTheDocument();
+    expect(screen.getByText("Couldn't save: Failed to fetch")).toBeInTheDocument();
     expect(field()).toHaveValue("my note");
 
     card.unmount();

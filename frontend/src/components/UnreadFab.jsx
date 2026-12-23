@@ -54,7 +54,8 @@ export default function UnreadFab() {
         defaultPosition={defaultPos}
         onClick={handleTap}
         onLongPress={handleLongPress}
-        className="w-11 h-11 flex items-center justify-center rounded-full bg-accent hover:opacity-90 shadow-lg text-white font-semibold text-base transition-colors"
+        ariaLabel={`${total} unread. Go to the oldest.`}
+        className="w-11 h-11 flex items-center justify-center rounded-full needs-you bg-accent hover:opacity-90 shadow-lg text-accent-ink font-semibold text-base transition-colors"
       >
         {label}
       </DraggableFab>
@@ -67,6 +68,7 @@ export default function UnreadFab() {
       defaultPosition={defaultPos}
       onClick={handleTap}
       onLongPress={handleLongPress}
+      ariaLabel="Two chats side by side"
       className="w-11 h-11 flex items-center justify-center rounded-full bg-surface shadow-lg border border-edge text-dim hover:text-accent hover:accent-edge-60 transition-colors "
     >
       {/* Mobile: top-bottom split icon */}

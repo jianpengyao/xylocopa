@@ -50,7 +50,7 @@ function Stepper({ value, min, max, onUp, onDown, onChange, padTo = 0, width = "
   );
 }
 
-export default function SendLaterPicker({ onSelect, onClose, onClear, title = "Remind At" }) {
+export default function SendLaterPicker({ onSelect, onClose, onClear, title = "Remind me" }) {
   const anchorRef = useRef(null);
   const pickerRef = useRef(null);
   const [pos, setPos] = useState(null);
@@ -227,7 +227,7 @@ export default function SendLaterPicker({ onSelect, onClose, onClear, title = "R
           <svg className="w-4 h-4 text-amber-400 shrink-0" fill="none" stroke="currentColor" strokeWidth={2} viewBox="0 0 24 24">
             <path strokeLinecap="round" strokeLinejoin="round" d="M12 6v6l4 2m6-2a10 10 0 11-20 0 10 10 0 0120 0z" />
           </svg>
-          3 Hours
+          3 hours
         </button>
         <button type="button" onClick={handleTomorrow}
           className="w-full text-left px-4 py-2 text-sm text-body hover:bg-input transition-colors flex items-center gap-2.5">
@@ -241,7 +241,7 @@ export default function SendLaterPicker({ onSelect, onClose, onClear, title = "R
           <svg className="w-4 h-4 text-accent shrink-0" fill="none" stroke="currentColor" strokeWidth={2} viewBox="0 0 24 24">
             <path strokeLinecap="round" strokeLinejoin="round" d="M8 7V3m8 4V3m-9 8h10M5 21h14a2 2 0 002-2V7a2 2 0 00-2-2H5a2 2 0 00-2 2v12a2 2 0 002 2z" />
           </svg>
-          Next Week
+          Next week
         </button>
       </div>
 
@@ -286,7 +286,7 @@ export default function SendLaterPicker({ onSelect, onClose, onClear, title = "R
               className={`h-8 text-xs rounded-full flex items-center justify-center transition-colors ${
                 !day ? ""
                   : isPast(day) ? "text-faint/30 cursor-not-allowed"
-                  : isSelected(day) ? "bg-accent text-white font-semibold"
+                  : isSelected(day) ? "bg-accent text-accent-ink font-semibold"
                   : isToday(day) ? "accent-tint-15 text-accent font-semibold hover:accent-tint-25"
                   : "text-body hover:bg-input"
               }`}

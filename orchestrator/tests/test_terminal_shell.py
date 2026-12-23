@@ -87,7 +87,7 @@ def test_shell_start_failure_is_reported(Session, fake_shell, monkeypatch):
     with _connect(f"/ws/terminal-shell?ticket={_ticket_http(token)}") as ws:
         msg = _recv(ws)
         assert msg["type"] == "websocket.send"
-        assert "Could not start the shell session" in msg["text"]
+        assert "Couldn't open a shell" in msg["text"]
         assert _close_of(ws)[0] == 1011
     assert fake_shell["spawned"] == []
 

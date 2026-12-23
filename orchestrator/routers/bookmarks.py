@@ -174,7 +174,7 @@ Hard limits:
 - no filler: drop "the", "a", "discussion of", "notes on", "user asked"
 
 Use the surrounding context to pick the *specific* anchor (a number,
-file, name, decision) — don't restate the whole message.
+file, name, decision), don't restate the whole message.
 
 Good titles:
   "worktree CWD startswith fix"

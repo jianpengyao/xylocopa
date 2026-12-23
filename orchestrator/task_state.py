@@ -37,7 +37,7 @@ class TaskStateMachine:
         if not can_transition(old_status, new_status):
             if strict:
                 raise InvalidTransitionError(
-                    f"Invalid task transition: {old_status.value} -> {new_status.value} "
+                    f"A task can't go from {old_status.value} to {new_status.value} "
                     f"(task {task.id})"
                 )
             logger.warning(

@@ -46,7 +46,7 @@ def _parser() -> argparse.ArgumentParser:
     p = argparse.ArgumentParser(
         prog="./run.sh reset-password",
         description="Reset the web UI password. Signs every device out unless "
-                    "--keep-sessions is given. Takes effect immediately.",
+                    "--keep-sessions is given. It works right away.",
     )
     src = p.add_mutually_exclusive_group()
     src.add_argument("--generate", action="store_true",
@@ -56,8 +56,8 @@ def _parser() -> argparse.ArgumentParser:
     p.add_argument("--keep-sessions", action="store_true",
                    help="keep signed-in devices signed in")
     p.add_argument("--rotate-secret", action="store_true",
-                   help="also rotate jwt_secret (port-preview cards and open "
-                        "previews must then be re-presented)")
+                   help="also make a new signing key (cards of web apps on a port and "
+                        "open previews must then be presented again)")
     p.add_argument("--idle-timeout", metavar="N|off",
                    help=f"idle lock in minutes ({choices}) or off")
     p.add_argument("--yes", "-y", action="store_true",
@@ -149,7 +149,7 @@ def main(argv=None, stdin=None, out=None, err=None) -> int:
     try:
         idle = _parse_idle(args.idle_timeout)
         if not _confirm(db_path, args, stdin):
-            print("Aborted; nothing changed.", file=err)
+            print("Stopped. Nothing changed.", file=err)
             return EXIT_USAGE
         password = _read_password(args, stdin)
         if len(password) < MIN_PASSWORD_LENGTH:
@@ -158,7 +158,7 @@ def main(argv=None, stdin=None, out=None, err=None) -> int:
         print(f"error: {e}", file=err)
         return EXIT_USAGE
     except (EOFError, KeyboardInterrupt):
-        print("\nAborted; nothing changed.", file=err)
+        print("\nStopped. Nothing changed.", file=err)
         return EXIT_USAGE
 
     pw_hash = auth.hash_password(password)
@@ -173,16 +173,16 @@ def main(argv=None, stdin=None, out=None, err=None) -> int:
         print(f"New password: {password}", file=out)
     print("Password updated.", file=out)
     if args.keep_sessions:
-        print("Signed-in devices kept (--keep-sessions).", file=out)
+        print("Signed-in devices stay signed in.", file=out)
     else:
-        print(f"Signed out {revoked} device session(s); older tokens are refused.", file=out)
-    print("Login lockouts cleared.", file=out)
+        print(f"Signed out {revoked} device(s). They need the new password now.", file=out)
+    print("Whoever was locked out after wrong passwords can try again.", file=out)
     if idle is not None:
         print(f"Idle lock: {'off' if idle == 0 else f'{idle} min'}.", file=out)
     if args.rotate_secret:
-        print("jwt_secret rotated: port-preview cards and open previews must be "
-              "re-presented.", file=out)
-    print("Takes effect immediately; no restart needed.", file=out)
+        print("New signing key: cards of web apps on a port and open previews must be "
+              "presented again.", file=out)
+    print("It works right away. No restart needed.", file=out)
     if auth.auth_disabled():
         print("Note: DISABLE_AUTH is set (.env or environment), so password protection is "
               "off. Turn it on in Monitor & Settings > Security, or set DISABLE_AUTH=0 in .env and "

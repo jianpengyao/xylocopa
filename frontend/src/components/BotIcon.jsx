@@ -1,11 +1,10 @@
-import beeLogo from "../assets/logo.svg";
-import { APP_NAME } from "../lib/brand";
+import Logo from "./Logo";
 
 /**
- * Tidier bee logo inside a liquid-glass badge (reuses .glass-bar).
+ * The logo inside a liquid-glass badge (reuses .glass-bar).
  * state: "idle" | "running" | "error" | "planning" | "completed"
  *
- * The bee art is a fixed-color pixel SVG; `state` drives the surrounding
+ * The logo has fixed colors; `state` drives the surrounding
  * glow so status is still readable at a glance.
  */
 const STATE_GLOW = {
@@ -26,12 +25,7 @@ export default function BotIcon({ state = "idle", className = "w-9 h-9" }) {
     <div
       className={`${className} glass-bar relative shrink-0 inline-flex items-center justify-center rounded-full overflow-hidden ${glow}`}
     >
-      <img
-        src={beeLogo}
-        alt={APP_NAME}
-        className="relative z-10 w-[78%] h-[78%] object-contain select-none"
-        draggable={false}
-      />
+      <Logo className="relative z-10 w-[56%] h-[56%]" />
     </div>
   );
 }

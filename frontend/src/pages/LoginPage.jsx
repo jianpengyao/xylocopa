@@ -10,7 +10,7 @@ import {
   setAuthSession,
   withTimeout,
 } from "../lib/api";
-import beeLogo from "../assets/logo.svg";
+import Logo from "../components/Logo";
 import { APP_NAME } from "../lib/brand";
 
 // Same minimum as the server (set-password / change-password).
@@ -123,7 +123,7 @@ export default function LoginPage() {
       setAuthSession(res);
       navigate("/", { replace: true });
     } catch (err) {
-      setError(err.message || "Login failed");
+      setError(err.message || "Couldn't sign in");
       triggerShake();
     } finally {
       setSubmitting(false);
@@ -138,7 +138,7 @@ export default function LoginPage() {
   if (loading) {
     return (
       <div className="fixed inset-0 z-50 bg-page/80 backdrop-blur-xl flex items-center justify-center">
-        <div className="animate-pulse text-dim">Loading...</div>
+        <div className="animate-pulse text-dim">Loading…</div>
       </div>
     );
   }
@@ -149,36 +149,31 @@ export default function LoginPage() {
       <div className="absolute inset-0 overflow-hidden pointer-events-none">
         <div
           className="absolute top-[20%] left-[30%] w-[420px] h-[420px] rounded-full opacity-60"
-          style={{ background: "radial-gradient(circle, rgba(6,182,212,0.35) 0%, transparent 65%)" }}
+          style={{ background: "radial-gradient(circle, var(--login-glow-1) 0%, transparent 65%)" }}
         />
         <div
           className="absolute bottom-[15%] right-[25%] w-[380px] h-[380px] rounded-full opacity-50"
-          style={{ background: "radial-gradient(circle, rgba(127,119,221,0.30) 0%, transparent 65%)" }}
+          style={{ background: "radial-gradient(circle, var(--login-glow-2) 0%, transparent 65%)" }}
         />
         <div
           className="absolute top-[55%] left-[60%] w-[300px] h-[300px] rounded-full opacity-40"
-          style={{ background: "radial-gradient(circle, rgba(168,85,247,0.25) 0%, transparent 65%)" }}
+          style={{ background: "radial-gradient(circle, var(--login-glow-3) 0%, transparent 65%)" }}
         />
       </div>
 
       <div className={`relative z-10 w-full max-w-md ${shake ? "animate-shake" : ""}`}>
-        {/* Single horizontal liquid-glass card: bee | form */}
+        {/* Single horizontal liquid-glass card: logo | form */}
         <div className="glass-bar rounded-3xl p-5 flex items-center gap-5">
-          <img
-            src={beeLogo}
-            alt={APP_NAME}
-            className="w-24 h-24 shrink-0 select-none drop-shadow-[0_2px_8px_rgba(0,0,0,0.15)]"
-            draggable={false}
-          />
+          <Logo className="w-24 h-24 p-2 shrink-0" />
 
           <div className="flex-1 min-w-0">
             <h1 className="text-base font-semibold text-heading leading-tight">{APP_NAME}</h1>
             <p className="text-xs text-dim mb-3">
-              {needsSetup ? "Set a password to get started" : lockedSubtitle(reason, idleMinutes)}
+              {needsSetup ? "Pick a password. You'll need it on every device." : lockedSubtitle(reason, idleMinutes)}
             </p>
             {checkSlow && (
               <p className="text-xs text-dim mb-2">
-                Server is slow to respond.{" "}
+                The server is slow to answer.{" "}
                 <button type="button" onClick={runCheck} className="text-accent hover:underline">
                   Retry
                 </button>
@@ -231,12 +226,12 @@ export default function LoginPage() {
               <button
                 type="submit"
                 disabled={submitting || !password}
-                className="w-full py-2 rounded-lg text-sm font-medium transition-all bg-accent-90 text-white hover:bg-accent disabled:opacity-40 disabled:cursor-not-allowed active:scale-[0.98]"
+                className="w-full py-2 rounded-lg text-sm font-medium transition-all bg-accent-90 text-accent-ink hover:bg-accent disabled:opacity-40 disabled:cursor-not-allowed active:scale-[0.98]"
               >
                 {submitting
                   ? "..."
                   : needsSetup
-                    ? "Set Password"
+                    ? "Set password"
                     : "Unlock"}
               </button>
             </form>
@@ -250,7 +245,7 @@ export default function LoginPage() {
             href="/cert-guide"
             className="text-accent hover:underline"
           >
-            Install CA certificate
+            Set it up
           </a>
         </p>
       </div>

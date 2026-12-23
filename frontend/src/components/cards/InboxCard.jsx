@@ -1,6 +1,6 @@
 import { memo, useState, useRef, useEffect, useLayoutEffect, useCallback, useMemo } from "react";
 import { Bell, Hourglass } from "lucide-react";
-import { modelDisplayName, MODEL_OPTIONS } from "../../lib/constants";
+import { modelDisplayName, MODEL_OPTIONS, worktreeLoss } from "../../lib/constants";
 import { relativeTime, splitAttachments } from "../../lib/formatters";
 import { updateTaskV2, uploadFile, cancelTask, dispatchTask, regenerateTaskSummary } from "../../lib/api";
 import useVoiceRecorder from "../../hooks/useVoiceRecorder";
@@ -426,7 +426,7 @@ export default memo(function InboxCard({ task, selecting, selected, onToggle, on
       try { localStorage.removeItem(`draft:inbox-title:${task.id}`); } catch {}
       onRefresh?.();
     } catch (err) {
-      toast.error(`Start failed: ${err.message}`);
+      toast.error(`Couldn't start: ${err.message}`);
       setDispatching(false);
     }
   };
@@ -586,12 +586,12 @@ export default memo(function InboxCard({ task, selecting, selected, onToggle, on
                 />
                 {!descText && (
                   <span className="pointer-events-none absolute top-0 left-0 text-sm leading-relaxed text-faint/40">
-                    Tap to add description...
+                    Tap to add details
                   </span>
                 )}
                 {voice.refining && (
                   <div className="px-1 pb-1 text-sm text-accent-70 italic animate-pulse">
-                    Refining...
+                    Refining…
                   </div>
                 )}
               </div>
@@ -605,17 +605,17 @@ export default memo(function InboxCard({ task, selecting, selected, onToggle, on
                 <div className="flex flex-wrap items-center gap-1 mt-1.5">
                   {task.attempt_number > 1 && (
                     <span className="text-[10px] font-semibold px-1.5 py-px rounded-full bg-orange-500/15 text-orange-500 dark:text-orange-400">
-                      Retry #{task.attempt_number}
+                      Redo #{task.attempt_number}
                     </span>
                   )}
                   <span className={`text-[10px] font-medium rounded-full px-1.5 py-px ${projColor}`}>
-                    {task.project_name || "Project"}
+                    {task.project_name || "Pick a project"}
                   </span>
                   {task.use_worktree !== false && (
                     <WorktreePill name={task.worktree_name} />
                   )}
                   {task.skip_permissions && (
-                    <span className="text-[10px] font-medium px-1.5 py-px rounded-full bg-amber-500/15 text-amber-500 dark:text-amber-400">
+                    <span className="text-[10px] font-medium px-1.5 py-px rounded-full tag-quiet bg-amber-500/15 text-amber-500 dark:text-amber-400">
                       Auto
                     </span>
                   )}
@@ -658,7 +658,7 @@ export default memo(function InboxCard({ task, selecting, selected, onToggle, on
                   <div className="rounded-lg bg-surface border border-edge/30 px-3 py-2">
                     <div className="flex items-center justify-between mb-0.5">
                       <p className="text-[10px] font-semibold text-dim">
-                        Previous agent summary
+                        What the last agent did
                       </p>
                       {task.agent_summary && task.agent_summary !== ":::generating:::" && (
                         <button
@@ -668,14 +668,14 @@ export default memo(function InboxCard({ task, selecting, selected, onToggle, on
                       )}
                     </div>
                     {task.agent_summary === ":::generating:::" ? (
-                      <p className="text-xs text-dim/50 italic">Generating summary...</p>
+                      <p className="text-xs text-dim/50 italic">Writing a summary…</p>
                     ) : task.agent_summary ? (
                       <p className="text-xs text-dim/80 whitespace-pre-wrap">{task.agent_summary}</p>
                     ) : (
                       <button
                         className="text-xs text-accent-70 hover:text-accent"
                         onClick={(e) => { e.stopPropagation(); regenerateTaskSummary(task.id); }}
-                      >Generate summary</button>
+                      >Write a summary</button>
                     )}
                   </div>
                 )}
@@ -717,12 +717,12 @@ export default memo(function InboxCard({ task, selecting, selected, onToggle, on
                 <div className="flex flex-wrap items-center gap-1.5">
                   {task.attempt_number > 1 && (
                     <span className="text-[11px] font-semibold px-2 py-0.5 rounded-full bg-orange-500/15 text-orange-500 dark:text-orange-400">
-                      Retry #{task.attempt_number}
+                      Redo #{task.attempt_number}
                     </span>
                   )}
                   <TagPicker options={projectPicker} value={task.project_name || ""} onSelect={(v) => update("project_name", v)}
                     className={`text-[11px] font-medium rounded-full px-2 py-0.5 cursor-pointer active:scale-90 transition-transform ${projColor}`}>
-                    {task.project_name || "Project"}
+                    {task.project_name || "Pick a project"}
                   </TagPicker>
                   <TagPicker options={WT_PICKER} value={task.use_worktree !== false} onSelect={(v) => update("use_worktree", v)}
                     keepOpenOnSelect={(v) => v === true}
@@ -732,7 +732,7 @@ export default memo(function InboxCard({ task, selecting, selected, onToggle, on
                     extra={task.use_worktree !== false ? (
                       <input
                         type="text"
-                        placeholder="name (blank = random)"
+                        placeholder="name (empty = random)"
                         value={worktreeName ?? (task.worktree_name || "")}
                         onClick={(e) => e.stopPropagation()}
                         onChange={(e) => { e.stopPropagation(); setWorktreeName(e.target.value); }}
@@ -750,7 +750,7 @@ export default memo(function InboxCard({ task, selecting, selected, onToggle, on
                   </TagPicker>
                   <TagPicker options={AUTO_PICKER} value={!!task.skip_permissions} onSelect={(v) => update("skip_permissions", v)}
                     className={`text-[11px] font-medium px-1.5 py-0.5 rounded-full cursor-pointer active:scale-90 transition-all ${
-                      task.skip_permissions ? "bg-amber-500/15 text-amber-500 dark:text-amber-400" : "bg-elevated text-faint"
+                      task.skip_permissions ? "tag-quiet bg-amber-500/15 text-amber-500 dark:text-amber-400" : "bg-elevated text-faint"
                     }`}>
                     Auto
                   </TagPicker>
@@ -792,7 +792,7 @@ export default memo(function InboxCard({ task, selecting, selected, onToggle, on
                   </button>
                   <button type="button" onClick={async (e) => {
                       e.stopPropagation();
-                      if (!confirm("Delete this task?")) return;
+                      if (!confirm("Delete this task?" + worktreeLoss(task))) return;
                       await cancelTask(task.id);
                       onRefresh?.();
                     }}
@@ -837,7 +837,7 @@ export default memo(function InboxCard({ task, selecting, selected, onToggle, on
                     className={`w-8 h-8 rounded-full flex items-center justify-center transition-all active:scale-90 ${
                       task.notify_at ? "bg-amber-500 text-white" : "bg-elevated text-dim hover:text-heading"
                     }`}
-                    title="Set notification time">
+                    title="Remind me">
                     <Bell className="w-4 h-4" strokeWidth={2} />
                   </button>
                   {showRemindPicker && (
@@ -852,12 +852,12 @@ export default memo(function InboxCard({ task, selecting, selected, onToggle, on
                     className={`w-8 h-8 rounded-full flex items-center justify-center transition-all active:scale-90 ${
                       task.deferred_to ? "bg-indigo-500 text-white" : "bg-elevated text-dim hover:text-heading"
                     }`}
-                    title="Defer task">
+                    title="Set aside">
                     <Hourglass className="w-4 h-4" strokeWidth={2} />
                   </button>
                   {showDeferPicker && (
                     <SendLaterPicker
-                      title="Defer Until"
+                      title="Set aside until"
                       onSelect={handleDeferSelect}
                       onClose={() => setShowDeferPicker(false)}
                       onClear={task.deferred_to ? handleDeferClear : undefined}
@@ -866,13 +866,11 @@ export default memo(function InboxCard({ task, selecting, selected, onToggle, on
 
                   <button type="button" onClick={handleDispatch}
                     disabled={!task.project_name}
-                    className={`w-8 h-8 rounded-full flex items-center justify-center active:scale-90 transition-all ${
+                    className={`h-8 px-3 rounded-full flex items-center justify-center shrink-0 text-xs font-medium active:scale-90 transition-all ${
                       task.project_name ? "bg-accent text-accent-ink hover:opacity-90" : "bg-elevated text-faint cursor-not-allowed"
                     }`}
-                    title={task.project_name ? "Start task" : "Select a project first"}>
-                    <svg className="w-4 h-4" fill="none" stroke="currentColor" strokeWidth={2} viewBox="0 0 24 24">
-                      <path strokeLinecap="round" strokeLinejoin="round" d="M6 12L3.269 3.126A59.768 59.768 0 0121.485 12 59.77 59.77 0 013.27 20.876L5.999 12zm0 0h7.5" />
-                    </svg>
+                    title={task.project_name ? "Start" : "Pick a project first"}>
+                    Start
                   </button>
                 </div>
               </div>

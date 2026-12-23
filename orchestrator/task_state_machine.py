@@ -36,5 +36,5 @@ def validate_transition(from_status: TaskStatus, to_status: TaskStatus) -> None:
     """Raise InvalidTransitionError if the transition is invalid."""
     if not can_transition(from_status, to_status):
         raise InvalidTransitionError(
-            f"Invalid task transition: {from_status.value} -> {to_status.value}"
+            f"A task can't go from {from_status.value} to {to_status.value}"
         )

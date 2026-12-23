@@ -109,12 +109,12 @@ async def test_remote_client_finishes_a_card(world, remote):
 
     shown = await waiting(remote)
     assert shown.startswith(" (1)") and "(one option number per question that is still open)" in shown
-    assert "Q1 [Plan] Which plan? — already answered: Plan B\n  Q2 [Push] Push after?\n     0. Yes\n" in shown
+    assert "Q1 [Plan] Which plan? (already answered: Plan B)\n  Q2 [Push] Push after?\n     0. Yes\n" in shown
     assert "Plan A" not in shown
 
     refused = await remote(mcp_remote.agent_answer, AGENT, CARD, [0, 0])
     assert refused == "This card has 1 open question(s), Q2; pass exactly that many choices."
-    assert "Q2 has options 0–1" in await remote(mcp_remote.agent_answer, AGENT, CARD, [2])
+    assert "Q2 has options 0 to 1" in await remote(mcp_remote.agent_answer, AGENT, CARD, [2])
     assert remote.posted == [] and not hook.done()
 
     assert await remote(mcp_remote.agent_answer, AGENT, CARD, [1]) == "Answered **asker**: Q2 → No."

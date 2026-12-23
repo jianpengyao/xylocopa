@@ -98,7 +98,7 @@ const FolderCard = memo(function FolderCard({ folder, onClick, dragHandleProps, 
       }`}
     >
       {hasPendingClaudeMd && (
-        <span className="absolute top-2.5 right-2.5 flex h-5 w-5 items-center justify-center rounded-full bg-amber-500 text-[9px] font-bold text-white shadow z-10">
+        <span className="absolute top-2.5 right-2.5 flex h-5 w-5 items-center justify-center rounded-full needs-you bg-amber-500 text-[9px] font-bold text-white shadow z-10">
           <span className="absolute inline-flex h-full w-full rounded-full bg-amber-400 opacity-50 animate-ping" />
           <span className="relative">!</span>
         </span>
@@ -152,7 +152,7 @@ const FolderCard = memo(function FolderCard({ folder, onClick, dragHandleProps, 
               </span>
             ) : (
               <span className="text-[10px] font-bold uppercase tracking-wide px-1.5 py-px rounded-full bg-zinc-500/15 text-zinc-500 dark:text-zinc-400">
-                Inactive
+                Archived
               </span>
             )}
           </div>
@@ -390,7 +390,7 @@ function ProjectsPage({ theme, onToggleTheme, isActive = true }) {
   const FILTER_TABS = [
     { key: "ALL", label: "All" },
     { key: "ACTIVE", label: "Active" },
-    { key: "INACTIVE", label: "Inactive" },
+    { key: "INACTIVE", label: "Archived" },
   ];
 
   const allSelected = filtered.length > 0 && selected.size === filtered.length;
@@ -441,12 +441,12 @@ function ProjectsPage({ theme, onToggleTheme, isActive = true }) {
 
   const handleBulkActivate = useCallback(() => {
     if (selectedArchived.length === 0) return;
-    runBulk(selectedArchived, (name) => createProject({ name }), "Activated");
+    runBulk(selectedArchived, (name) => createProject({ name }), "Unarchived");
   }, [selectedArchived, runBulk]);
 
   const handleBulkDelete = useCallback(() => {
     if (selected.size === 0) return;
-    if (!confirm(`Delete ${selected.size} project${selected.size > 1 ? "s" : ""}? Files will be moved to Trash.`)) return;
+    if (!confirm(`Delete ${selected.size} project${selected.size > 1 ? "s" : ""}? Chats and tasks are gone for good, files go to Trash.`)) return;
     runBulk([...selected], deleteProject, "Deleted");
   }, [selected, runBulk]);
 
@@ -505,7 +505,7 @@ function ProjectsPage({ theme, onToggleTheme, isActive = true }) {
               onClick={allSelected ? deselectAll : selectAll}
               className="justify-self-start text-sm font-medium text-accent hover:opacity-80 transition-colors px-2 py-1"
             >
-              {allSelected ? "Deselect All" : "Select All"}
+              {allSelected ? "Deselect all" : "Select all"}
             </button>
             <span className="justify-self-center text-sm text-label">
               {selected.size > 0 ? `${selected.size} selected` : "Select projects"}
@@ -531,7 +531,7 @@ function ProjectsPage({ theme, onToggleTheme, isActive = true }) {
                     onClick={() => setFilter(tab.key)}
                     className={`shrink-0 min-h-[36px] px-3 py-1.5 rounded-full text-sm font-medium transition-colors whitespace-nowrap ${
                       isActive
-                        ? "bg-accent text-white"
+                        ? "bg-accent text-accent-ink"
                         : "bg-surface text-label hover:bg-input hover:text-body"
                     }`}
                   >
@@ -554,9 +554,9 @@ function ProjectsPage({ theme, onToggleTheme, isActive = true }) {
         <div className="fixed left-1/2 -translate-x-1/2 z-50 pointer-events-none safe-area-toast toast-pill toast-enter" style={{ maxWidth: '18.75rem', padding: '0.625rem 0.875rem', borderRadius: '0.875rem', background: 'rgba(255,255,255,0.95)', backdropFilter: 'blur(12px)', WebkitBackdropFilter: 'blur(12px)', boxShadow: '0 2px 16px rgba(0,0,0,0.12), 0 0 0 0.5px rgba(0,0,0,0.06)', fontSize: '0.8125rem', fontWeight: 500, color: '#1c1c1e' }}>
           {scanResult.added.length > 0
             ? `Added ${scanResult.added.length} project${scanResult.added.length !== 1 ? "s" : ""}: ${scanResult.added.join(", ")}`
-            : `Scanned ${scanResult.scanned} folders — no new projects`}
+            : `No new projects in ${scanResult.scanned} folders`}
           {scanResult.skipped_archived?.length > 0 &&
-            ` (${scanResult.skipped_archived.length} archived skipped)`}
+            ` (${scanResult.skipped_archived.length} archived, left out)`}
           {scanResult.refused && `. ${scanResult.refused}`}
         </div>
       )}
@@ -566,7 +566,7 @@ function ProjectsPage({ theme, onToggleTheme, isActive = true }) {
 
       {error && (
         <div className="bg-red-950/40 border border-red-800 rounded-xl p-4 mb-4">
-          <p className="text-red-400 text-sm">Failed to fetch projects: {error}</p>
+          <p className="text-red-400 text-sm">Couldn't load the projects: {error}</p>
           <button type="button" onClick={load} className="mt-2 text-xs text-red-300 underline hover:text-red-200">
             Retry
           </button>
@@ -579,7 +579,7 @@ function ProjectsPage({ theme, onToggleTheme, isActive = true }) {
             <path strokeLinecap="round" strokeLinejoin="round" d="M3 7v10a2 2 0 002 2h14a2 2 0 002-2V9a2 2 0 00-2-2h-6l-2-2H5a2 2 0 00-2 2z" />
           </svg>
           <p className="text-sm">
-            {folders.length === 0 ? "No project folders found" : `No ${filter.toLowerCase()} projects`}
+            {folders.length === 0 ? "No projects yet" : `No ${filter.toLowerCase()} projects`}
           </p>
         </div>
       )}
@@ -653,14 +653,14 @@ function ProjectsPage({ theme, onToggleTheme, isActive = true }) {
               type="button"
               onClick={handleBulkActivate}
               disabled={bulkBusy || selectedArchived.length === 0 || selectedActive.length > 0}
-              className="flex-1 flex items-center justify-center gap-2 min-h-[40px] rounded-lg bg-accent text-white text-sm font-medium hover:bg-accent disabled:opacity-50 disabled:cursor-not-allowed transition-colors"
+              className="flex-1 flex items-center justify-center gap-2 min-h-[40px] rounded-lg bg-accent text-accent-ink text-sm font-medium hover:bg-accent disabled:opacity-50 disabled:cursor-not-allowed transition-colors"
             >
               <svg className="w-4 h-4" fill="none" stroke="currentColor" strokeWidth={2} viewBox="0 0 24 24">
                 <path strokeLinecap="round" strokeLinejoin="round" d="M5 13l4 4L19 7" />
               </svg>
               {selectedArchived.length > 0 && selectedActive.length === 0
-                ? `Activate ${selectedArchived.length}`
-                : "Activate"}
+                ? `Unarchive ${selectedArchived.length}`
+                : "Unarchive"}
             </button>
             <button
               type="button"

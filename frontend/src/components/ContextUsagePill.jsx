@@ -1,5 +1,4 @@
 import { useState, useRef } from "react";
-import { APP_NAME } from "../lib/brand";
 
 /**
  * Token budget pill — sits between Stop and Monitor in the chat header.
@@ -33,7 +32,7 @@ export default function ContextUsagePill({ usage, agentId }) {
   }
   const pulse = false;
 
-  const label = hasData ? `${Math.round(pct)}%` : "—";
+  const label = hasData ? `${Math.round(pct)}%` : "?";
   const fmt = (n) => n.toLocaleString();
   const titleText = hasData
     ? `Context: ${fmt(total)} / ${fmt(limit)} tokens (${pct.toFixed(1)}%)`
@@ -111,7 +110,7 @@ function ContextUsagePopover({ usage, agentId, onClose }) {
       <div className="fixed inset-0 z-40" onClick={onClose} />
       <div className="absolute right-0 top-full mt-1 z-50 w-80 max-w-[90vw] rounded-lg shadow-lg bg-surface border border-divider p-3 text-xs max-h-[70vh] overflow-y-auto">
         <div className="flex items-baseline justify-between mb-1">
-          <div className="font-semibold text-body">Context Usage</div>
+          <div className="font-semibold text-body">Context</div>
           {usage?.model && (
             <div className="font-mono text-[10px] text-faint">{usage.model}</div>
           )}
@@ -119,7 +118,7 @@ function ContextUsagePopover({ usage, agentId, onClose }) {
 
         {!hasData ? (
           <div className="text-dim">
-            No assistant turns yet — usage will appear after the first response.
+            Nothing yet. You'll see it after the first reply.
           </div>
         ) : (
           <>
@@ -195,7 +194,7 @@ function LifetimeSection({ lifetime }) {
   const fmtCost = (c) => c >= 100 ? `$${c.toFixed(0)}` : c >= 1 ? `$${c.toFixed(2)}` : `$${c.toFixed(4)}`;
   const sc = lifetime.session_count || 0;
   const hc = lifetime.history_session_count || 0;
-  const sessionStr = sc <= 1 ? "current session" : `${sc} CC sessions (${hc} historical)`;
+  const sessionStr = sc <= 1 ? "this session" : `${sc} sessions (${hc} earlier)`;
   const byKind = lifetime.by_kind || {};
   const pricing = lifetime.pricing_per_million || {};
   const ccSessions = Array.isArray(lifetime.cc_sessions) ? lifetime.cc_sessions : null;
@@ -208,7 +207,7 @@ function LifetimeSection({ lifetime }) {
         className="w-full flex items-center justify-between py-0.5 hover:bg-input rounded px-1 -mx-1"
       >
         <span className="flex items-center gap-1.5">
-          <span className="font-semibold text-body">{APP_NAME} session lifetime</span>
+          <span className="font-semibold text-body">The whole chat</span>
           <svg className={`w-3 h-3 text-dim transition-transform ${expanded ? "rotate-90" : ""}`} fill="none" stroke="currentColor" strokeWidth={2} viewBox="0 0 24 24">
             <path strokeLinecap="round" strokeLinejoin="round" d="M9 5l7 7-7 7" />
           </svg>
@@ -217,7 +216,7 @@ function LifetimeSection({ lifetime }) {
           {fmtTok(lifetime.total_tokens || 0)} <span className="text-dim">·</span> {fmtCost(cost)}
         </span>
       </button>
-      <div className="text-[10px] text-faint pl-1">across {sessionStr} · {lifetime.turn_count || 0} turns</div>
+      <div className="text-[10px] text-faint pl-1">in {sessionStr} · {lifetime.turn_count || 0} turns</div>
 
       {expanded && (
         <div className="mt-1.5 ml-1 space-y-0.5 text-[10px]">
@@ -226,15 +225,13 @@ function LifetimeSection({ lifetime }) {
           <LifetimeRow label="Cache read"     tokens={byKind.cache_read_input_tokens}     rate={pricing.cache_read}   />
           <LifetimeRow label="Output"         tokens={byKind.output_tokens}               rate={pricing.output}       />
           <div className="text-faint italic mt-1.5 leading-snug">
-            Token counts come directly from Claude Code's session JSONL — each
-            value is what Anthropic's tokenizer reported in the API response.
-            Cache reads are billed every turn (at the discounted rate). The
-            cached prefix gets re-read on each request, so cache_read tokens
-            accumulate well past the current window size.
+            These numbers come from Claude Code's own session file. Cache reads
+            are charged on every turn, at the lower rate. Each request reads the
+            cached part again, so they add up to more than the context holds.
           </div>
           {lifetime.pricing_model && (
             <div className="text-faint italic mt-1">
-              Pricing for {lifetime.pricing_model} (USD/M tokens)
+              Prices for {lifetime.pricing_model} (USD per million tokens)
             </div>
           )}
 
@@ -282,8 +279,8 @@ function BySessionList({ sessions, fmtTok, fmtCost }) {
   const topCount = sessions.length;
   const totalCount = topCount + totalSubCount;
   const summaryStr = totalSubCount === 0
-    ? `${topCount} CC session${topCount === 1 ? "" : "s"} · ${totalTurns} turns`
-    : `${topCount} top + ${totalSubCount} sub · ${totalTurns} turns`;
+    ? `${topCount} session${topCount === 1 ? "" : "s"} · ${totalTurns} turns`
+    : `${topCount} + ${totalSubCount} of sub-agents · ${totalTurns} turns`;
 
   return (
     <div className="mt-2 pt-1.5 border-t border-divider">
@@ -293,7 +290,7 @@ function BySessionList({ sessions, fmtTok, fmtCost }) {
         className="w-full flex items-center justify-between py-0.5 hover:bg-input rounded px-1 -mx-1"
       >
         <span className="flex items-center gap-1.5">
-          <span className="font-semibold text-body">CC sessions</span>
+          <span className="font-semibold text-body">Sessions</span>
           <svg className={`w-3 h-3 text-dim transition-transform ${open ? "rotate-90" : ""}`} fill="none" stroke="currentColor" strokeWidth={2} viewBox="0 0 24 24">
             <path strokeLinecap="round" strokeLinejoin="round" d="M9 5l7 7-7 7" />
           </svg>
@@ -303,7 +300,7 @@ function BySessionList({ sessions, fmtTok, fmtCost }) {
       {open && (
         <div className="mt-1 space-y-0.5">
           {sessions.length === 0 && (
-            <div className="text-[10px] text-faint italic px-1">No sessions persisted yet.</div>
+            <div className="text-[10px] text-faint italic px-1">No sessions saved yet.</div>
           )}
           {sessions.map((s) => (
             <SessionRow
@@ -315,8 +312,8 @@ function BySessionList({ sessions, fmtTok, fmtCost }) {
             />
           ))}
           <div className="text-faint italic mt-1.5 leading-snug">
-            One {APP_NAME} session can span multiple CC sessions (rotated by /compact
-            or /clear) plus any Agent-tool sub-sessions spawned from within.
+            One chat can have several Claude Code sessions: /compact and /clear start
+            a new one, and each sub-agent has its own.
           </div>
         </div>
       )}
@@ -366,7 +363,7 @@ function SessionRow({ session, fmtTok, fmtCost, depth }) {
       </button>
       {hasSubs && !open && (
         <div className="ml-3.5 text-[10px] text-faint pl-2">
-          ▸ {subs.length} sub{subs.length === 1 ? "" : "s"} ({fmtTok(subTotalTokens)} · {fmtCost(subTotalCost)})
+          ▸ {subs.length} sub-agent{subs.length === 1 ? "" : "s"} ({fmtTok(subTotalTokens)} · {fmtCost(subTotalCost)})
         </div>
       )}
       {hasSubs && open && (
