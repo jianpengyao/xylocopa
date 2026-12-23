@@ -125,3 +125,35 @@ def test_a_port_in_use_is_named_with_its_program(box):
 def test_move_without_its_script_says_one_sentence(box):
     done = box("./tidier", "move", "check")
     assert done.returncode == 1 and done.stdout.count("\n") == 1 and "Traceback" not in done.stderr
+
+
+def test_the_installer_beside_xylocopa(box):
+    """Nobody at the terminal, the page's port in use: another port, own folders, and two lines about Xylocopa."""
+    for name, script in {"python3": "exit 0", "openssl": "exit 0", "claude": "echo 2.1", "sudo": "exit 1", "npm": "exit 0",
+                         "systemctl": "exit 1", "loginctl": "exit 1", "hostname": "echo 10.0.0.5"}.items():
+        stub = box.home.parent / "bin" / name
+        stub.write_text(f"#!/bin/bash\n{script}\n")
+        stub.chmod(0o755)
+    xylocopa = box.home / "xylocopa"
+    for app in (box.app, xylocopa):
+        (app / "orchestrator").mkdir(parents=True)
+        (app / "orchestrator" / "main.py").touch()
+    shutil.copy(ROOT / "install.js", box.app)
+    pip = box.app / ".venv" / "bin" / "pip"
+    pip.parent.mkdir(parents=True)
+    pip.symlink_to("/bin/true")
+    backend, remote = free_ports(2)
+    with socket.create_server(("127.0.0.1", 0)) as taken:
+        page = taken.getsockname()[1]
+        (box.app / "brand.json").write_text(json.dumps(
+            {**BRAND, "ports": {"page": page, "backend": backend, "remote": remote}}, indent=2))
+        done = box("node", "install.js")
+    assert done.returncode == 0, done.stdout + done.stderr
+    settings = dict(line.split("=", 1) for line in (box.app / ".env").read_text().splitlines()
+                    if "=" in line and line[0] != "#")
+    assert settings["PORT"] == str(backend) and int(settings["FRONTEND_PORT"]) not in (page, backend, remote)
+    assert settings["CORS_ORIGINS"] == f"https://localhost:{settings['FRONTEND_PORT']}"
+    assert settings["HOST_PROJECTS_DIR"] == str(box.home / "tidier-projects")
+    assert f"Port {page} is in use by: " in done.stdout and "Both can run beside each other" in done.stdout
+    assert f"Open \x1b[1mhttps://10.0.0.5:{settings['FRONTEND_PORT']}" in done.stdout
+    assert sorted(p.name for p in xylocopa.rglob("*")) == ["main.py", "orchestrator"]
