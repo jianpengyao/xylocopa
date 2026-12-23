@@ -11,6 +11,7 @@ import sqlite3
 import tempfile
 import threading
 import zipfile
+from contextlib import suppress
 from datetime import datetime, timezone
 
 from config import BACKUP_DIR, BACKUP_ENABLED, BACKUP_INTERVAL_HOURS, DB_PATH, MAX_BACKUPS
@@ -85,23 +86,19 @@ async def run_backup_loop():
         _rt_interval_hours, _rt_max_backups, BACKUP_DIR,
     )
     wait = _first_wait()
-    while True:
-        try:
-            _wake_event.clear()
-            try:
+    try:
+        while True:
+            with suppress(asyncio.TimeoutError):  # none: woken early, the config was changed
                 await asyncio.wait_for(_wake_event.wait(), timeout=wait)
-                # Woken early — config changed or manual trigger; loop continues
-            except asyncio.TimeoutError:
-                pass  # Normal timer expiry
-            wait = _rt_interval_hours * 3600
-
             if _rt_enabled:
-                await asyncio.to_thread(do_backup)  # seconds for a large database
-        except asyncio.CancelledError:
-            logger.info("Backup loop cancelled")
-            break
-        except Exception:
-            logger.exception("Backup failed")
+                try:
+                    await asyncio.to_thread(do_backup)  # seconds for a large database
+                except Exception:
+                    logger.exception("Backup failed")
+            _wake_event.clear()
+            wait = _rt_interval_hours * 3600  # read last: it may have been changed meanwhile
+    except asyncio.CancelledError:
+        logger.info("Backup loop cancelled")
 
 
 def _copy_database(source: str, dest: str):
@@ -169,8 +166,12 @@ def _do_backup():
         for proj in projects:
             pm = os.path.join(proj.path, "PROGRESS.md")
             if os.path.isfile(pm):
-                shutil.copy2(pm, os.path.join(progress_dir, f"{proj.name}_PROGRESS.md"))
-                files_backed += 1
+                try:
+                    shutil.copy2(pm, os.path.join(progress_dir, f"{proj.name}_PROGRESS.md"))
+                except OSError as e:  # one file, for example of root, must not cost the whole backup
+                    logger.warning("Not in the backup: %s", e)
+                else:
+                    files_backed += 1
 
     path = os.path.join(BACKUP_DIR, name)
     shutil.rmtree(path, ignore_errors=True)  # one of the same second

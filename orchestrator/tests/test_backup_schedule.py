@@ -65,3 +65,21 @@ def test_the_loop_uses_it_once(made, monkeypatch, enabled):
     asyncio.run(backup.run_backup_loop())
     assert waits[0] == pytest.approx(HOUR, abs=5) and waits[1:] == [24 * HOUR] * 2
     assert len(backups) == (2 if enabled else 0)
+
+
+def test_an_interval_that_is_changed_during_a_backup_counts_at_once(made, monkeypatch):
+    waits = []
+
+    async def wait_for(waiting, timeout):
+        waiting.close()
+        waits.append(timeout)
+        if len(waits) == 2:
+            raise asyncio.CancelledError
+        raise asyncio.TimeoutError
+
+    made(30)
+    monkeypatch.setattr(backup, "do_backup", lambda: backup.update_runtime_config(interval_hours=1))
+    monkeypatch.setattr(backup.asyncio, "wait_for", wait_for)
+    asyncio.run(backup.run_backup_loop())
+    assert waits == [backup._OVERDUE_DELAY, HOUR]
+    assert not backup._wake_event.is_set()

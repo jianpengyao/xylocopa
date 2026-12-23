@@ -201,3 +201,13 @@ async def test_the_server_answers_during_a_backup(client, state, monkeypatch):
     names = [(await task).json()["name"] for task in (first, second)]
     assert all(name.startswith("backup_") for name in names)
     assert state.folders() == sorted(set(names))  # nothing unfinished
+
+
+@pytest.mark.anyio
+async def test_a_file_that_cannot_be_read_does_not_cost_the_backup(client, state, tmp_path):
+    notes = tmp_path / "garden" / "PROGRESS.md"
+    notes.parent.mkdir()
+    notes.write_text("of root")
+    notes.chmod(0)
+    name = (await client.post("/api/system/backup")).json()["name"]
+    assert state.folders() == [name] and (state.backups / name / "orchestrator.db").exists()
