@@ -166,7 +166,7 @@ export function relativeTime(dateStr) {
   if (/^\d{4}-\d{2}-\d{2}T[\d:.]+$/.test(str)) str += "Z";
   const then = new Date(str).getTime();
   const raw = now - then;
-  const future = raw < 0;
+  const future = raw <= -1000; // the two clocks differ by a moment: no "in 0s"
   const diff = Math.abs(raw);
   const seconds = Math.floor(diff / 1000);
   const fmt = (v, u) => future ? `in ${v}${u}` : `${v}${u} ago`;
