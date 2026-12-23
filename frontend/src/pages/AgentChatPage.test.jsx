@@ -349,6 +349,59 @@ describe("an undelivered message", () => {
   });
 });
 
+describe("the edit of a queued message", () => {
+  const queued = (content) => ({ id: "q1", role: "USER", status: "queued", source: "web", content, created_at: now() });
+  const broadcast = async (type, data) => {
+    await act(async () => { for (const handler of [...socket.handlers]) handler({ type, data }); });
+    await settle(100);
+  };
+  const EDITED = "use the big model, but never touch the raw data";
+  async function edit(text) {
+    server.queue[A] = [queued("use the big model")];
+    await open(A);
+    await act(async () => fireEvent.doubleClick(screen.getByText("use the big model").closest(".rounded-2xl")));
+    await press(screen.getByTitle("Modify"));
+    type(text);
+  }
+
+  it("goes into the draft if the message was sent in the meantime", async () => {
+    localStorage.setItem(`draft:chat:${A}`, "something else");
+    await edit(EDITED);
+    server.queue[A] = [];
+    await broadcast("message_sent", { agent_id: A, message_id: "q1" });
+    expect(composer()).toHaveValue(`something else\n${EDITED}`);
+    expect(document.body).toHaveTextContent("no longer in the queue");
+  });
+
+  it("leaves the draft alone if nothing was changed", async () => {
+    await edit("use the big model");
+    server.queue[A] = [];
+    await broadcast("message_sent", { agent_id: A, message_id: "q1" });
+    expect(composer()).toHaveValue("");
+  });
+
+  it("goes together with the message if the user deletes it", async () => {
+    await edit(EDITED);
+    await act(async () => fireEvent.doubleClick(document.querySelector("[data-msg-type=queued_msg] .rounded-2xl")));
+    server.queue[A] = [];
+    await press(screen.getByTitle("Delete"));
+    expect(api.deleteMessage).toHaveBeenCalledWith(A, "q1");
+    expect(composer()).toHaveValue("");
+  });
+
+  it("stays open if it could not be saved", async () => {
+    await edit(EDITED);
+    api.updateMessage.mockImplementationOnce(offline);
+    await press(screen.getByTitle("Save edit"));
+    expect(composer()).toHaveValue(EDITED);
+    api.updateMessage.mockResolvedValueOnce({ ...queued(EDITED) });
+    await press(screen.getByTitle("Save edit"));
+    expect(api.updateMessage).toHaveBeenLastCalledWith(A, "q1", { content: EDITED });
+    expect(screen.queryByTitle("Save edit")).toBeNull();
+    expect(composer()).toHaveValue("");
+  });
+});
+
 describe("the stop dialog", () => {
   it("stays open with its note if the agent could not be stopped", async () => {
     server.agents[A] = agent(A, { task_id: "t1" });

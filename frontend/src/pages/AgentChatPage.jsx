@@ -1939,7 +1939,7 @@ import SkillPickerPanel from "../components/SkillPickerPanel";
 // project-scoped uploads).
 const draftUploadUrl = (uploadedPath) => uploadUrl(uploadedPath.split("/").pop());
 
-function ChatInput({ agentId, project, onSend, onSendLater, disabled, disabledReason, isBusy, tmuxMode, onEscape, escapeUrgent, escapeAvailable = true, escapeDisabled = false, scrollButton, kbOpen = false, editingMessage, onEditSave, onEditCancel }) {
+function ChatInput({ agentId, project, onSend, onSendLater, disabled, disabledReason, isBusy, tmuxMode, onEscape, escapeUrgent, escapeAvailable = true, escapeDisabled = false, scrollButton, kbOpen = false, editingMessage, editOver, onEditSave, onEditCancel }) {
   const [text, setText] = useDraft(`chat:${agentId}`, "");
   // Edit mode: a queued/scheduled message's content is loaded here instead
   // of the bubble (the composer sits above the mobile keyboard, the bubble
@@ -2032,6 +2032,17 @@ function ChatInput({ agentId, project, onSend, onSendLater, disabled, disabledRe
     }
   }, [editingMessage?.id]); // eslint-disable-line react-hooks/exhaustive-deps
 
+  // Too late to save: what the user changed goes on as a draft.
+  const toast = useToast();
+  useEffect(() => {
+    if (!editOver) return;
+    if (editText !== editingMessage.content) {
+      setText(text ? `${text}\n${editText}` : editText);
+      toast.error("This message is no longer in the queue. Your edit is in the input field.");
+    }
+    onEditCancel();
+  }, [editOver]); // eslint-disable-line react-hooks/exhaustive-deps
+
   // Cleanup blob URLs on unmount (only revoke actual blob: URLs, not server URLs)
   useEffect(() => {
     return () => {
@@ -2109,7 +2120,7 @@ function ChatInput({ agentId, project, onSend, onSendLater, disabled, disabledRe
     }
   }, [agentId, text, attachments, attachmentCacheKey, onSendLater, setText, buildMessageText, clearAttachments]);
 
-  // Commit an edit — parent updates the queued/scheduled message and
+  // Commit an edit — parent updates the queued/scheduled message and then
   // clears editingMessage, which drops the composer back to the draft.
   const handleEditSaveClick = useCallback(() => {
     const trimmed = editText.trim();
@@ -2569,15 +2580,11 @@ function AgentChat({ id, embedded, onClose, onNavigateAgent }) {
   // active. The bubble gets a highlight ring and ChatInput swaps into edit
   // mode (the old inline-bubble textarea was covered by the mobile keyboard).
   const [editingMessage, setEditingMessage] = useState(null);
-  // Auto-exit edit mode when the message leaves the editable pre-sent zone
-  // (stop hook dispatched it, it was cancelled elsewhere, or chat switched).
-  useEffect(() => {
-    if (!editingMessage) return;
-    const stillEditable = preSentMessages.some(
-      (m) => m.id === editingMessage.id && (m.status === "queued" || m.status === "scheduled"),
-    );
-    if (!stillEditable) setEditingMessage(null);
-  }, [preSentMessages, editingMessage]);
+  // The message left the editable pre-sent zone during the edit (stop hook
+  // dispatched it, or it was cancelled elsewhere).
+  const editOver = !!editingMessage && !preSentMessages.some(
+    (m) => m.id === editingMessage.id && (m.status === "queued" || m.status === "scheduled"),
+  );
   const [hasMore, setHasMore] = useState(false);
   const [loadingMore, setLoadingMore] = useState(false);
   // Focus-slice mode: when initial load was a focus_id slice, the right
@@ -4058,6 +4065,10 @@ function AgentChat({ id, embedded, onClose, onNavigateAgent }) {
     }
   };
 
+  const endEdit = useCallback((messageId) => {
+    setEditingMessage((current) => (current?.id === messageId ? null : current));
+  }, []);
+
   // Per-message DELETE button: tombstones the bubble. Hits both states
   // since the message could be pre-sent or sent (for sent, the backend
   // tombstones the display entry). WS pre_sent_tombstoned will re-sync
@@ -4066,13 +4077,14 @@ function AgentChat({ id, embedded, onClose, onNavigateAgent }) {
   const handleCancelMessage = useCallback(async (messageId) => {
     try {
       await deleteMessage(id, messageId);
+      endEdit(messageId);
       setPreSentMessages((prev) => prev.filter((m) => m.id !== messageId));
       setSentMessages((prev) => prev.filter((m) => m.id !== messageId));
       showToast("Message deleted");
     } catch (err) {
       showToast("Failed: " + err.message, "error");
     }
-  }, [id, showToast]);
+  }, [id, showToast, endEdit]);
 
   // Update a scheduled/pending message — always pre-sent.
   const handleUpdateMessage = useCallback(async (messageId, data) => {
@@ -4080,8 +4092,10 @@ function AgentChat({ id, embedded, onClose, onNavigateAgent }) {
       const updated = await updateMessage(id, messageId, data);
       setPreSentMessages((prev) => prev.map((m) => (m.id === messageId ? updated : m)));
       showToast("Message updated");
+      return true;
     } catch (err) {
       showToast("Failed: " + err.message, "error");
+      return false;
     }
   }, [id, showToast]);
 
@@ -4090,10 +4104,8 @@ function AgentChat({ id, embedded, onClose, onNavigateAgent }) {
     setEditingMessage({ id: message.id, content: message.content });
   }, []);
   const handleSaveMessageEdit = async (content) => {
-    if (!editingMessage) return;
     const { id: msgId, content: original } = editingMessage;
-    setEditingMessage(null);
-    if (content !== original) await handleUpdateMessage(msgId, { content });
+    if (content === original || await handleUpdateMessage(msgId, { content })) endEdit(msgId);
   };
   const handleCancelMessageEdit = () => setEditingMessage(null);
 
@@ -4943,6 +4955,7 @@ function AgentChat({ id, embedded, onClose, onNavigateAgent }) {
         onSend={handleSend}
         onSendLater={handleSendLater}
         editingMessage={editingMessage}
+        editOver={editOver}
         onEditSave={handleSaveMessageEdit}
         onEditCancel={handleCancelMessageEdit}
         disabled={isStarting || isStopped || isError}
