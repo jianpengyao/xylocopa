@@ -23,6 +23,7 @@ def home(db_session, tmp_path, monkeypatch):
     (programs / "systemctl").chmod(0o755)
     monkeypatch.setenv("PATH", f"{programs}:{os.environ['PATH']}")
     monkeypatch.setenv("HOME", str(home))
+    monkeypatch.setattr("config.CLAUDE_HOME", str(home / ".claude"))
     monkeypatch.setenv("XYLOCOPA_TELEMETRY_ENDPOINT", "")
     for name, file in (("TELEMETRY_DIR", "."), ("INSTALL_ID_FILE", "install_id"), ("CONFIG_FILE", "config.yaml")):
         monkeypatch.setattr(telemetry, name, home / ".xylocopa" / file)
