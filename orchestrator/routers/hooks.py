@@ -2236,13 +2236,10 @@ async def hook_agent_session_start(request: Request):
     try:
         cwd_real = os.path.realpath(cwd)
         from routers.projects import active_projects
-        projects = active_projects(_db)
-        matched_proj = None
-        for p in projects:
-            proj_real = os.path.realpath(p.path)
-            if cwd_real == proj_real or cwd_real.startswith(proj_real + "/"):
-                matched_proj = p
-                break
+        # Of two projects, one in the folder of the other, the inner one is meant.
+        matched_proj = max(
+            (p for p in active_projects(_db) if (cwd_real + "/").startswith(os.path.realpath(p.path) + "/")),
+            key=lambda p: len(os.path.realpath(p.path)), default=None)
         if not matched_proj:
             logger.info("SessionStart hook: session %s cwd %s doesn't match any project",
                         session_id[:12], cwd)
@@ -2316,23 +2313,6 @@ async def hook_agent_session_start(request: Request):
                 "SessionStart hook: session %s in project %s not in tmux — rejected entry recorded",
                 session_id[:12], matched_proj.name,
             )
-            return {}
-
-        # If pane already owned by active agent → rotation signal
-        pane_owner = _db.query(Agent).filter(
-            Agent.tmux_pane == tmux_pane,
-            Agent.status.notin_([AgentStatus.STOPPED, AgentStatus.ERROR]),
-        ).first()
-        if pane_owner:
-            from route_helpers import session_signal_path
-            signal_path = session_signal_path(pane_owner.id)
-            try:
-                with open(signal_path, "w") as f:
-                    f.write(session_id)
-                logger.info("SessionStart hook: pane %s owned by %s — rotation signal for %s",
-                            tmux_pane, pane_owner.id[:8], session_id[:12])
-            except OSError as e:
-                logger.warning("SessionStart hook: rotation signal failed: %s", e)
             return {}
     finally:
         _db.close()

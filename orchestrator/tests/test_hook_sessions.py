@@ -47,6 +47,14 @@ async def test_claude_in_the_folder_of_a_project_is_offered(terminal, folder, pr
 
 
 @pytest.mark.anyio
+async def test_a_project_inside_another_one_is_meant(terminal, db_session, tmp_path):
+    db_session.add(Project(name="inner", display_name="Inner", path=str(tmp_path / "app" / "src")))
+    db_session.commit()
+    [offered] = await terminal("app/src", terminal.pane)
+    assert offered["project_name"] == "inner"
+
+
+@pytest.mark.anyio
 async def test_claude_outside_of_tmux_is_shown_with_the_reason(terminal):
     [offered] = await terminal("app")
     assert (offered["rejected"], offered["reason"], offered["project_name"]) == (True, "missing_tmux_pane", "app")
