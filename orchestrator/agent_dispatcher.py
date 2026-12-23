@@ -1722,16 +1722,15 @@ class AgentDispatcher:
     def _is_agent_in_use(self, agent_id: str, tmux_pane: str | None = None) -> bool:
         """Check if a user is actively viewing this agent (tmux or web)."""
         from websocket import ws_manager
-        webapp_active = ws_manager.is_agent_viewed(agent_id)
-        has_focus = ws_manager.is_any_client_focused()
+        web_viewed = ws_manager.is_agent_viewed(agent_id)
         tmux_attached = bool(tmux_pane and self._pane_attached.get(tmux_pane, False))
         pane_active = bool(tmux_pane and self._pane_active.get(tmux_pane, False))
         window_active = bool(tmux_pane and self._window_active.get(tmux_pane, False))
-        in_use = (webapp_active and has_focus) or (tmux_attached and pane_active and window_active)
+        in_use = web_viewed or (tmux_attached and pane_active and window_active)
         logger.info(
-            "in_use check agent=%s: webapp=%s focus=%s "
+            "in_use check agent=%s: webapp=%s "
             "tmux=%s pane_active=%s win_active=%s → %s",
-            agent_id[:8], webapp_active, has_focus,
+            agent_id[:8], web_viewed,
             tmux_attached, pane_active, window_active, in_use,
         )
         return in_use
