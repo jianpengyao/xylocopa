@@ -162,6 +162,15 @@ def find_session_signal(agent_id: str) -> str | None:
     return path if os.path.exists(path) else None
 
 
+def announced_session(agent_id: str) -> str:
+    """The session id in the signal file of an agent, or ""."""
+    try:
+        with open(session_signal_path(agent_id)) as f:
+            return f.read().strip()
+    except FileNotFoundError:
+        return ""
+
+
 def unlink_session_signals(agent_id: str) -> None:
     """Remove the signal file (no-op if missing)."""
     try:

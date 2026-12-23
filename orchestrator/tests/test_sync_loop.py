@@ -19,6 +19,7 @@ from sqlalchemy import create_engine
 from sqlalchemy.orm import sessionmaker
 
 from models import Agent, AgentMode, AgentStatus, Base, CCSession, Message, MessageRole, MessageStatus, Project
+from route_helpers import session_signal_path, unlink_session_signals
 
 POLL = 0.1  # seconds, for the 300 of the real loop
 LOOK = 0.02  # for the 5 seconds after the start
@@ -207,6 +208,18 @@ async def test_text_that_can_still_grow_waits_for_its_end(loop):
     await loop.until(lambda: loop.pushes)
     assert loop.chat()[-1] == "First half.\n\nSecond half."
     assert len(loop.pushes) == 1
+
+
+@pytest.mark.anyio
+async def test_the_signal_of_the_launch_ends_no_turn(loop):
+    """It names this session, and stays until the loop is idle."""
+    with open(session_signal_path(loop.id), "w") as f:
+        f.write("s1")
+    loop.write(_text("a1", "First half.", 10))
+    loop.start()
+    await loop.polls()
+    unlink_session_signals(loop.id)
+    assert "First half." not in loop.chat()
 
 
 @pytest.mark.anyio

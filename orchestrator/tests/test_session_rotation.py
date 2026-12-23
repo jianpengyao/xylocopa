@@ -202,3 +202,65 @@ async def test_locked_database_only_delays_the_switch(world, monkeypatch):
             await _hook("agent-user-prompt", NEW)
     await _hook("agent-user-prompt", NEW)
     assert world.agent().session_id == NEW
+
+
+@pytest.fixture()
+def quick(monkeypatch):
+    """The loop's 5 seconds are 0.02 here. Its 5 minutes stay, so no test gets there by a poll."""
+    real = asyncio.wait_for
+    monkeypatch.setattr(asyncio, "wait_for", lambda awaitable, timeout=None: real(
+        awaitable, {5: 0.02}.get(timeout, timeout)))
+
+
+def _announce(world, session):
+    with open(session_signal_path(world.id), "w") as f:
+        f.write(session)
+
+
+@pytest.mark.anyio
+@pytest.mark.parametrize("looks", [0, 1])
+async def test_the_chat_follows_without_another_hook(world, quick, looks):
+    """Claude Code's http hooks don't name their pane, so those of the new session
+    find no agent. And it writes the transcript only after the hook of SessionStart."""
+    await world.start()
+    for _ in range(looks):
+        idle = world.dispatcher._sync_contexts[world.id].idle_polls
+        world.dispatcher.wake_sync(world.id)
+        await until(lambda: world.dispatcher._sync_contexts[world.id].idle_polls > idle)
+    await _switch("clear")
+    await asyncio.sleep(0.1)
+    assert world.agent().session_id == OLD
+    world.write(NEW, _user("u2", "next", 10), _text("a2", "On it.", 11), _stop("s2", 12))
+    await until(lambda: "On it." in world.chat())
+    assert (world.agent().session_id, world.chat()) == (NEW, ["do it", "Done.", "next", "On it."])
+
+
+@pytest.mark.anyio
+@pytest.mark.parametrize("rest, chat", [
+    ([], []),
+    ([_user("u9", "and this", 4), _text("a9", "I will", 5)], ["and this", "I will"]),  # interrupted, then /clear
+])
+async def test_a_switch_while_no_backend_ran(world, quick, rest, chat):
+    """The start of the backend leaves the signal (_replay_session_start)."""
+    await world.start()
+    world.dispatcher._cancel_sync_task(world.id)
+    if rest:
+        world.write(OLD, *rest)
+    world.write(NEW, _user("u2", "next", 10), _text("a2", "On it.", 11), _stop("s2", 12))
+    _announce(world, NEW)
+    world.dispatcher.start_session_sync(world.id, OLD, world.path)
+    await until(lambda: "On it." in world.chat())
+    assert (world.agent().session_id, world.chat()) == (NEW, ["do it", "Done.", *chat, "next", "On it."])
+
+
+@pytest.mark.anyio
+async def test_no_way_back_after_a_compaction(world, quick):
+    """Older versions of Claude Code compact into another session. The signal that the
+    launch left for the first one is still there."""
+    await world.start()
+    _announce(world, OLD)
+    world.write(NEW, _user("u2", "summary", 10), _text("a2", "On it.", 11), _stop("s2", 12))
+    await _hook("agent-session-start", NEW, source="compact")
+    await until(lambda: "On it." in world.chat())
+    await asyncio.sleep(0.2)
+    assert world.agent().session_id == NEW

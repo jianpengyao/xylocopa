@@ -3801,19 +3801,15 @@ class AgentDispatcher:
         signal only when it is idle, and until then all hooks of the new session
         would be ignored.
         """
-        from route_helpers import find_session_signal
-        signal_path = find_session_signal(agent_id)
-        if not signal_path:
+        from route_helpers import announced_session, find_session_signal, session_signal_path
+        if announced_session(agent_id) != session_id:
             return False
-        with open(signal_path) as f:
-            if f.read().strip() != session_id:
-                return False
         ctx = self._sync_contexts[agent_id]
         if self._detect_successor_session(ctx.session_id, ctx.project_path, agent_id, worktree=ctx.worktree):
             try:
                 rotated = self._rotate_agent_session(agent_id, session_id, ctx.project_path, worktree=ctx.worktree)
             except OperationalError:  # database locked: the next hook tries again
-                with open(signal_path, "w") as f:
+                with open(session_signal_path(agent_id), "w") as f:
                     f.write(session_id)
                 raise
             if rotated:
@@ -3966,6 +3962,11 @@ class AgentDispatcher:
         from websocket import emit_context_usage as _emit_ctx
         self._emit(_emit_ctx(agent_id))
 
+        # What was announced before is out of date. The launch leaves a signal,
+        # too, and it would lead back to the first session.
+        from route_helpers import unlink_session_signals
+        unlink_session_signals(agent_id)
+
         # Cancel old sync task and start a fresh one.  The new sync
         # loop does initial reconciliation which deduplicates turns
         # already present in the DB. The compact-trigger decision lives
@@ -4079,6 +4080,8 @@ class AgentDispatcher:
             sync_full_scan,
         )
 
+        from route_helpers import announced_session, find_session_signal
+
         POLL_INTERVAL = 300  # hooks are primary sync driver; polling is 5-min safety net
 
         # Reuse wake event pre-registered by start_session_sync, or create
@@ -4150,8 +4153,14 @@ class AgentDispatcher:
         # The seconds let Claude Code write the end of the turn and let the
         # browser connect again, so that no push goes to a chat that is open.
         STARTUP_LOOK = 5
+
+        def _switching() -> bool:
+            """Whether the agent goes on in another session (/clear, /resume in the
+            terminal). Then nothing more comes into this transcript, and no hook may
+            wake this loop: most of them name only the session, which is new here."""
+            return announced_session(agent_id) not in ("", session_id)
         try:
-            _wait = STARTUP_LOOK if os.path.getsize(jsonl_path) > ctx.last_offset else POLL_INTERVAL
+            _wait = STARTUP_LOOK if os.path.getsize(jsonl_path) > ctx.last_offset or _switching() else POLL_INTERVAL
         except OSError:
             _wait = POLL_INTERVAL
         left_size = -1  # file size when the last look left the turns to a hook
@@ -4166,7 +4175,8 @@ class AgentDispatcher:
                 hook_wake = True
             except asyncio.TimeoutError:
                 pass
-            _wait = POLL_INTERVAL
+            switching = _switching()
+            _wait = STARTUP_LOOK if switching else POLL_INTERVAL
 
             # Pause sync during compact (PreCompact → SessionStart gap).
             # The JSONL is being rewritten; reading it mid-rewrite would
@@ -4291,7 +4301,7 @@ class AgentDispatcher:
                         db.close()
 
                 # Session rotation / tmux health check (~2min)
-                if ctx.idle_polls >= 2 and ctx.idle_polls % 2 == 0:
+                if switching or ctx.idle_polls % 2 == 0:
                     pane_alive = False
                     db_check = SessionLocal()
                     try:
@@ -4309,7 +4319,6 @@ class AgentDispatcher:
                     # A rotation needs the totals of this session. Count them
                     # before the signal is taken: it must not get lost if this
                     # task is cancelled during the count.
-                    from route_helpers import find_session_signal
                     if find_session_signal(agent_id):
                         await count_usage(ctx)
                     new_sid = self._detect_successor_session(
@@ -4353,7 +4362,7 @@ class AgentDispatcher:
                 current_size - ctx.last_offset,
             )
             async with sync_lock:
-                result = await sync_import_new_turns(self, ctx, hook=hook_wake)
+                result = await sync_import_new_turns(self, ctx, hook=hook_wake or switching)
             logger.info(
                 "Sync loop: sync result for agent %s: %s (wake=%s)",
                 agent_id[:8], result, _wake_src,
