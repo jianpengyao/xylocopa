@@ -1732,7 +1732,11 @@ async def run_sync_loop() -> None:
             _refresh_enabled_cache()
 
             interval = _cfg.interval_minutes * 60
-            if interval > 0:
+            if _cfg.paused or not get_token_store().is_linked:
+                # Nothing to do before someone links or resumes, and both wake
+                # the loop. A check that is due stays due until then.
+                wait_s = None
+            elif interval > 0:
                 wait_s = float(interval)
             elif _check_due is not None:
                 wait_s = max(0.0, _check_due - time.monotonic())

@@ -1638,3 +1638,63 @@ async def test_named_pipes_and_sockets_are_no_files(big_run, fake, monkeypatch):
     assert ended
     assert (run["status"], run["errors"]) == ("ok", 0)
     assert set(fake.files) == {"/proj/big.bin", "/proj/a.txt"}
+
+
+# ── the loop itself ─────────────────────────────────────────────────
+
+
+@pytest.fixture()
+async def loop(sync_dir, monkeypatch):
+    """The sync loop with its first check due at once. Counts the rounds it goes and the checks it makes."""
+    from types import SimpleNamespace
+    from dropbox_sync import engine
+
+    seen = SimpleNamespace(rounds=0, checks=0)
+
+    def _round():
+        seen.rounds += 1
+
+    async def _check(only=None):
+        seen.checks += 1
+
+    async def _nothing():
+        pass
+
+    monkeypatch.setattr(engine, "_wake_event", asyncio.Event())
+    monkeypatch.setattr(engine, "_refresh_enabled_cache", _round)
+    monkeypatch.setattr(engine, "_enqueue_never_synced", lambda: [])
+    monkeypatch.setattr(engine, "refresh_account_info", _nothing)
+    monkeypatch.setattr(engine, "run_scheduled_check", _check)
+    monkeypatch.setattr(engine, "FIRST_CHECK_DELAY_SECONDS", 0)
+    tasks = []
+    seen.start = lambda: tasks.append(asyncio.ensure_future(engine.run_sync_loop()))
+    yield seen
+    for task in tasks:
+        task.cancel()
+    await asyncio.gather(*tasks, return_exceptions=True)
+
+
+@pytest.mark.anyio
+@pytest.mark.parametrize("interval", [0, 15])
+@pytest.mark.parametrize("state", ["paused", "not linked"])
+async def test_loop_rests_while_it_may_not_sync(loop, sync_dir, state, interval):
+    """It went round without a break: a whole processor core for everybody who doesn't use Dropbox."""
+    from dropbox_sync import engine
+
+    engine.update_runtime_config(interval_minutes=interval)
+    if state == "paused":
+        engine.pause()
+    else:
+        os.remove(os.path.join(sync_dir, "token.json"))
+    loop.start()
+    await asyncio.sleep(0.3)
+    assert (loop.checks, loop.rounds < 6) == (0, True)
+
+    # The check is made up for as soon as it may sync.
+    if state == "paused":
+        engine.resume()
+    else:
+        _seed_token(sync_dir)
+        engine.request_check(0)
+    await asyncio.sleep(0.3)
+    assert (loop.checks, loop.rounds < 12) == (1, True)
