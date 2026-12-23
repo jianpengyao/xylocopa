@@ -18,6 +18,10 @@ ECOSYSTEM="$SCRIPT_DIR/ecosystem.config.cjs"
 # ── Ensure required directories exist ─────────────────────────────────
 mkdir -p "$SCRIPT_DIR/data" "$SCRIPT_DIR/logs" "$SCRIPT_DIR/backups" "$SCRIPT_DIR/project-configs"
 
+# pm2 gives the backend a channel to it. In a command that the backend starts
+# the channel is closed, and node would end with an error because of it.
+unset NODE_CHANNEL_FD NODE_CHANNEL_SERIALIZATION_MODE
+
 # ── Load .env for variable resolution ─────────────────────────────────
 if [ -f "$SCRIPT_DIR/.env" ]; then
     set -a; source "$SCRIPT_DIR/.env"; set +a
