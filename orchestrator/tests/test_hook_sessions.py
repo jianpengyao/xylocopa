@@ -163,7 +163,7 @@ async def test_clear_ends_with_its_new_session(claude):  # noqa: F811
     assert claude.agent().status == AgentStatus.IDLE
     message = claude.db.get(Message, "web1")
     assert (message.status, message.delivered_at is not None) == (MessageStatus.COMPLETED, True)
-    assert claude.chat(MessageRole.SYSTEM)[-1] == "Context cleared — new session"
+    assert claude.chat(MessageRole.SYSTEM)[-1] == "Context cleared. New session."
 
 
 def ticks(claude):  # noqa: F811
