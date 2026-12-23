@@ -1165,7 +1165,8 @@ def _detect_tmux_pane_for_session(session_id: str, project_path: str) -> str | N
     Tier 2 - Pane-first process tree walk:
         Build a complete map of tmux pane -> claude process by walking each
         pane's process tree downward. Filter to non-orchestrator processes
-        whose CWD matches the project. If exactly one matches, return it.
+        whose CWD matches the project. Take the one in the agent's own tmux
+        session; if there is none, the only one in a session of the user.
     """
     real_project = os.path.realpath(project_path)
 
@@ -1199,12 +1200,25 @@ def _detect_tmux_pane_for_session(session_id: str, project_path: str) -> str | N
     def _cwd_matches(cwd: str, proj: str) -> bool:
         return cwd == proj or cwd.startswith(proj + "/")
 
-    user_candidates = [
+    candidates = [
         (pane_id, info)
         for pane_id, info in pane_map.items()
         if not info["is_orchestrator"] and _cwd_matches(info["cwd"], real_project)
         and not _get_pane_owner(pane_id)  # skip panes already owned
     ]
+    # A session that is named after an agent is of that agent, and of no other
+    from route_helpers import is_managed_tmux_session, tmux_session_candidates
+    db = SessionLocal()
+    try:
+        agent_id = db.query(Agent.id).filter(Agent.session_id == session_id).scalar()
+    finally:
+        db.close()
+    user_candidates = []
+    for pane_id, info in candidates:
+        if agent_id and info["session_name"] in tmux_session_candidates(agent_id):
+            return pane_id
+        if not is_managed_tmux_session(info["session_name"]):
+            user_candidates.append((pane_id, info))
 
     if len(user_candidates) == 1:
         return user_candidates[0][0]
