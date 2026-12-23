@@ -28,6 +28,7 @@
 // just overwrite the entry.
 
 import { safeSetItem } from "./safeStorage";
+import { named } from "./brand";
 
 // Cap on entries written to localStorage per persisted cache. The in-memory
 // map is unbounded (session-scoped), but the persisted snapshot must not
@@ -109,7 +110,7 @@ export const taskDetailCache = makeCache();
 // Persisted to localStorage so deep links / page reloads / new tabs hit
 // a warm cache too. Backend fetchAgent in background corrects any drift
 // within ~500ms; persisted snapshot is advisory, never authoritative.
-export const agentBriefCache = makeCache({ persistKey: "xy:agent-brief-cache:v1" });
+export const agentBriefCache = makeCache({ persistKey: named("agent-brief-cache:v1") });
 export function cacheAgentBriefs(list) {
   if (!Array.isArray(list)) return;
   for (const a of list) {
@@ -152,7 +153,7 @@ export function cacheTaskBriefs(list) {
 //
 // Persisted so deep links / reloads also skip the loading state.
 export const processedSuggestionsCache = makeCache({
-  persistKey: "xy:processed-suggestions-cache:v1",
+  persistKey: named("processed-suggestions-cache:v1"),
 });
 
 // Keys: agent id. Value shape: { items: AgentInsightSuggestion[], ts }
@@ -168,5 +169,5 @@ export const processedSuggestionsCache = makeCache({
 // has_pending_suggestions=true again (regenerate flow) doesn't
 // resurrect the just-handled list.
 export const pendingSuggestionsCache = makeCache({
-  persistKey: "xy:pending-suggestions-cache:v1",
+  persistKey: named("pending-suggestions-cache:v1"),
 });

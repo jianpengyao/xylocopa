@@ -1,19 +1,46 @@
+import { APP_SLUG, NAMES } from "./brand";
 import { safeSetItem } from "./safeStorage";
 
-const DB_NAME = "xylocopa-voice";
+const DB_NAME = `${APP_SLUG}-voice`;
 const DB_VERSION = 1;
 const STORE = "jobs";
 
 let _dbP = null;
 
+const done = (req) => new Promise((resolve, reject) => {
+  req.onsuccess = () => resolve(req.result);
+  req.onerror = () => reject(req.error);
+});
+
+// Rejects if there is no such database, and leaves no empty one behind.
+function openExisting(name) {
+  const req = indexedDB.open(name);
+  req.onupgradeneeded = () => req.transaction.abort();
+  return done(req);
+}
+
+// Recordings that were not sent yet when the app had this name. They stay there, too.
+async function jobsUnder(slug) {
+  const db = await openExisting(`${slug}-voice`);
+  const jobs = await done(db.transaction(STORE).objectStore(STORE).getAll());
+  db.close();
+  return jobs;
+}
+
+async function createDB() {
+  const found = await Promise.all(NAMES.slice(1).map(({ slug }) => jobsUnder(slug).catch(() => [])));
+  const req = indexedDB.open(DB_NAME, DB_VERSION);
+  req.onupgradeneeded = () => {
+    const store = req.result.createObjectStore(STORE, { keyPath: "key" });
+    for (const job of found.reverse().flat()) store.put(job); // the newest name last, it wins
+  };
+  return done(req);
+}
+
 function openDB() {
   if (!_dbP) {
-    _dbP = new Promise((resolve, reject) => {
-      const req = indexedDB.open(DB_NAME, DB_VERSION);
-      req.onupgradeneeded = () => req.result.createObjectStore(STORE, { keyPath: "key" });
-      req.onsuccess = () => resolve(req.result);
-      req.onerror = () => { _dbP = null; reject(req.error); };
-    });
+    _dbP = openExisting(DB_NAME).catch(createDB);
+    _dbP.catch(() => { _dbP = null; });
   }
   return _dbP;
 }

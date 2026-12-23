@@ -5,8 +5,9 @@ import {
 import { createPortal } from "react-dom";
 
 import { fetchSkills } from "../lib/api";
+import { APP_SHORT } from "../lib/brand";
 
-const LRU_KEY = "xy.skillUsage";
+const LRU_KEY = `${APP_SHORT}.skillUsage`;
 const LRU_MAX = 20;
 
 function readLRU() {

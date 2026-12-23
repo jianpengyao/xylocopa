@@ -1,4 +1,4 @@
-/** Web Push for Xylocopa — this device's subscription and its switches.
+/** Web Push — this device's subscription and its switches.
  *
  * The server owns each device's switches (its push_subscriptions row,
  * keyed by endpoint); localStorage only caches the last answer so the bell
@@ -11,8 +11,9 @@
  */
 
 import { authedFetch } from "./api";
+import { APP_SLUG } from "./brand";
 
-const DEVICE_KEY = "xylocopa-push-device";
+const DEVICE_KEY = `${APP_SLUG}-push-device`;
 
 // How long registration waits for the app's own service worker
 // (registered by main.jsx on window 'load') before registering the

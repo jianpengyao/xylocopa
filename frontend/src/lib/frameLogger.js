@@ -1,7 +1,7 @@
 // Frame-by-frame DOM mutation logger.
 //
-// Toggle on:  localStorage.setItem("ah:frame-log", "1"); location.reload();
-// Toggle off: localStorage.removeItem("ah:frame-log"); location.reload();
+// Toggle on:  localStorage.setItem("xy:frame-log", "1"); location.reload();
+// Toggle off: localStorage.removeItem("xy:frame-log"); location.reload();
 //
 // Listens to MutationObserver on document.body (subtree, attributes,
 // childList) and ResizeObserver on document.body. Each animation frame,
@@ -9,6 +9,9 @@
 // land in logs/frontend-debug.log. Frames with no DOM mutation produce
 // no output — so the log is a sparse "what visually changed when" trace.
 import { clog } from "./api";
+import { named } from "./brand";
+
+const KEY = named("frame-log");
 
 function nodeTag(n) {
   if (!n) return "?";
@@ -62,7 +65,7 @@ function summarizeMutations(muts) {
 
 export function setupFrameLogger() {
   if (typeof window === "undefined") return;
-  if (localStorage.getItem("ah:frame-log") !== "1") return;
+  if (localStorage.getItem(KEY) !== "1") return;
 
   const pending = [];
   const mo = new MutationObserver((muts) => {
@@ -98,7 +101,7 @@ export function setupFrameLogger() {
       requestAnimationFrame(tick);
     };
     requestAnimationFrame(tick);
-    clog("[frame-log] enabled — clear localStorage 'ah:frame-log' and reload to disable");
+    clog(`[frame-log] enabled — clear localStorage '${KEY}' and reload to disable`);
   };
   start();
 }

@@ -21,11 +21,14 @@
 // The sun/moon toggle keeps its meaning: it flips between the palette you
 // chose for light and the one you chose for dark.
 
-const PALETTE_KEY = (base) => `xy:palette-${base}`;
-const CUSTOM_KEY = "xy:custom-theme";
-const CUSTOM_CSS_KEY = "xy:custom-theme-css";
-const META_COLOR_KEY = (base) => `xy:themecolor-${base}`;
-export const THEME_EVENT = "xy:theme-changed";
+import { named, APP_SLUG } from "./brand";
+
+export const BASE_KEY = `${APP_SLUG}-theme`;
+const PALETTE_KEY = (base) => named(`palette-${base}`);
+const CUSTOM_KEY = named("custom-theme");
+const CUSTOM_CSS_KEY = named("custom-theme-css");
+const META_COLOR_KEY = (base) => named(`themecolor-${base}`);
+export const THEME_EVENT = named("theme-changed");
 
 // `core` mirrors the preset's page/surface/heading/body/edge tokens in
 // index.css — it seeds the custom editor when starting from that preset.
@@ -411,7 +414,7 @@ export function getTerminalTheme() {
 /* ── palette resolution / application ── */
 
 export function getBase() {
-  const stored = localStorage.getItem("xylocopa-theme");
+  const stored = localStorage.getItem(BASE_KEY);
   if (stored === "light" || stored === "dark") return stored;
   return window.matchMedia("(prefers-color-scheme: dark)").matches ? "dark" : "light";
 }
@@ -459,7 +462,7 @@ export function selectPalette(id) {
     : (PRESETS.find((p) => p.id === id) || PRESETS[0]).base;
   try {
     localStorage.setItem(PALETTE_KEY(base), id);
-    localStorage.setItem("xylocopa-theme", base);
+    localStorage.setItem(BASE_KEY, base);
   } catch { /* blocked */ }
   applyPalette(base);
   window.dispatchEvent(new CustomEvent(THEME_EVENT, { detail: { base } }));

@@ -3,6 +3,7 @@ import { useCallback } from "react";
 import DraggableFab from "./DraggableFab";
 import { useUnread } from "../contexts/UnreadContext";
 import { forwardState } from "../lib/nav";
+import { named } from "../lib/brand";
 
 // Classic pre-orb attention FAB, rendered when the assistant character is
 // switched off (Monitor > Display): tap jumps to the oldest unread chat
@@ -49,7 +50,7 @@ export default function UnreadFab() {
     const label = total > 99 ? "99+" : String(total);
     return (
       <DraggableFab
-        storageKey="ah:fab-pos-split-v3"
+        storageKey={named("fab-pos-split-v3")}
         defaultPosition={defaultPos}
         onClick={handleTap}
         onLongPress={handleLongPress}
@@ -62,7 +63,7 @@ export default function UnreadFab() {
 
   return (
     <DraggableFab
-      storageKey="ah:fab-pos-split-v3"
+      storageKey={named("fab-pos-split-v3")}
       defaultPosition={defaultPos}
       onClick={handleTap}
       onLongPress={handleLongPress}

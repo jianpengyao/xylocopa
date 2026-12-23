@@ -16,8 +16,10 @@
 // maximum follows the screen's short edge; the live cap follows the window
 // (iPad split view, a narrow desktop window).
 
-const STORAGE_KEY = "xy:text-scale";
-export const TEXT_SCALE_EVENT = "xy:text-scale-change";
+import { named } from "./brand";
+
+const STORAGE_KEY = named("text-scale");
+export const TEXT_SCALE_EVENT = named("text-scale-change");
 export const TEXT_SCALE_MIN = 0.85;
 export const TEXT_SCALE_MAX = 1.5;
 export const TEXT_SCALE_STEP = 0.05;

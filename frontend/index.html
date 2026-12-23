@@ -6,10 +6,10 @@
     <meta name="theme-color" content="#06b6d4" />
     <meta name="apple-mobile-web-app-capable" content="yes" />
     <meta name="apple-mobile-web-app-status-bar-style" content="black-translucent" />
-    <meta name="apple-mobile-web-app-title" content="Xylocopa" />
+    <meta name="apple-mobile-web-app-title" content="__APP_NAME__" />
     <link rel="shortcut icon" type="image/x-icon" href="/favicon.ico" />
-    <link rel="apple-touch-icon" href="https://cdn.jsdelivr.net/gh/jianpengyao/xylocopa@v__APP_VERSION__/frontend/public/icon-192.png" />
-    <title>Xylocopa</title>
+    <link rel="apple-touch-icon" href="https://cdn.jsdelivr.net/gh/__APP_REPO__@v__APP_VERSION__/frontend/public/icon-192.png" />
+    <title>__APP_NAME__</title>
     <script>
       // Reload tracing + vite-HMR-reload suppression.
       // Installed BEFORE any ES module loads so we intercept vite client's
@@ -56,48 +56,68 @@
     </script>
     <script>
       (function(){
+        // The app's present name and the previous ones, newest first.
+        var NAMES=__APP_NAMES__, SLUG=NAMES[0].slug, SHORT=NAMES[0].short;
+        // Copy what this device stored under the previous names. Only once: a
+        // setting that is switched off later is a removed key, and it must not
+        // come back. The old keys stay. Caches are left out, they refill.
+        function copyOldKeys(store){
+          if(store.getItem(SLUG+"-copied"))return;
+          NAMES.slice(1).forEach(function(old){
+            var prefix=new RegExp("^(?:"+old.slug+"(?=-)|"+old.short+"(?=[:.]|-cv-))(?!.*-cache)");
+            Object.keys(store).forEach(function(key){
+              var m=prefix.exec(key);
+              if(!m)return;
+              var now=(m[0]===old.slug?SLUG:SHORT)+key.slice(m[0].length);
+              if(store.getItem(now)===null)store.setItem(now,store.getItem(key));
+            });
+          });
+          store.setItem(SLUG+"-copied","1");
+        }
+        try{copyOldKeys(localStorage);copyOldKeys(sessionStorage)}catch(_){} // full or blocked
         // Force-clear stale PWA caches — MANUAL gate. Bump CV to trigger a
         // one-time unregister+clear+reload across all clients. Intentionally
         // NOT keyed to the per-build hash: the SW (autoUpdate) already picks
         // up new code on next navigation, so a per-build reload here just
         // double-reloaded every client on every rebuild and churned the SW.
+        // It also ends the push subscription, so the mark counts under any
+        // name, even if there was no room to copy it.
         var CV="v4";
-        if(navigator.serviceWorker&&!localStorage.getItem("ah-cv-"+CV)){
+        if(navigator.serviceWorker&&!NAMES.some(function(n){return localStorage.getItem(n.short+"-cv-"+CV)})){
           navigator.serviceWorker.getRegistrations().then(function(regs){
             var p=regs.map(function(r){return r.unregister()});
             return Promise.all(p);
           }).then(function(){return caches.keys()}).then(function(ns){
             return Promise.all(ns.map(function(n){return caches.delete(n)}));
           }).then(function(){
-            localStorage.setItem("ah-cv-"+CV,"1");
+            localStorage.setItem(SHORT+"-cv-"+CV,"1");
             location.reload();
           }).catch(function(){});
           return; // stop further init until reload
         }
-        // Theme init — read new key, fall back to legacy "agenthive-theme".
-        // Also restore the palette class (theme-soft-dark, theme-custom, …)
+        // Theme init. Also restore the palette class (theme-soft-dark, theme-custom, …)
         // chosen for that base so first paint matches; see src/lib/themes.js.
-        var s=localStorage.getItem("xylocopa-theme")||localStorage.getItem("agenthive-theme");
+        var s=localStorage.getItem(SLUG+"-theme");
         var d=window.matchMedia("(prefers-color-scheme:dark)").matches;
         var base=(s==="dark"||(s!=="light"&&d))?"dark":"light";
         if(base==="dark")document.documentElement.classList.add("dark");
-        var p=localStorage.getItem("xy:palette-"+base);
+        var p=localStorage.getItem(SHORT+":palette-"+base);
         if(p&&p!==base){
           document.documentElement.classList.add("theme-"+p);
           if(p==="custom"){
             // Injected here (mid-<head>) it lands BEFORE the bundled CSS,
             // which is what lets html.eink / html.no-glass still win ties.
-            var css=localStorage.getItem("xy:custom-theme-css");
+            var css=localStorage.getItem(SHORT+":custom-theme-css");
             if(css){var st=document.createElement("style");st.id="xy-custom-theme";st.textContent=css;document.head.appendChild(st);}
           }
         }
-        var mc=localStorage.getItem("xy:themecolor-"+base)||(base==="dark"?"#030712":"#ffffff");
+        var mc=localStorage.getItem(SHORT+":themecolor-"+base)||(base==="dark"?"#030712":"#ffffff");
         document.querySelector('meta[name="theme-color"]').setAttribute("content",mc);
         // Text size (Settings > Text size), so first paint is already
         // scaled. Mirrors src/lib/textScale.js: range .85-1.5; above 1 the
         // window must still hold 320 design px.
         try {
-          var ts=parseFloat(localStorage.getItem("xy:text-scale"));
+          var ts=parseFloat(localStorage.getItem(SHORT+":text-scale"));
           if(ts>=0.85&&ts<=1.5&&ts!==1){
             var lw=document.documentElement.clientWidth||innerWidth;
             if(ts>1&&lw)ts=Math.max(1,Math.min(ts,lw/320));
@@ -121,7 +141,7 @@
         // Last recover() time. A timestamp, not a flag cleared on 'load':
         // 'load' fires even when the main chunk failed, so a cleared flag let
         // a persistent failure wipe+reload in a tight loop.
-        var KEY="xy-chunk-recover", MIN_GAP_MS=30000;
+        var KEY="__APP_SHORT__-chunk-recover", MIN_GAP_MS=30000;
         // Does the server answer at all (any HTTP status)? The query string
         // keeps the request out of the SW precache, so it really hits the
         // network. GET, not HEAD: HEAD of a static file over HTTP/2 leaks a
@@ -197,28 +217,33 @@
         var _bootTimer = setTimeout(function(){
           if(!document.getElementById("root").firstChild) recover();
         }, 20000);
+        var NAMES = __APP_NAMES__;
         window.addEventListener("load", function(){
           clearTimeout(_bootTimer);
           try {
             // The app loaded: clear the offline page's bounce tracking
-            // (see public/sw-navigation.js).
-            sessionStorage.removeItem("xy-offline-probe-ok");
-            sessionStorage.removeItem("xy-offline-bounces");
+            // (see public/sw-navigation.js). Until the new service worker
+            // takes over, the page comes from the one with the previous name.
+            NAMES.forEach(function(n){
+              sessionStorage.removeItem(n.short+"-offline-probe-ok");
+              sessionStorage.removeItem(n.short+"-offline-bounces");
+            });
           } catch(_){}
           // Report what the offline page saw while the server was
           // unreachable (logged as AUTH_DIAG action=offline-page) — only
           // once the app has really mounted: 'load' also fires when the
           // main chunk failed, and the record would be lost unsent.
-          setTimeout(function(){
+          setTimeout(function(){ NAMES.forEach(function(n){
             try {
-              var d = JSON.parse(localStorage.getItem("xy-offline-diag") || "null");
+              var DIAG = n.short+"-offline-diag";
+              var d = JSON.parse(localStorage.getItem(DIAG) || "null");
               if(!d || !d.probes || !navigator.sendBeacon || !document.getElementById("root").firstChild) return;
               var why = "offline " + Math.round(((d.last||0) - (d.first||0)) / 1000) + "s before " + new Date(d.last||0).toISOString() +
                 ": probes=" + d.probes + " timeouts=" + (d.timeouts||0) + " errors=" + (d.errors||0) + " last=" + (d.why||"?");
               if(navigator.sendBeacon("/api/debug/auth-diag", new Blob([JSON.stringify({action:"offline-page", reason: why, path: location.pathname, ts: Date.now()})], {type:"application/json"})))
-                localStorage.removeItem("xy-offline-diag");
+                localStorage.removeItem(DIAG);
             } catch(_){}
-          }, 3000);
+          }); }, 3000);
         });
       })();
     </script>

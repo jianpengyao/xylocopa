@@ -1,9 +1,10 @@
-/** Centralized API wrapper for Xylocopa. */
+/** Centralized API wrapper. */
 
 import { calibrate, serverNow } from "./serverTime";
 import { isUserActive } from "./activity";
 import { isIOSWebApp, shareFile } from "./fileShare";
 import { askToAllow } from "./projectPrograms";
+import { named } from "./brand";
 
 const BASE = "";
 // Opaque server session token (`xys_…`). Travels only as a Bearer header —
@@ -24,7 +25,7 @@ export const AUTH_LOCKED_KEY = "cc-auth-locked";
 // survives logout and session expiry, so a login retires this device's
 // earlier sessions and push registrations stay tied to the device
 // (orchestrator/auth_store.py). Wiped storage means a new id.
-const DEVICE_ID_KEY = "xy:device-id";
+const DEVICE_ID_KEY = named("device-id");
 const DEVICE_ID_RE = /^[A-Za-z0-9_-]{8,64}$/;
 let _deviceId = null;
 
@@ -334,8 +335,8 @@ const _API_SLOW_MS = 300;
 // without copy-pasting out of the browser console.
 // Off by default: with the mirror on, every open client POSTed a batch every
 // 500 ms (37+ requests/min, 16% of all API calls, measured 2026-09-22).
-// Toggle on:  localStorage.setItem("ah:clog", "1"); location.reload();
-const _clogMirror = (() => { try { return localStorage.getItem("ah:clog") === "1"; } catch { return false; } })();
+// Toggle on:  localStorage.setItem("xy:clog", "1"); location.reload();
+const _clogMirror = (() => { try { return localStorage.getItem(named("clog")) === "1"; } catch { return false; } })();
 let _clogBuffer = [];
 let _clogFlushTimer = null;
 function _flushClog() {

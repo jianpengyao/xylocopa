@@ -23,8 +23,9 @@ import { HealthProvider } from "./contexts/HealthContext";
 import AttentionButton from "./components/AttentionButton";
 import BottomNavBar from "./components/BottomNavBar";
 import RouteFallback from "./components/skeletons/RouteFallback";
+import { named } from "./lib/brand";
 
-const MODULE_RELOAD_KEY = "ah:module-import-reload-attempted";
+const MODULE_RELOAD_KEY = named("module-import-reload-attempted");
 
 async function clearModuleCachesBestEffort() {
   try {
@@ -150,14 +151,14 @@ function AppRoutes({ themeProps }) {
   useEffect(() => {
     const path = location.pathname;
     if (path && path !== "/login" && path !== "/" && path !== "/split" && !path.startsWith("/new")) {
-      localStorage.setItem("ah:last-route", path);
+      localStorage.setItem(named("last-route"), path);
     }
     // eslint-disable-next-line no-console
     console.log(`[nav] → ${path} @ ${performance.now().toFixed(0)}ms`);
   }, [location.pathname]);
 
   // On first mount, redirect to last-visited route
-  const savedRoute = localStorage.getItem("ah:last-route");
+  const savedRoute = localStorage.getItem(named("last-route"));
   const resumeTo = savedRoute && savedRoute !== "/" && savedRoute !== "/login" ? savedRoute : "/projects";
 
   // Effective path for routing decisions: bg if overlay is open, else current.
@@ -224,7 +225,7 @@ function AppRoutes({ themeProps }) {
 }
 
 // Debug overlay: visualizes safe-area boundaries and keyboard position.
-// Toggle on/off via browser console: localStorage.setItem("ah:debug-lines", "1") then reload.
+// Toggle on/off via browser console: localStorage.setItem("xy:debug-lines", "1") then reload.
 // Or call window.__toggleDebugLines() at runtime.
 function DebugSafeAreaOverlay() {
   const [info, setInfo] = useState("");
@@ -289,11 +290,11 @@ function DebugSafeAreaOverlay() {
 }
 
 function useDebugLines() {
-  const [on, setOn] = useState(() => localStorage.getItem("ah:debug-lines") === "1");
+  const [on, setOn] = useState(() => localStorage.getItem(named("debug-lines")) === "1");
   useEffect(() => {
     window.__toggleDebugLines = () => {
-      const next = localStorage.getItem("ah:debug-lines") !== "1";
-      localStorage.setItem("ah:debug-lines", next ? "1" : "0");
+      const next = localStorage.getItem(named("debug-lines")) !== "1";
+      localStorage.setItem(named("debug-lines"), next ? "1" : "0");
       setOn(next);
     };
     return () => { delete window.__toggleDebugLines; };
