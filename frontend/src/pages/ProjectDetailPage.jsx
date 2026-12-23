@@ -28,7 +28,7 @@ import {
   clog,
 } from "../lib/api";
 import { useAgents, useAgentsSeeded } from "../contexts/AgentsContext";
-import { useFolders } from "../contexts/FoldersContext";
+import { useFolders, useFoldersActions } from "../contexts/FoldersContext";
 import { useWsEvent } from "../hooks/useWebSocket";
 import BotIcon from "../components/BotIcon";
 import HeaderPopover from "../components/HeaderPopover";
@@ -231,6 +231,8 @@ export default function ProjectDetailPage({ theme, onToggleTheme }) {
   const visible = usePageVisible();
   // Read shared folder list from context — no per-mount fetchAllFolders.
   const { folders, seeded: foldersSeeded } = useFolders();
+  const { refetch: refetchFolders } = useFoldersActions();
+  const renamed = useRef(null); // { from, folders } until the list and the address have the new name
 
   // Remember last-viewed project so the tab bar can auto-navigate back.
   // Clear returnedFrom since the user is actively viewing a project.
@@ -528,6 +530,8 @@ export default function ProjectDetailPage({ theme, onToggleTheme }) {
         }
       } catch { /* ignore localStorage errors */ }
 
+      renamed.current = { from: name, folders };
+
       // Notify other open panes (split-screen, AgentsPage in another
       // route stack) so their lists invalidate and refetch.
       window.dispatchEvent(new CustomEvent("projects-data-changed"));
@@ -580,6 +584,7 @@ export default function ProjectDetailPage({ theme, onToggleTheme }) {
   useEffect(() => {
     const folder = folders.find((f) => f.name === name);
     if (folder) {
+      renamed.current = null;
       setProject(folder);
       const cached = projectDetailCache.get(name);
       projectDetailCache.set(name, {
@@ -589,7 +594,8 @@ export default function ProjectDetailPage({ theme, onToggleTheme }) {
       });
       return;
     }
-    if (foldersSeeded) {
+    const { from, folders: oldList } = renamed.current || {};
+    if (foldersSeeded && name !== from && folders !== oldList) {
       navigate("/projects", { replace: true });
     }
   }, [folders, foldersSeeded, name, navigate]);
@@ -972,7 +978,7 @@ export default function ProjectDetailPage({ theme, onToggleTheme }) {
     try {
       await createProject({ name });
       showToast("Project activated!");
-      await loadData();
+      await refetchFolders();
     } catch (err) {
       showToast("Activate failed: " + err.message, "error");
     } finally {
@@ -986,7 +992,7 @@ export default function ProjectDetailPage({ theme, onToggleTheme }) {
     try {
       await archiveProjectApi(name);
       showToast("Project archived");
-      await loadData();
+      await refetchFolders();
     } catch (err) {
       showToast("Archive failed: " + err.message, "error");
     } finally {
@@ -1000,6 +1006,8 @@ export default function ProjectDetailPage({ theme, onToggleTheme }) {
     try {
       await deleteProjectApi(name);
       projectDetailCache.invalidate(name);
+      window.dispatchEvent(new CustomEvent("projects-data-changed"));
+      window.dispatchEvent(new CustomEvent("agents-data-changed"));
       navigate("/projects", { replace: true });
     } catch (err) {
       showToast("Delete failed: " + err.message, "error");
