@@ -7,6 +7,7 @@
  */
 
 import { getMediaToken } from "./api";
+import { NAMES } from "./brand";
 
 // ---------------------------------------------------------------------------
 // API path prefixes
@@ -79,10 +80,10 @@ export function uploadUrl(filename) {
 
 /**
  * Build the URL for an uploaded attachment from its backend path.
- * Attachments stored inside a project (`<project>/.xylocopa/uploads/...`)
+ * Attachments stored inside a project (`<project>/.<slug>/uploads/...`)
  * are project files (served with thumbnails); anything else lives in the
  * global uploads dir. Must be checked before the uploads pattern — both
- * paths contain `.xylocopa/uploads/`.
+ * paths contain `.<slug>/uploads/`.
  */
 export function attachmentUrl(absPath) {
   const inProject = (absPath || "").match(RE_PROJECTS_PATH);
@@ -120,14 +121,11 @@ export function fileUrlToThumbUrl(url) {
 // Backend path patterns (for recognizing backend filesystem paths)
 // ---------------------------------------------------------------------------
 
-/** Matches `.xylocopa/uploads/` (or legacy `.agenthive/uploads/`)`<filename>`. Group 1 = filename. */
-export const RE_UPLOADS_PATH = /\.(?:xylocopa|agenthive)\/uploads\/([^/]+)$/;
+// Old chats name the folders of every name the app has had.
+const SLUGS = NAMES.map(({ slug }) => slug).join("|");
 
-/** Matches `xylocopa-projects/` (or legacy `agenthive-projects/`)`<project>/<rest>`. Groups: 1=project, 2=rest. */
-export const RE_PROJECTS_PATH = /(?:xylocopa|agenthive)-projects\/([^/]+)\/(.+)/;
+/** Matches `.<slug>/uploads/<filename>`. Group 1 = filename. */
+export const RE_UPLOADS_PATH = new RegExp(`\\.(?:${SLUGS})/uploads/([^/]+)$`);
 
-/** Segment string for checking if a path references xylocopa-projects (preferred). */
-export const PROJECTS_DIR_SEGMENT = "xylocopa-projects/";
-
-/** Legacy segment retained so paths that still reference agenthive-projects are recognized. */
-export const LEGACY_PROJECTS_DIR_SEGMENT = "agenthive-projects/";
+/** Matches `<slug>-projects/<project>/<rest>`. Groups: 1=project, 2=rest. */
+export const RE_PROJECTS_PATH = new RegExp(`(?:${SLUGS})-projects/([^/]+)/(.+)`);

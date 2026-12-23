@@ -97,7 +97,8 @@ export default function WebAppPreview({ project, path, src: directSrc, filename,
       // the parent document, so key-driven apps (game/world-model demos) go
       // deaf. The page posts this request on pointerdown; focusing the
       // iframe ELEMENT routes keystrokes into the inner browsing context.
-      if (e.data === "xylo:focus-preview") { iframeRef.current?.focus(); return; }
+      // The part before the colon may be any name the app has had.
+      if (/^\w+:focus-preview$/.test(e.data)) { iframeRef.current?.focus(); return; }
       const d = e.data;
       if (!d || d.__xy_preview !== 1 || d.kind !== "console") return;
       setLogs((prev) => [...prev.slice(-499), { level: d.level, text: String(d.text ?? "") }]);

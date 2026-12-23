@@ -3,7 +3,7 @@ import { createPortal } from "react-dom";
 import { Copy, Check, Maximize2, X } from "lucide-react";
 import katex from "katex";
 import { serverNow } from "./serverTime";
-import { uploadUrl, attachmentUrl, fileUrl, fileUrlToThumbUrl, API_FILES_PREFIX, RE_UPLOADS_PATH, RE_PROJECTS_PATH, PROJECTS_DIR_SEGMENT } from "./urls";
+import { uploadUrl, attachmentUrl, fileUrl, fileUrlToThumbUrl, API_FILES_PREFIX, RE_UPLOADS_PATH, RE_PROJECTS_PATH } from "./urls";
 
 /** Code block with copy button. */
 function CodeBlock({ code }) {
@@ -492,7 +492,7 @@ function cleanProjectPath(raw, project) {
  * Resolve a raw file path to an API URL.
  *
  * Handles cross-project references: if the path contains an absolute path
- * like `/home/.../xylocopa-projects/<other-project>/rest`, we extract the
+ * like `/home/.../<slug>-projects/<other-project>/rest`, we extract the
  * true project from the path instead of using the agent's project.
  * Also handles paths that are already `/api/files/...` URLs.
  */
@@ -507,9 +507,9 @@ function resolveFileUrl(rawPath, defaultProject) {
     return fileUrl(proj, rest);
   }
 
-  // Absolute path with xylocopa-projects (or legacy agenthive-projects) — extract true project.
+  // Absolute path into the projects folder — extract true project.
   // Checked before the uploads pattern: per-project attachments live under
-  // <project>/.xylocopa/uploads/ and are served as project files.
+  // <project>/.<slug>/uploads/ and are served as project files.
   const absMatch = rawPath.match(RE_PROJECTS_PATH);
   if (absMatch) {
     const proj = absMatch[1];
@@ -517,7 +517,7 @@ function resolveFileUrl(rawPath, defaultProject) {
     return fileUrl(proj, rest);
   }
 
-  // Global user-uploaded file (~/.xylocopa/uploads/ or legacy .agenthive/uploads/) — route to /api/uploads/
+  // Global user-uploaded file (~/.<slug>/uploads/) — route to /api/uploads/
   const uploadMatch = rawPath.match(RE_UPLOADS_PATH);
   if (uploadMatch) {
     return uploadUrl(uploadMatch[1]);
