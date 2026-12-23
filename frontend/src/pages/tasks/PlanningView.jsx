@@ -2,23 +2,11 @@ import { useCallback, useMemo } from "react";
 import { Bell } from "lucide-react";
 import { useNavigate, useLocation } from "react-router-dom";
 import { projectBadgeColor, modelDisplayName } from "../../lib/constants";
-import { relativeTime } from "../../lib/formatters";
+import { relativeTime, splitAttachments } from "../../lib/formatters";
 import { updateTaskV2, cancelTask } from "../../lib/api";
 import CardShell, { cardPadding } from "../../components/cards/CardShell";
 import { attachmentUrl } from "../../lib/urls";
 import { forwardState } from "../../lib/nav";
-
-const ATTACH_RE = /\[Attached file: ([^\]]+)\]/g;
-
-function parseDesc(desc) {
-  if (!desc) return { text: "", files: [] };
-  const files = [];
-  let m;
-  while ((m = ATTACH_RE.exec(desc)) !== null) files.push(m[1]);
-  ATTACH_RE.lastIndex = 0;
-  const text = desc.replace(ATTACH_RE, "").replace(/\n{2,}/g, "\n").trim();
-  return { text, files };
-}
 
 function fileName(path) { return path.split("/").pop() || path; }
 function isImagePath(path) { return /\.(png|jpe?g|gif|webp|svg|bmp|ico)$/i.test(path); }
@@ -31,7 +19,7 @@ function PlanningCard({ task, selecting, selected, onToggle, expanded, onExpand,
   const isExpanded = expanded && !selecting;
 
   const savedDesc = task.description || "";
-  const parsed = useMemo(() => parseDesc(savedDesc), [savedDesc]);
+  const parsed = useMemo(() => splitAttachments(savedDesc), [savedDesc]);
   const preview = parsed.text && parsed.text !== task.title ? parsed.text : task.project_name || null;
 
   const handleClick = useCallback(() => {

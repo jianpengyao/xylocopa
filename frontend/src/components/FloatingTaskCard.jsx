@@ -1,7 +1,7 @@
 import { useState, useEffect, useRef, useMemo } from "react";
 import { useNavigate, useLocation } from "react-router-dom";
 import { fetchTaskV2, updateTaskV2 } from "../lib/api";
-import { renderMarkdown, relativeTime } from "../lib/formatters";
+import { renderMarkdown, splitAttachments } from "../lib/formatters";
 import { modelDisplayName } from "../lib/constants";
 import { uploadUrl } from "../lib/urls";
 import ImageLightbox from "./ImageLightbox";
@@ -33,16 +33,6 @@ const STATUS_LABEL = {
   rejected: "Rejected",
 };
 
-const ATTACH_RE = /\[Attached file: ([^\]]+)\]/g;
-function parseDesc(desc) {
-  if (!desc) return { text: "", files: [] };
-  const files = [];
-  let m;
-  while ((m = ATTACH_RE.exec(desc)) !== null) files.push(m[1]);
-  ATTACH_RE.lastIndex = 0;
-  const text = desc.replace(ATTACH_RE, "").replace(/\n{2,}/g, "\n").trim();
-  return { text, files };
-}
 function fileName(p) { return p.split("/").pop() || p; }
 function isImagePath(p) { return /\.(png|jpe?g|gif|webp|svg|bmp|ico)$/i.test(p); }
 
@@ -60,7 +50,7 @@ export default function FloatingTaskCard({ taskId, onClose, onAction }) {
   const [descDraft, setDescDraft, clearDescDraft] = useDraft(taskId ? `task-edit:${taskId}:desc` : null);
   const [noteDraft, setNoteDraft, clearNoteDraft] = useDraft(taskId ? `task-edit:${taskId}:note` : null);
   const cardRef = useRef(null);
-  const parsed = useMemo(() => parseDesc(task?.description), [task?.description]);
+  const parsed = useMemo(() => splitAttachments(task?.description), [task?.description]);
 
   useEffect(() => {
     if (!taskId) return;
