@@ -1,124 +1,95 @@
-# Remote MCP endpoint (Claude Duet / claude.ai connectors)
+# Ask Claude Duet about your agents
 
-`orchestrator/mcp_remote.py` serves a curated set of Xylocopa's MCP tools over
-MCP Streamable HTTP, so Claude Duet, claude.ai, Cowork or Claude Desktop can use
-Xylocopa as a **custom connector**. It is off by default and runs as a process of
-its own, without the keys from `.env`; the backend and the web UI stay off the
-internet.
+Talk to Claude's voice app and ask who is waiting for you. Or tell it an idea on your way home, and it lands in your Inbox.
 
-Claude reaches connectors from Anthropic's cloud, so the endpoint must be public
-HTTPS on port **443**. The process itself binds `127.0.0.1` only; a TLS proxy on
-443 (Tailscale Funnel below) publishes it.
+<p align="center">
+<picture><source media="(prefers-color-scheme: dark)" srcset="pictures/guide-duet-message-dark.webp"><img src="pictures/guide-duet-message-light.webp" alt="A message in a chat that begins with: via Claude Duet." width="392"></picture>
+</p>
 
-## What it exposes
+It's off until you want it. Open Monitor & Settings, go to **Claude Duet** and tap **Set up**. It takes you through four steps:
 
-| Tier (`XY_REMOTE_MCP_TIER`) | Tools |
-| --- | --- |
-| `read` | `attention_summary`, `project_list/get`, `agent_list/get`, `session_list/tail/read`, `task_list/get/counts`, `system_health` |
-| `inbox` (default) | read + `task_create`, `task_update` — tasks land in the INBOX and do not run until you queue them in the web UI |
-| `dispatch` | inbox + `task_dispatch` — queues a task; Xylocopa starts an agent for it |
-| `act` | dispatch + `agent_send` (message a running agent, prefixed `[via Claude Duet]`) and `agent_answer` (pick options on an agent's AskUserQuestion card) |
+1. Give your computer a public address with Tailscale Funnel.
+2. Choose what Claude may do.
+3. Make a token. That's a long password for Claude.
+4. Add a custom connector in Claude, with that address and token.
 
-No tier can delete, stop or archive anything. `attention_summary` lists agents
-waiting for an answer: question cards with their numbered options, and approval
-cards with everything that the agent wants to delete and why.
+Only this small part gets a public address. The app itself stays private. The connector works in claude.ai, Cowork and Claude Desktop, too.
 
-Approval cards can only be answered in the web UI. In a chat the answer would come
-from Claude, and a web page or an e-mail that it has just read might have talked it
-into that. Telling the agent "go ahead" with `agent_send` doesn't answer them
-either: the command keeps waiting for the card.
+## What Claude may do
 
-The `act` tools are marked destructive (agents act on what they are told, and
-usually run with full permissions), so Claude asks before each call; setting
-them to **Needs approval** in the connector's tool settings makes that explicit.
-They go through Xylocopa's own HTTP API on loopback, signed in as a dedicated
-session labelled **Claude Duet (remote MCP)** in the web UI's session list.
-Signing that session out there cuts them off; `mcp_remote.py bridge-reset`
-lets them sign in again. An idle-locked or expired bridge session is replaced
-automatically. Only one that nobody has used for 30 days after it expired needs
-`bridge-reset`, too: Xylocopa has forgotten it by then and can't tell it from one
-that you signed out.
+Each level includes the ones before it.
 
-## Gates on every request
+- **Look**: see your agents, tasks and chats
+- **Add tasks**: put tasks into your Inbox, where they wait for you. You start with this one.
+- **Start tasks**: start an agent on a task
+- **Talk to agents**: write to your agents and answer their questions
 
-1. **Source IP** — only Anthropic's outbound connector ranges
-   (`160.79.104.0/21`, `153.61.208.0/20`, from
-   <https://platform.claude.com/docs/en/api/ip-addresses>) by default
-   (`XY_REMOTE_MCP_ALLOW_CIDRS=anthropic|any|<cidr,...>`). The client IP is the last
-   `X-Forwarded-For` entry, set by the local proxy.
-2. **Path** — only `/mcp` answers; everything else is 404.
-3. **Bearer token** — `Authorization: Bearer <token>`. Only its SHA-256 is stored
-   (`data/remote_mcp/token.sha256`, mode 0600) and it is re-read per request, so
-   `revoke` applies at once. Ten bad tokens from one IP in 10 minutes → 429,
-   except from the allowlisted ranges: every Claude user shares them, so
-   throttling them would let a stranger's connector lock yours out.
+Claude itself can't delete or stop anything. But with the last two levels it gives orders to agents, and they can. Claude should ask you before it writes to one. To make sure, set those tools to **Needs approval** in the connector's settings.
 
-Requests and tool calls are logged to `logs/mcp-remote.log`.
+If an agent wants to delete something, Claude can read the card to you. Only you can say yes, and only in the app.
 
-## Setup
+## Before you turn it on
 
-**Monitor & Settings → Claude Duet** in the web UI goes through these steps with
-you. It turns the endpoint on and off, creates the token and shows what is still
-missing. Only the `tailscale` command and the part in Claude are left to you, and
-Xylocopa doesn't have to restart. By hand:
+- **The address is public.** If you already share something else at the same address with `tailscale serve`, the whole internet can see that, too.
+- **Keep the token to yourself.** Whoever has it can use this from their own Claude account and read your chats. If it got out, tap **New token**. The old one stops working at once.
+- **At work, use a personal account.** On Team and Enterprise only an owner can add the connector, and then everyone in the organization can use it with your token.
+
+The free plan allows one custom connector.
+
+## When it doesn't work
+
+**You made a new token.** Claude can't change the token of a connector. Remove the connector there and add it again.
+
+**It can look, but not write to agents.** It was signed out, or nobody used it for a long time. Run this in `~/tidier`:
 
 ```bash
-# 1. Token (printed once)
-.venv/bin/python orchestrator/mcp_remote.py new-token
-
-# 2. Turn it on in .env, and choose a tier if inbox isn't what you want
-XY_REMOTE_MCP_PUBLIC_HOST=<machine>.<tailnet>.ts.net
-XY_REMOTE_MCP_TIER=inbox
-
-# 3. From now on it starts and restarts together with Xylocopa
-./run.sh restart
-
-# 4. Publish 127.0.0.1:8092 on https://<machine>.<tailnet>.ts.net (port 443)
-sudo tailscale funnel --bg 8092
+.venv/bin/python orchestrator/mcp_remote.py bridge-reset
 ```
 
-Funnel makes the whole port public: whatever else `tailscale serve` has on 443,
-under another path, is then on the internet, too. It needs HTTPS certificates and the `funnel` node attribute enabled for the
-tailnet; the first `tailscale funnel` run prints a link to the admin console if
-they are off.
+**You open the address yourself and get "forbidden".** That's right. Only Anthropic's servers get in, and only with the token.
 
-5. In Claude: [**Connectors**](https://claude.ai/customize/connectors) **→ Add → Add custom connector**, URL
-   `https://<machine>.<tailnet>.ts.net/mcp`, sign-in method **API key**, sent as
-   **Authorization: Bearer**, paste the token. Duet uses the connectors on your
-   Claude account. Claude can't change the key of a connector: after a new token,
-   remove the connector there and add it again.
+**Claude can't connect at all.** If the address is new, wait ten minutes. Otherwise look into `logs/mcp-remote.log`. If it says "not in allowlist" while Claude tries, Anthropic may have [new addresses](https://platform.claude.com/docs/en/api/ip-addresses). Put them behind the two old ones in `.env` and restart the app:
 
-On a Team or Enterprise plan only an owner can add it (**Organization settings →
-Connectors**), and then everyone in the organization can use it with that one token:
-they see your chats and, depending on the tier, give orders to your agents. Use a
-personal account if only you should have access.
+```
+TIDIER_REMOTE_MCP_ALLOW_CIDRS=160.79.104.0/21,153.61.208.0/20,<new range>
+```
 
-## Turning it off
+## Turn it off
 
-**Turn off** in the web UI stops the process and keeps the token for later. To
-refuse the token as well:
+Tap **Turn off** on the same page. The token stays for the next time. If you want to get rid of everything, run this in `~/tidier`, too, and remove the connector in Claude:
 
 ```bash
-.venv/bin/python orchestrator/mcp_remote.py revoke   # refuse every request now, sign out the bridge
-sudo tailscale funnel reset                           # unpublish (clears all serve/funnel config)
+.venv/bin/python orchestrator/mcp_remote.py revoke   # throws the token away
+sudo tailscale funnel --https=443 off                # takes the address off the internet
 ```
 
-Then remove `XY_REMOTE_MCP_PUBLIC_HOST` from `.env` and restart Xylocopa.
-
-## Troubleshooting
-
-- `deny ip=… (not in allowlist)` in `logs/mcp-remote.log` while Claude can't
-  connect: the request came from outside the published ranges. Add the range
-  with `XY_REMOTE_MCP_ALLOW_CIDRS=160.79.104.0/21,153.61.208.0/20,<cidr>` (or
-  `any`, leaving the token as the only gate).
-- From a tailnet device the endpoint answers `403`: tailnet addresses are not in
-  the allowlist. That is expected.
-
-## Check it from outside
+## Without the app's page
 
 ```bash
-curl -s -o /dev/null -w '%{http_code}\n' https://<machine>.<tailnet>.ts.net/mcp
+cd ~/tidier
+.venv/bin/python orchestrator/mcp_remote.py new-token   # shows the token, only once
 ```
 
-From a non-Anthropic address this prints `403` (IP gate). Without Funnel it fails
-to connect.
+Put this into `.env`. The levels are called `read`, `inbox`, `dispatch` and `act` there.
+
+```
+TIDIER_REMOTE_MCP_PUBLIC_HOST=<machine>.<tailnet>.ts.net
+TIDIER_REMOTE_MCP_TIER=inbox
+```
+
+```bash
+./tidier restart
+sudo tailscale funnel --bg 8441   # the first time, it may show a link where you allow it
+```
+
+Then open [Connectors](https://claude.ai/customize/connectors) in Claude, choose **Add**, **Add custom connector**, and enter
+
+- the URL `https://<machine>.<tailnet>.ts.net/mcp`
+- sign-in method **API key**, sent as **Authorization: Bearer**
+- the token
+
+If there's no API key to choose, take **No sign-in** and add the request header `Authorization` with `Bearer`, a space and the token.
+
+Another tunnel works, too. It has to forward to port 8441 and nothing else, and it has to pass on the caller's address as `X-Forwarded-For`. Without that, anyone can knock, and only the token protects you.
+
+The code is in `orchestrator/mcp_remote.py`. The tools of each level are in `TOOL_TABLE` there.

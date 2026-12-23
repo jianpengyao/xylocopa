@@ -1,13 +1,38 @@
-# Changelog
+# What changed
 
-All notable changes to this project will be documented in this file.
-
-The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
-and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
-
-> Each entry mirrors the corresponding [GitHub release](https://github.com/jianpengyao/xylocopa/releases) — see those pages for the full prose write-up. This file keeps the same content in Keep-a-Changelog form so it's grep-able from a clone.
+Newest first. The same notes are on the [releases page](https://github.com/jianpengyao/xylocopa/releases).
 
 ## [Unreleased]
+
+## [1.0.0] - unreleased
+
+Xylocopa is now called Tidier. It has its own folder, its own address and its own data, so both can run on one computer. Try Tidier with a new project, and [move over](docs/move.md) when you like it.
+
+### New
+
+- A new logo and new colors, light and dark. Orange is only for what needs you. The other themes are still there.
+- `./tidier move` takes over what you have in Xylocopa: `check` only looks, `run` does it, and `back` undoes it.
+- [A guide with pictures](docs/getting-started.md), a page for [your phone](docs/phone.md), and one about [what an agent may do](docs/safety.md).
+
+### Changed
+
+- "Insights" are called "Lessons" now, and you "Start" a task where you had to "Dispatch" it. The buttons for a new task say Start and Save. Many other texts are shorter and plainer.
+- The page is on port 8439. That's TIDY on a phone keypad. The two ports behind it are 8440 and 8441.
+- New projects are in `~/tidier-projects`. The settings in `.env` that began with `XY_` or `XYLOCOPA_` begin with `TIDIER_` now, and the names of tmux sessions with `td-`.
+- There is one command now, `./tidier`, with `start`, `stop`, `restart`, `status`, `logs`, `password`, `update`, `startup` and `move`.
+
+### Fixed
+
+Many small things. These you may notice:
+
+- Your first task starts, also in a folder without git.
+- Messages that wait for an agent survive a restart of the computer. If a new task doesn't reach the server, its text and files stay in the box.
+- The cards with your week fit on a phone.
+- Notifications work on a new install.
+- "Tell me when this agent is finished" really tells you.
+- Before you delete a project, you see what goes.
+- The app keeps answering during a backup.
+- A web page that an agent shows you can't read passwords, keys or files outside its project.
 
 ## [0.21.0] - 2026-12-23
 

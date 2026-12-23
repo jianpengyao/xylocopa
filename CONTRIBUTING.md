@@ -1,121 +1,29 @@
-# Contributing to Xylocopa
+# Helping out
 
-Thanks for your interest in contributing to Xylocopa! Whether you're reporting a bug, suggesting a feature, or submitting code, your help is welcome.
+If you find a bug, [tell me about it](https://github.com/jianpengyao/xylocopa/issues/new/choose). Small fixes can go straight into a pull request. For anything bigger, open an issue first, so you don't build something that won't fit.
 
-## Reporting Bugs
+You need a Mac or a Linux computer. Fork the repository, clone the branch `main`, and run `./setup.sh`. After a change, `./tidier restart` builds the app again and restarts it.
 
-Open a [GitHub issue](https://github.com/jianpengyao/xylocopa/issues) with:
+If you use the app yourself, take a second folder for this. Only one copy can run at a time, and each has its own tasks and settings, so the new one starts empty and yours wait in `~/tidier`. Stop your agents before you switch. To get back to yours, run `./tidier start` in `~/tidier`.
 
-- A clear, descriptive title
-- Steps to reproduce the problem
-- Expected vs. actual behavior
-- Relevant logs (check `logs/server.log` and `logs/orchestrator.log`)
-- Your environment (OS, Python version, Node version, browser)
-
-## Suggesting Features
-
-Open a [GitHub issue](https://github.com/jianpengyao/xylocopa/issues) and label it as a feature request. Describe the use case and why the feature would be valuable. If you have ideas about implementation, include them, but the "why" matters more than the "how."
-
-## Development Setup
-
-### Prerequisites
-
-- Linux (Ubuntu 22.04+ recommended)
-- Python 3.11+
-- Node.js 18+ and npm
-- tmux
-- Claude Code CLI (`npm install -g @anthropic-ai/claude-code`)
-
-### Getting Started
-
-```bash
-# Clone the repo
-git clone https://github.com/jianpengyao/xylocopa.git
-cd xylocopa
-
-# Set up Python
-python3 -m venv .venv
-source .venv/bin/activate
-pip install -r orchestrator/requirements.txt
-
-# Set up frontend
-cd frontend && npm install && cd ..
-
-# Configure environment
-cp .env.example .env
-# Edit .env — at minimum set HOST_PROJECTS_DIR
-
-# Generate self-signed SSL certs (./setup.sh does this for you; manual equivalent:)
-mkdir -p certs
-LAN_IP=$(hostname -I | awk '{print $1}')
-openssl req -x509 -nodes -days 365 -newkey rsa:2048 \
-  -keyout certs/selfsigned.key -out certs/selfsigned.crt \
-  -subj "/CN=xylocopa" \
-  -addext "subjectAltName=DNS:xylocopa,DNS:localhost,IP:127.0.0.1,IP:${LAN_IP}"
-
-# Start the application
-./run.sh start
-
-# Optional: rebuilds the frontend after a commit, and stops a push with secrets in it
-tools/install-git-hooks.sh
-```
-
-## Running Tests
-
-Backend:
-
-```bash
-cd orchestrator && python3 -m pytest tests/
-```
-
-Frontend:
+Before you send your change, run the tests.
 
 ```bash
 cd frontend && npx vitest run
+
+cd ../orchestrator
+../.venv/bin/pip install pytest pytest-asyncio   # only the first time
+../.venv/bin/python -m pytest tests
 ```
 
-## Architecture
+Then try it on a phone, or in a narrow browser window. If people can see the change, add a screenshot, with nothing private in it.
 
-Before making backend changes, read [docs/ARCHITECTURE.md](docs/ARCHITECTURE.md).
-It's a contributor's map of the codebase, especially the **four-layer message
-sync pipeline** (JSONL → DB → display file → WebUI) and the single content-sync
-entry point (`AgentDispatcher.wake_sync`). A number of non-obvious invariants
-live there; violating them tends to produce subtle bugs rather than loud
-errors.
+A few habits of this code:
 
-## Code Style
+- Read [the map of the code](docs/ARCHITECTURE.md) first, above all the part about what must not break.
+- Look at the real state, in the database, tmux or the chat's own file. Don't guess it from how long something took.
+- React to events. Don't scan everything every few seconds.
+- Commit messages look like this: `[frontend] fix image zoom`.
+- Run `tools/install-git-hooks.sh` once. It stops a push with your keys in it, and builds the app again after a commit.
 
-- Follow existing patterns in the codebase. Don't introduce new conventions.
-- Match the indentation, naming, and structure of surrounding code.
-- No unnecessary refactors or renames, keep changes focused on the task.
-
-## State & Sync Logic
-
-When code synchronizes state with an external source (TUI pane, JSONL stream,
-filesystem, another browser tab, another agent), these rules are non-negotiable:
-
-- **Detect ground truth, don't guess.** Read directly from the authoritative
-  source (e.g., parse `tmux capture-pane` output, replay JSONL, check file
-  mtime, query the DB). State derived from partial signals, stored history, or
-  "what we last sent" will drift.
-- **No optimistic / guessed state for sync.** If you flip UI or DB state before
-  confirming the underlying source agrees, anything else touching the source
-  (user keystroke in tmux, process restart, parallel tab, another contributor)
-  will silently desync you with no recovery path. Always read-back to confirm,
-  and reconcile when the read disagrees.
-- **Full-scan is deprecated.** New sync code must be event-driven or use a
-  cursor/watermark (`last_seen_seq`, `mtime > last_check`, file watcher,
-  WebSocket push). Re-scanning every record on every tick does not scale and
-  will be rejected in review.
-
-## Submitting a Pull Request
-
-1. Fork the repository and create a branch from `master`.
-2. Keep PRs small and focused, one logical change per PR.
-3. Write a clear description of what the PR does and why.
-4. Make sure tests pass before submitting.
-5. Use the commit message format: `[scope] brief description` (e.g., `[frontend] fix image zoom gesture`).
-
-## License
-
-By contributing to Xylocopa, you agree that your contributions will be licensed under the [Apache License 2.0](LICENSE).
+What you send is under the [Apache 2.0 license](LICENSE), like the rest. Be kind to each other. [More on that](CODE_OF_CONDUCT.md).

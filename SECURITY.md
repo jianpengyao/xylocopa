@@ -1,15 +1,9 @@
-# Security Policy
+# If you find a security hole
 
-## Reporting a vulnerability
+Please don't open a public issue. [Tell me privately](https://github.com/jianpengyao/xylocopa/security/advisories/new) how to repeat it and which version you have (`git describe --tags`). You'll get an answer within a week.
 
-Please do not open a public issue for security problems.
+Only the latest release gets fixes.
 
-Use GitHub's private vulnerability reporting instead: [Report a vulnerability](https://github.com/jianpengyao/xylocopa/security/advisories/new) (repository **Security** tab → **Report a vulnerability**). Include reproduction steps and the version you tested (`git describe --tags` or the version shown in Monitor). You will get a response within a week.
+The app is made for your home network or a VPN like Tailscale ([how to set that up](docs/phone.md)). Don't put it on the open internet. If you find a hole that only matters there, I still want to know.
 
-## Deployment model
-
-Xylocopa is designed to run on a private network — LAN or a VPN such as Tailscale, as described in the README's [Remote access](README.md#remote-access) section. Reports that assume the orchestrator is exposed directly to the public internet are still welcome, but hardening for that deployment model is not a current goal.
-
-## Supported versions
-
-Only the latest release receives security fixes.
+What agents may do on your computer is in [docs/safety.md](docs/safety.md).
