@@ -25,7 +25,7 @@ from config import BACKEND_HOST, CORS_ORIGINS, PORT, PROJECT_CONFIGS_PATH, CC_MO
 from database import SessionLocal, get_db, init_db
 from log_config import LOG_DIR, setup_logging
 from models import Agent, Project, Task, TaskStatus, AgentStatus
-from auth import (auth_disabled, auth_error_response, get_password_hash, normalize_ip,
+from auth import (auth_disabled, auth_error_response, get_password_hash, is_loopback, normalize_ip,
                   sync_disable_auth_from_env_file)
 import auth_store
 from request_guard import RequestGuardMiddleware
@@ -826,13 +826,17 @@ _AUTH_EXEMPT = (
     ("/api/hooks/", None),             # agents over loopback; proxy + request_guard refuse others
     ("/api/debug/auth-diag", None),
     ("/api/debug/clear-cache", None),
-    ("/api/debug/mem-introspect", None),
     ("/api/push/ack", None),
     ("/api/probe-trigger/", None),     # single-fire token in the path
     ("/api/preview/t/", None),         # preview-scoped token in the path
     ("/api/preview/p/", None),         # HMAC signature in the path
     ("/api/dropbox/callback", None),
 )
+
+# Exempt only for a shell on this machine, when nothing else works any more. The
+# memory report holds up all other requests for seconds, so devices in the network
+# and pages in the user's browser (which sends Sec-Fetch-Site) need a session.
+_SHELL_EXEMPT = "/api/debug/mem-introspect"
 
 # Exempt routes that parse a body: with auth on, a body-carrying request must
 # be application/json (a cross-site "simple" POST can't send that without a
@@ -864,6 +868,11 @@ def _is_auth_exempt(method: str, path: str) -> bool:
     return False
 
 
+def _is_local_shell(request: Request) -> bool:
+    return (request.client is not None and is_loopback(request.client.host)
+            and "sec-fetch-site" not in request.headers)
+
+
 def _is_json_only(path: str) -> bool:
     return any(_matches(entry, path) for entry in _JSON_ONLY_EXEMPT)
 
@@ -892,7 +901,7 @@ async def auth_middleware(request: Request, call_next):
     method = request.method
 
     # Skip auth for exempt paths and non-API static assets
-    if _is_auth_exempt(method, path):
+    if _is_auth_exempt(method, path) or (path == _SHELL_EXEMPT and _is_local_shell(request)):
         if (method in _BODY_METHODS and _is_json_only(path)
                 and not _is_json_content_type(request.headers.get("content-type", ""))):
             return JSONResponse({"detail": "Content-Type must be application/json"}, status_code=415,
