@@ -22,7 +22,7 @@ from schemas import AttemptAgentOut, MessageOut, TaskCancelOut, TaskCreate, Task
 from task_state_machine import can_transition, InvalidTransitionError
 from task_state import TaskStateMachine
 from websocket import emit_task_update, emit_agent_update, emit_agent_created
-from task_service import build_task
+from task_service import build_task, next_attempt
 from route_helpers import (
     can_have_worktree, check_project_capacity, claude_command, create_tmux_claude_session,
     generate_worktree_name_local, get_task_or_404, graceful_kill_tmux_agent, resolve_project_path,
@@ -286,6 +286,11 @@ async def _launch_task_agent(db: Session, agent: Agent, proj: Project, prompt: s
 
 # ---- Routes ----
 
+def _check_project(db: Session, name: str | None) -> None:
+    if name and not db.get(Project, name):
+        raise HTTPException(400, f"Project not found: {name}")
+
+
 @router.post("/api/v2/tasks", response_model=TaskOut, status_code=201)
 async def create_task_v2(body: TaskCreate, db: Session = Depends(get_db)):
     """Create a new task. Starts as INBOX unless auto_dispatch is set."""
@@ -315,12 +320,8 @@ async def create_task_v2(body: TaskCreate, db: Session = Depends(get_db)):
         and ("\n" in desc_raw or len(desc_raw) > 50)
     )
 
-    initial_status = TaskStatus.INBOX
-    if body.auto_dispatch and body.project_name:
-        proj = db.query(Project).filter(Project.name == body.project_name).first()
-        if not proj:
-            raise HTTPException(400, f"Project not found: {body.project_name}")
-        initial_status = TaskStatus.PENDING
+    _check_project(db, body.project_name)
+    initial_status = TaskStatus.PENDING if body.auto_dispatch and body.project_name else TaskStatus.INBOX
 
     task = build_task(body, status=initial_status, title=title)
     db.add(task)
@@ -373,10 +374,10 @@ def task_counts(
 
     # Weekly stats — tasks that reached a terminal state this week
     # Shift dates to client local time (tz_offset is JS getTimezoneOffset: -480 for UTC+8)
-    tz_hours = -tz_offset / 60  # e.g. -(-480)/60 = +8
-    tz_mod = f"{'+' if tz_hours >= 0 else ''}{int(tz_hours)} hours"
-    now_local = datetime.now(timezone.utc) + timedelta(hours=tz_hours)
-    week_ago = now_local - timedelta(days=7)
+    tz_mod = f"{-tz_offset:+d} minutes"
+    now = datetime.now(timezone.utc)
+    now_local = now - timedelta(minutes=tz_offset)
+    week_ago = now - timedelta(days=7)  # completed_at is in UTC
 
     terminal = [TaskStatus.COMPLETE, TaskStatus.FAILED, TaskStatus.TIMEOUT,
                 TaskStatus.REJECTED, TaskStatus.CANCELLED]
@@ -663,9 +664,8 @@ async def batch_process_tasks(request: Request, db: Session = Depends(get_db)):
     if task_ids:
         query = query.filter(Task.id.in_(task_ids))
     # Exclude deferred tasks (deferred_to in the future)
-    now = datetime.utcnow()
     query = query.filter(
-        (Task.deferred_to == None) | (Task.deferred_to <= now)  # noqa: E711
+        (Task.deferred_to == None) | (Task.deferred_to <= datetime.now(timezone.utc))  # noqa: E711
     )
     inbox_tasks = query.order_by(Task.sort_order, Task.created_at.desc()).all()
     if not inbox_tasks:
@@ -796,6 +796,7 @@ async def update_task_v2(task_id: str, body: TaskUpdate, db: Session = Depends(g
             TaskStateMachine.transition(task, new_status)
         except (ValueError, InvalidTransitionError) as exc:
             raise HTTPException(409, str(exc))
+    _check_project(db, body.project_name)
     for field in ("title", "project_name", "model", "effort", "priority"):
         val = getattr(body, field, None)
         if val is not None:
@@ -809,8 +810,6 @@ async def update_task_v2(task_id: str, body: TaskUpdate, db: Session = Depends(g
             setattr(task, field, getattr(body, field))
     if "worktree_name" in body.model_fields_set:
         task.worktree_name = body.worktree_name or None
-    if "sort_order" in body.model_fields_set and body.sort_order is not None:
-        task.sort_order = body.sort_order
     # Time fields: allow explicit null to clear
     if "notify_at" in body.model_fields_set:
         task.notify_at = body.notify_at
@@ -849,20 +848,10 @@ async def dispatch_task_v2(task_id: str, request: Request, db: Session = Depends
     # Enforce per-project capacity
     check_project_capacity(db, task.project_name)
 
-    # Redo: the next attempt gets the summary of the last one
-    changes = {}
-    if task.status in (TaskStatus.FAILED, TaskStatus.TIMEOUT):
-        changes = {
-            "attempt_number": task.attempt_number + 1,
-            "retry_context": task.agent_summary or task.retry_context,
-            "agent_summary": None,
-            "completed_at": None,
-        }
-
     ad = getattr(request.app.state, "agent_dispatcher", None)
 
     # All tasks dispatch via tmux
-    agent_id = await _dispatch_task_tmux(db, task, proj, ad, **changes)
+    agent_id = await _dispatch_task_tmux(db, task, proj, ad, **next_attempt(task))
     if not agent_id:
         raise HTTPException(409, "Task status changed concurrently")
     asyncio.ensure_future(emit_task_update(
@@ -870,6 +859,14 @@ async def dispatch_task_v2(task_id: str, request: Request, db: Session = Depends
         title=task.title, agent_id=agent_id,
     ))
     return TaskOut.model_validate(task)
+
+
+def _worktree_made_at(path: str) -> float:
+    """When git made this worktree. The file .git in it is written again when the
+    project is renamed, the file commondir in the repository isn't."""
+    with open(os.path.join(path, ".git"), encoding="utf-8") as f:
+        in_repository = f.read().removeprefix("gitdir:").strip()
+    return os.path.getmtime(os.path.join(path, in_repository, "commondir"))
 
 
 def _remove_own_worktree(db: Session, task: Task, project_path: str) -> str | None:
@@ -885,7 +882,7 @@ def _remove_own_worktree(db: Session, task: Task, project_path: str) -> str | No
     path = os.path.join(project_path, ".claude", "worktrees", task.worktree_name)
     made_by_git = os.path.join(path, ".git")
     created = task.created_at.replace(tzinfo=timezone.utc).timestamp()
-    if os.path.exists(made_by_git) and os.path.getmtime(made_by_git) < created:
+    if os.path.exists(made_by_git) and _worktree_made_at(path) < created:
         return f"{kept}: it is older than the task"
     gm = GitManager()
     answer = gm.remove_worktree(project_path, path)

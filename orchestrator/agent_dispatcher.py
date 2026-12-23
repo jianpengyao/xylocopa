@@ -302,23 +302,21 @@ def _find_claude_pid_for_session(
         logger.debug("_find_claude_pid_for_session: cwd scan failed: %s", e)
         return None
 
-    if len(candidates) == 1:
-        return candidates[0]
-    if len(candidates) > 1:
-        # Filter out managed agents by checking /proc/<pid>/environ for
-        # XY_AGENT_ID.  Managed tmux agents always have it (set via
-        # send-keys before claude launches); user terminal sessions don't.
-        unmanaged = []
-        for cpid in candidates:
-            try:
-                with open(f"/proc/{cpid}/environ", "rb") as ef:
-                    env_bytes = ef.read()
-                if b"XY_AGENT_ID=" not in env_bytes:
-                    unmanaged.append(cpid)
-            except OSError:
+    # Not the agents of Xylocopa, which can work in the same folder: they always
+    # have XY_AGENT_ID in their environment (set via send-keys before claude
+    # launches), user terminal sessions don't.
+    unmanaged = []
+    for cpid in candidates:
+        try:
+            with open(f"/proc/{cpid}/environ", "rb") as ef:
+                env_bytes = ef.read()
+            if b"XY_AGENT_ID=" not in env_bytes:
                 unmanaged.append(cpid)
-        if len(unmanaged) == 1:
-            return unmanaged[0]
+        except OSError:
+            unmanaged.append(cpid)
+    if len(unmanaged) == 1:
+        return unmanaged[0]
+    if unmanaged:
         logger.warning(
             "_find_claude_pid_for_session: %d claude PIDs at cwd %s for "
             "sid %s (%d after managed filter) — ambiguous, returning None",
@@ -427,8 +425,9 @@ def store_insights(db, project: str, date_str: str, section_text: str,
             own_db.add(row)
             own_db.flush()  # assigns row.id
             try:
+                # REPLACE: SQLite reuses the id of a deleted row, whose text may still be there.
                 own_db.execute(
-                    text("INSERT INTO progress_insights_fts(rowid, content) VALUES (:id, :content)"),
+                    text("INSERT OR REPLACE INTO progress_insights_fts(rowid, content) VALUES (:id, :content)"),
                     {"id": row.id, "content": row.content},
                 )
             except Exception:
@@ -1131,7 +1130,8 @@ def _detect_tmux_pane_for_session(session_id: str, project_path: str) -> str | N
     Tier 2 - Pane-first process tree walk:
         Build a complete map of tmux pane -> claude process by walking each
         pane's process tree downward. Filter to non-orchestrator processes
-        whose CWD matches the project. If exactly one matches, return it.
+        whose CWD matches the project. Take the one in the agent's own tmux
+        session; if there is none, the only one in a session of the user.
     """
     real_project = os.path.realpath(project_path)
 
@@ -1165,12 +1165,25 @@ def _detect_tmux_pane_for_session(session_id: str, project_path: str) -> str | N
     def _cwd_matches(cwd: str, proj: str) -> bool:
         return cwd == proj or cwd.startswith(proj + "/")
 
-    user_candidates = [
+    candidates = [
         (pane_id, info)
         for pane_id, info in pane_map.items()
         if not info["is_orchestrator"] and _cwd_matches(info["cwd"], real_project)
         and not _get_pane_owner(pane_id)  # skip panes already owned
     ]
+    # A session that is named after an agent is of that agent, and of no other
+    from route_helpers import is_managed_tmux_session, tmux_session_candidates
+    db = SessionLocal()
+    try:
+        agent_id = db.query(Agent.id).filter(Agent.session_id == session_id).scalar()
+    finally:
+        db.close()
+    user_candidates = []
+    for pane_id, info in candidates:
+        if agent_id and info["session_name"] in tmux_session_candidates(agent_id):
+            return pane_id
+        if not is_managed_tmux_session(info["session_name"]):
+            user_candidates.append((pane_id, info))
 
     if len(user_candidates) == 1:
         return user_candidates[0][0]
@@ -1234,6 +1247,10 @@ def _is_cli_session_alive(project_path: str, tmux_pane: str | None = None) -> bo
         logger.debug("Non-tmux alive check failed for project %s: %s", project_path, e)
 
     return False
+
+
+# Text and Enter would choose an option of this menu, and the text would be lost.
+_LIMIT_MENU = re.compile(r"^\W*\d+\.\s+Stop and wait for limit to reset", re.MULTILINE)
 
 
 def send_tmux_message(pane_id: str, text: str) -> bool:
@@ -1587,6 +1604,27 @@ class AgentDispatcher:
             self._tmux_map_cache = _build_tmux_claude_map()
         return self._tmux_map_cache
 
+    @staticmethod
+    def _runs_in_its_pane(db, agent: Agent, pane_map: dict[str, dict]) -> bool:
+        """Whether Claude runs in the agent's pane, and as this agent.
+
+        A new tmux server counts its panes from %0 again: by now the number of
+        an agent that has ended can be that of another agent.
+        """
+        from route_helpers import tmux_session_to_agent_prefix
+        info = pane_map.get(agent.tmux_pane)
+        if not info:
+            return False
+        prefix = tmux_session_to_agent_prefix(info.get("session_name", ""))
+        if prefix is None or agent.id.startswith(prefix):
+            return True
+        # Not its own session. That may be a second pane there, which it took over.
+        return db.query(Agent.id).filter(
+            Agent.id.like(f"{prefix}%"),
+            Agent.tmux_pane == agent.tmux_pane,
+            Agent.status.in_(ALIVE_STATUSES),
+        ).first() is None
+
     def _clear_agent_pane(
         self,
         db,
@@ -1607,10 +1645,15 @@ class AgentDispatcher:
             import subprocess as _sp
             from route_helpers import tmux_session_candidates
             for sess_name in tmux_session_candidates(agent.id):
-                result = _sp.run(
-                    ["tmux", "kill-session", "-t", sess_name],
-                    capture_output=True, timeout=5,
-                )
+                try:
+                    result = _sp.run(
+                        ["tmux", "kill-session", "-t", sess_name],
+                        capture_output=True, timeout=5,
+                    )
+                except _sp.TimeoutExpired:
+                    # The caller still has to save how the agent ended.
+                    logger.warning("tmux did not confirm the end of %s", sess_name)
+                    continue
                 if result.returncode != 0:
                     logger.debug(
                         "tmux kill-session %s failed for agent %s (rc=%d): %s",
@@ -1656,16 +1699,15 @@ class AgentDispatcher:
     def _is_agent_in_use(self, agent_id: str, tmux_pane: str | None = None) -> bool:
         """Check if a user is actively viewing this agent (tmux or web)."""
         from websocket import ws_manager
-        webapp_active = ws_manager.is_agent_viewed(agent_id)
-        has_focus = ws_manager.is_any_client_focused()
+        web_viewed = ws_manager.is_agent_viewed(agent_id)
         tmux_attached = bool(tmux_pane and self._pane_attached.get(tmux_pane, False))
         pane_active = bool(tmux_pane and self._pane_active.get(tmux_pane, False))
         window_active = bool(tmux_pane and self._window_active.get(tmux_pane, False))
-        in_use = (webapp_active and has_focus) or (tmux_attached and pane_active and window_active)
+        in_use = web_viewed or (tmux_attached and pane_active and window_active)
         logger.info(
-            "in_use check agent=%s: webapp=%s focus=%s "
+            "in_use check agent=%s: webapp=%s "
             "tmux=%s pane_active=%s win_active=%s → %s",
-            agent_id[:8], webapp_active, has_focus,
+            agent_id[:8], web_viewed,
             tmux_attached, pane_active, window_active, in_use,
         )
         return in_use
@@ -1752,25 +1794,23 @@ class AgentDispatcher:
         return bumped
 
     def get_active_sessions(self) -> list[tuple[str, str]]:
-        """Return (session_id, project_path) for all agents with sessions.
+        """Return (session_id, folder) for all running agents with sessions.
 
-        Used by the session cache loop to know which sessions to back up.
+        Used by the session cache loop to know which sessions to back up. An
+        agent with a worktree has its transcript there or in the project, so it
+        gives both.
         """
         db = SessionLocal()
         try:
-            agents = db.query(Agent).filter(
+            agents = db.query(Agent, Project.path).join(Project, Project.name == Agent.project).filter(
                 Agent.session_id.is_not(None),
-                Agent.status.in_([
-                    AgentStatus.IDLE, AgentStatus.EXECUTING,
-                    AgentStatus.IDLE,
-                ]),
+                Agent.status.in_([AgentStatus.IDLE, AgentStatus.EXECUTING]),
             ).all()
             results = []
-            for agent in agents:
-                project = db.get(Project, agent.project)
-                if not project:
-                    continue
-                results.append((agent.session_id, project.path))
+            for agent, path in agents:
+                results.append((agent.session_id, path))
+                if agent.worktree:
+                    results.append((agent.session_id, os.path.join(path, ".claude", "worktrees", agent.worktree)))
             return results
         finally:
             db.close()
@@ -1868,7 +1908,7 @@ class AgentDispatcher:
     def _auto_apply_progress_summary(project_name: str, project_path: str,
                                      session_context: str, target_date=None):
         """Generate a daily summary section and append it to PROGRESS.md."""
-        from routers.projects import _progress_job_set, _progress_job_clear, daily_insights
+        from routers.projects import ClaudeFailed, _progress_job_set, _progress_job_clear, daily_insights
 
         # Use the date that was actually summarized (default: yesterday UTC)
         summary_date = (target_date or (datetime.now(timezone.utc) - timedelta(days=1)).date()).isoformat()
@@ -1884,7 +1924,7 @@ class AgentDispatcher:
 
         try:
             new_section = daily_insights(project_name, summary_date, session_context, existing_progress)
-        except (OSError, RuntimeError, subprocess.SubprocessError) as e:
+        except ClaudeFailed as e:
             logger.warning("Auto progress summary failed for %s: %s", project_name, e)
             _progress_job_set(project_name, status="error", error="Auto-summary failed")
             return
@@ -2504,7 +2544,7 @@ class AgentDispatcher:
                 return
 
             # In a pane that Claude has left, a shell would run the text.
-            if agent.tmux_pane not in _build_tmux_claude_map():
+            if not self._runs_in_its_pane(db, agent, _build_tmux_claude_map()):
                 logger.warning(
                     "dispatch_pending: no Claude in the tmux pane of agent %s, skipping",
                     agent_id[:8],
@@ -2594,6 +2634,10 @@ class AgentDispatcher:
             # GHOST_DELIVERED probe: capture pane state + status right before
             # send so an ack_missing warning has full context.
             _pane_before = capture_tmux_pane(agent.tmux_pane)
+            if _LIMIT_MENU.search(_pane_before or ""):
+                logger.debug("%s: agent %s shows the usage-limit menu, message %s goes on waiting",
+                             send_path, agent.id[:8], msg_id[:8])
+                return
             _status_at_promote = agent.status.value if agent.status else None
             _gen_at_promote = bool(agent.generating_msg_id)
 
@@ -2975,7 +3019,7 @@ class AgentDispatcher:
             self._cli_detect_counter = 0
             db.flush()
             self._auto_detect_cli_sessions(db)
-            self._dedup_pane_agents(db)
+            self._dedup_pane_agents(db, self._get_tmux_map())
 
         db.commit()
 
@@ -3088,7 +3132,7 @@ class AgentDispatcher:
                 )
                 self._clear_agent_pane(db, agent, kill_tmux=False)
                 continue
-            if agent.tmux_pane not in self._get_tmux_map():
+            if not self._runs_in_its_pane(db, agent, self._get_tmux_map()):
                 continue  # a shell would run the text; _reap_dead_agents stops the agent
 
             self._promote_pre_sent_to_sent(db, agent, entry, send_path="scheduled")
@@ -3379,87 +3423,42 @@ class AgentDispatcher:
         )
 
     def _auto_detect_cli_sessions(self, db: Session):
-        """Revive managed agents (ah-* tmux sessions) whose process restarted.
-
-        Also scans non-ah-* tmux sessions running claude in project directories
-        and writes unlinked entries for user confirmation in the UI.
+        """Go on with stopped agents whose Claude was started again in their own
+        tmux session. (Those that the user starts elsewhere are reported by the
+        SessionStart hook.)
         """
-        from websocket import emit_agent_update
+        from route_helpers import find_session_signal, tmux_session_to_agent_prefix
         from routers.projects import active_projects
+        from websocket import emit_agent_update
 
-        projects = active_projects(db)
-        if not projects:
-            return
-        proj_by_path: dict[str, Project] = {
-            os.path.realpath(p.path): p for p in projects
-        }
-
+        projects = {p.name: p for p in active_projects(db)}
         db.expire_all()
-
-        # Track panes already owned by active agents
-        active_tmux_panes: set[str] = set()
-        for a in db.query(Agent).filter(
-            Agent.status != AgentStatus.STOPPED,
-            Agent.tmux_pane.is_not(None),
-        ).all():
-            active_tmux_panes.add(a.tmux_pane)
-
-        pane_map = self._get_tmux_map()
+        used_panes = {pane for (pane,) in db.query(Agent.tmux_pane).filter(Agent.status != AgentStatus.STOPPED)}
         agents_to_sync: list[tuple[str, str, str]] = []
 
-        for pane_id, info in pane_map.items():
-            if info["is_orchestrator"] or pane_id in active_tmux_panes:
-                continue
-
+        for pane_id, info in self._get_tmux_map().items():
             session_name = info.get("session_name", "")
-
-            # Match CWD to a registered project
-            cwd = info["cwd"]
-            proj_path = None
-            if cwd in proj_by_path:
-                proj_path = cwd
-            else:
-                for pp in proj_by_path:
-                    if cwd.startswith(pp + "/"):
-                        proj_path = pp
-                        break
-            if not proj_path:
-                continue
-            proj = proj_by_path[proj_path]
-
-            from route_helpers import tmux_session_to_agent_prefix
             agent_prefix = tmux_session_to_agent_prefix(session_name)
-            if agent_prefix is None:
-                # Non-managed tmux session — detected via SessionStart hook
+            if info["is_orchestrator"] or pane_id in used_panes or agent_prefix is None:
                 continue
-
-            # Tier 0: managed session prefix → find stopped agent by ID prefix
             named_agent = db.query(Agent).filter(
                 Agent.id.like(f"{agent_prefix}%"),
                 Agent.status == AgentStatus.STOPPED,
             ).first()
-            if not named_agent:
+            proj = projects.get(named_agent.project) if named_agent else None
+            if not proj or not (info["cwd"] + "/").startswith(os.path.realpath(proj.path) + "/"):
                 continue
 
             agent_sid = named_agent.session_id
-            if not agent_sid:
-                # No session_id — check signal file from SessionStart hook
-                from route_helpers import find_session_signal
-                signal_path = find_session_signal(named_agent.id)
-                if signal_path:
-                    try:
-                        with open(signal_path, "r") as f:
-                            agent_sid = f.read().strip()
-                    except OSError as e:
-                        logger.debug("Failed to read session signal file: %s", e)
-
-            if not agent_sid:
-                continue
-
-            jsonl_path = _resolve_session_jsonl(
-                agent_sid, proj.path, named_agent.worktree
-            )
-            if not os.path.isfile(jsonl_path):
+            signal_path = None if agent_sid else find_session_signal(named_agent.id)
+            if signal_path:  # left by the SessionStart hook
+                try:
+                    with open(signal_path) as f:
+                        agent_sid = f.read().strip()
+                except OSError as e:
+                    logger.debug("Failed to read session signal file: %s", e)
+            if not agent_sid or not os.path.isfile(
+                    _resolve_session_jsonl(agent_sid, proj.path, named_agent.worktree)):
                 continue
 
             named_agent.session_id = agent_sid
@@ -3467,7 +3466,7 @@ class AgentDispatcher:
             named_agent.tmux_pane = pane_id
             named_agent.last_message_at = _utcnow()
             db.flush()
-            active_tmux_panes.add(pane_id)
+            used_panes.add(pane_id)
             logger.info(
                 "Revived agent %s by tmux session name %s (tmux=%s)",
                 named_agent.id, session_name, pane_id,
@@ -3490,8 +3489,10 @@ class AgentDispatcher:
         stale_threshold = _STALE_SESSION_THRESHOLD
 
         # Include STARTING so launched tmux agents that never got a
-        # session_id are still reaped when their process dies.
+        # session_id are still reaped when their process dies. A subagent has no
+        # process of its own: it ends with its hook, or with its agent.
         candidates = db.query(Agent).filter(
+            Agent.is_subagent.is_(False),
             Agent.status.in_([
                 AgentStatus.STARTING, AgentStatus.IDLE,
                 AgentStatus.ERROR, AgentStatus.EXECUTING,
@@ -3509,7 +3510,7 @@ class AgentDispatcher:
             if agent.tmux_pane:
                 info = pane_map.get(agent.tmux_pane)
                 if info and not info["is_orchestrator"]:
-                    alive = True
+                    alive = self._runs_in_its_pane(db, agent, pane_map)
                 elif not verify_tmux_pane(agent.tmux_pane):
                     # Pane is gone entirely
                     self._clear_agent_pane(db, agent, kill_tmux=False)
@@ -3618,12 +3619,15 @@ class AgentDispatcher:
             if imported:
                 agent = db.get(Agent, agent_id)
                 if agent:
-                    agent.last_message_preview = (turns[-1][1] or "")[:200]
+                    said = [content for role, content, *_ in turns if role in ("user", "assistant") and content]
+                    agent.last_message_preview = said[-1][:200] if said else ""
                     agent.last_message_at = _utcnow()
                     if session_model:
                         agent.model = session_model
 
                 db.commit()
+                from display_writer import flush_agent
+                flush_agent(agent_id)  # the chat page reads this file
             return imported
         finally:
             db.close()
@@ -4111,7 +4115,6 @@ class AgentDispatcher:
         left_size = -1  # file size when the last look left the turns to a hook
 
         # Background loop — handles streaming preview, session rotation, tmux health
-        _GETSIZE_ERROR_LIMIT = 5  # ~5min at 60s poll interval
         while True:
             # Wait up to POLL_INTERVAL, but wake immediately if hook fires
             hook_wake = False
@@ -4187,26 +4190,11 @@ class AgentDispatcher:
                         "Sync loop: getsize failed for %s (agent %s): %s",
                         ctx.jsonl_path, agent_id, e,
                     )
-                if ctx.getsize_error_count >= _GETSIZE_ERROR_LIMIT:
-                    # Before stopping, check if tmux pane still has a live
-                    # claude process.
-                    pane_alive = False
-                    db_chk = SessionLocal()
-                    try:
-                        ag_chk = db_chk.get(Agent, agent_id)
-                        if ag_chk and ag_chk.tmux_pane:
-                            pm = _build_tmux_claude_map()
-                            info = pm.get(ag_chk.tmux_pane)
-                            pane_alive = bool(info and not info["is_orchestrator"])
-                    finally:
-                        db_chk.close()
-
-                    if ctx.getsize_error_count % 20 == 0:
-                        logger.info(
-                            "Sync loop: session file missing for %d polls "
-                            "(agent %s, pane_alive=%s) — continuing",
-                            ctx.getsize_error_count, agent_id, pane_alive,
-                        )
+                if ctx.getsize_error_count % 20 == 0:
+                    logger.info(
+                        "Sync loop: session file missing for %d polls (agent %s) — continuing",
+                        ctx.getsize_error_count, agent_id,
+                    )
                 continue
 
             # Compact detection — file shrink
@@ -4363,33 +4351,21 @@ class AgentDispatcher:
         async with sync_lock:
             await sync_import_new_turns(self, ctx)
 
-        # Check if the CLI process is still alive despite session ending
         db = SessionLocal()
         try:
             agent = db.get(Agent, agent_id)
-            _project_path = ""
-            if agent:
-                proj = db.get(Project, agent.project)
-                if proj:
-                    _project_path = proj.path
-        finally:
-            db.close()
+            project = db.get(Project, agent.project) if agent else None
+            if project and _is_cli_session_alive(project.path, agent.tmux_pane):
+                logger.info(
+                    "CLI session ended for agent %s but process alive — staying IDLE",
+                    agent_id,
+                )
+                return False
 
-        if _project_path and _is_cli_session_alive(_project_path, agent.tmux_pane if agent else None):
             logger.info(
-                "CLI session ended for agent %s but process alive — staying IDLE",
+                "CLI session ended for agent %s — transitioning to STOPPED",
                 agent_id,
             )
-            return False
-
-        # Transition to STOPPED
-        logger.info(
-            "CLI session ended for agent %s — transitioning to STOPPED",
-            agent_id,
-        )
-        db = SessionLocal()
-        try:
-            agent = db.get(Agent, agent_id)
             if agent and agent.status == AgentStatus.IDLE:
                 self.stop_agent_cleanup(
                     db, agent, "",
@@ -4408,13 +4384,7 @@ class AgentDispatcher:
                 from display_writer import flush_agent as _cli_end_flush
                 _cli_end_flush(agent.id)
 
-                from notify import notify
-                _in_use = self._is_agent_in_use(agent_id, agent.tmux_pane if agent else None)
-                _tc_decision = notify("message", agent_id,
-                       f"\u2705 {ctx.agent_name or agent_id[:8]}",
-                       "CLI session ended — sync complete",
-                       f"/agents/{agent_id}",
-                       in_use=_in_use)
+                _tc_decision = self._send_agent_notification(agent, "CLI session ended — sync complete")
                 self._emit({"type": "notification_debug",
                             "agent_id": agent_id,
                             "decision": _tc_decision,
@@ -4452,42 +4422,37 @@ class AgentDispatcher:
 
     # ---- Pane deduplication ----
 
-    def _dedup_pane_agents(self, db: Session) -> set[str]:
-        """Stop duplicate agents on the same tmux pane, keeping the freshest.
+    def _dedup_pane_agents(self, db: Session, pane_map: dict[str, dict]) -> set[str]:
+        """A pane has one Claude. Stop the other agents that have its number: keep
+        the one whose tmux session it is, or else the one that wrote last.
 
         Returns the set of agent IDs that were stopped.
         """
-
-        idle_agents = db.query(Agent).filter(
-            Agent.tmux_pane.is_not(None),
-            Agent.status == AgentStatus.IDLE,
-        ).all()
+        db.flush()
         pane_agents: dict[str, list[Agent]] = {}
-        for agent in idle_agents:
+        for agent in db.query(Agent).filter(
+            Agent.tmux_pane.is_not(None),
+            Agent.status.in_([AgentStatus.IDLE, AgentStatus.EXECUTING]),
+        ):
             pane_agents.setdefault(agent.tmux_pane, []).append(agent)
+
+        def _rank(a: Agent) -> tuple:
+            project = db.get(Project, a.project)
+            path = _resolve_session_jsonl(a.session_id, project.path, a.worktree) if a.session_id and project else ""
+            return (
+                self._runs_in_its_pane(db, a, pane_map),
+                a.status == AgentStatus.EXECUTING,
+                os.path.getmtime(path) if os.path.isfile(path) else 0.0,
+            )
 
         stopped_ids: set[str] = set()
         for pane_id, dupes in pane_agents.items():
             if len(dupes) <= 1:
                 continue
-
-            def _session_mtime(a: Agent) -> float:
-                if not a.session_id:
-                    return 0.0
-                p = db.get(Project, a.project)
-                if not p:
-                    return 0.0
-                fpath = _resolve_session_jsonl(
-                    a.session_id, p.path, a.worktree,
-                )
-                try:
-                    return os.path.getmtime(fpath)
-                except OSError:
-                    return 0.0
-
-            dupes.sort(key=_session_mtime, reverse=True)
-            keeper = dupes[0]
-            for stale in dupes[1:]:
+            keeper = max(dupes, key=_rank)
+            for stale in dupes:
+                if stale is keeper:
+                    continue
                 logger.info(
                     "Pane %s claimed by multiple agents — keeping %s, stopping %s",
                     pane_id, keeper.id, stale.id,
@@ -4499,38 +4464,6 @@ class AgentDispatcher:
                     kill_tmux=False, cancel_tasks=False,
                 )
                 stopped_ids.add(stale.id)
-
-        # Also detect agents sharing the same session_id (different panes)
-        session_agents: dict[str, list[Agent]] = {}
-        for agent in idle_agents:
-            if agent.session_id and agent.id not in stopped_ids:
-                session_agents.setdefault(agent.session_id, []).append(agent)
-
-        for sid, dupes in session_agents.items():
-            if len(dupes) <= 1:
-                continue
-
-            def _agent_freshness(a: Agent) -> float:
-                if a.last_message_at:
-                    return a.last_message_at.timestamp()
-                return a.created_at.timestamp() if a.created_at else 0.0
-
-            dupes.sort(key=_agent_freshness, reverse=True)
-            keeper = dupes[0]
-            for stale in dupes[1:]:
-                logger.warning(
-                    "Session %s claimed by multiple agents — "
-                    "keeping %s, stopping %s",
-                    sid[:12], keeper.id, stale.id,
-                )
-                self._cancel_sync_task(stale.id)
-                self.stop_agent_cleanup(
-                    db, stale,
-                    "Stopped — another agent already syncs this session",
-                    kill_tmux=False, cancel_tasks=False,
-                )
-                stopped_ids.add(stale.id)
-
         return stopped_ids
 
     # ---- Recovery ----
@@ -4558,12 +4491,12 @@ class AgentDispatcher:
             # fragile CWD heuristics.
             from route_helpers import graceful_kill_tmux_agent, tmux_session_candidates
             pane_map = _build_tmux_claude_map()
-            # session_name → pane_id for quick lookup
-            session_name_to_pane: dict[str, str] = {
-                info["session_name"]: pane_id
-                for pane_id, info in pane_map.items()
-                if not info["is_orchestrator"]
-            }
+            # session_name → pane_id for quick lookup. The first pane: in a
+            # split window the others are the user's.
+            session_name_to_pane: dict[str, str] = {}
+            for pane_id, info in pane_map.items():
+                if not info["is_orchestrator"]:
+                    session_name_to_pane.setdefault(info["session_name"], pane_id)
 
             def _find_pane_for_agent(agent_id: str) -> str | None:
                 for cand in tmux_session_candidates(agent_id):
@@ -4653,7 +4586,8 @@ class AgentDispatcher:
                 alive = False
                 if agent.tmux_pane:
                     # Has a pane — check that specific pane
-                    alive = _is_cli_session_alive(project_path, agent.tmux_pane)
+                    alive = (_is_cli_session_alive(project_path, agent.tmux_pane)
+                             and self._runs_in_its_pane(db, agent, pane_map))
                 # No pane — pane detection failed, session is gone.
 
                 if alive:
@@ -4697,7 +4631,7 @@ class AgentDispatcher:
                         )
 
             # Deduplicate pane ownership
-            stopped_ids = self._dedup_pane_agents(db)
+            stopped_ids = self._dedup_pane_agents(db, pane_map)
             agents_to_sync = [
                 (aid, sid, pp) for aid, sid, pp in agents_to_sync
                 if aid not in stopped_ids

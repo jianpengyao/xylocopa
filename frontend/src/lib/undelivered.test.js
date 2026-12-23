@@ -23,7 +23,7 @@ describe("undelivered messages", () => {
     expect(result.current.map((m) => m.content)).toEqual(["one", "two"]);
     expect(texts("b")).toEqual([]);
 
-    act(() => undelivered.dropUndelivered("a", result.current[0].id));
+    act(() => undelivered.dropUndelivered("a", [result.current[0]]));
     expect(result.current.map((m) => m.content)).toEqual(["two"]);
     await load();
     expect(texts("a")).toEqual(["two"]);
@@ -35,6 +35,18 @@ describe("undelivered messages", () => {
     expect(texts("a")).toEqual([]); // still on its way
     await load();
     expect(texts("a")).toEqual(["sent on the train"]);
+  });
+
+  it("keep their id when they are sent again, so the server knows them", async () => {
+    const sent = [];
+    const send = (answer) => async (id) => { sent.push(id); return answer(); };
+    await undelivered.deliver("a", "one", send(offline));
+    await load();
+    const [left] = renderHook(() => undelivered.useUndelivered("a")).result.current;
+    expect(await undelivered.deliver("a", "one", send(async () => {}), left)).toBe(true);
+    expect(sent).toEqual([left.id, left.id]);
+    expect(left.id).toMatch(/^[0-9a-f]{12}$/);
+    expect(texts("a")).toEqual([]);
   });
 
   it("leave nothing behind when they arrive", async () => {

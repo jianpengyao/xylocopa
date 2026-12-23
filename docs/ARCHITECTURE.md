@@ -192,7 +192,7 @@ Most hooks are HTTP calls into `routers/hooks.py`; one is a local script.
 | `SubagentStart` / `SubagentStop` | http | `/api/hooks/agent-tool-activity` | Subagent lifecycle |
 | `Notification` (`permission_prompt`) | http | `/api/hooks/agent-tool-activity` | Native CC permission prompts |
 | `PreCompact` / `PostCompact` | http | `/api/hooks/agent-tool-activity`, `/agent-post-compact` | Compact lifecycle, not of subagents (`agent_id` in the body) |
-| `PermissionRequest` | http | `/api/hooks/agent-permission-request` | Auto-allow native CC prompts (24h timeout) |
+| `PermissionRequest` | http | `/api/hooks/agent-permission-request` | Answer native CC prompts: allow, or for a supervised agent a card unless the tool is safe or this call was allowed already (24h timeout) |
 | `Stop` | http | `/api/hooks/agent-stop` | Wake sync loop at turn end |
 | `SessionEnd` | http | `/api/hooks/agent-session-end` | Mark loop completed, wake sync |
 | `UserPromptSubmit` | http | `/api/hooks/agent-user-prompt` | Mark queued message delivered |
@@ -377,9 +377,10 @@ against the code as of writing):
    appended to display file with `status: queued` (no `Message` row) →
    Claude's turn ends and writes a `stop_hook_summary` entry in JSONL →
    `sync_engine.py:609–639` detects it during the next sync tick → calls
-   `AgentDispatcher.dispatch_pending_message()` → `send_tmux_message()`
-   pastes into the tmux pane → on dispatch, the pre-sent entry is promoted
-   into a real `Message` row with `MessageStatus.SENT` → `UserPromptSubmit`
+   `AgentDispatcher.dispatch_pending_message()` → the pre-sent entry is
+   promoted into a real `Message` row with `MessageStatus.SENT` and saved →
+   `send_tmux_message()` pastes into the tmux pane. In this order, so that
+   a crash in between can't send the text twice. → `UserPromptSubmit`
    hook (`routers/hooks.py:135`) flips it to `COMPLETED` /
    `delivered_at`. The stop hook's job is just to wake sync; detection,
    promotion, and dispatch live in `sync_engine` + `display_writer`.

@@ -78,6 +78,7 @@ class TaskOut(BaseModel):
     use_worktree: bool = True
     use_tmux: bool = True
     priority: int = 0
+    sort_order: int = 0  # the user's own order in the inbox
     retry_context: str | None = None
     note: str | None = None
     notify_at: datetime | None = None
@@ -327,6 +328,8 @@ class MessageSearchResponse(BaseModel):
 
 class SendMessage(BaseModel):
     content: str = Field(..., min_length=1)
+    # Chosen by the client, so that sending again after a lost answer is safe.
+    id: str | None = Field(None, pattern=r"^[0-9a-f]{12}$")
     scheduled_at: str | None = None  # ISO datetime string for scheduled send
 
 

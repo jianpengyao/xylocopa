@@ -7,6 +7,7 @@ transform data.
 Public API:
     parse_session_turns          — read + parse a JSONL file
     parse_session_turns_from_lines — parse pre-read lines
+    Transcript                   — the turns of a file that grows
     is_wrapped_prompt            — detect system-wrapped prompts
     merge_interactive_meta       — merge JSONL + web-UI interactive metadata
     strip_agent_preamble         — remove orchestrator preamble/postamble
@@ -17,12 +18,14 @@ Public API:
 """
 
 import copy
+import copy
 import ctypes
 import hashlib
 import json
 import logging
 import re
 
+from growing_file import GrowingFile
 from skills import format_skill_summary, is_hidden_meta_entry, skill_turn_metadata
 from utils import is_interrupt_message
 
@@ -136,7 +139,7 @@ def _is_image_metadata(text: str) -> bool:
 def derive_selected_index(item: dict) -> None:
     """Derive selected_index and selected_indices from an interactive item's answer text.
 
-    For ask_user_question, matches the ="label" pattern against each question's options.
+    For ask_user_question, looks for "question"="label" with each question's options.
     Populates both selected_index (Q0, backward compat) and selected_indices (all Qs).
     For exit_plan_mode, uses keyword matching on the answer.
     """
@@ -149,31 +152,11 @@ def derive_selected_index(item: dict) -> None:
             or answer.startswith("Tool use rejected")):
         return
     if item.get("type") == "ask_user_question":
-        questions = item.get("questions", [])
-        if not questions:
-            return
-        # Find all ="label" patterns in order
-        matches = re.findall(r'="([^"]+)"', answer)
-        if not matches:
-            return
         sel_indices = item.get("selected_indices", {})
-        # Positional matching: consume match indices so duplicate labels
-        # across questions don't cross-match.
-        used_match_indices: set[int] = set()
-        for qi, q in enumerate(questions):
-            if sel_indices.get(str(qi)) is not None:
-                continue  # Already set for this question
-            options = q.get("options", [])
-            for mi, label in enumerate(matches):
-                if mi in used_match_indices:
-                    continue
-                for oi, opt in enumerate(options):
-                    if opt.get("label") == label:
-                        sel_indices[str(qi)] = oi
-                        used_match_indices.add(mi)
-                        break
-                if sel_indices.get(str(qi)) is not None:
-                    break
+        for qi, q in enumerate(item.get("questions", [])):
+            for oi, opt in enumerate(q.get("options", [])):
+                if sel_indices.get(str(qi)) is None and f'"{q.get("question")}"="{opt.get("label")}"' in answer:
+                    sel_indices[str(qi)] = oi
         if sel_indices:
             item["selected_indices"] = sel_indices
         # Backward compat: set selected_index from Q0
@@ -217,7 +200,9 @@ def derive_selected_index(item: dict) -> None:
             if a == lbl:
                 item["selected_index"] = i
                 return
-        # Keyword fallback for answers from Claude's tool_result (may differ in wording)
+        # Keyword fallback for answers from Claude's tool_result (may differ in
+        # wording). Its first line only: the plan itself may follow.
+        a = a.split("\n", 1)[0]
         if "bypass" in a and "manual" not in a:
             item["selected_index"] = 0
         elif "manual" in a:
@@ -485,6 +470,34 @@ def parse_session_turns(
 import os
 
 
+class Transcript:
+    """The turns of a transcript that grows: what parse_session_turns gives for
+    the whole file, but each look at it reads only what is new."""
+
+    def __init__(self):
+        self._file = GrowingFile()
+        self._turns: list[tuple] = []  # of the lines that are done
+        self._cards: dict[str, dict] = {}  # the questions in them, still without an answer or not
+
+    def _start_over(self):
+        self._turns.clear()
+        self._cards.clear()
+
+    def turns(self, jsonl_path: str) -> list[tuple[str, str, dict | None, str | None, str | None, str | None]]:
+        try:
+            lines = self._file.new_lines(jsonl_path, self._start_over)
+            turns, lines_done, turns_done = _read_turns(
+                (line.decode("utf-8", "replace") for line in lines), self._cards)
+            self._file.done(lines_done)
+        except OSError as e:
+            logger.warning("Failed to read %s: %s", jsonl_path, e)
+            return []
+        self._turns += turns[:turns_done]
+        # An answer that comes later is written into the card: not into this one.
+        return [(role, content, copy.deepcopy(meta) if meta and "interactive" in meta else meta, *rest)
+                for role, content, meta, *rest in _without_repeats(self._turns + turns[turns_done:])]
+
+
 def parse_session_turns_from_lines(
     lines: list[str],
 ) -> list[tuple[str, str, dict | None, str | None, str | None, str | None]]:
@@ -501,18 +514,27 @@ def parse_session_turns_from_lines(
     Each text segment and tool call becomes its own turn, so the
     conversation timeline has fine granularity matching the live view.
     """
+    return _without_repeats(_read_turns(lines, {})[0])
+
+
+def _read_turns(lines, interactive_by_id: dict[str, dict]) -> tuple[list[tuple], int, int]:
+    """The turns of these lines, how many of the lines are done, and how many
+    turns they gave. Done means that no later line can change their turns, but
+    for the answer to a question: *interactive_by_id*, tool_use_id → interactive
+    entry, has to be the same one for the lines that follow.
+    """
     turns: list[tuple[str, str, dict | None, str | None, str | None, str | None]] = []
 
     # Accumulate text blocks between tool calls
     text_parts: list[str] = []
     # Track interactive tool calls (AskUserQuestion / ExitPlanMode)
     pending_interactive: list[dict] = []
-    # Map tool_use_id → interactive entry for matching tool_result answers
-    interactive_by_id: dict[str, dict] = {}
     # UUID for the current accumulated text segment
     text_uuid: str | None = None
     # Timestamp for the current accumulated text segment
     text_ts: str | None = None
+    # When the first of pending_interactive was asked
+    interactive_ts: str | None = None
 
     def flush_text():
         """Emit accumulated text as a kind='text' turn."""
@@ -537,12 +559,12 @@ def parse_session_turns_from_lines(
             # Deterministic UUID from first tool_use_id for dedup on restart
             _first_tid = pending_interactive[0].get("tool_use_id", "")
             _interactive_uuid = f"interactive-{_first_tid}" if _first_tid else None
-            turns.append(("assistant", "", meta, _interactive_uuid, None, None))
+            turns.append(("assistant", "", meta, _interactive_uuid, None, interactive_ts))
             pending_interactive.clear()
 
     def read_entry(line: str):
         """Add what one line of the transcript says to the turns."""
-        nonlocal text_uuid, text_ts
+        nonlocal text_uuid, text_ts, interactive_ts
         line = line.strip()
         if not line:
             return
@@ -782,6 +804,8 @@ def parse_session_turns_from_lines(
                                 "plan": str(tool_input.get("plan") or ""),
                                 "answer": None,
                             }
+                        if not pending_interactive:
+                            interactive_ts = entry_ts
                         pending_interactive.append(entry_data)
                         interactive_by_id[tool_use_id] = entry_data
                     else:
@@ -842,34 +866,34 @@ def parse_session_turns_from_lines(
                     turns.append(("user", strip_agent_preamble(prompt.strip()), {"queued_prompt": True},
                                   entry_uuid, None, entry_ts))
 
-    for line in lines:
+    lines_done = turns_done = 0
+    for number, line in enumerate(lines, 1):
         try:
             read_entry(line)
         except (AttributeError, KeyError, TypeError, ValueError) as e:
             # An unknown shape must not cost the user the rest of the chat.
             logger.warning("jsonl_parser: skipped an entry of unknown shape (%s): %.200s", e, line)
+        if not text_parts and not pending_interactive:
+            lines_done, turns_done = number, len(turns)
 
     # Flush remaining
     flush_all()
+    return turns, lines_done, turns_done
 
-    # Deduplicate user turns by UUID only (content dedup is too aggressive —
-    # the same message can legitimately appear before and after compact)
-    if turns:
-        seen_uuids: set[str] = set()
-        deduped: list[tuple[str, str, dict | None, str | None, str | None, str | None]] = []
-        for turn in turns:
-            role = turn[0]
-            uuid = turn[3] if len(turn) > 3 else None
-            if role == "user" and uuid:
-                if uuid in seen_uuids:
-                    continue
-                seen_uuids.add(uuid)
-            deduped.append(turn)
-        turns = deduped
 
-    logger.debug("Parsed %d turns from %d lines: %s", len(turns), len(lines),
-                 [(t[0], t[4] if len(t) > 4 else None, t[3][:20] if len(t) > 3 and t[3] else 'none') for t in turns[:10]])
-    return turns
+def _without_repeats(turns: list[tuple]) -> list[tuple]:
+    """Drop user turns with a UUID that was there before. By UUID only: the same
+    message can legitimately appear before and after compact."""
+    seen_uuids: set[str] = set()
+    kept = []
+    for turn in turns:
+        role, uuid = turn[0], turn[3]
+        if role == "user" and uuid:
+            if uuid in seen_uuids:
+                continue
+            seen_uuids.add(uuid)
+        kept.append(turn)
+    return kept
 
 
 # ---------------------------------------------------------------------------

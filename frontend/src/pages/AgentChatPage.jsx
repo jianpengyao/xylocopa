@@ -666,10 +666,12 @@ function _detectPlanIdx(answer) {
   const exactLabels = PLAN_OPTIONS.map((o) => o.label.toLowerCase());
   const exactIdx = exactLabels.indexOf(a);
   if (exactIdx !== -1) return exactIdx;
-  // Keyword fallback for answers from Claude's tool_result (may differ in wording)
-  if (/bypass/.test(a) && !/manual/.test(a)) return 0;
-  if (/manual/.test(a)) return 1;
-  if (/feedback|type here|tell claude/.test(a)) return 2;
+  // Keyword fallback for answers from Claude's tool_result (may differ in wording).
+  // Its first line only: the plan itself may follow.
+  const [first] = a.split("\n");
+  if (/bypass/.test(first) && !/manual/.test(first)) return 0;
+  if (/manual/.test(first)) return 1;
+  if (/feedback|type here|tell claude/.test(first)) return 2;
   if (/^yes\b/.test(a) || a === "approve" || a === "approved") return 1; // safe default: manual approval
   if (/^no\b/.test(a) || a === "reject") return 2; // feedback mode, not destructive
   return null; // unrecognized input — do not select any option
@@ -991,7 +993,7 @@ function PlanBubble({ item, agentId, onAnswered }) {
   // When dismissed, do NOT fall back to index detection — no option should highlight
   const serverIdx = isDismissed ? null : (item.selected_index ?? (item.answer != null ? _detectPlanIdx(item.answer) : null));
   const effectiveIdx = isDismissed ? null : (serverIdx ?? chosenIdx);
-  const isAnswered = effectiveIdx != null || isDismissed || item.auto_approved;
+  const isAnswered = effectiveIdx != null || item.answer != null || item.auto_approved;
 
   // Plan content comes directly from metadata (extracted from ExitPlanMode tool_input)
   const planContent = item.plan || null;
@@ -1025,8 +1027,8 @@ function PlanBubble({ item, agentId, onAnswered }) {
   } else if (item.auto_approved) {
     badgeText = "Auto-approved";
     badgeClass = "bg-elevated text-dim";
-  } else if (effectiveIdx != null) {
-    badgeText = "Choice Sent";
+  } else if (isAnswered) {
+    badgeText = effectiveIdx != null ? "Choice Sent" : "Answered";
     badgeClass = "accent-tint-15 text-accent";
   }
 
@@ -2576,6 +2578,8 @@ function AgentChat({ id, embedded, onClose, onNavigateAgent }) {
     () => [...sentMessages, ...preSentMessages],
     [sentMessages, preSentMessages],
   );
+  // Some arrived although their answer didn't.
+  useLayoutEffect(() => dropUndelivered(id, messages), [id, messages]);
   // Composer-based edit of a queued/scheduled message: {id, content} while
   // active. The bubble gets a highlight ring and ChatInput swaps into edit
   // mode (the old inline-bubble textarea was covered by the mobile keyboard).
@@ -3279,16 +3283,17 @@ function AgentChat({ id, embedded, onClose, onNavigateAgent }) {
     return () => clearInterval(timer);
   }, [refreshMessages, agent?.status, visible, hasPendingInteractive]);
 
-  // Mark as read on mount and when new messages arrive
+  // Mark as read on mount and when new messages arrive, but not in a tab that
+  // nobody sees: the message would lose its mark on the phone, too.
   useEffect(() => {
-    if (agent && agent.unread_count > 0) {
+    if (visible && agent && agent.unread_count > 0) {
       markAgentRead(id).then(() => {
         window.dispatchEvent(new CustomEvent("agents-data-changed"));
       }).catch((err) => {
         console.warn("Failed to mark agent as read:", err);
       });
     }
-  }, [id, messages.length, agent?.unread_count]);
+  }, [id, messages.length, agent?.unread_count, visible]);
 
   // Fetch starred status once agent is loaded
   useEffect(() => {
@@ -3341,18 +3346,21 @@ function AgentChat({ id, embedded, onClose, onNavigateAgent }) {
     }
   };
 
-  const handleToggleMute = () => {
+  const handleToggleMute = async () => {
     const nextMuted = !muted;
-    setAgentMuted(id, nextMuted);
-    setMuted(nextMuted);
-    updateAgent(id, { muted: nextMuted }).catch((err) => {
+    setAgentMuted(id, nextMuted); // tells every pane, this one included
+    try {
+      await updateAgent(id, { muted: nextMuted });
+      showToast(nextMuted ? "Notifications muted for this agent" : "Notifications enabled for this agent");
+    } catch (err) {
+      setAgentMuted(id, !nextMuted);
       showToast("Failed to save mute setting: " + (err.message || "Unknown error"), "error");
-    });
-    showToast(nextMuted ? "Notifications muted for this agent" : "Notifications enabled for this agent");
+    }
   };
 
   const handleDeferSelect = async (iso) => {
     setShowDeferPicker(false);
+    const prev = deferredTo;
     setDeferredTo(iso);
     try {
       await updateAgent(id, { deferred_to: iso });
@@ -3360,7 +3368,7 @@ function AgentChat({ id, embedded, onClose, onNavigateAgent }) {
       const when = new Date(iso);
       showToast(`Notifications deferred until ${when.toLocaleString()}`);
     } catch (err) {
-      setDeferredTo(null);
+      setDeferredTo(prev);
       showToast("Failed to defer agent: " + (err.message || "Unknown error"), "error");
     }
   };
@@ -4045,10 +4053,11 @@ function AgentChat({ id, embedded, onClose, onNavigateAgent }) {
   };
 
   // Send message — backend decides tmux-immediate (QUEUED) vs PENDING
-  const handleSend = async (content) => {
+  const handleSend = async (content, undelivered) => {
     activeToolRef.current = (null);
     toolStartTimeRef.current = (null);
-    if (await deliver(id, content, () => sendMessage(id, content))) refreshMessages();
+    const send = (messageId) => sendMessage(id, content, { id: messageId });
+    if (await deliver(id, content, send, undelivered)) refreshMessages();
   };
 
   // Send later (queued with scheduled_at)
@@ -4108,11 +4117,6 @@ function AgentChat({ id, embedded, onClose, onNavigateAgent }) {
     if (content === original || await handleUpdateMessage(msgId, { content })) endEdit(msgId);
   };
   const handleCancelMessageEdit = () => setEditingMessage(null);
-
-  const handleRetryFailed = (msg) => {
-    dropUndelivered(id, msg.id);
-    handleSend(msg.content);
-  };
 
   // Send a scheduled message immediately — pre-sent transition (still
   // pre-sent, just status changes). Refresh pre-sent for canonical state.
@@ -4895,11 +4899,11 @@ function AgentChat({ id, embedded, onClose, onNavigateAgent }) {
                         </div>
                         <div className="flex gap-2 mt-1 mr-1">
                           <button
-                            onClick={() => handleRetryFailed(msg)}
+                            onClick={() => handleSend(msg.content, msg)}
                             className="text-xs text-accent hover:opacity-80 transition-colors"
                           >Retry</button>
                           <button
-                            onClick={() => dropUndelivered(id, msg.id)}
+                            onClick={() => dropUndelivered(id, [msg])}
                             className="text-xs text-dim hover:text-body transition-colors"
                           >Dismiss</button>
                         </div>

@@ -14,7 +14,7 @@ from sqlalchemy.orm import Session
 import hook_auth
 import outside_changes
 from database import SessionLocal, get_db
-from models import Agent, AgentStatus, Message, MessageRole, MessageStatus, Project
+from models import Agent, AgentMode, AgentStatus, Message, MessageRole, MessageStatus, Project
 from utils import utcnow as _utcnow
 
 logger = logging.getLogger(__name__)
@@ -516,6 +516,7 @@ async def hook_agent_session_end(request: Request):
                     add_message=True,
                     fail_executing=False,
                     cancel_tasks=True,
+                    cascade_subagents=True,  # they ran in the same process
                     by_user=reason == "prompt_input_exit",
                 )
                 _db.commit()
@@ -868,6 +869,101 @@ def _schedule_asset_catch_up() -> None:
         logger.debug("asset_index schedule failed", exc_info=True)
 
 
+async def _close_card(agent_id: str, body: dict) -> None:
+    """A question or a plan is over: write the answer into its card, if that is
+    still open because the user answered in the terminal. Left open, a later tap
+    on it would type into whatever the agent does by then."""
+    card_id = body.get("tool_use_id", "")
+    if body["hook_event_name"] == "PostToolUseFailure":
+        answer = str(body.get("error") or "")[:500]
+    elif body["tool_name"] == "ExitPlanMode":
+        answer = "Approved"
+    else:
+        response = body.get("tool_response")
+        answers = (response.get("answers") if isinstance(response, dict) else None) or {}
+        answer = " ".join(f'"{question}"="{label}"' for question, label in answers.items())
+    if not (card_id and answer):
+        return
+    from display_writer import update_after_metadata_change
+    from jsonl_parser import derive_selected_index
+    from websocket import emit_metadata_update
+    closed = []
+    with SessionLocal() as db:
+        auto = body["tool_name"] == "ExitPlanMode" and db.get(Agent, agent_id).skip_permissions
+        for message in db.query(Message).filter(
+                Message.agent_id == agent_id, Message.tool_use_id == card_id, Message.meta_json.is_not(None)):
+            meta = json.loads(message.meta_json)
+            items = [item for item in meta.get("interactive", [])
+                     if item.get("tool_use_id") == card_id and item.get("answer") is None]
+            for item in items:
+                item.update(answer=answer, **({"auto_approved": True} if auto else {}))
+                derive_selected_index(item)
+            if items:
+                message.meta_json = json.dumps(meta)
+                closed.append(message.id)
+        db.commit()
+    for message_id in closed:
+        update_after_metadata_change(agent_id, message_id)
+        await emit_metadata_update(agent_id, message_id)
+
+
+def _subagent(db: Session, agent_id: str, claude_id: str) -> Agent | None:
+    """The row of a subagent by Claude Code's id for it."""
+    return db.query(Agent).filter(
+        Agent.parent_id == agent_id, Agent.is_subagent.is_(True), Agent.claude_agent_id == claude_id,
+    ).order_by(Agent.created_at.desc()).first()
+
+
+def _subagent_started(ad, agent_id: str, claude_id: str, description: str) -> None:
+    """Show a subagent, or show it again: a finished one goes on under the same
+    id when the agent sends it another message."""
+    from websocket import emit_agent_update
+    with SessionLocal() as db:
+        sub = _subagent(db, agent_id, claude_id)
+        if not sub:
+            sub = Agent(
+                project=db.get(Agent, agent_id).project,
+                name=description[:60] or f"subagent-{claude_id[:8]}",
+                mode=AgentMode.AUTO,
+                cli_sync=True,
+                parent_id=agent_id,
+                is_subagent=True,
+                claude_agent_id=claude_id,
+            )
+            db.add(sub)
+        sub.status = AgentStatus.IDLE
+        db.commit()
+        ad._known_subagents.setdefault(agent_id, {})[claude_id] = {
+            "agent_id": sub.id, "last_size": 0, "idle_polls": 0,
+        }
+        ad._emit(emit_agent_update(sub.id, "IDLE", sub.project))
+        logger.info("SubagentStart hook: subagent %s (%s) of parent %s", sub.id, sub.name, agent_id[:8])
+
+
+async def _subagent_stopped(ad, agent_id: str, claude_id: str, body: dict) -> bool:
+    """Import what a subagent wrote and mark it STOPPED. False if there is no
+    such subagent. The database knows it, not only ad._known_subagents: that is
+    empty after a restart of the backend and after a compaction of the agent."""
+    from agent_dispatcher import _parse_session_turns
+    from display_writer import flush_agent
+    transcript = body.get("agent_transcript_path") or ""
+    turns = await asyncio.to_thread(_parse_session_turns, transcript) if os.path.isfile(transcript) else []
+    with SessionLocal() as db:
+        sub = _subagent(db, agent_id, claude_id)
+        if not sub:
+            return False
+        imported = db.query(Message).filter(Message.agent_id == sub.id).count()
+        ad._import_turns_as_messages_deduped(db, sub.id, turns[imported:])
+        said = body.get("last_assistant_message")
+        if said:
+            sub.last_message_preview = str(said if isinstance(said, str) else said.get("content", ""))[:200]
+        ad.stop_agent_cleanup(db, sub, "", kill_tmux=False, add_message=False, cancel_tasks=False)
+        db.commit()
+        flush_agent(sub.id)
+        logger.info("SubagentStop hook: marked subagent %s STOPPED", sub.id)
+    return True
+
+
 @router.post("/api/hooks/agent-tool-activity")
 async def hook_agent_tool_activity(request: Request):
     """Receive PreToolUse/PostToolUse hooks — broadcast tool activity to frontend.
@@ -957,10 +1053,8 @@ async def hook_agent_tool_activity(request: Request):
         tool_name = body.get("tool_name", "")
         phase = "end"
         is_error = hook_event == "PostToolUseFailure"
-        tool_input = body.get("tool_input")
-        tool_output = body.get("tool_output") or body.get("tool_error") or None
-        await emit_tool_activity(agent_id, tool_name, phase, tool_input=tool_input,
-                                  tool_output=tool_output, is_error=is_error)
+        await emit_tool_activity(agent_id, tool_name, phase, tool_input=body.get("tool_input"),
+                                 tool_output=body.get("error") if is_error else None, is_error=is_error)
         # Notify dropbox sync of write-like tool completions
         if (hook_event == "PostToolUse"
                 and not is_error
@@ -973,67 +1067,8 @@ async def hook_agent_tool_activity(request: Request):
             asyncio.ensure_future(_show_edit(request, pm.outside, agent_id, body))
         elif pm and tool_name == "Bash":
             asyncio.ensure_future(_show_result(pm.outside, agent_id, body))
-        # Backfill interactive card answers from PostToolUse
-        if tool_name in ("AskUserQuestion", "ExitPlanMode") and tool_output:
-            tool_use_id = body.get("tool_use_id", "")
-            if tool_use_id:
-                from database import SessionLocal as _SL
-                _db = _SL()
-                try:
-                    # Check if agent has skip_permissions (auto-approval)
-                    _ag = _db.get(Agent, agent_id)
-                    is_auto = bool(_ag and _ag.skip_permissions) if _ag else False
-
-                    # Find ALL card messages with this tool_use_id and patch any
-                    # that still have answer=None.
-                    _answer_text = str(tool_output)[:500]
-                    _patched_any = False
-                    _msgs = _db.query(Message).filter(
-                        Message.agent_id == agent_id,
-                        Message.tool_use_id == tool_use_id,
-                    ).order_by(Message.created_at.desc()).all()
-                    for _msg in _msgs:
-                        try:
-                            _meta = json.loads(_msg.meta_json)
-                        except (json.JSONDecodeError, TypeError):
-                            logger.debug("Malformed meta_json for message %s", _msg.id)
-                            continue
-                        _msg_changed = False
-                        for _item in _meta.get("interactive", []):
-                            if _item.get("tool_use_id") != tool_use_id:
-                                continue
-                            if _item.get("answer") is not None:
-                                # Already answered (e.g. JSONL had tool_result).
-                                # Still tag auto_approved if missing.
-                                if is_auto and not _item.get("auto_approved"):
-                                    _item["auto_approved"] = True
-                                    _msg_changed = True
-                                continue
-                            _item["answer"] = _answer_text
-                            if is_auto:
-                                _item["auto_approved"] = True
-                            from jsonl_parser import derive_selected_index
-                            derive_selected_index(_item)
-                            _msg_changed = True
-                        if _msg_changed:
-                            _msg.meta_json = json.dumps(_meta)
-                            _patched_any = True
-                    if _patched_any:
-                        _db.commit()
-                        # Re-read and emit for each patched message
-                        for _msg in _msgs:
-                            try:
-                                _meta = json.loads(_msg.meta_json)
-                            except (json.JSONDecodeError, TypeError):
-                                logger.debug("Malformed meta_json for message %s", _msg.id)
-                                continue
-                            for _item in _meta.get("interactive", []):
-                                if _item.get("tool_use_id") == tool_use_id and _item.get("answer") == _answer_text:
-                                    from websocket import emit_metadata_update
-                                    await emit_metadata_update(agent_id, _msg.id)
-                                    break
-                finally:
-                    _db.close()
+        if tool_name in ("AskUserQuestion", "ExitPlanMode"):
+            await _close_card(agent_id, body)
     # --- Subagent lifecycle ---
     elif hook_event == "SubagentStart":
         agent_type = body.get("agent_type", "subagent")
@@ -1044,46 +1079,10 @@ async def hook_agent_tool_activity(request: Request):
                                   tool_input={"description": desc} if desc else None)
         # Create Agent record immediately so UI shows the subagent
         sub_agent_id = body.get("agent_id", "")
-        if not sub_agent_id:
-            logger.warning("SubagentStart hook: no agent_id in body for parent %s", agent_id[:8])
-        elif not ad:
-            logger.warning("SubagentStart hook: no agent_dispatcher for parent %s", agent_id[:8])
         if ad and sub_agent_id:
-            from database import SessionLocal as _SL
-            from models import Agent as _Agent, AgentMode as _AM, AgentStatus as _AS
-            from websocket import emit_agent_update as _eau
-            _db = _SL()
-            try:
-                # Look up parent to get project name
-                _parent = _db.get(Agent, agent_id)
-                _project_name = _parent.project if _parent else ""
-                _name = desc[:60] or f"subagent-{sub_agent_id[:8]}"
-                _sub = _Agent(
-                    project=_project_name,
-                    name=_name,
-                    mode=_AM.AUTO,
-                    status=_AS.IDLE,
-                    cli_sync=True,
-                    parent_id=agent_id,
-                    is_subagent=True,
-                    claude_agent_id=sub_agent_id,
-                )
-                _db.add(_sub)
-                _db.commit()
-                # Register in known_subagents
-                known = ad._known_subagents.setdefault(agent_id, {})
-                known[sub_agent_id] = {
-                    "agent_id": _sub.id,
-                    "last_size": 0,
-                    "idle_polls": 0,
-                }
-                ad._emit(_eau(_sub.id, "IDLE", _project_name))
-                logger.info(
-                    "SubagentStart hook: created subagent %s (%s) for parent %s",
-                    _sub.id, _name, agent_id[:8],
-                )
-            finally:
-                _db.close()
+            _subagent_started(ad, agent_id, sub_agent_id, desc)
+        else:
+            logger.warning("SubagentStart hook: no agent_id in body, or no dispatcher, for parent %s", agent_id[:8])
     elif hook_event == "SubagentStop":
         agent_type = body.get("agent_type", "subagent")
         tool_name = f"Agent:{agent_type}"
@@ -1091,73 +1090,22 @@ async def hook_agent_tool_activity(request: Request):
         await emit_tool_activity(agent_id, tool_name, phase, tool_output="done")
         # Final import of subagent messages + mark STOPPED
         sub_agent_id = body.get("agent_id", "")
-        last_msg = body.get("last_assistant_message", "")
-        transcript_path = body.get("agent_transcript_path", "")
-        if not sub_agent_id:
-            logger.warning("SubagentStop hook: no agent_id in body for parent %s", agent_id[:8])
-        elif not ad:
-            logger.warning("SubagentStop hook: no agent_dispatcher for parent %s", agent_id[:8])
-        if ad and sub_agent_id:
-            from database import SessionLocal as _SL
-            from agent_dispatcher import _parse_session_turns
-            from websocket import emit_agent_update as _eau
-            known = ad._known_subagents.get(agent_id, {})
-            info = known.get(sub_agent_id)
-            if not info:
-                logger.warning(
-                    "SubagentStop hook: unknown subagent %s for parent %s (known: %s)",
-                    sub_agent_id[:12], agent_id[:8], list(known.keys()),
-                )
-                # The compaction's own summary fork never sends SubagentStart
-                # and returns a <summary> block (CC extracts it the same way);
-                # other unknown stops (e.g. ~30s agent_summary forks of a
-                # background agent) don't. An applied compaction sends
-                # PostCompact within ~3s of the fork; a summary precompute
-                # never does — release the hold if nothing follows.
-                _hold = _idle_compact_holds.get(agent_id)
-                if _hold is not None and "<summary>" in (last_msg or ""):
-                    asyncio.ensure_future(_idle_compact_watchdog(
-                        ad, agent_id, _hold, _IDLE_COMPACT_FORK_GRACE_S,
-                        "compaction fork finished, no PostCompact",
-                    ))
-            if info:
-                sub_db_id = info["agent_id"]
-                _db = _SL()
-                try:
-                    # Final parse of subagent JSONL if transcript path available
-                    if transcript_path and os.path.isfile(transcript_path):
-                        turns = _parse_session_turns(transcript_path)
-                        existing_count = _db.query(Message).filter(
-                            Message.agent_id == sub_db_id,
-                        ).count()
-                        if len(turns) > existing_count:
-                            ad._import_turns_as_messages_deduped(
-                                _db, sub_db_id, turns[existing_count:],
-                            )
-                    sub_ag = _db.get(Agent, sub_db_id)
-                    if sub_ag and sub_ag.status == AgentStatus.IDLE:
-                        if last_msg:
-                            _preview = str(last_msg)[:200] if isinstance(last_msg, str) else str(last_msg.get("content", ""))[:200]
-                            sub_ag.last_message_preview = _preview
-                        ad.stop_agent_cleanup(
-                            _db, sub_ag, "",
-                            kill_tmux=False, add_message=False,
-                            cancel_tasks=False,
-                        )
-                        _db.commit()
-                        _project_name = sub_ag.project or ""
-                        ad._emit(_eau(sub_db_id, "STOPPED", _project_name))
-                        # Flush the subagent's "stopped" sys message to its
-                        # display file. flush_agent auto-emits new_message,
-                        # so no explicit _enm needed.
-                        from display_writer import flush_agent as _sub_flush
-                        _sub_flush(sub_db_id)
-                        logger.info(
-                            "SubagentStop hook: marked subagent %s STOPPED",
-                            sub_db_id,
-                        )
-                finally:
-                    _db.close()
+        if not (ad and sub_agent_id):
+            logger.warning("SubagentStop hook: no agent_id in body, or no dispatcher, for parent %s", agent_id[:8])
+        elif not await _subagent_stopped(ad, agent_id, sub_agent_id, body):
+            logger.warning("SubagentStop hook: unknown subagent %s for parent %s", sub_agent_id[:12], agent_id[:8])
+            # The compaction's own summary fork never sends SubagentStart
+            # and returns a <summary> block (CC extracts it the same way);
+            # other unknown stops (e.g. ~30s agent_summary forks of a
+            # background agent) don't. An applied compaction sends
+            # PostCompact within ~3s of the fork; a summary precompute
+            # never does — release the hold if nothing follows.
+            _hold = _idle_compact_holds.get(agent_id)
+            if _hold is not None and "<summary>" in (body.get("last_assistant_message") or ""):
+                asyncio.ensure_future(_idle_compact_watchdog(
+                    ad, agent_id, _hold, _IDLE_COMPACT_FORK_GRACE_S,
+                    "compaction fork finished, no PostCompact",
+                ))
     # --- Context compaction ---
     # Not of a subagent: that has its own context and transcript. The main
     # agent goes on as it is, and may be waiting for the user while a workflow
@@ -1496,14 +1444,15 @@ async def _decide_permission(request: Request, body: dict) -> dict:
     finally:
         db.close()
 
-    # One card is enough: the safety hook also asks (hook_agent_outside_change).
-    decision, reason = "allow", None
-    if not await asyncio.to_thread(outside_changes.hook_asks, tool_name, tool_input, body.get("cwd") or ""):
-        decision, reason = await _ask_permission(
-            request, pm, agent_id, agent_name, agent_project, tool_name, tool_input)
+    allowed = {"hookSpecificOutput": {"hookEventName": "PreToolUse", "permissionDecision": "allow"}}
+    # One card is enough: the safety hook also asks, and decides (hook_agent_outside_change).
+    if await asyncio.to_thread(outside_changes.hook_asks, tool_name, tool_input, body.get("cwd") or ""):
+        return allowed
+    decision, reason = await _ask_permission(
+        request, pm, agent_id, agent_name, agent_project, tool_name, tool_input)
     if decision == "allow":
         pm.begin_call(agent_id, body.get("tool_use_id", ""), tool_name)
-        return {"hookSpecificOutput": {"hookEventName": "PreToolUse", "permissionDecision": "allow"}}
+        return allowed
     return {"hookSpecificOutput": {
         "hookEventName": "PreToolUse",  # without it Claude Code ignores the reply and runs the call
         "permissionDecision": "deny",
@@ -1729,6 +1678,7 @@ async def hook_agent_outside_change(request: Request):
         pm.outside.allowed_before, agent_id, call_id, tool_input["command"], changes)
     if card:
         logger.info("hook_agent_outside_change: %s of agent %s was allowed on card %s", call_id, agent_id[:8], card)
+        pm.begin_call(agent_id, call_id, tool_name)
         return {"allow": True}
     review = await asyncio.to_thread(outside_changes.review, tool_input["command"], changes)
     if not has_card and pm.outside.check_again(agent_id, changes):
@@ -1751,6 +1701,7 @@ async def hook_agent_outside_change(request: Request):
             f"{reason or 'The user said no'}. Nothing was changed. Don't do it in another way; go on without it, or "
             "tell the user why it is needed. If they say what should stay, run the command again without that.")}
     pm.outside.allow(agent_id, call_id, tool_input["command"], changes)
+    pm.begin_call(agent_id, call_id, tool_name)
     return {"allow": True}
 
 
@@ -1817,16 +1768,15 @@ async def respond_permission(
         raise HTTPException(status_code=500, detail="Permission manager not available")
 
     pending = pm.get(request_id)
-    if pending and pending.outside and decision == "allow_always":
-        decision = "deny"  # an older page sends that for the second of two options
-    elif decision == "allow_always":
-        tool_name = body.get("tool_name", "")
-        if tool_name:
-            pm.add_always_allow(agent_id, tool_name)
-    actual_decision = "allow" if decision in ("allow", "allow_always") else "deny"
-
-    if not pm.respond(request_id, actual_decision, reason, updated_input=updated_input):
+    if not pending or pending.agent_id != agent_id:
         raise HTTPException(status_code=404, detail="Permission request not found or already resolved")
+    if decision == "allow_always":
+        if pending.outside:
+            decision = "deny"  # an older page sends that for the second of two options
+        else:
+            pm.add_always_allow(agent_id, pending.tool_name)
+    actual_decision = "allow" if decision in ("allow", "allow_always") else "deny"
+    pm.respond(request_id, actual_decision, reason, updated_input=updated_input)
 
     # Patch the persisted interactive card with the decision
     _perm_msg = db.query(Message).filter(
@@ -2289,13 +2239,10 @@ async def hook_agent_session_start(request: Request):
     try:
         cwd_real = os.path.realpath(cwd)
         from routers.projects import active_projects
-        projects = active_projects(_db)
-        matched_proj = None
-        for p in projects:
-            proj_real = os.path.realpath(p.path)
-            if cwd_real == proj_real or cwd_real.startswith(proj_real + "/"):
-                matched_proj = p
-                break
+        # Of two projects, one in the folder of the other, the inner one is meant.
+        matched_proj = max(
+            (p for p in active_projects(_db) if (cwd_real + "/").startswith(os.path.realpath(p.path) + "/")),
+            key=lambda p: len(os.path.realpath(p.path)), default=None)
         if not matched_proj:
             logger.info("SessionStart hook: session %s cwd %s doesn't match any project",
                         session_id[:12], cwd)
@@ -2369,23 +2316,6 @@ async def hook_agent_session_start(request: Request):
                 "SessionStart hook: session %s in project %s not in tmux — rejected entry recorded",
                 session_id[:12], matched_proj.name,
             )
-            return {}
-
-        # If pane already owned by active agent → rotation signal
-        pane_owner = _db.query(Agent).filter(
-            Agent.tmux_pane == tmux_pane,
-            Agent.status.notin_([AgentStatus.STOPPED, AgentStatus.ERROR]),
-        ).first()
-        if pane_owner:
-            from route_helpers import session_signal_path
-            signal_path = session_signal_path(pane_owner.id)
-            try:
-                with open(signal_path, "w") as f:
-                    f.write(session_id)
-                logger.info("SessionStart hook: pane %s owned by %s — rotation signal for %s",
-                            tmux_pane, pane_owner.id[:8], session_id[:12])
-            except OSError as e:
-                logger.warning("SessionStart hook: rotation signal failed: %s", e)
             return {}
     finally:
         _db.close()

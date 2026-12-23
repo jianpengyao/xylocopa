@@ -28,7 +28,7 @@ import {
   clog,
 } from "../lib/api";
 import { useAgents, useAgentsSeeded } from "../contexts/AgentsContext";
-import { useFolders } from "../contexts/FoldersContext";
+import { useFolders, useFoldersActions } from "../contexts/FoldersContext";
 import { useWsEvent } from "../hooks/useWebSocket";
 import BotIcon from "../components/BotIcon";
 import HeaderPopover from "../components/HeaderPopover";
@@ -231,6 +231,8 @@ export default function ProjectDetailPage({ theme, onToggleTheme }) {
   const visible = usePageVisible();
   // Read shared folder list from context — no per-mount fetchAllFolders.
   const { folders, seeded: foldersSeeded } = useFolders();
+  const { refetch: refetchFolders } = useFoldersActions();
+  const renamed = useRef(null); // { from, folders } until the list and the address have the new name
 
   // Remember last-viewed project so the tab bar can auto-navigate back.
   // Clear returnedFrom since the user is actively viewing a project.
@@ -528,6 +530,8 @@ export default function ProjectDetailPage({ theme, onToggleTheme }) {
         }
       } catch { /* ignore localStorage errors */ }
 
+      renamed.current = { from: name, folders };
+
       // Notify other open panes (split-screen, AgentsPage in another
       // route stack) so their lists invalidate and refetch.
       window.dispatchEvent(new CustomEvent("projects-data-changed"));
@@ -549,12 +553,15 @@ export default function ProjectDetailPage({ theme, onToggleTheme }) {
   // owns the /api/projects fetch + 10s polling). Agents come from
   // AgentsContext. ProjectDetailPage owns nothing list-shaped — only the
   // per-project stats and bookmarks endpoints, which are scoped to `name`.
+  const shownName = useRef(name);
+  shownName.current = name;
   const loadData = useCallback(async () => {
     try {
       const [stats, bookmarkList] = await Promise.all([
         fetchTaskCounts(name).catch(() => null),
         fetchProjectBookmarks(name).catch(() => []),
       ]);
+      if (shownName.current !== name) return; // another project was opened meanwhile
       if (stats) setProjectStats(stats);
       const fresh = bookmarkList || [];
       setBookmarks(fresh);
@@ -580,6 +587,7 @@ export default function ProjectDetailPage({ theme, onToggleTheme }) {
   useEffect(() => {
     const folder = folders.find((f) => f.name === name);
     if (folder) {
+      renamed.current = null;
       setProject(folder);
       const cached = projectDetailCache.get(name);
       projectDetailCache.set(name, {
@@ -589,7 +597,8 @@ export default function ProjectDetailPage({ theme, onToggleTheme }) {
       });
       return;
     }
-    if (foldersSeeded) {
+    const { from, folders: oldList } = renamed.current || {};
+    if (foldersSeeded && name !== from && folders !== oldList) {
       navigate("/projects", { replace: true });
     }
   }, [folders, foldersSeeded, name, navigate]);
@@ -752,25 +761,15 @@ export default function ProjectDetailPage({ theme, onToggleTheme }) {
     }
   }, [name, showToast]);
 
-  const handleEmojiSelect = useCallback(async (char) => {
-    setProject((prev) => prev ? { ...prev, emoji: char } : prev);
+  // `char` is null for the default icon.
+  const saveEmoji = useCallback(async (char) => {
     try {
       await updateProjectSettings(name, { emoji: char });
-      showToast(`Icon updated to ${char}`);
+      setProject((prev) => prev ? { ...prev, emoji: char } : prev);
+      showToast(char ? `Icon updated to ${char}` : "Icon reset to default");
       window.dispatchEvent(new CustomEvent("projects-data-changed"));
     } catch (err) {
       showToast(err.message || "Failed to save icon", "error");
-    }
-  }, [name, showToast]);
-
-  const handleEmojiClear = useCallback(async () => {
-    setProject((prev) => prev ? { ...prev, emoji: null } : prev);
-    try {
-      await updateProjectSettings(name, { emoji: null });
-      showToast("Icon reset to default");
-      window.dispatchEvent(new CustomEvent("projects-data-changed"));
-    } catch (err) {
-      showToast(err.message || "Failed to reset icon", "error");
     }
   }, [name, showToast]);
 
@@ -907,7 +906,7 @@ export default function ProjectDetailPage({ theme, onToggleTheme }) {
     () => filtered.filter((a) => selected.has(a.id) && (a.status === "STOPPED" || a.status === "ERROR")),
     [filtered, selected],
   );
-  const allSelected = filtered.length > 0 && selected.size === filtered.length;
+  const allSelected = filtered.length > 0 && filtered.every((a) => selected.has(a.id));
   const selectAll = useCallback(() => setSelected(new Set(filtered.map((a) => a.id))), [filtered]);
   const deselectAll = useCallback(() => setSelected(new Set()), []);
 
@@ -972,7 +971,7 @@ export default function ProjectDetailPage({ theme, onToggleTheme }) {
     try {
       await createProject({ name });
       showToast("Project activated!");
-      await loadData();
+      await refetchFolders();
     } catch (err) {
       showToast("Activate failed: " + err.message, "error");
     } finally {
@@ -986,7 +985,7 @@ export default function ProjectDetailPage({ theme, onToggleTheme }) {
     try {
       await archiveProjectApi(name);
       showToast("Project archived");
-      await loadData();
+      await refetchFolders();
     } catch (err) {
       showToast("Archive failed: " + err.message, "error");
     } finally {
@@ -1000,6 +999,8 @@ export default function ProjectDetailPage({ theme, onToggleTheme }) {
     try {
       await deleteProjectApi(name);
       projectDetailCache.invalidate(name);
+      window.dispatchEvent(new CustomEvent("projects-data-changed"));
+      window.dispatchEvent(new CustomEvent("agents-data-changed"));
       navigate("/projects", { replace: true });
     } catch (err) {
       showToast("Delete failed: " + err.message, "error");
@@ -1626,13 +1627,13 @@ export default function ProjectDetailPage({ theme, onToggleTheme }) {
           project={name}
           onClose={() => { setDiffData(null); setClaudeMdReady(false); discardClaudeMd(name).catch(() => {}); }}
           onApplied={(lines, error) => {
+            if (error) { // what the user has edited stays open
+              showToast("Apply failed: " + error, "error");
+              return;
+            }
             setDiffData(null);
             setClaudeMdReady(false);
-            if (error) {
-              showToast("Apply failed: " + error, "error");
-            } else {
-              showToast(`CLAUDE.md updated (${lines} lines)`);
-            }
+            showToast(`CLAUDE.md updated (${lines} lines)`);
           }}
         />
       )}
@@ -1691,8 +1692,8 @@ export default function ProjectDetailPage({ theme, onToggleTheme }) {
         <EmojiPicker
           current={project?.emoji || null}
           anchorRect={emojiAnchorRect}
-          onSelect={handleEmojiSelect}
-          onClear={handleEmojiClear}
+          onSelect={saveEmoji}
+          onClear={() => saveEmoji(null)}
           onClose={closeEmojiPicker}
         />
       )}

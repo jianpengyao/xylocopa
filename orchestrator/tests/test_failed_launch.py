@@ -68,6 +68,24 @@ async def test_claude_does_not_work_on_unseen_after_a_failed_launch(
 
 
 @pytest.mark.anyio
+async def test_a_launch_that_fails_because_tmux_hangs_is_marked_as_failed(
+        db_session, dispatcher, starting, tmp_path, monkeypatch):
+    """The agent stayed "starting", and later its task counted as done."""
+    def hangs(command, **kwargs):
+        raise subprocess.TimeoutExpired(command, kwargs.get("timeout"))
+
+    monkeypatch.setattr("agent_dispatcher.capture_tmux_pane", lambda pane: "? for shortcuts")
+    monkeypatch.setattr("agent_dispatcher._build_tmux_claude_map", lambda: {starting.tmux_pane: {"is_orchestrator": False}})
+    monkeypatch.setattr("agent_dispatcher.send_tmux_message", lambda pane, text: False)
+    monkeypatch.setattr("subprocess.run", hangs)
+    await _launch_tmux_background(dispatcher, starting.id, starting.tmux_pane, "Fix the tables", str(tmp_path))
+    monkeypatch.undo()
+    db_session.expire_all()
+    assert starting.status == AgentStatus.ERROR
+    assert db_session.get(Task, "task1").status == TaskStatus.INBOX
+
+
+@pytest.mark.anyio
 @pytest.mark.parametrize("pane_is_left", [True, False])
 async def test_a_restart_ends_agents_that_were_starting(db_session, dispatcher, starting, launches, monkeypatch, pane_is_left):
     """The launch is lost with the old process. The agent said "starting" for

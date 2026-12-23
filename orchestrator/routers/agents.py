@@ -1,6 +1,7 @@
 """Agent routes — create, launch, list, update, messages, interactive answers."""
 
 import asyncio
+import glob
 import json
 import logging
 import os
@@ -19,6 +20,7 @@ from sqlalchemy.orm import Session
 
 import card_text
 import hook_auth
+from asset_index import iso_utc
 from config import CC_MODEL, DISPLAY_DIR, PORT, VALID_MODELS
 from database import get_db
 from models import (
@@ -27,9 +29,9 @@ from models import (
 )
 from plat import platform as _platform
 from outside_changes import HOOK_ARGUMENTS
-from project_programs import AGENT_SETTINGS, require_allowed
+from project_programs import AGENT_SETTINGS, require_allowed, settings_not_its_own
 from project_scaffolder import link_out_of_project
-from settings_file import update_json
+from settings_file import update_claude_settings, update_json
 from schemas import (
     AgentBrief, AgentCreate, AgentInsightSuggestionOut, AgentOut,
     DisplayEntry, PreSentDisplayResponse, SentDisplayResponse,
@@ -306,7 +308,7 @@ def _write_agent_hooks_config(project_path: str, approve_mcp_servers: bool = Fal
     without its own dialog. Only for a project whose programs the user has
     allowed (project_programs.py).
     """
-    if link_out_of_project(project_path, AGENT_SETTINGS):
+    if settings_not_its_own(project_path):
         logger.warning("No hooks written in %s: %s is a link out of the project", project_path, AGENT_SETTINGS)
         return  # require_allowed() refuses every launch here
     own_hooks = _agent_hooks()
@@ -398,7 +400,7 @@ def _write_global_session_hook():
         hooks["SessionStart"] = [*_without_own_session_hook(before), own]
         return hooks["SessionStart"] != before
 
-    update_json(os.path.expanduser("~/.claude/settings.json"), change)
+    update_claude_settings(change)
 
 
 def _preflight_claude_project(project_path: str):
@@ -426,8 +428,6 @@ def _preflight_claude_project(project_path: str):
     - ~/.claude/settings.json     — global settings (permissions, cleanup)
     - .claude/settings.local.json — agent hooks + MCP approval
     """
-    from config import CLAUDE_HOME
-
     # --- 1. ~/.claude.json (global state + per-project trust) ---
     def skip_dialogs(state: dict):
         project = state.setdefault("projects", {}).setdefault(project_path, {})
@@ -454,7 +454,7 @@ def _preflight_claude_project(project_path: str):
         settings["cleanupPeriodDays"] = 36500  # prevent session cleanup
         return settings != before
 
-    update_json(os.path.join(CLAUDE_HOME, "settings.json"), set_flags)
+    update_claude_settings(set_flags)
 
     # --- 3. .claude/settings.local.json (agent hooks, dialog 7) ---
     _write_agent_hooks_config(project_path, approve_mcp_servers=True)
@@ -470,7 +470,7 @@ def drop_blanket_trust():
     Runs once, when existing projects get their own permissions
     (project_programs.allow_existing).
     """
-    from config import CLAUDE_HOME, PROJECTS_DIR
+    from config import PROJECTS_DIR
 
     def untrust_projects_dir(data: dict):
         entry = data.get("projects", {}).get(PROJECTS_DIR or "", {})
@@ -478,8 +478,7 @@ def drop_blanket_trust():
         return entry.pop("hasTrustDialogAccepted", None)
 
     update_json(os.path.expanduser("~/.claude.json"), untrust_projects_dir)
-    update_json(os.path.join(CLAUDE_HOME, "settings.json"),
-                lambda data: data.pop("enableAllProjectMcpServers", None))
+    update_claude_settings(lambda data: data.pop("enableAllProjectMcpServers", None))
 
 
 # ---------------------------------------------------------------------------
@@ -668,7 +667,7 @@ async def launch_tmux_agent(request: Request, db: Session = Depends(get_db)):
     """
     body = await request.json()
     project_name = body.get("project")
-    prompt = body.get("prompt", "").strip()
+    prompt = (body.get("prompt") or "").strip()
     model = body.get("model")
     effort = body.get("effort")
     worktree = body.get("worktree")
@@ -689,6 +688,8 @@ async def launch_tmux_agent(request: Request, db: Session = Depends(get_db)):
         raise HTTPException(status_code=400, detail="Project is required")
 
     proj = get_project_or_404(db, project_name)
+    if proj.archived:
+        raise HTTPException(status_code=400, detail="Cannot create agents for archived projects — activate first")
     if not os.path.isdir(proj.path):
         raise HTTPException(status_code=400, detail="Project directory not found on disk")
 
@@ -699,7 +700,7 @@ async def launch_tmux_agent(request: Request, db: Session = Depends(get_db)):
     tmux_session = tmux_session_name(agent_hex)
 
     # Resolve worktree name: "auto" → GPT-generated branch name
-    if worktree == "auto" and prompt:
+    if worktree == "auto":
         worktree = _generate_worktree_name_local(prompt)
 
     await require_allowed(proj, worktree)
@@ -1061,22 +1062,6 @@ async def _launch_tmux_background(
             agent = db.get(Agent, agent_id)
             if not agent or agent.status == AgentStatus.STOPPED:
                 return
-            # Final guard: verify no other agent grabbed this session
-            # in the meantime (race protection)
-            existing = db.query(Agent).filter(
-                Agent.session_id == session_id,
-                Agent.id != agent_id,
-            ).first()
-            if existing:
-                logger.warning(
-                    "Session %s already owned by agent %s — "
-                    "cannot assign to agent %s",
-                    session_id[:12], existing.id, agent_id,
-                )
-                _mark_error(
-                    "Session %s already owned by another agent" % session_id[:12]
-                )
-                return
             agent.session_id = session_id
             # Status stays STARTING — sync_engine flips it to EXECUTING
             # when it sees the first user turn in JSONL. Writing IDLE
@@ -1087,10 +1072,10 @@ async def _launch_tmux_background(
             try:
                 db.commit()
             except IntegrityError:
-                # UNIQUE constraint on session_id — another agent raced us
+                # UNIQUE constraint on session_id
                 db.rollback()
                 _mark_error(
-                    "Session %s UNIQUE constraint violation" % session_id[:12]
+                    "Session %s already owned by another agent" % session_id[:12]
                 )
                 return
         finally:
@@ -1128,6 +1113,19 @@ async def scan_agents(request: Request, db: Session = Depends(get_db)):
     return {"ok": True}
 
 
+def _recover_from_error(db: Session, ad, agent: Agent) -> bool:
+    """ERROR→IDLE, so that the sync loop doesn't end at once. Only for the user's
+    explicit wake-up; hooks calling wake_sync() don't recover an agent."""
+    if agent.status != AgentStatus.ERROR:
+        return False
+    agent.status = AgentStatus.IDLE
+    db.commit()
+    from websocket import emit_agent_update
+    ad._emit(emit_agent_update(agent.id, "IDLE", agent.project))
+    logger.info("wake-sync: recovered agent %s from ERROR → IDLE", agent.id[:8])
+    return True
+
+
 @router.post("/api/agents/wake-sync-all")
 async def wake_all_agent_syncs(request: Request, db: Session = Depends(get_db)):
     """Wake sync loops for all active (non-STOPPED) agents.
@@ -1141,29 +1139,15 @@ async def wake_all_agent_syncs(request: Request, db: Session = Depends(get_db)):
         raise HTTPException(status_code=503, detail="Dispatcher not ready")
     active = db.query(Agent).filter(Agent.status != AgentStatus.STOPPED).all()
 
-    # Phase 1: recover ERROR agents (matches individual wake-sync)
-    recovered_ids: list[str] = []
-    for agent in active:
-        if agent.status == AgentStatus.ERROR:
-            agent.status = AgentStatus.IDLE
-            agent.error_message = None
-            recovered_ids.append(agent.id)
-    if recovered_ids:
-        db.commit()
-        from websocket import emit_agent_update
-        for aid in recovered_ids:
-            ag = db.get(Agent, aid)
-            if ag:
-                ad._emit(emit_agent_update(ag.id, "IDLE", ag.project))
-        logger.info("wake-sync-all: recovered %d ERROR agents", len(recovered_ids))
+    recovered = sum(_recover_from_error(db, ad, agent) for agent in active)
 
-    # Phase 2: wake / restart sync loops + dispatch any queued messages
+    # Wake / restart sync loops + dispatch any queued messages
     woken = 0
     for agent in active:
         asyncio.ensure_future(ad.dispatch_pending_message(agent.id, delay=0))
         if ad.wake_sync(agent.id):
             woken += 1
-    return {"ok": True, "woken": woken, "recovered": len(recovered_ids), "total": len(active)}
+    return {"ok": True, "woken": woken, "recovered": recovered, "total": len(active)}
 
 
 # ---- Unlinked (detected) sessions ----
@@ -1611,80 +1595,63 @@ async def convert_and_adopt_unlinked_session(
     return AgentOut.model_validate(agent)
 
 
+# Where hooks/session-start.sh leaves its events while the backend doesn't run.
+PENDING_UNLINKED_DIR = "/tmp/xy-pending-unlinked"
+
+
 def _do_replay_pending_unlinked(db: Session) -> dict:
     """Replay SessionStart events the hook stashed when backend was offline.
 
-    Reads /tmp/xy-pending-unlinked/, applies a liveness check + the same
-    guards as the live hook path (routers/hooks.py:1242-1318), and promotes
+    Reads PENDING_UNLINKED_DIR, applies a liveness check + the same guards as
+    the live hook path (agent_session_start in routers/hooks.py), and promotes
     valid events into BACKUP_DIR/unlinked-sessions/ via the same
-    _write_unlinked_entry() used by the live path. Stash files are deleted
-    on success or skip.
+    _write_unlinked_entry() used by the live path. Every stash file is looked
+    at once and deleted.
 
     Used by both the manual HTTP refresh path and the lifespan startup
     handler in main.py — lets entries surface without a manual click after
     a restart.
     """
-    from agent_dispatcher import (
-        _build_tmux_claude_map,
-        _write_rejected_unlinked_entry,
-        _write_unlinked_entry,
-    )
-    from plat import platform as _platform
+    from agent_dispatcher import _build_tmux_claude_map
     from routers.projects import active_projects
-    from route_helpers import session_signal_path
 
-    stash_dir = "/tmp/xy-pending-unlinked"
-    if not os.path.isdir(stash_dir):
-        return {"ok": True, "replayed": 0, "rotated": 0, "rejected": 0, "skipped": 0}
+    counts = {"replayed": 0, "rotated": 0, "rejected": 0, "skipped": 0}
+    if not os.path.isdir(PENDING_UNLINKED_DIR):
+        return {"ok": True, **counts}
 
-    projects = active_projects(db)
-    project_reals = [(p, os.path.realpath(p.path)) for p in projects]
+    project_reals = [(p, os.path.realpath(p.path)) for p in active_projects(db)]
     # Build pane → live-claude map once. Used to drop stash entries whose
     # pane is dead or whose session_id has rotated past the stashed value.
     pane_map = _build_tmux_claude_map()
 
-    replayed = rotated = rejected = skipped = 0
-    for fname in os.listdir(stash_dir):
+    for fname in os.listdir(PENDING_UNLINKED_DIR):
         if not fname.endswith(".json"):
             continue
-        fpath = os.path.join(stash_dir, fname)
+        fpath = os.path.join(PENDING_UNLINKED_DIR, fname)
         try:
             with open(fpath) as f:
                 ev = json.load(f)
         except (OSError, json.JSONDecodeError):
-            _safe_unlink(fpath)
-            continue
+            ev = {}
+        if (ev.get("session_id") or "").strip() and (ev.get("cwd") or "").strip():
+            counts[_replay_session_start(db, ev, project_reals, pane_map)] += 1
+        _safe_unlink(fpath)
 
-        sid = (ev.get("session_id") or "").strip()
-        cwd = (ev.get("cwd") or "").strip()
-        pane = (ev.get("tmux_pane") or "").strip()
-        if not sid or not cwd:
-            _safe_unlink(fpath)
-            continue
+    if any(counts.values()):
+        logger.info("replay_pending_unlinked: %s", counts)
+    return {"ok": True, **counts}
 
-        # Pane-less stash entry: surface as rejected if cwd is in a project.
-        # Mirrors the live hook path so non-tmux claude detections don't
-        # vanish when backend was offline at session start.
-        if not pane:
-            cwd_real = os.path.realpath(cwd)
-            matched = next(
-                (p for p, p_real in project_reals
-                 if cwd_real == p_real or cwd_real.startswith(p_real + "/")),
-                None,
-            )
-            if matched and not db.query(Agent).filter(Agent.session_id == sid).first():
-                _write_rejected_unlinked_entry(
-                    session_id=sid,
-                    cwd=cwd_real,
-                    project_name=matched.name,
-                    reason="missing_tmux_pane",
-                )
-                rejected += 1
-            else:
-                skipped += 1
-            _safe_unlink(fpath)
-            continue
 
+def _replay_session_start(db: Session, ev: dict, project_reals: list, pane_map: dict) -> str:
+    """Do for one stashed event what the live hook would have done. Returns what that was."""
+    from agent_dispatcher import _write_rejected_unlinked_entry, _write_unlinked_entry
+    from route_helpers import session_signal_path
+
+    sid = ev["session_id"].strip()
+    cwd_real = os.path.realpath(ev["cwd"].strip())
+    pane = (ev.get("tmux_pane") or "").strip()
+
+    if pane:
         # Liveness: pane must still be running a non-orchestrator claude
         # whose cwd matches the stashed cwd.  The stashed event itself is
         # the authoritative sid for this pane (stash files are pane-keyed
@@ -1694,26 +1661,14 @@ def _do_replay_pending_unlinked(db: Session) -> dict:
         # keep its JSONL fd open) and was the cause of every stashed
         # entry being silently dropped on replay.
         info = pane_map.get(pane)
-        if not info or info["is_orchestrator"]:
-            _safe_unlink(fpath)
-            skipped += 1
-            continue
-        try:
-            live_cwd = _platform.get_process_cwd(info["pid"])
-        except OSError:
-            live_cwd = ""
-        if not live_cwd or os.path.realpath(live_cwd) != os.path.realpath(cwd):
-            _safe_unlink(fpath)
-            skipped += 1
-            continue
+        if not info or info["is_orchestrator"] or not info["cwd"] or os.path.realpath(info["cwd"]) != cwd_real:
+            return "skipped"
 
-        # Guard A: session_id already owned by an agent
-        if db.query(Agent).filter(Agent.session_id == sid).first():
-            _safe_unlink(fpath)
-            skipped += 1
-            continue
+    if db.query(Agent).filter(Agent.session_id == sid).first():
+        return "skipped"
 
-        # Guard B: pane owned by managed agent → rotation signal, not unlinked
+    if pane:
+        # Pane owned by managed agent → rotation signal, not unlinked
         owner = db.query(Agent).filter(
             Agent.tmux_pane == pane,
             Agent.status.notin_([AgentStatus.STOPPED, AgentStatus.ERROR]),
@@ -1722,46 +1677,31 @@ def _do_replay_pending_unlinked(db: Session) -> dict:
             try:
                 with open(session_signal_path(owner.id), "w") as sf:
                     sf.write(sid)
-                rotated += 1
             except OSError as e:
                 logger.warning("replay_pending_unlinked: rotation signal failed: %s", e)
-            _safe_unlink(fpath)
-            continue
+                return "skipped"
+            return "rotated"
 
-        # Guard C: cwd matches a registered project
-        cwd_real = os.path.realpath(cwd)
-        matched = next(
-            (p for p, p_real in project_reals
-             if cwd_real == p_real or cwd_real.startswith(p_real + "/")),
-            None,
+    matched = next(
+        (p for p, p_real in project_reals
+         if cwd_real == p_real or cwd_real.startswith(p_real + "/")),
+        None,
+    )
+    if not matched:
+        return "skipped"
+    if not pane:
+        # Mirrors the live hook path so non-tmux claude detections don't
+        # vanish when backend was offline at session start.
+        _write_rejected_unlinked_entry(
+            session_id=sid, cwd=cwd_real, project_name=matched.name,
+            reason="missing_tmux_pane",
         )
-        if not matched:
-            _safe_unlink(fpath)
-            skipped += 1
-            continue
-
-        _write_unlinked_entry(
-            session_id=sid,
-            cwd=cwd_real,
-            tmux_pane=pane,
-            tmux_session=(ev.get("tmux_session") or None),
-            project_name=matched.name,
-        )
-        _safe_unlink(fpath)
-        replayed += 1
-
-    if replayed or rotated or rejected or skipped:
-        logger.info(
-            "replay_pending_unlinked: replayed=%d rotated=%d rejected=%d skipped=%d",
-            replayed, rotated, rejected, skipped,
-        )
-    return {
-        "ok": True,
-        "replayed": replayed,
-        "rotated": rotated,
-        "rejected": rejected,
-        "skipped": skipped,
-    }
+        return "rejected"
+    _write_unlinked_entry(
+        session_id=sid, cwd=cwd_real, tmux_pane=pane,
+        tmux_session=(ev.get("tmux_session") or None), project_name=matched.name,
+    )
+    return "replayed"
 
 
 @router.post("/api/unlinked-sessions/replay")
@@ -1825,7 +1765,7 @@ async def agents_unread_list(db: Session = Depends(get_db)):
             {
                 "id": r[0],
                 "unread_count": int(r[1] or 0),
-                "last_message_at": r[2].isoformat() if r[2] else None,
+                "last_message_at": iso_utc(r[2]),
             }
             for r in rows
         ],
@@ -1843,9 +1783,7 @@ async def search_messages(
 ):
     """Full-text search across all message content.
 
-    Supports glob-style wildcards * and ? in q. Without wildcards, performs
-    a substring (contains) match. With wildcards, the pattern controls
-    anchoring (e.g. `foo*` = starts-with, `*foo` = ends-with, `*foo*` = contains).
+    Finds messages that contain q, in which * and ? are glob-style wildcards.
     """
     if len(q) < 2:
         raise HTTPException(status_code=400, detail="Query must be at least 2 characters")
@@ -1853,18 +1791,11 @@ async def search_messages(
         limit = 200
 
     has_wildcard = "*" in q or "?" in q
-    # Always escape SQL LIKE meta-chars in the raw input
+    # Escape SQL LIKE meta-chars, then convert the glob wildcards. With % at both
+    # ends wildcards add flexibility without forcing anchoring —
+    # `fetch*Project` means "contains fetch...Project anywhere".
     safe_q = q.replace("\\", "\\\\").replace("%", "\\%").replace("_", "\\_")
-    if has_wildcard:
-        # Convert glob wildcards to LIKE wildcards (after escaping above).
-        # Auto-wrap with % so wildcards add flexibility without forcing
-        # anchoring — `fetch*Project` means "contains fetch...Project anywhere".
-        converted = safe_q.replace("*", "%").replace("?", "_")
-        like_pattern = converted if converted.startswith("%") else f"%{converted}"
-        if not like_pattern.endswith("%"):
-            like_pattern = f"{like_pattern}%"
-    else:
-        like_pattern = f"%{safe_q}%"
+    like_pattern = f"%{safe_q.replace('*', '%').replace('?', '_')}%"
 
     query = (
         db.query(Message, Agent.name, Agent.project)
@@ -2101,7 +2032,8 @@ async def stop_agent(agent_id: str, request: Request,
     # Transition linked task based on user choice
     if agent.task_id:
         _linked_task = db.get(Task, agent.task_id)
-        if _linked_task and _linked_task.status in (TaskStatus.EXECUTING, TaskStatus.COMPLETE):
+        if (_linked_task and _linked_task.agent_id in (None, agent.id)  # else a newer agent works on it
+                and _linked_task.status in (TaskStatus.EXECUTING, TaskStatus.COMPLETE)):
             if task_drop:
                 TaskStateMachine.transition(_linked_task, TaskStatus.CANCELLED, strict=False)
                 if incomplete_reason:
@@ -2207,78 +2139,56 @@ class _ApplySuggestionsBody(BaseModel):
 @router.post("/api/agents/{agent_id}/apply-suggestions")
 async def apply_agent_suggestions(agent_id: str, body: _ApplySuggestionsBody,
                                   db: Session = Depends(get_db)):
-    """Accept/reject insight suggestions — write accepted ones to PROGRESS.md + FTS5."""
-    agent = get_agent_or_404(db, agent_id)
+    """Accept/reject insight suggestions — write accepted ones to PROGRESS.md + FTS5.
 
+    Decided when they are in the file: if that fails, all of them stay pending.
+    """
+    agent = get_agent_or_404(db, agent_id)
     project = get_project_or_404(db, agent.project)
 
-    accepted_ids = {item["id"] for item in body.accepted}
-
-    # Build PROGRESS.md section from accepted suggestions
+    pending = {row.id: row for row in db.query(AgentInsightSuggestion).filter(
+        AgentInsightSuggestion.agent_id == agent_id,
+        AgentInsightSuggestion.status == "pending",
+    )}
     accepted_contents = []
     for item in body.accepted:
-        row = db.get(AgentInsightSuggestion, item["id"])
-        if not row or row.agent_id != agent_id:
-            continue
-        content = item.get("edited_content") or row.content
-        row.edited_content = item.get("edited_content")
-        row.status = "accepted"
-        accepted_contents.append(content)
-
-    # Mark rejected
-    for rid in body.rejected_ids:
-        row = db.get(AgentInsightSuggestion, rid)
-        if row and row.agent_id == agent_id:
-            row.status = "rejected"
-
-    # Mark remaining pending as rejected too
-    remaining = (
-        db.query(AgentInsightSuggestion)
-        .filter(
-            AgentInsightSuggestion.agent_id == agent_id,
-            AgentInsightSuggestion.status == "pending",
-            AgentInsightSuggestion.id.notin_(accepted_ids),
-        )
-        .all()
-    )
-    for r in remaining:
-        r.status = "rejected"
-
-    # Clear flag
+        # Not pending: another agent's, or decided before (a second click, another device)
+        if row := pending.pop(item["id"], None):
+            row.edited_content = item.get("edited_content")
+            row.status = "accepted"
+            accepted_contents.append(row.edited_content or row.content)
+    # What was not accepted is rejected, whether it is in rejected_ids or not.
+    for row in pending.values():
+        row.status = "rejected"
     agent.has_pending_suggestions = False
+
+    if accepted_contents:
+        today = datetime.now(timezone.utc).date().isoformat()
+        task = db.get(Task, agent.task_id) if agent.task_id else None
+        new_section = "\n".join([
+            f"## {today} — {task.title if task else agent.name}",
+            *(f"{i}. {content}" for i, content in enumerate(accepted_contents, 1)),
+        ])
+        from routers.projects import _path_to_write
+        progress_path = _path_to_write(project.path, "PROGRESS.md")
+        try:
+            with open(progress_path, "ab+") as f:
+                f.seek(0)
+                before = f.read()
+                gap = "" if not before or before.endswith(b"\n\n") else "\n" if before.endswith(b"\n") else "\n\n"
+                f.write(f"{gap}{new_section}\n".encode())
+        except OSError as e:
+            db.rollback()  # they stay pending
+            raise HTTPException(status_code=500, detail=str(e))
+
     db.commit()
 
     # Push has_pending_suggestions=False so AgentsPage / ProjectDetailPage
     # drop the Insights badge in real-time instead of waiting for the 5s poll.
     asyncio.ensure_future(emit_agent_update(agent.id, agent.status.value, agent.project))
 
-    # Write accepted insights to PROGRESS.md
     if accepted_contents:
         from agent_dispatcher import store_insights
-        today = datetime.now(timezone.utc).date().isoformat()
-        progress_path = os.path.join(project.path, "PROGRESS.md")
-
-        # Build section text
-        task = db.get(Task, agent.task_id) if agent.task_id else None
-        task_label = task.title if task else agent.name
-        section_lines = [f"## {today} — {task_label}"]
-        for i, c in enumerate(accepted_contents, 1):
-            section_lines.append(f"{i}. {c}")
-        new_section = "\n".join(section_lines)
-
-        try:
-            existing = ""
-            if os.path.isfile(progress_path):
-                with open(progress_path, "r", encoding="utf-8", errors="replace") as f:
-                    existing = f.read()
-            separator = "\n\n" if existing and not existing.endswith("\n\n") else (
-                "\n" if existing and not existing.endswith("\n") else "")
-            with open(progress_path, "w", encoding="utf-8") as f:
-                f.write(existing + separator + new_section + "\n")
-        except OSError as e:
-            raise HTTPException(status_code=500, detail=str(e))
-
-        # Store in FTS5
         n = store_insights(db, agent.project, today, new_section, agent_id=agent_id)
         if n:
             logger.info("Stored %d agent insights in FTS5 for %s", n, agent.project)
@@ -2440,6 +2350,16 @@ async def permanently_delete_agent(agent_id: str, request: Request, db: Session 
     }
 
 
+def _own_session(session_dirs: list[str], agent_id: str) -> str | None:
+    """The newest session in these folders that belongs to the agent."""
+    from cc_session_discovery import find_owner_for_top_session
+    own = [
+        path for sdir in session_dirs for path in glob.glob(os.path.join(glob.escape(sdir), "*.jsonl"))
+        if find_owner_for_top_session(os.path.basename(path)[:-6], sdir) == agent_id
+    ]
+    return os.path.basename(max(own, key=os.path.getmtime))[:-6] if own else None
+
+
 @router.post("/api/agents/{agent_id}/resume", response_model=AgentOut)
 async def resume_agent(agent_id: str, request: Request, db: Session = Depends(get_db)):
     """Resume a stopped or errored agent."""
@@ -2479,7 +2399,10 @@ async def resume_agent(agent_id: str, request: Request, db: Session = Depends(ge
         pass  # Empty body or no content-type — use defaults
     resume_mode = body.get("mode")  # "tmux" | None
 
-    wm.ensure_project_ready(project)
+    try:
+        wm.ensure_project_ready(project)
+    except FileNotFoundError as e:  # for example a disk that is not mounted
+        raise HTTPException(status_code=409, detail=str(e))
 
     if resume_mode == "tmux":
         await require_allowed(project, agent.worktree)
@@ -2507,7 +2430,7 @@ async def resume_agent(agent_id: str, request: Request, db: Session = Depends(ge
     agent.insight_status = None
     if agent.task_id:
         _t = db.get(Task, agent.task_id)
-        if _t:
+        if _t and _t.agent_id in (None, agent.id):  # else it is the summary of a newer agent
             _t.agent_summary = None
 
     # Flip to STARTING and commit before the tmux work so a concurrent
@@ -2572,40 +2495,13 @@ async def resume_agent(agent_id: str, request: Request, db: Session = Depends(ge
             sid = agent.session_id
 
             # If session_id was never assigned (e.g. tmux launch failed
-            # before detecting the JSONL), discover it from the project's
-            # session directory by picking the most recently modified file.
-            # Check both project root and worktree session dirs.
+            # before detecting the JSONL), find it by the .owner file that
+            # every launch writes next to its JSONL.
             if not sid:
-                sdirs = [session_source_dir(project.path)]
+                folders = [project.path]
                 if agent.worktree:
-                    wt_path = os.path.join(project.path, ".claude", "worktrees", agent.worktree)
-                    wt_sdir = session_source_dir(wt_path)
-                    if os.path.isdir(wt_sdir) and wt_sdir not in sdirs:
-                        sdirs.append(wt_sdir)
-                best, best_mtime = None, 0.0
-                for sdir in sdirs:
-                    if not os.path.isdir(sdir):
-                        continue
-                    try:
-                        for fname in os.listdir(sdir):
-                            if not fname.endswith(".jsonl"):
-                                continue
-                            fpath = os.path.join(sdir, fname)
-                            mt = os.path.getmtime(fpath)
-                            if mt > best_mtime:
-                                best, best_mtime = fname.replace(".jsonl", ""), mt
-                    except OSError as e:
-                        logger.warning(
-                            "resume_agent: failed to scan session dir %s for agent %s: %s",
-                            sdir, agent.id, e,
-                        )
-                if best:
-                    sid = best
-                    agent.session_id = sid
-                    logger.info(
-                        "Discovered session %s for agent %s on resume",
-                        sid, agent.id,
-                    )
+                    folders.append(os.path.join(project.path, ".claude", "worktrees", agent.worktree))
+                sid = agent.session_id = _own_session([session_source_dir(f) for f in folders], agent.id)
 
             if sid:
                 jsonl_path = _resolve_session_jsonl(sid, project.path, agent.worktree)
@@ -2871,22 +2767,13 @@ async def get_agent_display_pre_sent(
 async def wake_agent_sync(agent_id: str, request: Request, db: Session = Depends(get_db)):
     """Wake the sync loop for an agent to trigger immediate JSONL import.
 
-    For ERROR agents, recovers to IDLE first so the sync loop doesn't
-    immediately exit.  This is the only path that does ERROR→IDLE —
-    hooks calling wake_sync() won't auto-recover.
+    An agent in ERROR recovers to IDLE first.
     """
     agent = get_agent_or_404(db, agent_id)
     ad = getattr(request.app.state, "agent_dispatcher", None)
     if not ad:
         raise HTTPException(status_code=503, detail="Dispatcher not ready")
-    # Explicit user action: recover ERROR agents before waking sync
-    if agent.status == AgentStatus.ERROR:
-        agent.status = AgentStatus.IDLE
-        agent.error_message = None
-        db.commit()
-        from websocket import emit_agent_update
-        ad._emit(emit_agent_update(agent.id, "IDLE", agent.project))
-        logger.info("wake-sync: recovered agent %s from ERROR → IDLE", agent_id[:8])
+    _recover_from_error(db, ad, agent)
     # Dispatch any queued pre-sent messages if agent is idle
     asyncio.ensure_future(ad.dispatch_pending_message(agent_id, delay=0))
     if ad.wake_sync(agent_id):
@@ -2959,10 +2846,15 @@ async def send_agent_message(
     the pre-sent entry to sent).
     """
     import slash_commands
-    if slash_commands.is_slash_command(body.content) and not slash_commands.is_allowed(body.content):
+    from display_writer import pre_sent_create, pre_sent_get
+    if not slash_commands.is_allowed(body.content):
         raise HTTPException(status_code=400, detail=slash_commands.rejection_message(body.content))
 
     agent = get_agent_or_404(db, agent_id)
+    if body.id and (entry := pre_sent_get(agent_id, body.id)):
+        return _synthetic_message_out(agent_id, entry)
+    if body.id and (message := db.query(Message).filter_by(id=body.id, agent_id=agent_id).first()):
+        return message
     if agent.status == AgentStatus.STOPPED:
         raise HTTPException(status_code=400, detail="Agent is stopped")
 
@@ -3010,7 +2902,7 @@ async def send_agent_message(
         raise HTTPException(status_code=400, detail="Project not found")
 
     status = "scheduled" if scheduled_at else "queued"
-    msg_id = _allocate_message_id()
+    msg_id = body.id or _allocate_message_id()
 
     ad = getattr(request.app.state, "agent_dispatcher", None)
     if ad:
@@ -3038,7 +2930,6 @@ async def send_agent_message(
         }
 
     # Write the pre-sent entry + emit WS + kick dispatcher.
-    from display_writer import pre_sent_create
     from websocket import emit_pre_sent_created
     pre_sent_create(agent.id, entry)
     asyncio.ensure_future(emit_pre_sent_created(agent.id, entry["id"]))
@@ -3152,9 +3043,11 @@ async def update_message(
     agent_id: str,
     message_id: str,
     body: UpdateMessage,
+    request: Request,
     db: Session = Depends(get_db),
 ):
     """Update content and/or scheduled_at of a queued/scheduled pre-sent message."""
+    import slash_commands
     get_agent_or_404(db, agent_id)
 
     from display_writer import pre_sent_get, pre_sent_update
@@ -3172,6 +3065,8 @@ async def update_message(
         content = body.content.strip()
         if not content:
             raise HTTPException(status_code=400, detail="Content cannot be empty")
+        if not slash_commands.is_allowed(content):
+            raise HTTPException(status_code=400, detail=slash_commands.rejection_message(content))
         patch["content"] = content
 
     if body.scheduled_at is not None:
@@ -3194,6 +3089,9 @@ async def update_message(
         asyncio.ensure_future(
             emit_pre_sent_updated(agent_id, message_id)
         )
+        ad = getattr(request.app.state, "agent_dispatcher", None)
+        if ad and patch.get("status") == "queued":  # "Send now"
+            asyncio.ensure_future(ad.dispatch_pending_message(agent_id, delay=0))
 
     # Build the synthetic MessageOut from the updated entry.
     updated = pre_sent_get(agent_id, message_id) or entry
@@ -3359,6 +3257,7 @@ async def diverge_message(
     except Exception as e:
         logger.exception("diverge: tmux launch failed")
         _safe_unlink(new_jsonl)
+        _safe_unlink(os.path.join(session_dir, f"{new_sid}.owner"))
         raise HTTPException(status_code=500, detail=f"tmux launch failed: {e}")
 
     try:
@@ -3671,6 +3570,15 @@ def _chosen_labels(card: dict) -> dict:
     return answers
 
 
+async def _show_answer(agent_id: str, tool_use_id: str, patched) -> None:
+    """Tell the open pages about an answer that _patch_interactive_answer saved."""
+    if not patched:
+        logger.warning("Interactive patch missed: tool_use_id=%s agent=%s", tool_use_id, agent_id)
+        return
+    from websocket import emit_metadata_update
+    await emit_metadata_update(agent_id, patched["message_id"])
+
+
 @router.post("/api/agents/{agent_id}/answer")
 async def answer_agent_interactive(
     agent_id: str,
@@ -3680,7 +3588,7 @@ async def answer_agent_interactive(
 ):
     """Answer an AskUserQuestion or approve/reject ExitPlanMode via tmux keys."""
     agent = get_agent_or_404(db, agent_id)
-    if agent.status not in (AgentStatus.IDLE, AgentStatus.EXECUTING, AgentStatus.IDLE):
+    if agent.status not in (AgentStatus.IDLE, AgentStatus.EXECUTING):
         raise HTTPException(status_code=400, detail=f"Agent is {agent.status}, not in interactive state")
 
     # Agents without an active tmux pane (e.g. pane lost): patch DB only.
@@ -3697,22 +3605,31 @@ async def answer_agent_interactive(
     if body.type != "ask_user_question" and _question_card(db, agent_id, body.tool_use_id).get("answer") is not None:
         raise HTTPException(status_code=409, detail="This card is no longer open")
 
-    if body.type == "ask_user_question":
-        if body.selected_index is None or body.selected_index < 0:
-            raise HTTPException(status_code=400, detail="selected_index required for ask_user_question")
-        if body.selected_index > MAX_INDEX:
-            raise HTTPException(status_code=400, detail=f"selected_index too large (max {MAX_INDEX})")
+    is_plan = body.type == "exit_plan_mode"
+    if not is_plan and body.type not in ("ask_user_question", "permission_prompt"):
+        raise HTTPException(status_code=400, detail=f"Unknown type: {body.type}")
+    # Claude Code TUI plan approval options (arrow-navigated):
+    # (v2.1.81+: "clear context" hidden by default)
+    # 0: "Yes, and bypass permissions"
+    # 1: "Yes, manually approve edits"
+    # 2: "Type here to tell Claude what to change"
+    index = body.selected_index
+    if is_plan and (index is None or index < 0) and body.approved is not None:
+        index = 0 if body.approved else 1  # legacy; reject → manual approval (safest)
+    if index is None or index < 0:
+        needed = "selected_index or approved" if is_plan else "selected_index"
+        raise HTTPException(status_code=400, detail=f"{needed} required for {body.type}")
+    if index > MAX_INDEX:
+        raise HTTPException(status_code=400, detail=f"selected_index too large (max {MAX_INDEX})")
+    keys = ["Down"] * index + ["Enter"]
 
+    if body.type == "ask_user_question":
         # Patch DB immediately for instant UI feedback
-        patched = _patch_interactive_answer(db, agent_id, body.tool_use_id, body.selected_index, body.type, body.question_index)
+        patched = _patch_interactive_answer(db, agent_id, body.tool_use_id, index, body.type, body.question_index)
         # Read before the first await: of two answers at the same time, only
         # the one that completes the card goes on below.
         card = _question_card(db, agent_id, body.tool_use_id)
-        if not patched:
-            logger.warning("Interactive patch missed: tool_use_id=%s agent=%s", body.tool_use_id, agent_id)
-        else:
-            from websocket import emit_metadata_update
-            await emit_metadata_update(agent_id, patched["message_id"])
+        await _show_answer(agent_id, body.tool_use_id, patched)
 
         # Multi-Q: accumulate answers until all questions are answered, in any order
         if card_text.open_questions(card):
@@ -3766,102 +3683,41 @@ async def answer_agent_interactive(
                     detail="Multi-question fallback unavailable (no live hook). Picker dismissed; please answer in TUI."
                 )
             logger.info("AskUserQuestion single-Q tmux fallback for agent %s", agent_id[:8])
-            keys = ["Down"] * body.selected_index + ["Enter"]
             if not send_tmux_keys(pane_id, keys):
                 raise HTTPException(status_code=500, detail="Failed to send keys to tmux")
-            return {"detail": "ok", "method": "tmux", "keys_sent": body.selected_index + 1}
+            return {"detail": "ok", "method": "tmux", "keys_sent": len(keys)}
 
-    elif body.type == "exit_plan_mode":
-        # Claude Code TUI plan approval options (arrow-navigated):
-        # (v2.1.81+: "clear context" hidden by default)
-        # 0: "Yes, and bypass permissions"
-        # 1: "Yes, manually approve edits"
-        # 2: "Type here to tell Claude what to change"
+    # A plan, or a native Claude Code permission prompt (same TUI navigation)
+    if is_plan and has_tmux:
+        # Capture pane content BEFORE sending keys for diagnostics
+        from agent_dispatcher import capture_tmux_pane, _detect_plan_prompt
+        pre_content = capture_tmux_pane(pane_id)
+        prompt_type = _detect_plan_prompt(pre_content) if pre_content else "unknown"
+        logger.info(
+            "ExitPlanMode answer for agent %s: prompt_type=%s, selected_index=%s, pre_pane:\n%s",
+            agent_id, prompt_type, body.selected_index,
+            (pre_content or "")[-2000:],  # last 2000 chars to avoid huge logs
+        )
 
-        if body.selected_index is not None and body.selected_index >= 0:
-            if body.selected_index > MAX_INDEX:
-                raise HTTPException(status_code=400, detail=f"selected_index too large (max {MAX_INDEX})")
-            keys = ["Down"] * body.selected_index + ["Enter"]
-        elif body.approved is True:
-            keys = ["Enter"]  # legacy: approve = first option (bypass permissions)
-        elif body.approved is False:
-            keys = ["Down", "Enter"]  # legacy: reject → manual approval (safest)
-        else:
-            raise HTTPException(status_code=400, detail="selected_index or approved required for exit_plan_mode")
-        effective_index = body.selected_index
-        if effective_index is None:
-            effective_index = 0 if body.approved else 1
+    # Send tmux keys FIRST — only patch DB on success (Bug 6 race fix),
+    # and then immediately, BEFORE any await.
+    if has_tmux and not send_tmux_keys(pane_id, keys):
+        raise HTTPException(status_code=500, detail="Failed to send keys to tmux")
+    patched = _patch_interactive_answer(db, agent_id, body.tool_use_id, index, body.type)
+    await _show_answer(agent_id, body.tool_use_id, patched)
 
+    reply = {"detail": "ok", "keys_sent": len(keys) if has_tmux else 0, "auto_approved": not has_tmux}
+    if is_plan:
+        reply["prompt_type"] = prompt_type if has_tmux else "no-pane"
         if has_tmux:
-            # Capture pane content BEFORE sending keys for diagnostics
-            from agent_dispatcher import capture_tmux_pane, _detect_plan_prompt
-            pre_content = capture_tmux_pane(pane_id)
-            prompt_type = _detect_plan_prompt(pre_content) if pre_content else "unknown"
-            logger.info(
-                "ExitPlanMode answer for agent %s: prompt_type=%s, selected_index=%s, pre_pane:\n%s",
-                agent_id, prompt_type, body.selected_index,
-                (pre_content or "")[-2000:],  # last 2000 chars to avoid huge logs
-            )
-
-            # Send tmux keys FIRST — only patch DB on success (Bug 6 race fix)
-            if not send_tmux_keys(pane_id, keys):
-                raise HTTPException(status_code=500, detail="Failed to send keys to tmux")
-
-            # Patch DB immediately after keys succeed — BEFORE any await.
-            patched = _patch_interactive_answer(db, agent_id, body.tool_use_id, effective_index, body.type)
-            if not patched:
-                logger.warning("Interactive patch missed: tool_use_id=%s agent=%s", body.tool_use_id, agent_id)
-            else:
-                from websocket import emit_metadata_update
-                await emit_metadata_update(agent_id, patched["message_id"])
-
             # Capture pane content AFTER sending keys for diagnostics
             await asyncio.sleep(0.5)
-            post_content = capture_tmux_pane(pane_id)
             logger.info(
                 "ExitPlanMode post-keys for agent %s: post_pane:\n%s",
                 agent_id,
-                (post_content or "")[-2000:],
+                (capture_tmux_pane(pane_id) or "")[-2000:],
             )
-        else:
-            prompt_type = "no-pane"
-
-        # No tmux pane: patch DB immediately (no keys to send)
-        if not has_tmux:
-            patched = _patch_interactive_answer(db, agent_id, body.tool_use_id, effective_index, body.type)
-            if not patched:
-                logger.warning("Interactive patch missed: tool_use_id=%s agent=%s", body.tool_use_id, agent_id)
-            else:
-                from websocket import emit_metadata_update
-                await emit_metadata_update(agent_id, patched["message_id"])
-
-        return {"detail": "ok", "keys_sent": len(keys) if has_tmux else 0, "prompt_type": prompt_type, "auto_approved": not has_tmux}
-
-    elif body.type == "permission_prompt":
-        # Native Claude Code permission prompt — same TUI nav as AskUserQuestion
-        if body.selected_index is None or body.selected_index < 0:
-            raise HTTPException(status_code=400, detail="selected_index required for permission_prompt")
-        if body.selected_index > MAX_INDEX:
-            raise HTTPException(status_code=400, detail=f"selected_index too large (max {MAX_INDEX})")
-
-        if has_tmux:
-            keys = ["Down"] * body.selected_index + ["Enter"]
-            if not send_tmux_keys(pane_id, keys):
-                raise HTTPException(status_code=500, detail="Failed to send keys to tmux")
-        else:
-            keys = []
-
-        patched = _patch_interactive_answer(db, agent_id, body.tool_use_id, body.selected_index, body.type)
-        if not patched:
-            logger.warning("Interactive patch missed: tool_use_id=%s agent=%s", body.tool_use_id, agent_id)
-        else:
-            from websocket import emit_metadata_update
-            await emit_metadata_update(agent_id, patched["message_id"])
-
-        return {"detail": "ok", "keys_sent": len(keys), "auto_approved": not has_tmux}
-
-    else:
-        raise HTTPException(status_code=400, detail=f"Unknown type: {body.type}")
+    return reply
 
 
 # ---- Escape (send Escape key to tmux) ----

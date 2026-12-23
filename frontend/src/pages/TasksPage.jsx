@@ -20,7 +20,10 @@ export default function TasksPage({ theme, onToggleTheme, isActive = true }) {
 
   // --- Multi-select state ---
   const [selecting, setSelecting] = useState(false);
-  const [selected, setSelected] = useState(new Set());
+  const [picked, setSelected] = useState(new Set());
+  // Only what is still in the inbox: a picked task may have been started
+  // meanwhile, and deleting it now would stop its agent.
+  const selected = useMemo(() => new Set(tasks.map((t) => t.id).filter((id) => picked.has(id))), [tasks, picked]);
   const [expandedTaskId, setExpandedTaskId] = useState(() => {
     try { return localStorage.getItem("inbox:expandedTaskId") || null; } catch { return null; }
   });
@@ -96,25 +99,33 @@ export default function TasksPage({ theme, onToggleTheme, isActive = true }) {
   }, [toast]);
 
   // --- Bulk action handlers ---
-  const dispatchableCount = useMemo(() => {
-    return tasks.filter((t) => selected.has(t.id) && t.project_name).length;
-  }, [tasks, selected]);
-
-  const handleBulkStart = useCallback(async () => {
-    const dispatchable = tasks.filter((t) => selected.has(t.id) && t.project_name);
-    if (dispatchable.length === 0 || actionLoading) return;
+  // `fn` for each task. If some fail, those stay selected for another try.
+  const runBulk = useCallback(async (ids, fn, verb) => {
+    if (ids.length === 0 || actionLoading) return;
     setActionLoading(true);
-    try {
-      await Promise.all(dispatchable.map(t => dispatchTask(t.id)));
-      showToast(`Started ${dispatchable.length} task${dispatchable.length > 1 ? "s" : ""}`);
+    const results = await Promise.allSettled(ids.map((id) => fn(id)));
+    setActionLoading(false);
+    const failed = results.filter((r) => r.status === "rejected");
+    if (failed.length > 0) {
+      showToast(`${verb} ${ids.length - failed.length}, failed ${failed.length}: ${failed[0].reason.message}`, "error");
+    } else {
+      showToast(`${verb} ${ids.length} task${ids.length > 1 ? "s" : ""}`);
       exitSelectMode();
-      onRefresh();
-    } catch (err) {
-      showToast(`Start failed: ${err.message}`, "error");
-    } finally {
-      setActionLoading(false);
     }
-  }, [tasks, selected, actionLoading, exitSelectMode, showToast, onRefresh]);
+    onRefresh();
+  }, [actionLoading, exitSelectMode, showToast, onRefresh]);
+
+  const dispatchable = useMemo(
+    () => tasks.filter((t) => selected.has(t.id) && t.project_name).map((t) => t.id),
+    [tasks, selected],
+  );
+
+  const handleBulkStart = () => runBulk(dispatchable, dispatchTask, "Started");
+
+  const handleBulkDelete = () => {
+    if (!confirm(`Delete ${selected.size} task${selected.size > 1 ? "s" : ""}?`)) return;
+    runBulk([...selected], cancelTask, "Deleted");
+  };
 
   // --- AI batch process (triage agent) ---
   const [batchProcessing, setBatchProcessing] = useState(false);
@@ -136,22 +147,6 @@ export default function TasksPage({ theme, onToggleTheme, isActive = true }) {
       setBatchProcessing(false);
     }
   }, [batchProcessing, selecting, exitSelectMode, showToast, navigate]);
-
-  const handleBulkDelete = useCallback(async () => {
-    if (selected.size === 0 || actionLoading) return;
-    if (!confirm(`Delete ${selected.size} task${selected.size > 1 ? "s" : ""}?`)) return;
-    setActionLoading(true);
-    try {
-      await Promise.all([...selected].map(id => cancelTask(id)));
-      showToast(`Deleted ${selected.size} task${selected.size > 1 ? "s" : ""}`);
-      exitSelectMode();
-      onRefresh();
-    } catch (err) {
-      showToast(`Delete failed: ${err.message}`, "error");
-    } finally {
-      setActionLoading(false);
-    }
-  }, [selected, actionLoading, exitSelectMode, showToast, onRefresh]);
 
   // Debounced scroll position save
   const handleInboxScroll = useCallback(() => {
@@ -301,13 +296,13 @@ export default function TasksPage({ theme, onToggleTheme, isActive = true }) {
             <button
               type="button"
               onClick={handleBulkStart}
-              disabled={actionLoading || dispatchableCount === 0}
+              disabled={actionLoading || dispatchable.length === 0}
               className="flex-1 flex items-center justify-center gap-2 min-h-[40px] rounded-lg bg-accent text-white text-sm font-medium hover:bg-accent disabled:opacity-50 disabled:cursor-not-allowed transition-colors"
             >
               <svg className="w-4 h-4" fill="none" stroke="currentColor" strokeWidth={2} viewBox="0 0 24 24">
                 <path strokeLinecap="round" strokeLinejoin="round" d="M6 12L3.269 3.126A59.768 59.768 0 0121.485 12 59.77 59.77 0 013.27 20.876L5.999 12zm0 0h7.5" />
               </svg>
-              {dispatchableCount > 0 ? `Start ${dispatchableCount}` : "Start"}
+              {dispatchable.length > 0 ? `Start ${dispatchable.length}` : "Start"}
             </button>
             {/* Delete */}
             <button

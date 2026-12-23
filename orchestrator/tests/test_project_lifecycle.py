@@ -89,7 +89,31 @@ async def test_cloned_links_do_not_lead_out_of_the_project(client, home, tmp_pat
     assert (home / ".ssh" / "authorized_keys").read_text() == "ssh-ed25519 BBBB me@home\n"
     assert (home / ".bashrc").read_text() == "alias ll='ls -l'\n"
     assert not (home / ".profile").exists()
-    assert (home / "projects" / "app" / "CLAUDE.md").read_text() == RULES
+    ours = (home / "projects" / "app" / "CLAUDE.md").read_text()
+    assert "## Universal Rules" in ours and RULES.strip() in ours  # README.md can't take the long rules
+
+
+@pytest.mark.anyio
+async def test_a_shared_readme_does_not_keep_a_project_from_its_files(client, home, register):
+    """The package of a monorepo links to the README.md one folder up."""
+    (home / "README.md").write_text("# All packages\n")
+    folder = register("app")
+    (folder / "README.md").symlink_to("../../README.md")
+    r = await client.put("/api/projects/app/file", json={"path": "CLAUDE.md", "content": ""})
+    assert r.status_code == 200 and "## Universal Rules" in r.json()["content"]
+    assert (folder / "PROGRESS.md").exists()
+    assert (home / "README.md").read_text() == "# All packages\n"
+
+
+@pytest.mark.anyio
+async def test_a_readme_that_is_also_the_claude_md_stays(client, register):
+    """Its text was moved to README.md, which is the same file, and then replaced."""
+    text = "# My app\n" + "how to use it\n" * 60
+    folder = register("app", **{"README.md": text})
+    (folder / "CLAUDE.md").symlink_to("README.md")
+    r = await client.get("/api/projects/app/file", params={"path": "PROGRESS.md"})
+    assert r.json()["exists"] is True
+    assert (folder / "README.md").read_text() == text
 
 
 @pytest.mark.anyio

@@ -1,0 +1,256 @@
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import { act, fireEvent, screen } from "@testing-library/react";
+import { Route, Routes } from "react-router-dom";
+import { browser, button, buttons, fakeServer, longPress, openApp, Refused, settle, tap, type, where, writes } from "../lib/fakeServer.testutil";
+import AgentsPage from "./AgentsPage";
+import ProjectDetailPage from "./ProjectDetailPage";
+import ProjectsPage from "./ProjectsPage";
+
+const folder = (name, extra) => ({ name, display_name: name, active: true, agent_active: 0, agent_count: 2, last_activity: null, emoji: null, ...extra });
+const agent = (id, extra) => ({
+  id, name: `Agent ${id}`, project: "demo", status: "IDLE", unread_count: 0, last_message_preview: `words of ${id}`,
+  created_at: "2026-01-01T10:00:00Z", ...extra,
+});
+
+let server, folders, agents, bookmarks;
+const setFolder = (name, change) => { folders = folders.map((f) => (f.name === name ? { ...f, ...change } : f)); };
+beforeEach(() => {
+  browser();
+  folders = [folder("demo"), folder("other")];
+  agents = [agent("a1"), agent("a2", { status: "STOPPED" }), agent("b1", { project: "other" })];
+  bookmarks = [];
+  server = fakeServer({
+    "GET /api/projects/folders": () => folders,
+    "GET /api/agents": () => agents,
+    "GET /api/projects/:name/bookmarks": () => bookmarks,
+    "GET /api/projects/:name/file": { exists: false },
+    "GET /api/projects/:name/refresh-claudemd/status": { status: "none" },
+    "GET /api/projects/:name/summarize-progress/status": { status: "none" },
+    "GET /api/projects/:name/dropbox/status": {},
+    "GET /api/dropbox/status": {},
+    "POST /api/projects": ({ body }) => setFolder(body.name, { active: true }),
+    "POST /api/projects/:name/archive": ({ params }) => setFolder(params.name, { active: false }),
+    "DELETE /api/projects/:name": ({ params }) => {
+      folders = folders.filter((f) => f.name !== params.name);
+      agents = agents.filter((a) => a.project !== params.name);
+    },
+    "PUT /api/projects/:name/rename": ({ params, body }) => {
+      setFolder(params.name, { name: body.new_name, display_name: body.display_name || body.new_name });
+      agents = agents.map((a) => (a.project === params.name ? { ...a, project: body.new_name } : a));
+    },
+    "DELETE /api/agents/:id": ({ params }) => { agents = agents.map((a) => (a.id === params.id ? { ...a, status: "STOPPED" } : a)); },
+  });
+});
+afterEach(() => { vi.useRealTimers(); vi.unstubAllGlobals(); vi.restoreAllMocks(); });
+
+// As in App.jsx, the lists are always there, and the agents page loads the agents for all.
+const ROCKET = "\u{1F680}";
+const theme = { theme: "dark", onToggleTheme: () => {} };
+const App = () => (
+  <>
+    <div hidden><AgentsPage {...theme} isActive={false} /><ProjectsPage {...theme} isActive={false} /></div>
+    <Routes>
+      <Route path="/projects/:name" element={<ProjectDetailPage {...theme} />} />
+      <Route path="*" element={null} />
+    </Routes>
+  </>
+);
+const open = (path = "/projects/demo") => openApp({ "/*": <App /> }, path);
+const visible = (el) => !el.closest("[hidden]");
+const names = () => [...document.querySelectorAll("[data-agent-id] h3")].filter(visible).map((h) => h.textContent);
+const row = (id) => [...document.querySelectorAll(`[data-agent-id=${id}]`)].find(visible);
+const heading = () => document.querySelector("h1[title='Double-tap to rename']");
+const badge = () => heading().nextSibling.textContent;
+const visibleButtons = (name) => buttons(name).filter(visible);
+const lastButton = (name) => visibleButtons(name).at(-1);
+
+describe("the agents of a project", () => {
+  it("are only its own, first those that run", async () => {
+    await open();
+    expect(heading()).toHaveTextContent("demo");
+    expect(names()).toEqual(["Agent a1"]);
+    await tap(lastButton("Stopped1"));
+    expect(names()).toEqual(["Agent a2"]);
+  });
+
+  it("include one that has just been started", async () => {
+    await open();
+    agents.push(agent("a9", { status: "STARTING" }));
+    await server.push("agent_update", { agent_id: "a9", status: "STARTING", project: "demo", name: "Agent a9" });
+    await settle();
+    expect(names()).toContain("Agent a9");
+  });
+
+  it("can be stopped together, and the list follows", async () => {
+    agents.push(agent("a3"));
+    await open();
+    await longPress(row("a1"));
+    await tap(row("a3"));
+    await tap(button("Stop 2"));
+    expect(writes(server)).toEqual(["DELETE /api/agents/a1", "DELETE /api/agents/a3"]);
+    expect(screen.getByText("Stopped 2 agents")).toBeInTheDocument();
+    expect(names()).toEqual([]);
+  });
+
+  it("are found by a pattern, and messages and files only in this project", async () => {
+    agents = [agent("a1", { name: "Parser v1" }), agent("a3", { name: "Lexer v2" })];
+    server.routes["GET /api/messages/search"] = { total: 0, results: [] };
+    server.routes["GET /api/projects/:name/search-files"] = { total_files: 1, name_matches: ["src/v1.py"], content_matches: [] };
+    await open();
+    await type([...document.querySelectorAll("input[type=search]")].find(visible), "par*1");
+    expect(names()).toEqual(["Parser v1"]);
+    await settle(300);
+    expect(server.asked("GET /api/messages/search")[0].query).toMatchObject({ q: "par*1", project: "demo" });
+    expect(screen.getByText("v1.py")).toBeInTheDocument();
+  });
+});
+
+describe("the project itself", () => {
+  it("opens the list if there is no such project", async () => {
+    await open("/projects/typo");
+    expect(where()).toBe("/projects");
+  });
+
+  it("stays open while the server can't be reached", async () => {
+    server.routes["GET /api/projects/folders"] = () => { throw new Refused(500, "no"); };
+    await open();
+    expect(where()).toBe("/projects/demo");
+  });
+
+  const rename = async (to) => {
+    await act(async () => fireEvent.doubleClick(heading()));
+    await type(document.querySelector("input[maxlength='100']"), to);
+    await act(async () => fireEvent.keyDown(document.querySelector("input[maxlength='100']"), { key: "Enter" }));
+  };
+
+  it("is renamed after a question, and stays open under its new name", async () => {
+    localStorage.setItem("projects-custom-order", JSON.stringify(["other", "demo"]));
+    await open();
+    await rename("My Demo");
+    expect(writes(server)).toEqual([]);
+    await tap(button("Rename"));
+    expect(server.asked("PUT /api/projects/demo/rename")[0].body).toEqual({ new_name: "my-demo", display_name: "My Demo" });
+    expect(where()).toBe("/projects/my-demo");
+    expect(heading()).toHaveTextContent("My Demo");
+    expect(names()).toEqual(["Agent a1"]);
+    expect(JSON.parse(localStorage.getItem("projects-custom-order"))).toEqual(["other", "my-demo"]);
+  });
+
+  it("keeps its name if the server refuses, and says why", async () => {
+    server.routes["PUT /api/projects/:name/rename"] = () => { throw new Refused(409, "Stop its agents first"); };
+    await open();
+    await rename("New");
+    await tap(button("Rename"));
+    expect(screen.getByText("Rename failed: Stop its agents first")).toBeInTheDocument();
+    expect(where()).toBe("/projects/demo");
+    expect(heading()).toHaveTextContent("demo");
+  });
+
+  it("shows a new icon once it is saved", async () => {
+    const icon = () => button("Change project icon").querySelector("[title]")?.title;
+    const choose = async () => {
+      await tap(button("Change project icon"));
+      await type([...document.querySelectorAll("input[placeholder='Search...']")].at(-1), "rocket"); // the lists have one, too
+      await tap(button(ROCKET));
+    };
+    setFolder("demo", { emoji: null });
+    server.routes["PATCH /api/projects/:name/settings"] = () => { throw new Refused(500, "disk is full"); };
+    await open();
+    const before = icon();
+    await choose();
+    expect(screen.getByText("disk is full")).toBeInTheDocument();
+    expect(icon()).toBe(before);
+
+    server.routes["PATCH /api/projects/:name/settings"] = ({ params, body }) => setFolder(params.name, body);
+    await choose();
+    expect(icon()).toBe(ROCKET);
+    await tap(button("Change project icon"));
+    await tap(button("Reset"));
+    expect(icon()).toBe(before);
+  });
+
+  it("shows at once that it is archived or active again", async () => {
+    await open();
+    await tap(button("Archive"));
+    expect(badge()).toBe("Inactive");
+    await tap(visibleButtons("Activate")[0]);
+    expect(badge()).toBe("Active");
+    expect(button("Archive")).toBeInTheDocument();
+  });
+
+  it("is deleted after a question, and the lists of projects and agents follow at once", async () => {
+    const listed = (attribute) => [...document.querySelectorAll(`[hidden] [${attribute}]`)].map((el) => el.getAttribute(attribute));
+    await open();
+    await tap(button("Delete"));
+    expect(writes(server)).toEqual([]);
+    await tap(lastButton("Delete"));
+    expect(writes(server)).toEqual(["DELETE /api/projects/demo"]);
+    expect(where()).toBe("/projects");
+    expect(listed("data-project-name")).toEqual(["other"]);
+    expect(listed("data-agent-id")).toEqual(["b1"]);
+  });
+
+  it("says why it could not be deleted", async () => {
+    server.routes["DELETE /api/projects/:name"] = () => { throw new Refused(409, "1 agent is running"); };
+    await open();
+    await tap(button("Delete"));
+    await tap(lastButton("Delete"));
+    expect(screen.getByText("Delete failed: 1 agent is running")).toBeInTheDocument();
+    expect(where()).toBe("/projects/demo");
+  });
+});
+
+describe("a bookmark that is taken away", () => {
+  beforeEach(() => {
+    bookmarks = [{ message_id: "m1", agent_id: "a1", agent_name: "Agent a1", content: "the answer", created_at: "2026-01-01T10:00:00Z", bookmarked_at: "2026-01-01T10:00:00Z" }];
+    server.routes["DELETE /api/projects/:name/messages/:id/bookmark"] = {};
+  });
+  const mark = () => [...document.querySelectorAll("[title]")].find((el) => /bookmark/i.test(el.title) && visible(el));
+
+  it("goes to the server only when the page is left", async () => {
+    await open();
+    await tap(mark());
+    expect(writes(server)).toEqual([]);
+    await tap(row("a1"));
+    expect(writes(server)).toEqual(["DELETE /api/projects/demo/messages/m1/bookmark"]);
+  });
+});
+
+describe("the update of CLAUDE.md", () => {
+  it("is offered for review when it is ready", async () => {
+    let status = { status: "none" };
+    server.routes["GET /api/projects/:name/refresh-claudemd/status"] = () => status;
+    server.routes["POST /api/projects/:name/refresh-claudemd"] = () => { status = { status: "running" }; };
+    await open();
+    await tap(button("Refresh CLAUDE.md"));
+    await settle(2000);
+    expect(button("Analyzing...")).toBeDisabled();
+    status = { status: "complete", data: {} };
+    await settle(2000);
+    expect(button(/Review Updates/)).toBeEnabled();
+  });
+
+  it("keeps the edited text open if it can't be applied", async () => {
+    server.routes["GET /api/projects/:name/refresh-claudemd/status"] = {
+      status: "complete", data: { current: "old", proposed: "new", hunks: [{ id: 0, header: "@@ -1 +1 @@", lines: [{ type: "removed", content: "old" }, { type: "added", content: "new" }] }], message: null, is_new: false },
+    };
+    server.routes["POST /api/projects/:name/apply-claudemd"] = () => { throw new Refused(409, "CLAUDE.md has changed"); };
+    await open();
+    await tap(button(/Review Updates/));
+    await tap(button(/Apply Selected/));
+    await type(screen.getByRole("textbox", { name: "" }), "my own words");
+    await tap(button("Apply"));
+    expect(screen.getByText(/Apply failed: CLAUDE.md has changed/)).toBeInTheDocument();
+    expect(screen.getByDisplayValue("my own words")).toBeInTheDocument();
+  });
+
+  it("says why it failed and can be tried again", async () => {
+    server.routes["POST /api/projects/:name/refresh-claudemd"] = { status: "running" };
+    server.routes["GET /api/projects/:name/refresh-claudemd/status"] = { status: "error", message: "No credit left" };
+    await open();
+    await tap(button("Refresh CLAUDE.md"));
+    await settle(2000);
+    expect(screen.getByText("No credit left")).toBeInTheDocument();
+    expect(button("Refresh CLAUDE.md")).toBeEnabled();
+  });
+});

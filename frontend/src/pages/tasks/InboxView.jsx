@@ -6,6 +6,7 @@ import { restrictToVerticalAxis } from "@dnd-kit/modifiers";
 import InboxCard from "../../components/cards/InboxCard";
 import { reorderTasks } from "../../lib/api";
 import useDraft from "../../hooks/useDraft";
+import { useToast } from "../../contexts/ToastContext";
 
 /** Disable layout animation on drop to prevent snap-back */
 function noDropAnimation(args) {
@@ -36,6 +37,7 @@ export default function InboxView({ tasks, loading, selecting, selected, onToggl
   // Optimistic order: local override until next props update (custom sort only)
   const [optimisticIds, setOptimisticIds] = useState(null);
   const prevTasksRef = useRef(tasks);
+  const toast = useToast();
   const [showDeferred, setShowDeferred] = useDraft("ui:inbox:showDeferred", false);
   // Clear optimistic state when tasks prop changes (server data arrived)
   if (tasks !== prevTasksRef.current) {
@@ -135,8 +137,11 @@ export default function InboxView({ tasks, loading, selecting, selected, onToggl
     setActiveDragId(null);
 
     // Persist to server in background, then refresh
-    reorderTasks(newIds).then(() => onRefresh?.());
-  }, [sorted, selecting, selected, onRefresh]);
+    reorderTasks(newIds).then(() => onRefresh?.(), (err) => {
+      setOptimisticIds(null);
+      toast.error(`Failed to save the order: ${err.message}`);
+    });
+  }, [sorted, selecting, selected, onRefresh, toast]);
 
   const handleDragCancel = useCallback(() => setActiveDragId(null), []);
 

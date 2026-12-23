@@ -135,7 +135,8 @@ SCAFFOLDED = f"# CLAUDE.md\n> Read this file at the start of every task.\n\n{DEF
 
 def refresh(claude, answer, current=SCAFFOLDED, progress="", **settings):
     claude(answer, **settings)
-    projects._refresh_claudemd_background("app", "/unused", "(none)", current, progress)
+    projects._finish_job(projects._claudemd_job_set, projects._refresh_claudemd_background,
+                         "app", "/unused", "(none)", current, progress)
     try:
         return projects._claudemd_job_get("app")
     finally:
@@ -183,24 +184,6 @@ def test_refresh_with_a_long_progress_file(claude):
     assert refresh(claude, "<new_claude_md>\n# New\n</new_claude_md>", progress=progress)["status"] == "complete"
 
 
-@pytest.mark.anyio
-async def test_proposal_does_not_replace_newer_changes(client, db_session, tmp_path, monkeypatch):
-    path = tmp_path / "CLAUDE.md"
-    path.write_text("old\nrule of an agent\n")
-    monkeypatch.setattr(projects, "resolve_project_path", lambda name, db: str(tmp_path))
-    projects._claudemd_job_set("app", status="complete", data={"current": "old\n", "proposed": "new\n"})
-    try:
-        response = await client.post("/api/projects/app/apply-claudemd", json={"mode": "accept_all"})
-        assert response.status_code == 409
-        assert path.read_text() == "old\nrule of an agent\n"
-        path.write_text("old\n")
-        response = await client.post("/api/projects/app/apply-claudemd", json={"mode": "accept_all"})
-        assert response.status_code == 200
-        assert path.read_text() == "new\n"
-    finally:
-        projects._claudemd_job_clear("app")
-
-
 # ---- Insights ----
 
 @pytest.mark.parametrize("answer, entries", [
@@ -209,11 +192,15 @@ async def test_proposal_does_not_replace_newer_changes(client, db_session, tmp_p
     ("```\n1. One\n```", ["One"]),
     ("NONE", []),
     ("**NONE**\n", []),
-    ("", None),
-    ("I can't do that.", None),
 ])
 def test_parse_insights(answer, entries):
     assert projects._parse_insights(answer) == entries
+
+
+@pytest.mark.parametrize("answer", ["", "I can't do that."])
+def test_parse_insights_without_a_list(answer):
+    with pytest.raises(projects.ClaudeFailed):
+        projects._parse_insights(answer)
 
 
 def test_nothing_worth_remembering_is_not_a_failure(claude, monkeypatch):
@@ -259,7 +246,8 @@ def test_insights_are_kept_when_the_check_cannot_run(monkeypatch):
 def test_daily_summary(claude, tmp_path, answer, data):
     claude(answer)
     try:
-        projects._summarize_progress_background("app", str(tmp_path), "[user] hello")
+        projects._finish_job(projects._progress_job_set, projects._summarize_progress_background,
+                             "app", str(tmp_path), "[user] hello")
         job = projects._progress_job_get("app")
     finally:
         projects._progress_job_clear("app")

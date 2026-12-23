@@ -40,7 +40,7 @@ import yaml
 from fastapi import HTTPException
 from sqlalchemy.orm import Session
 
-from config import PORT
+from config import CLAUDE_HOME, PORT
 from models import Project
 from outside_changes import HOOK_ARGUMENTS
 from project_scaffolder import link_out_of_project
@@ -465,6 +465,19 @@ def _git(repo: str, *args: str) -> str | None:
 
 # ---- Permission ----
 
+def settings_not_its_own(project_path: str) -> bool:
+    """Whether Xylocopa's hooks for this project would land in a file that is
+    not the project's: behind a link that came with the repository, or that
+    leads to the settings of every project. A link that the user made, for a
+    .claude folder kept somewhere else, is fine."""
+    if not link_out_of_project(project_path, AGENT_SETTINGS):
+        return False
+    if os.path.realpath(os.path.join(project_path, AGENT_SETTINGS)).startswith(os.path.realpath(CLAUDE_HOME) + os.sep):
+        return True
+    tracked = _git(project_path, "ls-files", "--", ".claude", AGENT_SETTINGS)
+    return bool({".claude", AGENT_SETTINGS} & set((tracked or "").splitlines()))
+
+
 def _update_own_entries(project_path: str):
     """If the project was moved or synced, Xylocopa's hooks and MCP server in it
     can be those of another installation. Replace them instead of asking."""
@@ -481,7 +494,7 @@ async def require_allowed(project: Project, worktree: str | None = None, cwd: st
     if worktree and (worktree.startswith("#") or "://" in worktree):
         # Claude Code would check out the pull request, whoever opened it.
         raise HTTPException(400, "A pull request can't be used as a worktree name.")
-    if link_out_of_project(project.path, AGENT_SETTINGS):
+    if await asyncio.to_thread(settings_not_its_own, project.path):
         # Xylocopa doesn't write its hooks there, and an agent needs them.
         raise HTTPException(400, f"No agent can start in this project: {AGENT_SETTINGS} leads out of it. "
                                  "Replace the link by a file or folder of its own.")

@@ -22,6 +22,7 @@ from __future__ import annotations
 import json
 import logging
 import os
+import re
 import sys
 import threading
 import urllib.request
@@ -51,7 +52,7 @@ Xylocopa sends one anonymous heartbeat per day to help me see if
 anyone is using the project. Payload: random install_id, version,
 OS family, timestamp. No IPs, no prompts, no code, no file paths.
 Disable: Monitor page toggle, or XYLOCOPA_TELEMETRY=0 env var,
-or telemetry=false in ~/.xylocopa/config.yaml.
+or `telemetry: false` in ~/.xylocopa/config.yaml.
 See: https://github.com/jianpengyao/xylocopa#telemetry
 ----------------------------------------------------------------
 """
@@ -78,27 +79,35 @@ _VERSION = _load_version()
 
 # ---- Enablement ----
 
+_OFF = ("0", "false", "no", "off")
+
+
 def _env_disable() -> bool:
     """True if env var explicitly disables. None/unset → False."""
-    val = os.environ.get(ENV_ENABLED, "").strip().lower()
-    return val in ("0", "false", "no", "off")
+    return os.environ.get(ENV_ENABLED, "").strip().lower() in _OFF
+
+
+def _read_config() -> dict:
+    """What config.yaml says. An error if nobody can tell what it says."""
+    import yaml
+    if not CONFIG_FILE.exists():
+        return {}
+    # encoding pinned: the locale must not decide whether an opt-out is read.
+    # The first-run notice once told users to write "telemetry=false".
+    text = re.sub(r"^(\s*telemetry\s*)=", r"\1: ", CONFIG_FILE.read_text(encoding="utf-8"), flags=re.M)
+    cfg = yaml.safe_load(text) or {}
+    if not isinstance(cfg, dict):
+        raise ValueError("config.yaml has no settings")
+    return cfg
 
 
 def _config_disable() -> bool:
-    """True if ~/.xylocopa/config.yaml has telemetry: false."""
+    """True if config.yaml turns it off, or can't be read: it may hold an opt-out."""
     try:
-        if CONFIG_FILE.exists():
-            import yaml
-            # encoding pinned — a decode error here is swallowed by the except,
-            # which would silently IGNORE the user's opt-out. Never let the
-            # locale decide.
-            with open(CONFIG_FILE, encoding="utf-8") as f:
-                cfg = yaml.safe_load(f) or {}
-            if cfg.get("telemetry") is False:
-                return True
-    except Exception:
-        pass
-    return False
+        return str(_read_config().get("telemetry")).strip().lower() in _OFF
+    except Exception as e:
+        logger.debug("No telemetry, config.yaml can't be read: %s", e)
+        return True
 
 
 def _is_enabled() -> bool:
@@ -122,9 +131,7 @@ def _read_install_id() -> Optional[str]:
     try:
         val = INSTALL_ID_FILE.read_text(encoding="utf-8").strip()
         return val or None
-    except FileNotFoundError:
-        return None
-    except Exception:
+    except (OSError, ValueError):
         return None
 
 
@@ -230,10 +237,10 @@ def set_enabled(enabled: bool) -> dict:
     try:
         import yaml
         _ensure_dirs()
-        cfg: dict = {}
-        if CONFIG_FILE.exists():
-            with open(CONFIG_FILE, encoding="utf-8") as f:
-                cfg = yaml.safe_load(f) or {}
+        try:
+            cfg = _read_config()
+        except (ValueError, yaml.YAMLError):  # only telemetry reads this file
+            cfg = {}
         cfg["telemetry"] = bool(enabled)
         with open(CONFIG_FILE, "w", encoding="utf-8") as f:
             yaml.safe_dump(cfg, f)

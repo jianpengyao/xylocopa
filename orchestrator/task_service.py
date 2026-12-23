@@ -40,3 +40,16 @@ def build_task(
         notify_at=payload.notify_at,
         status=status,
     )
+
+
+def next_attempt(task: Task) -> dict:
+    """The columns that change when a failed task starts again: the next agent
+    gets the summary of the last one. Empty for a task that hasn't failed."""
+    if task.status not in (TaskStatus.FAILED, TaskStatus.TIMEOUT):
+        return {}
+    return {
+        "attempt_number": task.attempt_number + 1,
+        "retry_context": task.agent_summary or task.retry_context,
+        "agent_summary": None,
+        "completed_at": None,
+    }

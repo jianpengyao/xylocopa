@@ -104,13 +104,20 @@ async def test_uncommitted_work_stays(client, repo, worktree, add):
 
 
 @pytest.mark.anyio
-async def test_worktree_that_was_there_before_the_task_stays(client, repo, worktree, add):
+@pytest.mark.parametrize("renamed", [False, True])
+async def test_worktree_that_was_there_before_the_task_stays(client, repo, worktree, add, renamed):
     (worktree / "code.py").write_text("x = 1\n")
     git(worktree, "add", "-A")
     git(worktree, "commit", "-qm", "work of the user")
     an_hour_ago = time.time() - 3600
+    os.utime(repo / ".git" / "worktrees" / "feat" / "commondir", (an_hour_ago, an_hour_ago))
     os.utime(worktree / ".git", (an_hour_ago, an_hour_ago))
     add("t1", "a1")
+    if renamed:  # git writes the file .git in the worktree again
+        assert (await client.put("/api/projects/app/rename", json={"new_name": "shop"})).status_code == 200
+        repo = repo.parent / "shop"
+        worktree = repo / ".claude" / "worktrees" / "feat"
+        assert (worktree / ".git").stat().st_mtime > an_hour_ago + 60
     kept = await drop(client, "t1")
     assert (worktree / "code.py").exists() and branches(repo)
     assert "older than the task" in kept

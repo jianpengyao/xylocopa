@@ -66,7 +66,7 @@ Xylocopa 管理的一个运行中的 Claude Code 会话。每个 agent 住在名
 
 - **Model。** Fable 5.2、Fable 5.1、Fable 5、Opus 5.6、Opus 5.5、Opus 5、Opus 4.6、Sonnet 5.6、Sonnet 5.5、Sonnet 5、Haiku 5.5、Haiku 4.5。默认 Opus 5.6，简单任务选便宜的档。
 - **Effort。** Low、Medium、High、XHigh、Max。越高思考越多，也越慢越贵。
-- **Worktree。** 打开后 agent 在隔离的 [git worktree](https://git-scm.com/docs/git-worktree) 里干活，不和你或其他 agent 打架。
+- **Worktree。** 打开后 agent 在隔离的 [git worktree](https://git-scm.com/docs/git-worktree) 里干活，不和你或其他 agent 打架。需要项目有 git 和第一次提交，否则任务直接在项目文件夹里跑。
 - **Auto。** 见 [Auto 模式与安全](#auto-模式与安全)。
 
 ### 2. 离开面板

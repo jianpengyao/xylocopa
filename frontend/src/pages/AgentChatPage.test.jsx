@@ -155,9 +155,10 @@ describe("a chat that opens in the place of another one", () => {
     expect(screen.queryByText("for A only")).toBeNull();
 
     await switchTo(A);
-    api.sendMessage.mockClear();
     await press(screen.getByText("Retry"));
-    expect(api.sendMessage.mock.calls).toEqual([[A, "for A only"]]);
+    const [first, again] = api.sendMessage.mock.calls;
+    expect(first).toEqual([A, "for A only", { id: expect.any(String) }]);
+    expect(again).toEqual(first);
     expect(screen.queryByText("Retry")).toBeNull();
   });
 
@@ -318,6 +319,20 @@ describe("an undelivered message", () => {
     await settle();
     await switchTo(A);
     expect(screen.getByText("ten minutes of typing")).toBeInTheDocument();
+  });
+
+  it("is not shown if the server has it and only its answer was lost", async () => {
+    await open(A);
+    api.sendMessage.mockImplementationOnce(async (agentId, content, { id }) => {
+      server.queue[A] = [{ id, role: "USER", status: "queued", source: "web", content, created_at: now() }];
+      throw new Error("Failed to fetch");
+    });
+    await send("it arrived");
+    expect(screen.getByText("Retry")).toBeInTheDocument();
+    await goTo("/agents");
+    await switchTo(A);
+    expect(screen.getAllByText("it arrived")).toHaveLength(1);
+    expect(screen.queryByText("Retry")).toBeNull();
   });
 
   it("is shown in a chat that has no messages yet", async () => {

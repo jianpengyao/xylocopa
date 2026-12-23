@@ -17,6 +17,7 @@ from config import UPLOADS_DIR
 from database import get_db
 from route_helpers import get_project_or_404
 from models import Project
+from project_scaffolder import link_out_of_project
 from thumbnails import new_file_for
 
 logger = logging.getLogger("orchestrator")
@@ -263,6 +264,25 @@ def _is_outside_path(path: str) -> bool:
         return False
 
 
+def _file_in(base_dir: str, path: str) -> str | None:
+    """The file at this path, if it is there and no link or ".." leads out of base_dir."""
+    full_path = os.path.realpath(os.path.join(base_dir, path))
+    return full_path if full_path.startswith(base_dir + os.sep) and os.path.isfile(full_path) else None
+
+
+def _file_one_level_down(base_dir: str, path: str) -> str | None:
+    """The same, with the path as seen from one of the folders in base_dir."""
+    try:
+        entries = os.listdir(base_dir)
+    except OSError:  # its disk isn't mounted, for example
+        return None
+    for entry in entries:
+        if os.path.isdir(os.path.join(base_dir, entry)):
+            if found := _file_in(base_dir, os.path.join(entry, path)):
+                return found
+    return None
+
+
 def _resolve_project_file(project: str, path: str, db) -> str:
     """Resolve a project-relative path to an absolute filesystem path.
 
@@ -283,69 +303,29 @@ def _resolve_project_file(project: str, path: str, db) -> str:
     elif clean.startswith(base_name + "/"):
         clean = clean[len(base_name) + 1:]
 
-    full_path = os.path.realpath(os.path.join(base_dir, clean))
-    if not full_path.startswith(base_dir + os.sep):
-        # Path may be an absolute path with leading / stripped by the URL router.
-        # Reconstruct it and check if it falls inside any registered project dir.
-        abs_candidate = os.path.realpath("/" + clean)
-        resolved_abs = False
+    # As it is written first: a folder in the project can have the project's name.
+    if found := _file_in(base_dir, path) or _file_in(base_dir, clean):
+        return found
+
+    if not os.path.realpath(os.path.join(base_dir, clean)).startswith(base_dir + os.sep):
+        # It may be the absolute path of a file in any registered project dir.
         for p in db.query(Project).all():
-            p_base = os.path.realpath(p.path)
-            if abs_candidate.startswith(p_base + os.sep) and os.path.isfile(abs_candidate):
-                full_path = abs_candidate
-                resolved_abs = True
-                break
-        if not resolved_abs:
-            raise HTTPException(status_code=400, detail="Invalid path")
+            if found := _file_in(os.path.realpath(p.path), "/" + clean):
+                return found
+        raise HTTPException(status_code=400, detail="Invalid path")
 
-    # Fallback: try the original path as-is if normalised version doesn't exist
-    if not os.path.isfile(full_path):
-        fallback = os.path.realpath(os.path.join(base_dir, path))
-        if fallback.startswith(base_dir + os.sep) and os.path.isfile(fallback):
-            full_path = fallback
-        else:
-            # Fallback 2: walk one level of subdirectories
-            found = False
-            for entry in os.listdir(base_dir):
-                sub = os.path.join(base_dir, entry)
-                if not os.path.isdir(sub):
-                    continue
-                candidate = os.path.realpath(os.path.join(sub, clean))
-                if candidate.startswith(base_dir + os.sep) and os.path.isfile(candidate):
-                    full_path = candidate
-                    found = True
-                    break
-            # Fallback 3: search all registered project directories. Not for a
-            # path outside all of them, like an agent's scratch folder: chats
-            # are full of those, and each took 20 ms.
-            if not found and not _is_outside_path(clean):
-                for other in db.query(Project).filter(Project.name != project).all():
-                    other_base = os.path.realpath(other.path)
-                    for root_candidate in [other_base]:
-                        candidate = os.path.realpath(os.path.join(root_candidate, clean))
-                        if candidate.startswith(other_base + os.sep) and os.path.isfile(candidate):
-                            full_path = candidate
-                            found = True
-                            break
-                        if os.path.isdir(root_candidate):
-                            for entry in os.listdir(root_candidate):
-                                sub = os.path.join(root_candidate, entry)
-                                if not os.path.isdir(sub):
-                                    continue
-                                candidate = os.path.realpath(os.path.join(sub, clean))
-                                if candidate.startswith(other_base + os.sep) and os.path.isfile(candidate):
-                                    full_path = candidate
-                                    found = True
-                                    break
-                        if found:
-                            break
-                    if found:
-                        break
-
-            if not found:
-                raise HTTPException(status_code=404, detail="File not found")
-
-    return full_path
+    # Fallback 2: walk one level of subdirectories
+    if found := _file_one_level_down(base_dir, clean):
+        return found
+    # Fallback 3: search all registered project directories. Not for a
+    # path outside all of them, like an agent's scratch folder: chats
+    # are full of those, and each took 20 ms.
+    if not _is_outside_path(clean):
+        for other in db.query(Project).filter(Project.name != project).all():
+            other_base = os.path.realpath(other.path)
+            if found := _file_in(other_base, clean) or _file_one_level_down(other_base, clean):
+                return found
+    raise HTTPException(status_code=404, detail="File not found")
 
 
 def _write_bytes(path: str, data: bytes):
@@ -577,8 +557,9 @@ async def upload_file(request: Request, db: Session = Depends(get_db)):
 
     if project_name:
         proj = db.query(Project).filter(Project.name == str(project_name)).first()
-        if proj and os.path.isdir(proj.path):
-            dest_dir = os.path.join(proj.path, ".xylocopa", "uploads")
+        folder = os.path.join(".xylocopa", "uploads")
+        if proj and os.path.isdir(proj.path) and not link_out_of_project(proj.path, folder):
+            dest_dir = os.path.join(proj.path, folder)
             os.makedirs(dest_dir, exist_ok=True)
             storage = "project"
             resolved_project = proj.name
@@ -590,7 +571,7 @@ async def upload_file(request: Request, db: Session = Depends(get_db)):
                 await asyncio.to_thread(ensure_git_exclude, proj_path)
             asyncio.ensure_future(_exclude())
         else:
-            logger.debug("upload: project %r not found or path gone, using global dir", project_name)
+            logger.debug("upload: project %r not found, gone or linked elsewhere, using global dir", project_name)
 
     if storage == "global":
         dest_dir = UPLOADS_DIR

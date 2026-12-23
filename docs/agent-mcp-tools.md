@@ -6,7 +6,8 @@
 >
 > The MCP server is auto-registered into every project's `.mcp.json` on
 > orchestrator startup and on each agent launch, so any Claude Code agent
-> running under xylocopa can call these tools directly.
+> running under xylocopa can call these tools directly. Only a `.mcp.json`
+> that is a link out of the project is left alone.
 
 ---
 
@@ -70,7 +71,7 @@ Other guarantees:
 | `task_counts(project="")` | count | Per-status counts. Cheaper than `task_list` for backlog summaries. |
 | `task_create(title, project="", description="", model="", effort="", priority=0)` | create | Drop a task into INBOX. Project inferred from cwd if empty. An empty model means the project's default model, an empty effort Claude Code's default for the model. The priority is only stored; it doesn't change when a task starts. |
 | `task_update(task_id, title="", description="", project="", model="", effort="", priority=None)` | update | Update fields; a new description replaces the whole old one. Model, effort and lengths are checked as in `task_create`. Status is intentionally **not** mutable here — use `task_dispatch`. |
-| `task_dispatch(task_id)` | dispatch | INBOX/FAILED/TIMEOUT → PENDING. Background poller picks up PENDING within seconds. Also serves as "retry" for FAILED/TIMEOUT (state machine permits the transition). Returns to INBOX if the project starts programs that the user has not allowed yet; `task_get` shows the reason. |
+| `task_dispatch(task_id)` | dispatch | INBOX/FAILED/TIMEOUT → PENDING. Background poller picks up PENDING within seconds. Also serves as "retry" for FAILED/TIMEOUT (state machine permits the transition). Returns to INBOX if the project starts programs that the user has not allowed yet, if it is archived or its folder is missing, or after three failed launches; `task_get` shows the reason. |
 
 ### session
 
@@ -113,7 +114,9 @@ e.g. TensorBoard — cookie-session apps must use `url` instead), `url`
 Lifecycle: a `port` app's server process belongs to the presenting agent and
 is killed when that agent stops (plus a startup sweep for orphans) — see
 `orchestrator/webapp_reaper.py`. Only a process that this agent started, known
-by its `XY_AGENT_ID`, is killed; others on the same port stay. Agents must
+by its `XY_AGENT_ID`, is killed; others on the same port stay. A server in a
+tmux session of its own only has that id if it was started with
+`tmux new-session -e XY_AGENT_ID=$XY_AGENT_ID …`. Agents must
 launch their own instance on a free port; reuse viewer *code*
 (`webapps/<name>/`), never another agent's live port. Presenting a port
 transfers registry ownership to the latest presenter (ports get recycled — the

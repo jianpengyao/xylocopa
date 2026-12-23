@@ -485,6 +485,24 @@ async def test_message_that_could_not_be_typed_goes_on_waiting(ad_env, monkeypat
 
 
 @pytest.mark.anyio
+@pytest.mark.parametrize("scheduled", [False, True])
+async def test_nothing_is_typed_into_the_menu_of_the_usage_limit(ad_env, monkeypatch, scheduled):
+    """After a restart of Xylocopa, too, or when a message is due just then."""
+    from display_writer import pre_sent_create, pre_sent_get
+    pane = ["What do you want to do?\n\n \u276f 1. Stop and wait for limit to reset\n   2. Switch model\n"]
+    monkeypatch.setattr("agent_dispatcher.capture_tmux_pane", lambda _: pane[0])
+    agent_id = ad_env["mk_agent"]()
+    pre_sent_create(agent_id, _due("m1") if scheduled else _mk_entry("m1"))
+    await _try_to_send(ad_env, agent_id)
+    assert ad_env["sent"] == []
+    assert pre_sent_get(agent_id, "m1")
+
+    pane[0] = "The menu said 'Stop and wait for limit to reset'.\n\u276f \n"  # closed
+    await _try_to_send(ad_env, agent_id, times=1)
+    assert len(ad_env["sent"]) == 1
+
+
+@pytest.mark.anyio
 async def test_enter_without_an_answer_from_tmux_is_not_repeated(ad_env, monkeypatch):
     """On a busy computer tmux can take longer than the limit and press Enter all the same."""
     import subprocess

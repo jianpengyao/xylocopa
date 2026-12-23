@@ -11,8 +11,10 @@ import sqlite3
 import tempfile
 import threading
 import zipfile
+from contextlib import suppress
 from datetime import datetime, timezone
 
+import env_file
 from config import BACKUP_DIR, BACKUP_ENABLED, BACKUP_INTERVAL_HOURS, DB_PATH, MAX_BACKUPS
 
 logger = logging.getLogger("orchestrator.backup")
@@ -85,23 +87,19 @@ async def run_backup_loop():
         _rt_interval_hours, _rt_max_backups, BACKUP_DIR,
     )
     wait = _first_wait()
-    while True:
-        try:
-            _wake_event.clear()
-            try:
+    try:
+        while True:
+            with suppress(asyncio.TimeoutError):  # none: woken early, the config was changed
                 await asyncio.wait_for(_wake_event.wait(), timeout=wait)
-                # Woken early — config changed or manual trigger; loop continues
-            except asyncio.TimeoutError:
-                pass  # Normal timer expiry
-            wait = _rt_interval_hours * 3600
-
             if _rt_enabled:
-                await asyncio.to_thread(do_backup)  # seconds for a large database
-        except asyncio.CancelledError:
-            logger.info("Backup loop cancelled")
-            break
-        except Exception:
-            logger.exception("Backup failed")
+                try:
+                    await asyncio.to_thread(do_backup)  # seconds for a large database
+                except Exception:
+                    logger.exception("Backup failed")
+            _wake_event.clear()
+            wait = _rt_interval_hours * 3600  # read last: it may have been changed meanwhile
+    except asyncio.CancelledError:
+        logger.info("Backup loop cancelled")
 
 
 def _copy_database(source: str, dest: str):
@@ -169,8 +167,12 @@ def _do_backup():
         for proj in projects:
             pm = os.path.join(proj.path, "PROGRESS.md")
             if os.path.isfile(pm):
-                shutil.copy2(pm, os.path.join(progress_dir, f"{proj.name}_PROGRESS.md"))
-                files_backed += 1
+                try:
+                    shutil.copy2(pm, os.path.join(progress_dir, f"{proj.name}_PROGRESS.md"))
+                except OSError as e:  # one file, for example of root, must not cost the whole backup
+                    logger.warning("Not in the backup: %s", e)
+                else:
+                    files_backed += 1
 
     path = os.path.join(BACKUP_DIR, name)
     shutil.rmtree(path, ignore_errors=True)  # one of the same second
@@ -428,21 +430,7 @@ def persist_env_config(enabled: bool, interval_hours: int, max_backups: int):
         logger.warning("Cannot persist backup config: .env not found")
         return
 
-    content = open(env_path, "r").read()
-
-    def _replace_or_add(text, key, value):
-        pattern = rf"^{re.escape(key)}=.*$"
-        replacement = f"{key}={value}"
-        if re.search(pattern, text, re.MULTILINE):
-            return re.sub(pattern, replacement, text, flags=re.MULTILINE)
-        # Add before the first blank line after === Backup === section
-        return text  # Key should already exist
-
-    content = _replace_or_add(content, "BACKUP_ENABLED", "1" if enabled else "0")
-    content = _replace_or_add(content, "BACKUP_INTERVAL_HOURS", str(interval_hours))
-    content = _replace_or_add(content, "MAX_BACKUPS", str(max_backups))
-
-    with open(env_path, "w") as f:
-        f.write(content)
-
+    for key, value in (("BACKUP_ENABLED", int(bool(enabled))), ("BACKUP_INTERVAL_HOURS", interval_hours),
+                       ("MAX_BACKUPS", max_backups)):
+        env_file.set_key(env_path, key, str(value))
     logger.info("Persisted backup config to .env")

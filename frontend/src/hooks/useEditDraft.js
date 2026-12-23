@@ -1,6 +1,8 @@
 import { useEffect, useState } from "react";
 import useDraft from "./useDraft";
 
+const REMEMBER = 20;
+
 /**
  * What the user typed over a text of the server, until the server has it.
  * Kept across navigation and refresh like useDraft, together with the text it
@@ -19,12 +21,14 @@ export default function useEditDraft(key, saved) {
   const [draft, setDraft, removeDraft] = useDraft(key, null);
   const text = typeof draft === "string" ? draft : draft?.text ?? null;
   const base = draft?.base;
-  // The texts that were there when he began to type, and those he sent: `saved` lags
-  // behind a save, so it can be any of them without a change from elsewhere.
-  const [own] = useState(() => new Set());
+  // The texts that were there when the user began to type, and those that were sent:
+  // `saved` lags behind a save, so it can be any of them without a change from
+  // elsewhere. The draft has them too, for a second window that shows it.
+  const [known] = useState(() => new Set());
+  const own = () => [...known].slice(-REMEMBER);
 
   const unsaved = text !== null && text !== base;
-  const outdated = unsaved && saved !== base && saved !== text && !own.has(saved);
+  const outdated = unsaved && saved !== base && saved !== text && !known.has(saved) && !draft?.own?.includes(saved);
 
   // setDraft() has no effect once the component is gone, removeDraft() has.
   const drop = () => { setDraft(null); removeDraft(); };
@@ -40,11 +44,14 @@ export default function useEditDraft(key, saved) {
     outdated,
     drop,
     setText: (next) => {
-      if (text === null) own.add(saved);
-      setDraft((d) => ({ text: next, base: d?.base ?? saved }));
+      if (text === null) known.add(saved);
+      setDraft((d) => ({ text: next, base: d?.base ?? saved, own: d?.own ?? own() }));
     },
     /** Call before `sent` goes to the server, and after the server has it. */
-    sending: (sent) => own.add(sent),
+    sending: (sent) => {
+      known.add(sent);
+      setDraft((d) => d?.own ? { ...d, own: [...d.own, sent].slice(-REMEMBER) } : d);
+    },
     markSaved: (sent) => {
       if (text === null) return;
       setDraft((d) => d && { ...d, base: sent });
@@ -56,7 +63,8 @@ export default function useEditDraft(key, saved) {
       if (!outdated) return text;
       const mine = text.length > 300 ? `${text.slice(0, 300)}…` : text;
       if (window.confirm(`This was changed elsewhere after you typed here. Replace it with yours?\n\n${mine}`)) {
-        setDraft({ text, base: saved });
+        known.add(saved);
+        setDraft({ text, base: saved, own: own() });
         return text;
       }
       drop();

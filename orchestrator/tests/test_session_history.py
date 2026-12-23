@@ -101,6 +101,17 @@ def test_sum_history_usage_aggregates_correctly(isolated_history):
     assert cum["turn_count"] == 10
 
 
+def test_a_session_that_ended_twice_counts_once(isolated_history):
+    """The agent went back to it with /resume, and its whole transcript was added up again."""
+    from session_history import append_ended_session, sum_history_usage
+
+    for session, tokens, turns in (("s1", 100, 3), ("s2", 10, 1), ("s1", 150, 5)):
+        append_ended_session("agent-back", session, "/tmp/p", None, "clear", "claude-opus-4-7",
+                             {"input_tokens": tokens, "output_tokens": 0}, turn_count=turns)
+    cum = sum_history_usage("agent-back")
+    assert (cum["input_tokens"], cum["sessions"], cum["turn_count"]) == (160, 2, 6)
+
+
 def test_remove_history_deletes_file(isolated_history):
     from session_history import (
         _history_file,

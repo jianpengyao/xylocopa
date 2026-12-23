@@ -6,17 +6,15 @@ Backend: Web Push (VAPID) — browser-based, works when PWA is open.
 import atexit
 import json
 import logging
+import os
 import secrets
 from concurrent.futures import ThreadPoolExecutor
 from datetime import datetime, timedelta, timezone
 
 import requests as _requests
 
-from config import (
-    VAPID_PRIVATE_KEY,
-    VAPID_PUBLIC_KEY,
-    VAPID_SUBJECT,
-)
+import config
+import env_file
 
 logger = logging.getLogger("orchestrator.push")
 
@@ -29,6 +27,42 @@ _push_pool = ThreadPoolExecutor(max_workers=16, thread_name_prefix="webpush")
 # Drain in-flight pushes on process exit.  Without this, SIGTERM during
 # a restart could truncate pending TLS POSTs.
 atexit.register(lambda: _push_pool.shutdown(wait=True))
+
+
+def ensure_vapid_keys() -> None:
+    """Make the key pair for web push if .env has none (a new install).
+
+    A pair that exists is never replaced: every browser that turned
+    notifications on is tied to it.
+    """
+    path = env_file.ENV_PATH
+    if config.VAPID_PRIVATE_KEY or config.VAPID_PUBLIC_KEY or not os.path.exists(path):
+        return
+    # pm2 may hand us an older snapshot of .env.
+    private = env_file.read_key(path, "VAPID_PRIVATE_KEY")
+    public = env_file.read_key(path, "VAPID_PUBLIC_KEY")
+    if not private and not public:
+        try:
+            private, public = _new_vapid_keys()
+            env_file.set_key(path, "VAPID_PRIVATE_KEY", private)
+            env_file.set_key(path, "VAPID_PUBLIC_KEY", public)
+        except (ImportError, OSError) as e:
+            logger.warning("No keys for push notifications: %s", e)
+            return
+        logger.info("Made the keys for push notifications (.env)")
+    config.VAPID_PRIVATE_KEY = private or ""
+    config.VAPID_PUBLIC_KEY = public or ""
+
+
+def _new_vapid_keys() -> tuple[str, str]:
+    from cryptography.hazmat.primitives.serialization import Encoding, PublicFormat
+    from py_vapid import Vapid, b64urlencode
+
+    pair = Vapid()
+    pair.generate_keys()
+    private = pair.private_key.private_numbers().private_value.to_bytes(32, "big")
+    public = pair.public_key.public_bytes(Encoding.X962, PublicFormat.UncompressedPoint)
+    return b64urlencode(private), b64urlencode(public)
 
 
 # Per-device flag that gates each channel.  Channels not listed here
@@ -122,7 +156,7 @@ def _send_one(sub_data: dict, title: str, body: str, url: str, nid: str) -> None
             "auth": sub_data["auth_key"],
         },
     }
-    vapid_claims = {"sub": VAPID_SUBJECT, "aud": aud}
+    vapid_claims = {"sub": config.VAPID_SUBJECT, "aud": aud}
 
     sent_at = datetime.now(timezone.utc).replace(tzinfo=None)
     accepted = False
@@ -132,7 +166,7 @@ def _send_one(sub_data: dict, title: str, body: str, url: str, nid: str) -> None
         webpush(
             subscription_info=subscription_info,
             data=payload,
-            vapid_private_key=VAPID_PRIVATE_KEY,
+            vapid_private_key=config.VAPID_PRIVATE_KEY,
             vapid_claims=vapid_claims,
         )
         accepted = True
@@ -207,7 +241,7 @@ def _send_webpush(title: str, body: str, url: str = "/",
     push RTTs and subsequent WebSocket emits can proceed immediately.
     Returns the number of pushes queued.
     """
-    if not VAPID_PRIVATE_KEY or not VAPID_PUBLIC_KEY:
+    if not config.VAPID_PRIVATE_KEY or not config.VAPID_PUBLIC_KEY:
         return 0
 
     try:
