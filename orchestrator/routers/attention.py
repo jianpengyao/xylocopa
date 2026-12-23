@@ -32,6 +32,7 @@ from attention.compiler import (
     validate_spec,
 )
 from attention.registry import ACTIONS, SIGNALS, TRIGGERS
+from attention.triggers import _naive
 from database import get_db
 from models import AttentionJob
 from utils import utcnow as _utcnow
@@ -50,10 +51,19 @@ MAX_ACTIVE_JOBS = 200
 DEFAULT_SIGNAL_COOLDOWN_SECONDS = 300
 
 
-def _naive(dt):
-    if dt is None:
-        return None
-    return dt.replace(tzinfo=None) if dt.tzinfo is not None else dt
+def _first_run(trigger, config: dict) -> datetime | None:
+    """When a job with this trigger is due first. Refuses one that never would be."""
+    try:
+        first = _naive(trigger.initial(config, _naive(_utcnow())))
+    except Exception as exc:
+        logger.warning("attention: trigger %s.initial failed: %s", trigger.name, exc)
+        raise HTTPException(status_code=422, detail=f"could not schedule: {exc}")
+    if first is None and trigger.name != "probe":
+        raise HTTPException(
+            status_code=422,
+            detail="that trigger produced no run time — check the time you gave",
+        )
+    return first
 
 
 # ---------------------------------------------------------------------------
@@ -294,18 +304,7 @@ def create_job(body: JobCreate, db: Session = Depends(get_db)):
         raise HTTPException(status_code=422, detail=str(exc))
 
     trigger = TRIGGERS[spec["trigger_type"]]
-    now = _naive(_utcnow())
-    try:
-        next_run = _naive(trigger.initial(spec["trigger_config"], now))
-    except Exception as exc:
-        logger.warning("attention: trigger %s.initial failed: %s", trigger.name, exc)
-        raise HTTPException(status_code=422, detail=f"could not schedule: {exc}")
-
-    if trigger.name != "probe" and next_run is None:
-        raise HTTPException(
-            status_code=422,
-            detail="that trigger produced no run time — check the time you gave",
-        )
+    next_run = _first_run(trigger, spec["trigger_config"])
 
     max_fires = body.max_fires
     if max_fires is None and not trigger.recurring:
@@ -385,11 +384,8 @@ def patch_job(job_id: str, body: JobPatch, db: Session = Depends(get_db)):
         job.action_config = json.dumps(spec["action_config"])
         # A retimed job must be rescheduled, and its `changed` baselines are
         # meaningless against a new condition — clear them.
-        trigger = TRIGGERS[job.trigger_type]
         if body.trigger_config is not None:
-            job.next_run_at = _naive(
-                trigger.initial(spec["trigger_config"], _naive(_utcnow()))
-            )
+            job.next_run_at = _first_run(TRIGGERS[job.trigger_type], spec["trigger_config"])
             job.last_value = None
 
     if body.status is not None:
