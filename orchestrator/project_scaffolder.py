@@ -127,6 +127,19 @@ def _load_template(name: str, default: str) -> str:
     return default
 
 
+def link_out_of_project(project_path: str, *names: str) -> str | None:
+    """The first of these files that a link puts outside the project, if any.
+
+    A cloned repository can contain such links. Writing to one would change a
+    file of the user's, for example ~/.bashrc.
+    """
+    root = os.path.realpath(project_path)
+    for name in names:
+        if not os.path.realpath(os.path.join(root, name)).startswith(root + os.sep):
+            return name
+    return None
+
+
 def _needs_scaffold(filepath: str) -> bool:
     """Return True if the file is missing or doesn't match the template header."""
     if not os.path.isfile(filepath):
@@ -472,6 +485,11 @@ def scaffold_project(project_name: str, project_path: str,
         return {"claude_md": False, "progress_md": False}
 
     result = {"claude_md": False, "progress_md": False}
+
+    # All or nothing: long rules move from CLAUDE.md to README.md.
+    if link := link_out_of_project(project_path, "CLAUDE.md", "PROGRESS.md", "README.md", ".gitignore"):
+        logger.warning("No files generated in %s: %s is a link out of the project", project_path, link)
+        return result
 
     _ensure_working_logs_ignored(project_path)
 

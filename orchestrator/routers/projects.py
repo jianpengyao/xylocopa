@@ -26,6 +26,7 @@ from models import (
     MessageStatus, Project, StarredSession, Task, TaskStatus, WebApp,
 )
 from agent_dispatcher import ACTIVE_STATUSES, TERMINAL_STATUSES
+from project_scaffolder import link_out_of_project
 from schemas import (
     AgentBrief, AgentInsightSuggestionOut, AgentOut, MessageOut,
     ProgramsAllow, ProjectCreate, ProjectOut, ProjectRename, ProjectWithStats,
@@ -230,6 +231,13 @@ _enrich_agent_briefs = enrich_agent_briefs
 # ---- Project files (CLAUDE.md / PROGRESS.md only) ----
 
 _ALLOWED_PROJECT_FILES = {"CLAUDE.md", "PROGRESS.md"}
+
+
+def _path_to_write(project_path: str, name: str) -> str:
+    """Path of a project file, unless a link would make the write land outside."""
+    if link_out_of_project(project_path, name):
+        raise HTTPException(status_code=400, detail=f"Not saved: {name} is a link to a file outside the project")
+    return os.path.join(project_path, name)
 
 
 class ProjectFileUpdate(BaseModel):
@@ -2226,7 +2234,7 @@ async def update_project_file(name: str, body: ProjectFileUpdate, db: Session = 
         raise HTTPException(status_code=400, detail=f"Only {_ALLOWED_PROJECT_FILES} are accessible")
     project_path = resolve_project_path(name, db)
 
-    filepath = os.path.join(project_path, body.path)
+    filepath = _path_to_write(project_path, body.path)
 
     # If file doesn't exist and no content provided, scaffold it
     if not os.path.isfile(filepath) and not body.content.strip():
@@ -2359,8 +2367,7 @@ async def claudemd_pending():
 @router.post("/api/projects/{name}/apply-claudemd")
 async def apply_claudemd(name: str, body: ApplyClaudeMdRequest, db: Session = Depends(get_db)):
     """Apply proposed CLAUDE.md changes (all or selective hunks)."""
-    project_path = resolve_project_path(name, db)
-    claudemd_path = os.path.join(project_path, "CLAUDE.md")
+    claudemd_path = _path_to_write(resolve_project_path(name, db), "CLAUDE.md")
 
     job = _claudemd_job_get(name)
     if not job or job["status"] != "complete":
@@ -2463,8 +2470,7 @@ async def discard_progress_summary(name: str):
 @router.post("/api/projects/{name}/apply-progress")
 async def apply_progress(name: str, db: Session = Depends(get_db)):
     """Append proposed PROGRESS.md summary section."""
-    project_path = resolve_project_path(name, db)
-    progress_path = os.path.join(project_path, "PROGRESS.md")
+    progress_path = _path_to_write(resolve_project_path(name, db), "PROGRESS.md")
 
     job = _progress_job_get(name)
     if not job or job["status"] != "complete":
