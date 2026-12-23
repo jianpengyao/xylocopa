@@ -78,8 +78,9 @@ export default memo(function InboxCard({ task, selecting, selected, onToggle, on
 
   const savedDesc = task.description || "";
   const parsed = useMemo(() => splitAttachments(savedDesc), [savedDesc]);
-  const filesRef = useRef(null);
-  filesRef.current = parsed.files;
+  // The attached files, with those that were just saved and that the list doesn't have yet
+  const filesRef = useRef(parsed.files);
+  useLayoutEffect(() => { filesRef.current = parsed.files; }, [parsed]);
 
   const [dispatching, setDispatching] = useState(false);
   const [previewIndex, setPreviewIndex] = useState(null);
@@ -161,6 +162,7 @@ export default memo(function InboxCard({ task, selecting, selected, onToggle, on
 
   /** Save text + attached files as the description */
   const saveDesc = useCallback(async (text, files = filesRef.current) => {
+    filesRef.current = files;
     const parts = [text.trim(), ...files.map((f) => `[Attached file: ${f}]`)];
     descRef.current.draft.sending(text);
     await updateTaskV2(task.id, { description: parts.filter(Boolean).join("\n") || null });

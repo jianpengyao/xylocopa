@@ -233,4 +233,15 @@ describe("InboxCard attachments", () => {
     await attach("a.png");
     expect(task.description).toBe("para one\n\npara two\n\n- item\n[Attached file: /u/a.png]");
   });
+
+  it("keeps the first file if a second one follows before the list is up to date", async () => {
+    listIsLate = true;
+    await showList({ open: true });
+    await attach("a.png");
+    await attach("b.png");
+    expect(task.description).toBe("old text\n[Attached file: /u/a.png]\n[Attached file: /u/b.png]");
+    await type("old text, longer");
+    await leaveEditor();
+    expect(task.description).toBe("old text, longer\n[Attached file: /u/a.png]\n[Attached file: /u/b.png]");
+  });
 });
