@@ -660,6 +660,31 @@ def test_review_of_names_with_brackets(world):
     assert listed(review(world, bash(f"rm -rf {runs}/run[1]"))) == [(f"{runs}/run[1]", "1 file, 1.5 KB")]  # as in the shell
 
 
+@pytest.mark.skipif(os.geteuid() == 0, reason="root can read everything")
+def test_review_of_what_can_not_be_read(world):
+    """`sudo rm` can delete it, so it isn't shown as empty or missing."""
+    runs = world.path / "runs"
+    (runs / "a/locked").mkdir()
+    (runs / "a/locked/x").write_text("x" * 5000)
+    (runs / "b/x").write_text("x" * 100)
+    (runs / "a/locked").chmod(0)
+    try:
+        for target, what in (("a/locked", "can't be read"), ("a", "can't be read"), ("a/locked/x", "can't be read"),
+                             ("a/locked/x/y", "can't be read"), ("a/locked/*", "can't be read"),
+                             ("[ab]", "more than 1 file, 100 B"),
+                             ("b/x/y", "doesn't exist"), ("a/none", "doesn't exist"), ("a/n*", "doesn't exist")):
+            assert listed(review(world, bash(f"sudo rm -rf {runs}/{target}"))) == [(f"{runs}/{target}", what)]
+        shown = review(world, bash(f"sudo rm -rf {runs}/a {runs}/b"))
+        assert shown["title"] == f"Delete 2 items in {runs} (more than 1 file, 100 B)?"
+    finally:
+        (runs / "a/locked").chmod(0o700)
+
+
+def test_what_is_gone_in_the_meantime_does_not_count(world):
+    found = outside_changes._count([f"{world.path}/runs/a", f"{world.path}/runs/gone"], time.monotonic() + 9)
+    assert (found.numbers(), found.note) == ("0 files, 0 B", "")
+
+
 def test_command_is_shown_if_the_list_does_not_tell_everything(world):
     delete = f"rm -rfv {world.path}/runs/a"
     assert not review(world, bash(f"{delete} | tail -1 && find {world.path}/runs -type f | sort && du -sh ."))["show_command"]

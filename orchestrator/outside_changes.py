@@ -451,11 +451,19 @@ def _find(change, deadline: float) -> _Found:
         return _Found("depends on what the command finds when it runs", known=False)
     paths = _hits(change)
     if not paths:
-        return _Found("doesn't exist")
+        return _Found("doesn't exist") if _in_sight(change.path) else _Found("can't be read", known=False)
     paths = [path for path in paths if not _is_link(path)]  # what is behind these is listed, too
     if all(os.path.islink(path) for path in paths):
         return _Found("only a link, what it points to stays")
     return _count(paths, deadline)
+
+
+def _in_sight(path: str) -> bool:
+    """Whether the folder can be read in which this would be if it existed."""
+    needs, folder = os.R_OK | os.X_OK if glob.has_magic(path) else os.X_OK, path.rstrip("/")
+    while not os.path.lexists(folder):
+        folder = os.path.dirname(folder) or "/"
+    return not os.path.isdir(folder) or os.access(folder, needs)
 
 
 def _together(found) -> _Found:
@@ -473,17 +481,29 @@ def _count(paths: list, deadline: float) -> _Found:
         else:
             found.files, found.size = found.files + 1, found.size + status.st_size
 
+    @contextlib.contextmanager
+    def reading():
+        """What is gone in the meantime doesn't count, but what can't be read isn't empty."""
+        try:
+            yield
+        except FileNotFoundError:
+            pass
+        except OSError:
+            found.known = False
+
     for path in paths:
-        with contextlib.suppress(OSError):
+        with reading():
             add(path, os.lstat(path))
     while folders:
-        with contextlib.suppress(OSError):
+        with reading():
             for entry in os.scandir(folders.pop()):
                 if time.monotonic() > deadline:
                     found.known = False
                     return found
-                with contextlib.suppress(OSError):
+                with contextlib.suppress(FileNotFoundError):
                     add(entry.path, entry.stat(follow_symlinks=False))
+    if not found.known and not found.files:
+        found.note = "can't be read"
     return found
 
 
