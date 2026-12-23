@@ -1,0 +1,127 @@
+"""setup.sh, install.js, run.sh and ./tidier on a computer that has another installation."""
+
+import json
+import os
+import shutil
+import socket
+import subprocess
+from pathlib import Path
+
+import pytest
+
+import brand
+
+ROOT = Path(brand.ROOT)
+BRAND = json.loads((ROOT / "brand.json").read_text())
+
+pytestmark = pytest.mark.skipif(shutil.which("node") is None, reason="needs node")
+
+
+@pytest.fixture
+def box(tmp_path):
+    """An installation in a home folder of its own, and a pm2 that writes down what it gets."""
+    home, app = tmp_path / "home", tmp_path / "home" / "tidier"
+    (app / "frontend" / "dist").mkdir(parents=True)
+    (app / "tools").mkdir()
+    for name in ("run.sh", "tidier", "setup.sh", "heal-venv.sh", "brand.json", ".env.example", "ecosystem.config.cjs",
+                 "tools/ports.sh"):
+        shutil.copy(ROOT / name, app / name)
+    (app / "frontend" / "dist" / "index.html").write_text("built")
+    bin_dir = tmp_path / "bin"
+    bin_dir.mkdir()
+    for name, script in {
+        "pm2": 'echo "$*" >> "$HOME/pm2.log"; [ "$1" != start ] || env > "$HOME/pm2.env"\n'
+               '[ "$1" != save ] || cp "$HOME/pm2.now" "$HOME/.pm2/dump.pm2"',
+        "curl": "exit 0", "sleep": "exit 0", "npm": "exit 1", "git": 'echo "$*" >> "$HOME/git.log"; exit 1',
+    }.items():
+        (bin_dir / name).write_text(f"#!/bin/bash\n{script}\n")
+        (bin_dir / name).chmod(0o755)
+    (home / ".pm2").mkdir()
+    (home / "pm2.now").write_text("[]")
+
+    def run(*command, cwd=app, **env):
+        return subprocess.run(command, cwd=cwd, capture_output=True, text=True, timeout=60, stdin=subprocess.DEVNULL,
+                              env={"HOME": str(home), "PATH": f"{bin_dir}:{os.environ['PATH']}", "LANG": "C.UTF-8", **env})
+    run.home, run.app = home, app
+    return run
+
+
+def free_ports(count: int) -> list[int]:
+    sockets = [socket.create_server(("127.0.0.1", 0)) for _ in range(count)]
+    ports = [s.getsockname()[1] for s in sockets]
+    for s in sockets:
+        s.close()
+    return ports
+
+
+def test_setup_gets_the_branch_that_brand_json_names():
+    text = (ROOT / "setup.sh").read_text()
+    assert f'\nBRANCH="{BRAND["branch"]}"' in text and f'\nREPO="https://github.com/{BRAND["repo"]}.git"' in text
+    assert f'/{BRAND["repo"]}/{BRAND["branch"]}/setup.sh | bash' in text
+
+
+def test_setup_leaves_another_app_alone(box):
+    """Started in a checkout of Xylocopa: it gets its own clone, and what isn't Tidier is not installed."""
+    other = box.home / "xylocopa"
+    (other / "orchestrator").mkdir(parents=True)
+    for name in ("orchestrator/main.py", "install.js"):
+        (other / name).write_text("throw 1")
+    shutil.copy(ROOT / "setup.sh", other)
+    box.app.rename(box.home / "away")
+    done = box("bash", "setup.sh", cwd=other)
+    assert done.returncode and (box.home / "git.log").read_text().split() == [
+        "clone", "--branch", BRAND["branch"], f"https://github.com/{BRAND['repo']}.git", str(box.home / "tidier")]
+    done = box("bash", "setup.sh", cwd=other, TIDIER_DIR=str(other))
+    assert done.returncode == 1 and "holds something else" in done.stdout
+
+
+def test_an_old_node_is_named_before_anything_starts(box):
+    node = box.home.parent / "bin" / "node"
+    node.write_text("#!/bin/bash\necho 22.11.0\n")
+    node.chmod(0o755)
+    done = box("bash", "setup.sh")
+    assert done.returncode == 1 and "22.12 or newer. This computer has 22.11.0" in done.stdout
+
+
+def test_run_works_where_the_backend_calls_it(box):
+    """pm2 gives the backend the number of a channel that is closed in its commands. node ends with an error then."""
+    done = box("./run.sh", "build-frontend-if-stale", NODE_CHANNEL_FD="3", NODE_CHANNEL_SERIALIZATION_MODE="json")
+    assert (done.returncode, done.stderr) == (0, "")
+
+
+def test_start_takes_no_settings_of_another_installation(box):
+    page, backend = free_ports(2)
+    (box.app / ".env").write_text(f"PORT={backend}\nFRONTEND_PORT={page}\n")
+    done = box("./tidier", "start", PORT="8080", DB_PATH="/other.db", LOG_DIR="/other", XY_AGENT_ID="a", DISABLE_AUTH="1",
+               XYLOCOPA_ROOT="/other", HOST_PROJECTS_DIR="/other", OPENAI_API_KEY="mine")
+    assert done.returncode == 0 and f":{page} on your phone" in done.stdout
+    env = dict(line.split("=", 1) for line in (box.home / "pm2.env").read_text().splitlines() if "=" in line)
+    assert env["PORT"] == str(backend) and env["OPENAI_API_KEY"] == "mine"
+    assert not {"DB_PATH", "LOG_DIR", "XY_AGENT_ID", "DISABLE_AUTH", "XYLOCOPA_ROOT", "HOST_PROJECTS_DIR"} & set(env)
+
+
+def test_only_own_processes_and_the_saved_list_of_others_stays(box):
+    page, backend = free_ports(2)
+    (box.app / ".env").write_text(f"PORT={backend}\nFRONTEND_PORT={page}\n")
+    saved = box.home / ".pm2" / "dump.pm2"
+    saved.write_text(json.dumps([{"name": name} for name in ("xylocopa-backend", "tidier-old", "blog")]))
+    (box.home / "pm2.now").write_text(json.dumps([{"name": "blog"}, {"name": "tidier-backend"}]))
+    assert box("./tidier", "start").returncode == 0
+    assert [p["name"] for p in json.loads(saved.read_text())] == ["blog", "tidier-backend", "xylocopa-backend"]
+    calls = (box.home / "pm2.log").read_text().splitlines()
+    assert [c for c in calls if c.startswith("delete")] == [
+        "delete tidier-backend", "delete tidier-frontend", "delete tidier-remote-mcp"]
+
+
+def test_a_port_in_use_is_named_with_its_program(box):
+    with socket.create_server(("127.0.0.1", 0)) as taken:
+        port = taken.getsockname()[1]
+        (box.app / ".env").write_text(f"PORT={port}\nFRONTEND_PORT={free_ports(1)[0]}\n")
+        done = box("./tidier", "start")
+    assert done.returncode == 1 and f"Port {port} is in use by: " in done.stderr and f"(process {os.getpid()})" in done.stderr
+    assert not (box.home / "pm2.env").exists()
+
+
+def test_move_without_its_script_says_one_sentence(box):
+    done = box("./tidier", "move", "check")
+    assert done.returncode == 1 and done.stdout.count("\n") == 1 and "Traceback" not in done.stderr
