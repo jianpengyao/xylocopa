@@ -10,7 +10,9 @@ _PROJECT_ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 from dotenv import load_dotenv
 
 import brand
+import own_env
 
+own_env.drop_foreign()
 load_dotenv(os.path.join(_PROJECT_ROOT, ".env"), override=False)
 
 # run.sh maps HOST_PROJECTS_DIR → PROJECTS_DIR; replicate that here
@@ -28,7 +30,7 @@ def _resolve(path: str) -> str:
 
 
 # HTTP server port — shared by the FastAPI bind (main.py) and hook URL
-# construction (routers/agents.py).  mcp_server.py reads the PORT env var
+# construction (routers/agents.py).  mcp_server.py reads PORT from .env
 # itself by design (it avoids importing config.py).
 PORT = int(os.getenv("PORT", brand.PORTS["backend"]))
 

@@ -30,7 +30,7 @@ NEW = {"name": "Tidier", "slug": "tidier", "env": ["TIDIER"], "short": "td",
 KEEP_FILES = [(re.compile(path), reason) for path, reason in (
     (r"tools/rename_brand\.py", "this script"),
     (r"brand\.json", "the names before this one"),  # see renamed_brand
-    (r"orchestrator/tests/test_old_names\.py|frontend/src/.*\.oldnames\.test\.\w+", "tests that old names still work"),
+    (r"orchestrator/tests/test_(old_names|other_install)\.py|frontend/src/.*\.oldnames\.test\.\w+", "tests that old names still work"),
     (r"docs/oauth/.*", "one live page for old and new installations"),
     (r".*\.md|docs/.*", "texts for people, written by hand"),
 )]
@@ -112,8 +112,8 @@ def renamed_brand(text: str) -> str:
     brand = json.loads(text)
     if brand["slug"] == NEW["slug"]:
         return text
-    last = {key: value for key, value in brand.items() if key not in ("ports", "repo", "previous")}
-    new = {**NEW, "repo": brand["repo"], "previous": [last, *brand["previous"]]}
+    last = {key: value for key, value in brand.items() if key not in ("repo", "branch", "previous")}
+    new = {**NEW, "repo": brand["repo"], "branch": "main", "previous": [last, *brand["previous"]]}
     return json.dumps(new, indent=2, ensure_ascii=False) + "\n"
 
 

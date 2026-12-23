@@ -47,9 +47,9 @@ from route_helpers import (
     create_tmux_claude_session, enrich_agent_briefs,
     get_agent_or_404, get_project_or_404,
     generate_worktree_name_local, graceful_kill_tmux,
-    graceful_kill_tmux_agent,
+    graceful_kill_tmux_agent, is_foreign_tmux_session,
     tmux_launch_sem,
-    tmux_session_candidates, tmux_session_name,
+    tmux_session_candidates, tmux_session_name, tmux_session_of_pane,
     TMUX_CMD_TIMEOUT,
     TUI_STARTUP_TIMEOUT, TUI_SETTLE_DELAY,
     MAX_STARTING_AGENTS,
@@ -1246,7 +1246,7 @@ async def list_unlinked_sessions(db: Session = Depends(get_db)):
         if info.get("dropped"):
             continue
         sid = info.get("session_id", "")
-        if sid in bound_sids:
+        if sid in bound_sids or is_foreign_tmux_session(info.get("tmux_session"), db):
             _safe_unlink(fpath)
             continue
         if not info.get("project_name"):
@@ -1286,6 +1286,10 @@ async def adopt_unlinked_session(
     existing_agent_id = body.get("agent_id")
 
     proj = get_project_or_404(db, project_name)
+    if any(is_foreign_tmux_session(name, db) for name in (
+            info.get("tmux_session"), tmux_session_of_pane(info.get("tmux_pane")))):
+        _safe_unlink(info_path)
+        raise HTTPException(status_code=409, detail="This session belongs to an agent of another app on this computer")
 
     actual_cwd = info.get("cwd", "")
 
@@ -1625,6 +1629,8 @@ def _replay_session_start(db: Session, ev: dict, project_reals: list, pane_map: 
         # entry being silently dropped on replay.
         info = pane_map.get(pane)
         if not info or info["is_orchestrator"] or not info["cwd"] or os.path.realpath(info["cwd"]) != cwd_real:
+            return "skipped"
+        if is_foreign_tmux_session(info["session_name"], db):
             return "skipped"
 
     if db.query(Agent).filter(Agent.session_id == sid).first():

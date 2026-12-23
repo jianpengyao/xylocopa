@@ -12,6 +12,8 @@ import json
 
 import pytest
 
+import brand
+
 from models import (
     Agent,
     AgentMode,
@@ -634,7 +636,7 @@ class TestSessionOwnerSidecar:
         agent_id = "agent-abc"
         _write_session_owner(str(tmp_path), sid, agent_id)
         result = _read_session_owner(str(tmp_path), sid)
-        assert result == {"agent_id": agent_id}
+        assert result == {"agent_id": agent_id, "root": brand.ROOT}
 
     def test_read_missing_returns_none(self, tmp_path):
         assert _read_session_owner(str(tmp_path), "nonexistent") is None
@@ -644,7 +646,7 @@ class TestSessionOwnerSidecar:
         _write_session_owner(str(tmp_path), sid, "agent-old")
         _write_session_owner(str(tmp_path), sid, "agent-new")
         result = _read_session_owner(str(tmp_path), sid)
-        assert result == {"agent_id": "agent-new"}
+        assert result == {"agent_id": "agent-new", "root": brand.ROOT}
 
     def test_legacy_plain_text_format(self, tmp_path):
         """Legacy .owner files contain just the agent_id as plain text."""

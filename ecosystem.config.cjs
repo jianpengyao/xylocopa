@@ -1,4 +1,4 @@
-// Tidier — pm2 process configuration
+// Tidier's processes in pm2
 // Usage:  pm2 start ecosystem.config.cjs
 //         pm2 stop   ecosystem.config.cjs
 //         pm2 logs
@@ -37,6 +37,19 @@ function loadDotenv(filePath) {
 }
 
 const dotenv = loadDotenv(ENV_FILE);
+
+// pm2 hands on the environment of the shell it runs in. In a tmux pane that can be
+// the one of another installation, so settings come from .env alone. The list of
+// places stands in orchestrator/own_env.py, too.
+const PLACES = ['PORT', 'FRONTEND_PORT', 'BACKEND_HOST', 'CORS_ORIGINS',
+  'DB_PATH', 'LOG_DIR', 'BACKUP_DIR', 'PROJECTS_DIR', 'HOST_PROJECTS_DIR',
+  'PROJECT_CONFIGS_PATH', 'DISPLAY_DIR', 'UPLOADS_DIR', 'DROPBOX_SYNC_DIR'];
+const PREFIXES = [brand, ...brand.previous].flatMap(b => b.env).map(prefix => `${prefix}_`);
+for (const name of Object.keys(process.env)) {
+  if (!PLACES.includes(name) && !PREFIXES.some(prefix => name.startsWith(prefix))) continue;
+  if (name in dotenv) process.env[name] = dotenv[name];
+  else delete process.env[name];
+}
 const port = dotenv.PORT || String(brand.ports.backend);
 const frontendPort = dotenv.FRONTEND_PORT || brand.ports.page;
 // Plain-HTTP API on loopback only: browsers reach it through the HTTPS
@@ -53,6 +66,7 @@ module.exports = {
       interpreter: 'none',
       env: {
         ...dotenv,
+        PORT: port,
         PROJECTS_DIR: dotenv.HOST_PROJECTS_DIR || path.join(require('os').homedir(), `${brand.slug}-projects`),
         DB_PATH: path.join(ROOT, 'data', 'orchestrator.db'),
         LOG_DIR: path.join(ROOT, 'logs'),

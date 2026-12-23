@@ -39,7 +39,7 @@ from starlette.websockets import WebSocket, WebSocketDisconnect
 
 import brand
 import ws_auth
-from route_helpers import subprocess_clean_env, tmux_session_candidates
+from route_helpers import new_tmux_session, tmux_session_candidates
 
 logger = logging.getLogger(__name__)
 
@@ -81,7 +81,7 @@ def _ensure_shell_session() -> str:
     """Start the shared shell session unless it is running; return its name.
 
     The shell starts in $HOME. Like the agent sessions, it gets the tmux
-    server's environment, not the orchestrator's.
+    server's environment, not the orchestrator's, and no settings.
 
     One that still runs under a former name of ours goes on.
     """
@@ -94,10 +94,7 @@ def _ensure_shell_session() -> str:
     for name in (f"{b.slug}-shell" for b in brand.OWN):
         if _alive(name):
             return name
-    r = subprocess.run(
-        ["tmux", "new-session", "-d", "-s", SHELL_SESSION, "-c", os.path.expanduser("~")],
-        capture_output=True, text=True, timeout=5, env=subprocess_clean_env(),
-    )
+    r = new_tmux_session(SHELL_SESSION, os.path.expanduser("~"))
     # A concurrent connect may have created it first ("duplicate session").
     if r.returncode != 0 and not _alive():
         raise OSError(f"tmux new-session failed: {r.stderr.strip()}")

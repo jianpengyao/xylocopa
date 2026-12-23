@@ -48,7 +48,7 @@ def world(db_session, db_engine, tmp_path, monkeypatch):
     # What the process remembers of the waiting messages of other tests with the same ids
     monkeypatch.setattr("display_writer._pre_sent_index", {})
     monkeypatch.setattr("display_writer._pre_sent_index_ready", set())
-    monkeypatch.setenv("PORT", "1")  # nobody listens there
+    monkeypatch.setattr(mcp_server, "BACKEND_PORT", 1)  # nobody listens there
     for name in ("TMUX_PANE", "TIDIER_AGENT_ID", "TIDIER_PUBLIC_URL"):
         monkeypatch.delenv(name, raising=False)
     for name in ("app", "web", "old", ".tidier-internal"):

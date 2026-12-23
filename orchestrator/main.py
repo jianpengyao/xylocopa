@@ -27,6 +27,7 @@ from config import BACKEND_HOST, CORS_ORIGINS, PORT, PROJECT_CONFIGS_PATH, CC_MO
 from database import SessionLocal, init_db
 from log_config import LOG_DIR, setup_logging
 from models import Project, Task, TaskStatus, AgentStatus
+import other_install
 from auth import (auth_disabled, auth_error_response, get_password_hash, is_loopback, normalize_ip,
                   sync_disable_auth_from_env_file)
 import auth_store
@@ -82,10 +83,14 @@ def load_registry(db: Session):
         logger.info("No projects in registry.yaml")
         return
 
+    other = other_install.find()
     for p in projects:
         name = p.get("name") if isinstance(p, dict) else None
         if not isinstance(name, str) or not re.fullmatch(r"[a-zA-Z0-9][a-zA-Z0-9._-]*", name):
             logger.warning("Skipping project without a valid name: %r", p)
+            continue
+        if other and other.has(p.get("path") or f"/projects/{name}"):
+            logger.warning("Skipping project %r of %s", name, other.name)
             continue
         # Validate model name — fall back to global default if invalid
         model = p.get("default_model", CC_MODEL)
@@ -261,7 +266,7 @@ async def lifespan(app: FastAPI):
     # sessions.
     try:
         import subprocess as _sp_init
-        from route_helpers import clean_tmux_server_env, subprocess_clean_env
+        from route_helpers import clean_tmux_server_env, tmux_start_env
 
         # Activate the user service (tmux server lands in user.slice).
         _svc = _sp_init.run(
@@ -278,7 +283,7 @@ async def lifespan(app: FastAPI):
                 ["tmux", "start-server", ";", "set-option", "-g",
                  "exit-empty", "off"],
                 capture_output=True, text=True, timeout=5,
-                env=subprocess_clean_env(),  # every pane inherits it
+                env=tmux_start_env(),  # every pane inherits it
             )
 
         clean_tmux_server_env()
@@ -392,8 +397,9 @@ async def lifespan(app: FastAPI):
             from project_programs import allow_existing
             from routers.agents import _write_agent_hooks_config, drop_blanket_trust
             upgraded = allow_existing(db)
+            other = other_install.find()
             for proj in upgraded:
-                if os.path.isdir(proj.path):
+                if os.path.isdir(proj.path) and not (other and other.has(proj.path)):
                     _write_agent_hooks_config(proj.path, approve_mcp_servers=True)
             if upgraded:
                 drop_blanket_trust()
@@ -464,9 +470,10 @@ async def lifespan(app: FastAPI):
     # Refresh project-level hook configs (ensures new hook types are registered)
     from routers.agents import _write_agent_hooks_config, _write_mcp_config
     _db_hooks = SessionLocal()
+    _other = other_install.find()
     _project_paths = [
         p.path for p in _db_hooks.query(Project.path).distinct().all()
-        if p.path and os.path.isdir(p.path)
+        if p.path and os.path.isdir(p.path) and not (_other and _other.has(p.path))
     ]
     _db_hooks.close()
     for _pp in _project_paths:
@@ -686,7 +693,8 @@ def _migrate_legacy_git_identity(gm) -> int:
     """
     db = SessionLocal()
     try:
-        paths = [p for (p,) in db.query(Project.path).all() if p]
+        other = other_install.find()
+        paths = [p for (p,) in db.query(Project.path).all() if p and not (other and other.has(p))]
     finally:
         db.close()
     changed = 0
