@@ -2430,7 +2430,7 @@ async def resume_agent(agent_id: str, request: Request, db: Session = Depends(ge
     agent.insight_status = None
     if agent.task_id:
         _t = db.get(Task, agent.task_id)
-        if _t:
+        if _t and _t.agent_id in (None, agent.id):  # else it is the summary of a newer agent
             _t.agent_summary = None
 
     # Flip to STARTING and commit before the tmux work so a concurrent

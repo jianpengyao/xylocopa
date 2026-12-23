@@ -81,6 +81,22 @@ async def test_resume(client, db_session, agent, launches, folders, dispatcher, 
 
 
 @pytest.mark.anyio
+async def test_resume_an_agent_whose_task_was_started_again(client, db_session, agent):
+    """What the newer agent did stays in the task."""
+    db_session.add(Agent(id="bbbb11112222", project="app", name="b", status=AgentStatus.STOPPED))
+    db_session.flush()
+    db_session.add(Task(id="task1", title="Tables", project_name="app", status=TaskStatus.COMPLETE,
+                        agent_id="bbbb11112222", agent_summary="Done"))
+    db_session.flush()
+    agent.task_id = "task1"
+    db_session.commit()
+    assert (await _resume(client)).status_code == 200
+    db_session.expire_all()
+    task = db_session.get(Task, "task1")
+    assert (task.agent_id, task.agent_summary) == ("bbbb11112222", "Done")
+
+
+@pytest.mark.anyio
 async def test_resume_in_a_worktree(client, db_session, agent, folders, tmp_path):
     """`claude --resume` finds the session only in the folder where it was made."""
     agent.worktree = "fix"
