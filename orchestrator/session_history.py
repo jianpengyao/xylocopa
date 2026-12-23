@@ -183,7 +183,8 @@ def sum_jsonl_usage(jsonl_path: str) -> dict[str, int]:
 
     Used for the CURRENT session running total — it is NOT yet in the
     history file (we only write on rotation). Per-call cost is one
-    sequential read; typical CC session JSONLs are <2MB.
+    sequential read, about a second for a long session with hundreds of MB:
+    from the event loop, call sync_engine.count_usage instead.
     """
     cum: dict[str, int] = {k: 0 for k in _USAGE_KEYS}
     cum["turn_count"] = 0

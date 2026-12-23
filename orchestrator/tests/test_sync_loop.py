@@ -9,6 +9,8 @@ the next hook. These tests run the real loop with shorter waits.
 import asyncio
 import json
 import os
+import threading
+import time
 import uuid
 from unittest.mock import MagicMock
 
@@ -16,7 +18,7 @@ import pytest
 from sqlalchemy import create_engine
 from sqlalchemy.orm import sessionmaker
 
-from models import Agent, AgentMode, AgentStatus, Base, Message, MessageRole, Project
+from models import Agent, AgentMode, AgentStatus, Base, CCSession, Message, MessageRole, Project
 
 POLL = 0.1  # seconds, for the 300 of the real loop
 LOOK = 0.02  # for the 5 seconds after the start
@@ -60,8 +62,10 @@ async def loop(monkeypatch, tmp_path):
     engine = create_engine(f"sqlite:///{tmp_path}/test.db")
     Base.metadata.create_all(engine)
     Session = sessionmaker(bind=engine, autoflush=False, expire_on_commit=False)
-    for module in ("database", "display_writer", "sync_engine", "agent_dispatcher", "routers.hooks"):
+    for module in ("database", "display_writer", "sync_engine", "agent_dispatcher", "routers.hooks",
+                   "cc_session_writer"):
         monkeypatch.setattr(f"{module}.SessionLocal", Session)
+    monkeypatch.setattr("session_history.HISTORY_DIR", str(tmp_path / "history"))
 
     async def _quiet(*args, **kwargs):
         return 0
@@ -90,11 +94,13 @@ async def loop(monkeypatch, tmp_path):
     db.add(Project(name="loop-proj", display_name="LP", path=str(tmp_path)))
     db.flush()
     db.add(Agent(id=agent_id, project="loop-proj", name="Loop Agent", mode=AgentMode.AUTO,
-                 status=AgentStatus.STARTING, model="claude-opus-4-7"))
+                 status=AgentStatus.STARTING, model="claude-opus-4-7", session_id="s1"))
     db.commit()
     db.close()
 
     class Loop:
+        dispatcher, id = ad, agent_id
+
         def write(self, *entries, mode="a"):
             with open(path, mode) as f:
                 f.writelines(json.dumps(e) + "\n" for e in entries)
@@ -125,12 +131,15 @@ async def loop(monkeypatch, tmp_path):
         def ctx(self):
             return ad._sync_contexts[agent_id]
 
-        def agent(self):
+        def get(self, model, key):
             db = Session()
             try:
-                return db.get(Agent, agent_id)
+                return db.get(model, key)
             finally:
                 db.close()
+
+        def agent(self):
+            return self.get(Agent, agent_id)
 
         def chat(self, role=MessageRole.AGENT):
             """The shown messages, as the display file has them."""
@@ -283,3 +292,103 @@ async def test_open_question_is_notified_once(loop):
     await loop.until(lambda: len(loop.chat(MessageRole.USER)) == 2)
     await loop.polls(1)
     assert len(loop.pushes) == 1
+
+
+# ---------------------------------------------------------------- token count
+
+
+def _answer(uid, text, sec, **usage):
+    entry = _text(uid, text, sec)
+    entry["message"]["usage"] = usage
+    return entry
+
+
+@pytest.fixture()
+def counts(monkeypatch):
+    """The threads that counted a transcript, 0.3 s each: a long file."""
+    import session_history
+    threads = []
+    real = session_history.sum_jsonl_usage
+
+    def _slow(path):
+        threads.append(threading.current_thread())
+        time.sleep(0.3)
+        return real(path)
+    monkeypatch.setattr(session_history, "sum_jsonl_usage", _slow)
+    return threads
+
+
+@pytest.mark.anyio
+async def test_chat_and_loop_do_not_wait_for_the_token_count(loop, counts):
+    loop.write(_answer("a1", "FINAL ANSWER", 10, input_tokens=7, output_tokens=5), END[1])
+    loop.start()
+    await loop.until(lambda: counts)
+    assert loop.chat()[-1] == "FINAL ANSWER"
+    assert loop.agent().status == AgentStatus.IDLE
+    assert loop.pushes == ["FINAL ANSWER"]
+
+    longest, last = 0, time.monotonic()
+    while loop.get(CCSession, "s1").total_output_tokens != 5:
+        await asyncio.sleep(0.005)
+        longest, last = max(longest, time.monotonic() - last), time.monotonic()
+    assert longest < 0.25
+    assert threading.main_thread() not in counts
+    assert loop.get(CCSession, "s1").total_input_tokens == 7
+
+
+@pytest.mark.anyio
+async def test_rotation_uses_the_count_of_its_caller(loop, counts):
+    from session_history import read_history
+    from sync_engine import count_usage
+    loop.write(_answer("a1", "FINAL ANSWER", 10, input_tokens=7, output_tokens=5), END[1])
+    loop.start()
+    await loop.until(lambda: loop.pushes)
+    loop.write(_answer("a2", "one more", 20, input_tokens=1, output_tokens=2))
+    await count_usage(loop.ctx())
+    counts.clear()
+
+    # An entry after the count: it must not be missing in the totals.
+    for extra, reads, output in (([], 0, 7), ([_answer("a3", "late", 21, output_tokens=100)], 1, 107)):
+        loop.write(*extra)
+        ctx = loop.ctx()
+        assert loop.dispatcher._rotate_agent_session(loop.id, "s1", loop.agent().project)
+        loop.dispatcher._cancel_sync_task(loop.id)
+        loop.dispatcher._sync_contexts[loop.id] = ctx
+        assert len(counts) == reads
+        assert read_history(loop.id)[-1]["usage"]["output_tokens"] == output
+
+
+@pytest.mark.anyio
+async def test_rotation_during_the_count_has_the_last_word(loop, counts):
+    loop.write(*END)
+    loop.start()
+    await loop.polls(1)
+    loop.write(_answer("a2", "one more", 20, output_tokens=2))
+    counts.clear()
+    drain = asyncio.ensure_future(loop.dispatcher._drain_session_sync(loop.id))
+    await loop.until(lambda: counts)
+    assert loop.dispatcher._rotate_agent_session(loop.id, "s2", loop.agent().project)
+    loop.dispatcher._cancel_sync_task(loop.id)
+    await drain
+    assert loop.get(CCSession, "s1").end_reason == "rotation"
+    assert loop.get(CCSession, "s1").total_output_tokens == 2
+
+
+def test_memory_of_a_big_transcript_is_given_back(monkeypatch, tmp_path):
+    import jsonl_parser
+    calls = []
+    monkeypatch.setattr(jsonl_parser, "_give_memory_back", lambda: calls.append(1))
+    path = tmp_path / "s1.jsonl"
+    path.write_text("".join(json.dumps(e) + "\n" for e in START + END))
+    turns = jsonl_parser.parse_session_turns(str(path))
+    assert calls == []
+    monkeypatch.setattr(jsonl_parser, "_TRIM_ABOVE", 100)
+    assert jsonl_parser.parse_session_turns(str(path)) == turns
+    assert calls == [1]
+
+
+def test_system_without_malloc_trim(monkeypatch):
+    import jsonl_parser
+    jsonl_parser._give_memory_back()
+    monkeypatch.setattr(jsonl_parser.ctypes, "CDLL", lambda name: object())
+    jsonl_parser._give_memory_back()

@@ -4095,7 +4095,10 @@ Here are the day's conversations (with timestamps):
                     old_jsonl = _resolve_session_jsonl(
                         old_sid, project_path, agent.worktree,
                     )
-                    old_totals = _sh.sum_jsonl_usage(old_jsonl)
+                    # The callers have just counted it in a thread (count_usage).
+                    from sync_engine import counted_usage
+                    old_totals = (counted_usage(self._sync_contexts.get(agent_id), old_jsonl)
+                                  or _sh.sum_jsonl_usage(old_jsonl))
                     _sh.append_ended_session(
                         agent_id=agent_id,
                         session_id=old_sid,
@@ -4311,6 +4314,7 @@ Here are the day's conversations (with timestamps):
         from sync_engine import (
             SyncContext,
             _content_hash,
+            count_usage,
             sync_import_new_turns,
             sync_full_scan,
         )
@@ -4558,6 +4562,12 @@ Here are the day's conversations (with timestamps):
                     if not pane_alive:
                         continue  # tmux is dead, skip continuation check
 
+                    # A rotation needs the totals of this session. Count them
+                    # before the signal is taken: it must not get lost if this
+                    # task is cancelled during the count.
+                    from route_helpers import find_session_signal
+                    if find_session_signal(agent_id):
+                        await count_usage(ctx)
                     new_sid = self._detect_successor_session(
                         session_id, project_path, agent_id,
                         worktree=_worktree,

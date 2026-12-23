@@ -74,11 +74,41 @@ class SyncContext:
     idle_polls: int = 0
     getsize_error_count: int = 0
     awaiting_rotation: bool = False     # set by SessionEnd, consumed by SessionStart
+    usage: tuple[int, dict] | None = None  # (file size, token totals) of the last count_usage
 
 
 # ---------------------------------------------------------------------------
 # Helpers
 # ---------------------------------------------------------------------------
+
+def counted_usage(ctx: SyncContext | None, jsonl_path: str) -> dict | None:
+    """The totals of the last count_usage, if the file is still the same."""
+    try:
+        if ctx and ctx.usage and ctx.jsonl_path == jsonl_path and ctx.usage[0] == os.path.getsize(jsonl_path):
+            return ctx.usage[1]
+    except OSError:
+        pass
+    return None
+
+
+async def count_usage(ctx: SyncContext) -> dict:
+    """Token totals of the transcript, counted in a thread.
+
+    The count reads the whole file, hundreds of MB for a long session, and on
+    the event loop nothing else would be answered meanwhile. The result stays
+    on ctx for _rotate_agent_session, which cannot wait for a thread.
+    """
+    from session_history import sum_jsonl_usage
+    totals = counted_usage(ctx, ctx.jsonl_path)
+    if totals is None:
+        try:
+            size = os.path.getsize(ctx.jsonl_path)
+        except OSError:
+            size = -1
+        totals = await asyncio.to_thread(sum_jsonl_usage, ctx.jsonl_path)
+        ctx.usage = (size, totals)
+    return totals
+
 
 def _extract_tool_use_id(meta: dict | None) -> str | None:
     """Extract primary tool_use_id from parsed interactive metadata."""
@@ -710,6 +740,81 @@ def _handle_streaming_update(ad, ctx: SyncContext, turns, current_size) -> str:
     return "turn_updated"
 
 
+async def _record_usage(db, ctx: SyncContext, agent, turns, new_turns):
+    """cc_sessions live-event bookkeeping after an import.
+
+    Best-effort — wrapped in a broad try/except since this is a side-table.
+    Skipped silently if the writer module isn't importable yet.
+    """
+    try:
+        import cc_session_writer as _ccw
+
+        _cc_totals = await count_usage(ctx)
+        # The session may have rotated during the count. Its row has the
+        # final totals and its end then (_rotate_agent_session).
+        db.refresh(agent)
+        if agent.session_id not in (None, ctx.session_id):
+            return
+
+        # Determine started_at from the first turn's timestamp
+        # (only meaningful on insert; upsert ignores None on
+        # update so passing it on every batch is safe).
+        _started_at = None
+        if turns:
+            _ts0 = turns[0][5] if len(turns[0]) > 5 else None
+            _started_at = _parse_jsonl_ts(_ts0)
+
+        _ccw.upsert_cc_session(
+            session_id=ctx.session_id,
+            agent_id=ctx.agent_id,
+            project_path=ctx.project_path,
+            worktree=agent.worktree,
+            started_at=_started_at,
+            end_reason="active",
+            model=agent.model,
+            totals=_cc_totals,
+        )
+
+        # Sub-session detection: scan once per sync batch (NOT
+        # per-turn). Triggered when this batch contains any
+        # tool_result OR a Task tool_use — both indicate a Task
+        # call may have just completed and emitted a JSONL of
+        # its own.
+        _saw_task_tool = any(
+            (len(_t) > 4 and _t[4] in ("tool_use", "tool_result"))
+            and (
+                # Look for Task tool by name in metadata
+                isinstance(_t[2], dict)
+                and _t[2].get("tool_name") == "Task"
+            )
+            for _t in new_turns
+        )
+        # Fallback: any tool_result also triggers a scan, since
+        # the sub-session JSONL is most reliably present after
+        # the result lands.
+        _saw_any_tool_result = any(
+            (len(_t) > 4 and _t[4] == "tool_result")
+            for _t in new_turns
+        )
+        if _saw_task_tool or _saw_any_tool_result:
+            try:
+                _ccw.detect_and_record_subsessions(
+                    ctx.jsonl_path, ctx.session_id, ctx.agent_id,
+                    project_path=ctx.project_path,
+                    worktree=agent.worktree,
+                )
+            except Exception:  # noqa: BLE001
+                logger.debug(
+                    "cc_session_writer.detect_and_record_subsessions failed",
+                    exc_info=True,
+                )
+    except Exception:  # noqa: BLE001
+        logger.debug(
+            "cc_session bookkeeping failed for agent %s",
+            ctx.agent_id[:8], exc_info=True,
+        )
+
+
 # ---------------------------------------------------------------------------
 # sync_import_new_turns — SOLE message creation path
 # ---------------------------------------------------------------------------
@@ -1066,83 +1171,6 @@ async def sync_import_new_turns(ad, ctx: SyncContext, hook: bool = True):
             except (DatabaseError, IntegrityError):
                 db.rollback()  # pointer write is non-critical; will retry next cycle
 
-        # cc_sessions live-event bookkeeping. Best-effort — wrapped in a
-        # broad try/except since this is a side-table. Skipped silently
-        # if the writer module isn't importable yet.
-        if _actually_inserted > 0:
-            try:
-                import cc_session_writer as _ccw
-                from session_history import sum_jsonl_usage as _sum_usage
-
-                # Pull current totals from the JSONL we just imported
-                # from. The file was already read by the parser so the
-                # OS page cache is hot — this scan is cheap.
-                _cc_totals = _sum_usage(ctx.jsonl_path)
-
-                # Determine started_at from the first turn's timestamp
-                # (only meaningful on insert; upsert ignores None on
-                # update so passing it on every batch is safe).
-                _started_at = None
-                if turns:
-                    _ts0 = turns[0][5] if len(turns[0]) > 5 else None
-                    _started_at = _parse_jsonl_ts(_ts0)
-
-                # Pull worktree for this agent — needed for the row
-                # (read once per batch).
-                _agent_for_cc = db.get(Agent, ctx.agent_id)
-                _worktree_for_cc = _agent_for_cc.worktree if _agent_for_cc else None
-                _model_for_cc = _agent_for_cc.model if _agent_for_cc else None
-
-                _ccw.upsert_cc_session(
-                    session_id=ctx.session_id,
-                    agent_id=ctx.agent_id,
-                    project_path=ctx.project_path,
-                    worktree=_worktree_for_cc,
-                    started_at=_started_at,
-                    end_reason="active",
-                    model=_model_for_cc,
-                    totals=_cc_totals,
-                )
-
-                # Sub-session detection: scan once per sync batch (NOT
-                # per-turn). Triggered when this batch contains any
-                # tool_result OR a Task tool_use — both indicate a Task
-                # call may have just completed and emitted a JSONL of
-                # its own.
-                _saw_task_tool = any(
-                    (len(_t) > 4 and _t[4] in ("tool_use", "tool_result"))
-                    and (
-                        # Look for Task tool by name in metadata
-                        isinstance(_t[2], dict)
-                        and _t[2].get("tool_name") == "Task"
-                    )
-                    for _t in new_turns
-                )
-                # Fallback: any tool_result also triggers a scan, since
-                # the sub-session JSONL is most reliably present after
-                # the result lands.
-                _saw_any_tool_result = any(
-                    (len(_t) > 4 and _t[4] == "tool_result")
-                    for _t in new_turns
-                )
-                if _saw_task_tool or _saw_any_tool_result:
-                    try:
-                        _ccw.detect_and_record_subsessions(
-                            ctx.jsonl_path, ctx.session_id, ctx.agent_id,
-                            project_path=ctx.project_path,
-                            worktree=_worktree_for_cc,
-                        )
-                    except Exception:  # noqa: BLE001
-                        logger.debug(
-                            "cc_session_writer.detect_and_record_subsessions failed",
-                            exc_info=True,
-                        )
-            except Exception:  # noqa: BLE001
-                logger.debug(
-                    "cc_session bookkeeping failed for agent %s",
-                    ctx.agent_id[:8], exc_info=True,
-                )
-
         # Sent rows already carry display_seq from the promote-to-sent
         # step. update_last appends a _replace line reflecting the new
         # status (delivered/completed), so the display file transitions
@@ -1341,12 +1369,6 @@ async def sync_import_new_turns(ad, ctx: SyncContext, hook: bool = True):
         # new_message WS signal is now auto-emitted by flush_agent (called
         # at line 855 above) whenever it actually wrote display lines —
         # single source of truth, no explicit emit needed here.
-        if _actually_inserted > 0:
-            # Push an updated token-budget snapshot whenever a new assistant
-            # turn lands — its `usage` block is what context_usage reads.
-            if any(r == "assistant" for r, *_ in new_turns):
-                from websocket import emit_context_usage as _emit_ctx
-                ad._emit(_emit_ctx(agent.id))
 
         # Notify for unanswered interactive items (replayed ones had theirs)
         _notify_interactive(ad, agent, [
@@ -1375,6 +1397,17 @@ async def sync_import_new_turns(ad, ctx: SyncContext, hook: bool = True):
                     asset_index.schedule_catch_up()
             except Exception:  # noqa: BLE001 — never let indexing break sync
                 logger.debug("asset_index schedule failed", exc_info=True)
+
+        # Last, because it reads the whole file: neither the chat nor the push
+        # waits for it. The snapshot below shows its totals.
+        if _actually_inserted > 0:
+            await _record_usage(db, ctx, agent, turns, new_turns)
+
+            # Push an updated token-budget snapshot whenever a new assistant
+            # turn lands — its `usage` block is what context_usage reads.
+            if any(r == "assistant" for r, *_ in new_turns):
+                from websocket import emit_context_usage as _emit_ctx
+                ad._emit(_emit_ctx(ctx.agent_id))
 
     finally:
         db.close()

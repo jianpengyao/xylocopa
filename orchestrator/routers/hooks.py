@@ -2034,6 +2034,8 @@ async def hook_agent_session_start(request: Request):
             if ad:
                 ctx = ad._sync_contexts.get(agent_id)
                 if ctx:
+                    from sync_engine import count_usage
+                    await count_usage(ctx)  # for the rotation below
                     ctx.compact_notified = False
                     ctx.compact_notified_at = 0.0
 
@@ -2290,9 +2292,13 @@ async def hook_agent_session_start(request: Request):
                 rot_agent_id = internal.get("agent_id")
                 resumed = internal.get("resumed_session")
                 if rot_agent_id and resumed and session_id != resumed:
+                    ad_rot = getattr(request.app.state, "agent_dispatcher", None)
+                    rot_ctx = ad_rot and ad_rot._sync_contexts.get(rot_agent_id)
+                    if rot_ctx and rot_ctx.session_id == resumed:
+                        from sync_engine import count_usage
+                        await count_usage(rot_ctx)  # for the rotation below
                     rot_agent = _db.get(Agent, rot_agent_id)
                     if rot_agent and rot_agent.session_id == resumed:
-                        ad_rot = getattr(request.app.state, "agent_dispatcher", None)
                         if ad_rot:
                             rotated = ad_rot._rotate_agent_session(
                                 rot_agent_id, session_id, matched_proj.path,

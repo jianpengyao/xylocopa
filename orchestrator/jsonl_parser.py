@@ -17,6 +17,7 @@ Public API:
 """
 
 import copy
+import ctypes
 import hashlib
 import json
 import logging
@@ -417,6 +418,20 @@ def format_tool_summary(name: str, input_data: dict) -> str | None:
 # JSONL session parsing
 # ---------------------------------------------------------------------------
 
+# glibc keeps the memory of a big file's lines for later, a few hundred MB per
+# file. With several long sessions the backend held 1-2 GB that nothing used.
+# Giving it back takes about 50 ms next to a parse of 1-2 s, and is not worth
+# it after small files.
+_TRIM_ABOVE = 30 * 1024 * 1024
+
+
+def _give_memory_back():
+    try:
+        ctypes.CDLL(None).malloc_trim(0)
+    except (AttributeError, OSError, TypeError):
+        pass  # not glibc: macOS, Alpine, Windows
+
+
 def parse_session_turns(
     jsonl_path: str,
     max_bytes: int = 0,
@@ -450,7 +465,11 @@ def parse_session_turns(
     if lines and not lines[-1].endswith("\n"):
         lines.pop()
 
-    return parse_session_turns_from_lines(lines)
+    turns = parse_session_turns_from_lines(lines)
+    if sum(map(len, lines)) > _TRIM_ABOVE:
+        del lines
+        _give_memory_back()
+    return turns
 
 
 # Need os for parse_session_turns
