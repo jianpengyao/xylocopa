@@ -1,5 +1,6 @@
 """Changes to JSON settings that Xylocopa shares with Claude Code and the user."""
 
+import errno
 import json
 import logging
 import os
@@ -16,6 +17,10 @@ def update_claude_settings(change: Callable[[dict], object]) -> bool:
     """The user's settings of Claude Code. Without our hook in them no agent
     starts, so they are written also if the file is read-only."""
     return update_json(os.path.join(config.CLAUDE_HOME, "settings.json"), change, read_only_too=True)
+
+
+# The folder is read-only, or the file is mounted by itself (Docker).
+_CANT_REPLACE = (errno.EACCES, errno.EPERM, errno.EROFS, errno.EBUSY)
 
 
 def update_json(path: str, change: Callable[[dict], object], attempts: int = 1,
@@ -44,7 +49,14 @@ def update_json(path: str, change: Callable[[dict], object], attempts: int = 1,
                     logger.warning("%s is read-only, not updated", path)
                     return False
                 mode |= 0o200
-            replace_file(path, json.dumps(data, indent=2) + "\n", mode)
+            content = json.dumps(data, indent=2) + "\n"
+            try:
+                replace_file(path, content, mode)
+            except OSError as e:
+                if e.errno not in _CANT_REPLACE or not os.access(path, os.W_OK):
+                    raise
+                with open(path, "w", encoding="utf-8") as f:
+                    f.write(content)
             logger.info("Updated %s", path)
             return True
         except (ValueError, TypeError, AttributeError, OSError) as e:

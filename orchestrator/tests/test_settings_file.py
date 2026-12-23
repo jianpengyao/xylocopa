@@ -1,5 +1,6 @@
 """Settings that Xylocopa shares with Claude Code and the user: nothing of theirs gets lost."""
 
+import errno
 import json
 import os
 import threading
@@ -84,6 +85,32 @@ def test_a_failed_write_leaves_the_old_file_and_no_rest(tmp_path, monkeypatch):
     monkeypatch.setattr(os, "replace", full)
     assert update_json(str(path), lambda d: d.update(new=1) or True) is False
     assert read(path) == {"mine": 1} and os.listdir(tmp_path) == ["s.json"]
+
+
+def test_a_file_that_cant_be_replaced_is_written_in_place(tmp_path, monkeypatch):
+    """Mounted by itself, as in Docker. Without the hooks in it no agent starts."""
+    path = tmp_path / "s.json"
+    path.write_text('{"mine": 1, "long": "enough to leave a rest"}')
+
+    def busy(*args):
+        raise OSError(errno.EBUSY, "Device or resource busy")
+
+    monkeypatch.setattr(os, "replace", busy)
+    assert update_json(str(path), lambda d: d.pop("long") and (d.update(new=1) or True)) is True
+    assert read(path) == {"mine": 1, "new": 1} and os.listdir(tmp_path) == ["s.json"]
+
+
+def test_a_file_in_a_read_only_folder_is_written_in_place(tmp_path):
+    folder = tmp_path / ".claude"
+    folder.mkdir()
+    path = folder / "settings.json"
+    path.write_text('{"mine": 1}')
+    folder.chmod(0o555)
+    try:
+        assert update_json(str(path), lambda d: d.update(new=1) or True) is True
+    finally:
+        folder.chmod(0o755)
+    assert read(path) == {"mine": 1, "new": 1}
 
 
 def test_tries_again_when_asked(tmp_path, monkeypatch):
