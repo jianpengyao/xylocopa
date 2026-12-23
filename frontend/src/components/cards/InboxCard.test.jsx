@@ -301,3 +301,30 @@ describe("InboxCard worktree name", () => {
     expect(nameAtStart).toBe("fix-login");
   });
 });
+
+describe("InboxCard errors", () => {
+  it("says why a file is not attached, and attaches the others", async () => {
+    uploadFile.mockImplementation(async (file) => {
+      if (file.name === "big.zip") throw new Error("File too large");
+      return { path: `/u/${file.name}` };
+    });
+    await showList({ open: true });
+    await attach("big.zip", "a.png");
+    expect(screen.getByText("Upload failed: File too large")).toBeInTheDocument();
+    expect(task.description).toBe("old text\n[Attached file: /u/a.png]");
+  });
+
+  it("says why the task didn't start", async () => {
+    dispatchTask.mockRejectedValue(new Error("Project is at capacity"));
+    await showList({ open: true });
+    await act(async () => fireEvent.click(screen.getByTitle("Start task")));
+    expect(screen.getByText("Start failed: Project is at capacity")).toBeInTheDocument();
+    expect(screen.getByText("Login")).toBeInTheDocument();
+  });
+
+  it("shows the message of a failed dictation", async () => {
+    await showList({ open: true });
+    act(() => useVoiceRecorder.mock.lastCall[0].onError("Transcription failed — try again."));
+    expect(screen.getByText("Transcription failed — try again.")).toBeInTheDocument();
+  });
+});

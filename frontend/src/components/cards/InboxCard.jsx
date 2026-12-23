@@ -7,6 +7,7 @@ import useVoiceRecorder from "../../hooks/useVoiceRecorder";
 import useEditDraft from "../../hooks/useEditDraft";
 import useLongPress from "../../hooks/useLongPress";
 import useProjects from "../../hooks/useProjects";
+import { useToast } from "../../contexts/ToastContext";
 import CardShell, { cardPadding, isCollapseZone } from "./CardShell";
 import TagPicker from "./TagPicker";
 import ImageLightbox from "../ImageLightbox";
@@ -71,6 +72,7 @@ export default memo(function InboxCard({ task, selecting, selected, onToggle, on
   const projColor = "accent-tint-15 text-accent";
   const isExpanded = expanded && !selecting;
   const { projects } = useProjects();
+  const toast = useToast();
   const projectPicker = useMemo(() => [
     { value: "", label: "None" },
     ...projects.map(p => ({ value: p.name, label: p.name })),
@@ -331,7 +333,7 @@ export default memo(function InboxCard({ task, selecting, selected, onToggle, on
 
   const voice = useVoiceRecorder({
     onTranscript: appendToDesc,
-    onError: () => {},
+    onError: (msg) => toast.error(msg),
     persistKey: `voice:inbox:${task.id}`,
   });
 
@@ -351,11 +353,13 @@ export default memo(function InboxCard({ task, selecting, selected, onToggle, on
       try {
         const result = await uploadFile(file, task.project_name || null);
         uploadedPaths.push(result.path);
-      } catch { /* skip */ }
+      } catch (err) {
+        toast.error(`Upload failed: ${err.message}`);
+      }
     }
     if (uploadedPaths.length === 0) return;
     await saveDesc(descRef.current.descText, [...filesRef.current, ...uploadedPaths]);
-  }, [task.project_name, saveDesc]);
+  }, [task.project_name, saveDesc, toast]);
 
   const handleFileSelect = async (e) => {
     e.stopPropagation();
@@ -419,7 +423,8 @@ export default memo(function InboxCard({ task, selecting, selected, onToggle, on
       await dispatchTask(task.id);
       try { localStorage.removeItem(`draft:inbox-title:${task.id}`); } catch {}
       onRefresh?.();
-    } catch {
+    } catch (err) {
+      toast.error(`Start failed: ${err.message}`);
       setDispatching(false);
     }
   };
