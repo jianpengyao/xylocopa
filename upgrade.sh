@@ -13,6 +13,15 @@ warn()  { echo -e "  ${YELLOW}!${R} $1"; }
 
 echo -e "\n  ${B}Xylocopa Upgrade${R}\n"
 
+# ── Follow the renamed GitHub account ───────────────────────────────
+# GitHub redirects the old address only until somebody else takes that name.
+old_origin=$(git config --get remote.origin.url || true)
+new_origin=$(printf '%s' "$old_origin" | sed -E 's#(github\.com[:/])jyao97/(agenthive|xylocopa)#\1jianpengyao/xylocopa#')
+if [ "$new_origin" != "$old_origin" ]; then
+    git remote set-url origin "$new_origin"
+    info "The repository has moved: origin is now $new_origin"
+fi
+
 # ── Pull latest code ────────────────────────────────────────────────
 info "Pulling latest code..."
 git pull --ff-only || { warn "git pull failed — resolve conflicts manually"; exit 1; }
