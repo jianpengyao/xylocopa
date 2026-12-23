@@ -4,6 +4,8 @@ Claude that the user starts in a terminal, and of Claude Code's own workers."""
 import glob
 import os
 import subprocess
+import time
+import uuid
 
 import pytest
 
@@ -11,7 +13,7 @@ from models import Agent, AgentStatus, Message, MessageRole, MessageStatus, Proj
 from tests.background import until
 from tests.claude_session import calls, claude, says, turn_end, user  # noqa: F401
 
-NEW = "0ew00000-0000-4000-8000-000000000000"
+NEW = str(uuid.uuid4())  # of this run: other runs of the tests see the same processes
 
 
 @pytest.fixture()
@@ -92,6 +94,8 @@ def process():
     for program in started:
         os.killpg(program.pid, 9)
         program.wait()
+    while _runs(NEW):  # a child of it, for the next test
+        time.sleep(0.01)
 
 
 def _runs(word):
