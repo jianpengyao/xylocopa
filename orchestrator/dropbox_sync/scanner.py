@@ -161,6 +161,7 @@ def scan_project(
         try:
             is_symlink = item.is_symlink()
             is_dir = item.is_dir(follow_symlinks=False)
+            is_file = item.is_file(follow_symlinks=False)
         except OSError:
             total_skipped.errors += 1
             total_skipped.unseen.add(item.name)
@@ -171,8 +172,10 @@ def scan_project(
             continue
         elif is_dir:
             top_dirs.append(item)
-        else:
+        elif is_file:
             root_files.append(item)
+        else:  # a named pipe, socket or device
+            total_skipped.ignored += 1
 
     # Process root files as "." entry
     if root_files:
@@ -276,6 +279,7 @@ def scan_project(
                 try:
                     is_symlink = sub.is_symlink()
                     is_dir = sub.is_dir(follow_symlinks=False)
+                    is_file = sub.is_file(follow_symlinks=False)
                 except OSError:
                     dir_stats.skipped.errors += 1
                     total_skipped.errors += 1
@@ -293,6 +297,11 @@ def scan_project(
                         total_skipped.ignored += 1
                         continue
                     stack.append(full)
+                    continue
+
+                if not is_file:  # a named pipe, socket or device
+                    dir_stats.skipped.ignored += 1
+                    total_skipped.ignored += 1
                     continue
 
                 # Regular file

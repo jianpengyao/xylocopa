@@ -46,7 +46,7 @@ All under `DROPBOX_SYNC_DIR` (default `data/dropbox/`, gitignored with the rest 
 ## Ignore rules
 
 Evaluated in this order; a path is skipped if any rule matches. Symlinks are
-never followed and never uploaded.
+never followed and never uploaded. Named pipes, sockets and devices are skipped.
 
 1. Folder selection: only the top-level entries listed in `Project.dropbox_folders`
    (`null` = everything). The pseudo-entry `.` stands for files directly in the
