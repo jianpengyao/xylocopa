@@ -343,6 +343,7 @@ export default function MonitorPage({ theme, onToggleTheme }) {
               <HealthCard label="Overall" status={health?.status || "unknown"} />
               <HealthCard label="Database" status={health?.db || "unknown"} />
               <HealthCard label="Claude CLI" status={health?.claude_cli || "unknown"} />
+              {health?.dispatcher === "error" && <HealthCard label="Dispatcher" status="error" />}
             </div>
           )}
         </section>

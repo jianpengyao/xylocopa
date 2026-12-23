@@ -1671,6 +1671,8 @@ class AgentDispatcher:
         # by _launch_tmux_background once it consumes the result.
         self._launch_session_futures: dict[str, asyncio.Future[str]] = {}
 
+        self._last_good_tick = _time.monotonic()
+
         # CLI auto-detect tick counter (run every ~30s, not every 2s tick)
         self._cli_detect_counter = 0
         self._cli_detect_interval = 15  # ticks (15 * 2s = 30s)
@@ -1969,10 +1971,9 @@ class AgentDispatcher:
     async def run(self):
         """Start the agent dispatcher loop."""
         self.running = True
-        _consecutive_failures = 0
+        recovered = False
+        failed_ticks = 0
         logger.info("Agent dispatcher started")
-
-        self._recover_agents()
 
         # Generate thumbnails for existing videos in background
         from thumbnails import backfill_thumbnails
@@ -1985,6 +1986,10 @@ class AgentDispatcher:
 
         while self.running:
             try:
+                if not recovered:
+                    self._recover_agents()
+                    recovered = True
+
                 if not self.worker_mgr.ping():
                     await asyncio.sleep(5)
                     continue
@@ -1998,22 +2003,24 @@ class AgentDispatcher:
                     pass
                 finally:
                     db.close()
-                _consecutive_failures = 0
+                failed_ticks = 0
+                self._last_good_tick = _time.monotonic()
             except Exception:
-                _consecutive_failures += 1
+                failed_ticks += 1
                 logger.exception(
                     "Agent dispatcher tick failed (%d consecutive failures)",
-                    _consecutive_failures,
+                    failed_ticks,
                 )
-                if _consecutive_failures >= 10:
-                    logger.critical(
-                        "Agent dispatcher: %d consecutive failures — stopping to avoid silent corruption",
-                        _consecutive_failures,
-                    )
-                    break
-            await asyncio.sleep(2)
+            # Never give up: a full disk or a locked database is over some time,
+            # and nothing else starts the queued tasks. Each tick has its own
+            # session, so a failed one leaves nothing half-written.
+            await asyncio.sleep(min(2 + 2 * failed_ticks, 60))
 
         logger.info("Agent dispatcher stopped")
+
+    def is_ticking(self) -> bool:
+        """False if no tick has succeeded for two minutes."""
+        return _time.monotonic() - self._last_good_tick < 120
 
     def stop(self):
         self.running = False
@@ -3025,6 +3032,9 @@ Here are the day's conversations (with timestamps):
         }
         for task in notify_tasks:
             task.notify_at = None
+        # Before the pushes: if this fails, the next tick would send them again.
+        db.commit()
+        for task in notify_tasks:
             action = _ACTION_TEXT.get(task.status, "Reminder")
             from notify import notify
             notify("notify_at", "", action, task.title or "Untitled task", url=f"/tasks/{task.id}")

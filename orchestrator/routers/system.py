@@ -352,7 +352,7 @@ async def download_webclip(request: Request):
 
 @router.get("/api/health", response_model=HealthResponse)
 async def health(request: Request):
-    """System health check — verifies DB is writable and Claude CLI is reachable."""
+    """System health check — verifies DB is writable, Claude CLI is reachable and the dispatcher ticks."""
     result = HealthResponse(status="ok")
 
     # Check DB
@@ -372,6 +372,12 @@ async def health(request: Request):
         result.claude_cli = "ok"
     else:
         result.claude_cli = "unavailable"
+        result.status = "degraded"
+
+    # Without its ticks no queued task starts and no reminder goes out
+    ad = getattr(request.app.state, "agent_dispatcher", None)
+    if ad and not ad.is_ticking():
+        result.dispatcher = "error"
         result.status = "degraded"
 
     return result
