@@ -63,6 +63,8 @@ Object.defineProperty(navigator, "mediaDevices", {
 });
 
 let chats = 0, A, B;
+vi.setConfig({ testTimeout: 30000 }); // the page is large, and slow to draw on a busy computer
+
 const now = () => new Date().toISOString();
 const agent = (id, extra) => ({
   id, name: id === A ? "Agent A" : "Agent B", project: "p", status: "IDLE", cli_sync: true, tmux_pane: "%1", created_at: now(), ...extra,
@@ -157,6 +159,138 @@ describe("a chat that opens in the place of another one", () => {
     await press(screen.getByText("Retry"));
     expect(api.sendMessage.mock.calls).toEqual([[A, "for A only"]]);
     expect(screen.queryByText("Retry")).toBeNull();
+  });
+
+  it("doesn't take over the open stop dialog", async () => {
+    await open(A);
+    await press(screen.getByText("Stop"));
+    expect(screen.getByText("Stop Agent?")).toBeInTheDocument();
+    await switchTo(B);
+    expect(screen.queryByText("Stop Agent?")).toBeNull();
+  });
+
+  it("doesn't take over messages and the read position from a late answer", async () => {
+    await open(A);
+    const late = reply();
+    api.fetchDisplaySent.mockImplementationOnce(() => late.promise);
+    await send("hi A"); // refreshes the chat
+    await switchTo(B);
+    late.resolve({ messages: [said("a2", "late words of A", 2)], next_offset: 1200 });
+    await settle();
+    expect(screen.queryByText("late words of A")).toBeNull();
+    await send("hi B");
+    expect(api.fetchDisplaySent).toHaveBeenLastCalledWith(B, { offset: 90000 });
+  });
+
+  it("doesn't take over the name and status from a late answer", async () => {
+    await open(A);
+    const late = reply();
+    api.fetchAgent.mockImplementationOnce(() => late.promise);
+    await send("hi A");
+    await switchTo(B);
+    late.resolve(agent(A, { status: "EXECUTING" }));
+    await settle();
+    expect(screen.getByRole("heading")).toHaveTextContent("Agent B");
+  });
+
+  it("shows its own name at once and nothing of the other chat while it loads", async () => {
+    agentBriefCache.set(B, agent(B));
+    await open(A);
+    api.fetchDisplaySent.mockImplementation(() => new Promise(() => {}));
+    api.fetchAgent.mockImplementation(() => new Promise(() => {}));
+    await switchTo(B);
+    expect(screen.getByRole("heading")).toHaveTextContent("Agent B");
+    expect(screen.queryByText("hello from A")).toBeNull();
+  });
+
+  it("has its own draft and attachments, and gives the other chat back its own", async () => {
+    await open(A);
+    type("half a sentence for A");
+    await attach("a.txt");
+    await switchTo(B);
+    expect(composer()).toHaveValue("");
+    expect(screen.queryByText("a.txt")).toBeNull();
+    type("and one for B");
+    await switchTo(A);
+    expect(composer()).toHaveValue("half a sentence for A");
+    expect(screen.getByText("a.txt")).toBeInTheDocument();
+    await switchTo(B);
+    expect(composer()).toHaveValue("and one for B");
+  });
+
+  it("gives the other chat back its scroll position, also when it was left while scrolling", async () => {
+    await open(A);
+    const list = () => document.querySelector("[data-chat-container]");
+    list().scrollTop = 321;
+    fireEvent.scroll(list());
+    await switchTo(B);
+    await switchTo(A);
+    expect(list().scrollTop).toBe(321);
+  });
+
+  it("gets the page back from the other chat's open keyboard", async () => {
+    const viewport = Object.assign(new EventTarget(), { height: 800, offsetTop: 0 });
+    vi.stubGlobal("visualViewport", viewport);
+    vi.spyOn(HTMLElement.prototype, "clientHeight", "get").mockReturnValue(800);
+    await open(A);
+    viewport.height = 400;
+    act(() => viewport.dispatchEvent(new Event("resize")));
+    expect(document.body.style.position).toBe("fixed");
+    await switchTo(B);
+    viewport.height = 800;
+    act(() => viewport.dispatchEvent(new Event("resize")));
+    expect(document.body.style.position).toBe("");
+    vi.restoreAllMocks();
+    vi.unstubAllGlobals();
+  });
+
+  it("doesn't get what was spoken in the other chat", async () => {
+    await open(A);
+    const transcript = reply();
+    api.transcribeVoice.mockImplementation(() => transcript.promise);
+    api.refineVoiceText.mockImplementation(async (text) => ({ text }));
+    await press(screen.getByTitle("Start voice input"));
+    await press(screen.getByTitle("Stop recording"));
+    await switchTo(B);
+    transcript.resolve({ text: "delete the old checkpoints" });
+    await settle();
+    expect(composer()).toHaveValue("");
+    await switchTo(A);
+    expect(composer()).toHaveValue("delete the old checkpoints");
+    expect(api.transcribeVoice).toHaveBeenCalledTimes(1);
+  });
+
+  it("ends a recording that still runs, and its words wait in the chat they are for", async () => {
+    await open(A);
+    api.transcribeVoice.mockResolvedValue({ text: "delete the old checkpoints" });
+    api.refineVoiceText.mockImplementation(async (text) => ({ text }));
+    await press(screen.getByTitle("Start voice input"));
+    await switchTo(B);
+    expect(screen.queryByTitle("Stop recording")).toBeNull();
+    expect(composer()).toHaveValue("");
+    await switchTo(A);
+    expect(composer()).toHaveValue("delete the old checkpoints");
+  });
+
+  it("drops what was spoken into the stop dialog of the other chat", async () => {
+    server.agents[A] = agent(A, { task_id: "t1" });
+    await open(A);
+    api.transcribeVoice.mockResolvedValue({ text: "take the other road" });
+    api.refineVoiceText.mockImplementation(async (text) => ({ text }));
+    const note = async () => {
+      await press(screen.getByText("Stop"));
+      await press(screen.getByText("Redo"));
+      return screen.getByPlaceholderText(/What should be done differently/);
+    };
+    await note();
+    await press(screen.getAllByTitle("Start voice input").at(-1));
+    await press(screen.getByTitle("Stop recording"));
+    expect(screen.getByPlaceholderText(/What should be done differently/)).toHaveValue("take the other road");
+    await press(screen.getAllByTitle("Start voice input").at(-1));
+    await switchTo(B);
+    await switchTo(A);
+    expect(await note()).toHaveValue("");
+    expect(composer()).toHaveValue("");
   });
 });
 

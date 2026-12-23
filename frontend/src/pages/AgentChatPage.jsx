@@ -86,7 +86,7 @@ import {
 } from "../lib/constants";
 import { DATE_SHORT, TIME_SHORT } from "../lib/formatters";
 import VoiceRecorder from "../components/VoiceRecorder";
-import { appendVoiceDraft, deleteVoiceJob } from "../lib/voiceStore";
+import { appendVoiceDraft } from "../lib/voiceStore";
 import WorktreePill from "../components/WorktreePill";
 import PopoverArrow from "../components/PopoverArrow";
 import ContextUsagePill from "../components/ContextUsagePill";
@@ -1940,7 +1940,7 @@ import SkillPickerPanel from "../components/SkillPickerPanel";
 const draftUploadUrl = (uploadedPath) => uploadUrl(uploadedPath.split("/").pop());
 
 function ChatInput({ agentId, project, onSend, onSendLater, disabled, disabledReason, isBusy, tmuxMode, onEscape, escapeUrgent, escapeAvailable = true, escapeDisabled = false, scrollButton, kbOpen = false, editingMessage, onEditSave, onEditCancel }) {
-  const [text, setText] = useDraft(agentId ? `chat:${agentId}` : null, "");
+  const [text, setText] = useDraft(`chat:${agentId}`, "");
   // Edit mode: a queued/scheduled message's content is loaded here instead
   // of the bubble (the composer sits above the mobile keyboard, the bubble
   // doesn't). The localStorage draft in `text` is untouched — it comes back
@@ -1970,9 +1970,8 @@ function ChatInput({ agentId, project, onSend, onSendLater, disabled, disabledRe
   };
 
   const [attPreviewIndex, setAttPreviewIndex] = useState(null);
-  const attachmentCacheKey = agentId ? `draft:chat:${agentId}:attachments` : null;
+  const attachmentCacheKey = `draft:chat:${agentId}:attachments`;
   const [attachments, setAttachments] = useState(() => {
-    if (!attachmentCacheKey) return [];
     try {
       const cached = localStorage.getItem(attachmentCacheKey);
       if (cached) {
@@ -1988,25 +1987,13 @@ function ChatInput({ agentId, project, onSend, onSendLater, disabled, disabledRe
   const fileInputRef = useRef(null);
   const pendingSendRef = useRef(null);
 
-  // Voice transcript delivery: append directly to the chat's draft localStorage
-  // key. localStorage is the single source of truth for chat drafts; the key
-  // (`draft:chat:<agentId>`) is structurally bound to the chat ID, so cross-
-  // chat misroute is physically impossible — no ref-snapshotting, no guards.
-  // useDraft listens for BroadcastChannel + storage events and re-reads the
-  // value into React state, so the textarea updates immediately whether or not
-  // the chat is currently mounted on screen.
-  //
-  // The hook's atomic `claimVoiceJob` already ensures pipeline+recovery cannot
-  // both deliver the same recording. The hook's persistKey-match gate still
-  // prevents claiming when the user is in a different chat (so the IDB job is
-  // preserved for recovery on return). Beyond those, no caller-side guards.
+  // Voice transcripts go directly into this chat's draft in localStorage, the
+  // single source of truth for chat drafts. useDraft listens for the change and
+  // re-reads the value, so the textarea updates immediately.
   const voice = useVoiceRecorder({
-    onTranscript: (t) => {
-      const draftKey = agentId ? `draft:chat:${agentId}` : null;
-      if (draftKey) appendVoiceDraft(draftKey, t);
-    },
+    onTranscript: (t) => appendVoiceDraft(`draft:chat:${agentId}`, t),
     onError: (msg) => setVoiceError(msg),
-    persistKey: agentId ? `voice:chat:${agentId}` : null,
+    persistKey: `voice:chat:${agentId}`,
   });
   const [voiceError, setVoiceError] = useState(null);
   useEffect(() => {
@@ -2052,44 +2039,8 @@ function ChatInput({ agentId, project, onSend, onSendLater, disabled, disabledRe
     };
   }, []); // eslint-disable-line react-hooks/exhaustive-deps
 
-  // Reload per-chat state when agentId changes. ChatInput is reused across
-  // /agents/:id navigation (no key prop on the parent), so useState initializers
-  // don't re-run. Without this, attachments and transient UI state from the
-  // previous chat leak into the new one.
-  const lastAttachmentKeyRef = useRef(attachmentCacheKey);
-  useEffect(() => {
-    if (lastAttachmentKeyRef.current === attachmentCacheKey) return;
-    lastAttachmentKeyRef.current = attachmentCacheKey;
-    // Revoke any blob: URLs from outgoing chat before swapping
-    setAttachments((prev) => {
-      prev.forEach((a) => { if (a.previewUrl?.startsWith("blob:")) URL.revokeObjectURL(a.previewUrl); });
-      if (!attachmentCacheKey) return [];
-      try {
-        const cached = localStorage.getItem(attachmentCacheKey);
-        if (cached) {
-          return JSON.parse(cached).map((a) => restoreDraftAttachment(a, draftUploadUrl));
-        }
-      } catch { /* ignore */ }
-      return [];
-    });
-    // Reset transient per-chat UI state
-    setAttPreviewIndex(null);
-    setShowPicker(false);
-    setSkillsDismissed(false);
-    setEscCooldown(false);
-    setDragOver(false);
-    dragCountRef.current = 0;
-    pendingSendRef.current = null;
-  }, [attachmentCacheKey]);
-
   // Sync completed attachments to localStorage cache.
-  // Guard: skip until the reload effect above has caught up to the new key.
-  // Without this, on agentId change React fires both effects in the same
-  // commit; this one would read the previous chat's `attachments` state
-  // (setAttachments hasn't flushed yet) and write it under the NEW key.
   useEffect(() => {
-    if (!attachmentCacheKey) return;
-    if (lastAttachmentKeyRef.current !== attachmentCacheKey) return;
     const completed = attachments.filter((a) => !a.uploading && a.uploadedPath);
     if (completed.length > 0) {
       // Path + metadata only: the preview URL (media token) is rebuilt on restore.
@@ -2113,9 +2064,7 @@ function ChatInput({ agentId, project, onSend, onSendLater, disabled, disabledRe
       prev.forEach((a) => { if (a.previewUrl?.startsWith("blob:")) URL.revokeObjectURL(a.previewUrl); });
       return [];
     });
-    if (attachmentCacheKey) {
-      try { localStorage.removeItem(attachmentCacheKey); } catch { /* ignore */ }
-    }
+    try { localStorage.removeItem(attachmentCacheKey); } catch { /* ignore */ }
   }, [attachmentCacheKey]);
 
   const handleSend = useCallback(async () => {
@@ -2586,9 +2535,15 @@ function ChatInput({ agentId, project, onSend, onSendLater, disabled, disabledRe
 
 // --- Main Page ---
 
-export default function AgentChatPage({ theme, onToggleTheme, agentId: propAgentId, embedded, onClose, onNavigateAgent }) {
+// Each chat gets its own mount: a dialog, a request on its way or a recording
+// of the chat before it can't act on the chat that opens in its place.
+export default function AgentChatPage({ agentId, ...props }) {
   const { id: routeId } = useParams();
-  const id = propAgentId || routeId;
+  const id = agentId || routeId;
+  return <AgentChat key={id} id={id} {...props} />;
+}
+
+function AgentChat({ id, embedded, onClose, onNavigateAgent }) {
   const navigate = useNavigate();
   const location = useLocation();
   const visible = usePageVisible();
@@ -2685,31 +2640,11 @@ export default function AgentChatPage({ theme, onToggleTheme, agentId: propAgent
   const [feedbackAttachments, setFeedbackAttachments] = useState([]);
   const feedbackFileInputRef = useRef(null);
   const feedbackVoice = useVoiceRecorder({
-    // Drop the delivery if the user navigated to a different chat between
-    // recording-start and pipeline-finish. Without this guard, the latent
-    // setIncompleteReason setter would write to AgentChatPage's shared state
-    // under the wrong chat's modal context. Recovery is also blocked below.
-    onTranscript: (t, recordingKey) => {
-      const expected = id ? `voice:feedback:${id}` : null;
-      if (recordingKey !== expected) return;
-      setIncompleteReason((prev) => (prev ? prev + " " + t : t));
-    },
+    // No persistKey: like the text of this dialog, a note that is still being
+    // transcribed is dropped when the chat is left.
+    onTranscript: (t) => setIncompleteReason((prev) => (prev ? prev + " " + t : t)),
     onError: (msg) => console.warn("Feedback voice error:", msg),
-    persistKey: id ? `voice:feedback:${id}` : null,
   });
-  // Navigating away from a chat while feedback voice is in flight: stop the
-  // recorder for the OUTGOING chat and wipe its IDB job so neither pipeline
-  // nor recovery can later inject into the current chat's modal. Together
-  // with the onTranscript guard above, this enforces "navigate out → drop
-  // the voice entirely" semantics for stop-modal feedback.
-  const feedbackVoiceRef = useRef(feedbackVoice);
-  feedbackVoiceRef.current = feedbackVoice;
-  useEffect(() => {
-    return () => {
-      if (feedbackVoiceRef.current?.recording) feedbackVoiceRef.current.stopRecording();
-      if (id) deleteVoiceJob(`voice:feedback:${id}`).catch(() => {});
-    };
-  }, [id]);
   const [showTaskCard, setShowTaskCard] = useState(false);
   const [selectedAttempt, setSelectedAttempt] = useState(null);
   const [showScrollToBottom, setShowScrollToBottom] = useState(false);
@@ -3512,6 +3447,14 @@ export default function AgentChatPage({ theme, onToggleTheme, agentId: propAgent
       kbFlushTimer = setTimeout(kbFlush, 500);
     };
 
+    const unlockBody = () => {
+      document.body.style.position = '';
+      document.body.style.width = '';
+      document.body.style.top = '';
+      document.body.style.touchAction = '';
+      document.removeEventListener('touchmove', blockTouchOutsideScroll);
+    };
+
     const update = () => {
       const el = kbContainerRef.current;
       if (!el) return;
@@ -3577,12 +3520,7 @@ export default function AgentChatPage({ theme, onToggleTheme, agentId: propAgent
         }
       } else if (!open && isOpen) {
         isOpen = false;
-        // Unlock body
-        document.body.style.position = '';
-        document.body.style.width = '';
-        document.body.style.top = '';
-        document.body.style.touchAction = '';
-        document.removeEventListener('touchmove', blockTouchOutsideScroll);
+        unlockBody();
         setKbOpen(false);
         const sc = scrollContainerRef.current;
         if (sc && !userScrolledUp.current) {
@@ -3633,8 +3571,7 @@ export default function AgentChatPage({ theme, onToggleTheme, agentId: propAgent
       if (rafId) cancelAnimationFrame(rafId);
       if (stopTimer) clearTimeout(stopTimer);
       clearTimeout(padTimer);
-      document.removeEventListener('touchmove', blockTouchOutsideScroll);
-      document.body.style.touchAction = '';
+      unlockBody(); // the chat can be left while the keyboard is open
       kbFlush(); // flush remaining samples
     };
   }, []);
@@ -3649,6 +3586,11 @@ export default function AgentChatPage({ theme, onToggleTheme, agentId: propAgent
   const savedScrollHeight = useRef(null);
   const scrollKey = `scroll:chat:${id}`;
   const scrollCountKey = `scroll:chat:${id}:count`;
+
+  const saveScroll = useCallback((el) => {
+    scrollSaveTimer.current = null;
+    try { localStorage.setItem(scrollKey, String(el.scrollTop)); } catch { /* ignore */ }
+  }, [scrollKey]);
 
   // userScrolledUp = "user is NOT at the live tail" — true while they're
   // reading older content, so auto-pin-to-bottom skips. Two ways to be
@@ -3673,21 +3615,16 @@ export default function AgentChatPage({ theme, onToggleTheme, agentId: propAgent
       loadNewerMessages();
     }
     clearTimeout(scrollSaveTimer.current);
-    scrollSaveTimer.current = setTimeout(() => {
-      try { localStorage.setItem(scrollKey, String(el.scrollTop)); } catch { /* ignore */ }
-    }, SCROLL_SAVE_DEBOUNCE);
-  }, [scrollKey, hasMore, loadingMore, loadOlderMessages, hasLater, loadingLater, loadNewerMessages]);
+    scrollSaveTimer.current = setTimeout(() => saveScroll(el), SCROLL_SAVE_DEBOUNCE);
+  }, [saveScroll, hasMore, loadingMore, loadOlderMessages, hasLater, loadingLater, loadNewerMessages]);
 
-  // Save scroll position on unmount
-  useEffect(() => {
-    return () => {
-      clearTimeout(scrollSaveTimer.current);
-      const el = scrollContainerRef.current;
-      if (el) {
-        try { localStorage.setItem(scrollKey, String(el.scrollTop)); } catch { /* ignore */ }
-      }
-    };
-  }, [scrollKey]);
+  // Left while scrolling: save the position now. In a layout effect, because the
+  // list is gone from the ref when the cleanup of a normal one runs.
+  useLayoutEffect(() => () => {
+    if (!scrollSaveTimer.current) return;
+    clearTimeout(scrollSaveTimer.current);
+    saveScroll(scrollContainerRef.current);
+  }, [saveScroll]);
 
   // useLayoutEffect so scroll adjustments happen before browser paint (no flicker)
   useLayoutEffect(() => {
