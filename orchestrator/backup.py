@@ -7,6 +7,7 @@ import os
 import re
 import shutil
 import sqlite3
+import tempfile
 import zipfile
 from datetime import datetime, timezone
 
@@ -157,7 +158,8 @@ def _prune_old_backups():
     if not os.path.isdir(BACKUP_DIR):
         return
 
-    backups = sorted(glob.glob(os.path.join(BACKUP_DIR, "backup_*")))
+    # Only folders: older versions left the zip of each download here
+    backups = sorted(filter(os.path.isdir, glob.glob(os.path.join(BACKUP_DIR, "backup_*"))))
     while len(backups) > _rt_max_backups:
         oldest = backups.pop(0)
         shutil.rmtree(oldest, ignore_errors=True)
@@ -279,8 +281,6 @@ def import_backup(zip_path: str):
 
     Returns the name of the imported backup.
     """
-    import tempfile
-
     # Validate zip
     if not zipfile.is_zipfile(zip_path):
         raise ValueError("Not a valid zip file")
@@ -343,22 +343,23 @@ def import_backup(zip_path: str):
 
 # ── Export (download as zip) ──
 
-def export_backup(name: str) -> str:
-    """Create a zip of a backup snapshot. Returns path to the zip file."""
+def export_backup(name: str):
+    """Create a zip of a backup snapshot. Returns it as an open file without a
+    name, which is gone when it is closed."""
     path = os.path.join(BACKUP_DIR, name)
     if not os.path.isdir(path) or not name.startswith("backup_"):
         raise FileNotFoundError(f"Backup not found: {name}")
 
-    zip_path = os.path.join(BACKUP_DIR, f"{name}.zip")
-    with zipfile.ZipFile(zip_path, "w", zipfile.ZIP_DEFLATED) as zf:
+    zipped = tempfile.TemporaryFile(dir=BACKUP_DIR)
+    with zipfile.ZipFile(zipped, "w", zipfile.ZIP_DEFLATED) as zf:
         for dp, _, files in os.walk(path):
             for f in files:
                 fp = os.path.join(dp, f)
                 arcname = os.path.join(name, os.path.relpath(fp, path))
                 zf.write(fp, arcname)
 
-    logger.info("Exported backup: %s -> %s", name, zip_path)
-    return zip_path
+    logger.info("Exported backup: %s", name)
+    return zipped
 
 
 # ── .env persistence ──
