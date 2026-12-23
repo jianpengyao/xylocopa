@@ -233,59 +233,29 @@ def _scan_fk_orphans(db: SASession) -> dict[str, Any]:
     }
 
 
+def _delete_rows(db: SASession, column, values: list) -> int:
+    if not values:
+        return 0
+    return db.query(column.class_).filter(column.in_(values)).delete(synchronize_session=False)
+
+
+# Key of _scan_fk_orphans -> what its rows are found by: their key, the column
+_FK_ORPHANS = {
+    "messages_bad_agent": ("id", Message.id),
+    "agents_bad_project": ("id", Agent.id),
+    "tasks_bad_project": ("id", Task.id),
+    "starred_bad_project": ("session_id", StarredSession.session_id),
+    "asset_refs_bad_project": ("project", AssetRef.project),
+    "asset_marks_bad_project": ("project", AssetMark.project),
+    "dangling_subagents": ("id", Agent.id),
+}
+
+
 def _apply_fk_orphans(db: SASession, scan_result: dict[str, Any]) -> dict[str, int]:
-    counts = {
-        "agents_bad_project_deleted": 0,
-        "tasks_bad_project_deleted": 0,
-        "messages_bad_agent_deleted": 0,
-        "starred_bad_project_deleted": 0,
-        "asset_refs_bad_project_deleted": 0,
-        "asset_marks_bad_project_deleted": 0,
-        "dangling_subagents_deleted": 0,
+    return {
+        f"{name}_deleted": _delete_rows(db, column, [row[key] for row in scan_result[name]])
+        for name, (key, column) in _FK_ORPHANS.items()
     }
-    if scan_result.get("messages_bad_agent"):
-        ids = [m["id"] for m in scan_result["messages_bad_agent"]]
-        counts["messages_bad_agent_deleted"] = db.query(Message).filter(
-            Message.id.in_(ids)
-        ).delete(synchronize_session=False)
-
-    if scan_result.get("agents_bad_project"):
-        ids = [a["id"] for a in scan_result["agents_bad_project"]]
-        counts["agents_bad_project_deleted"] = db.query(Agent).filter(
-            Agent.id.in_(ids)
-        ).delete(synchronize_session=False)
-
-    if scan_result.get("tasks_bad_project"):
-        ids = [t["id"] for t in scan_result["tasks_bad_project"]]
-        counts["tasks_bad_project_deleted"] = db.query(Task).filter(
-            Task.id.in_(ids)
-        ).delete(synchronize_session=False)
-
-    if scan_result.get("starred_bad_project"):
-        sids = [s["session_id"] for s in scan_result["starred_bad_project"]]
-        counts["starred_bad_project_deleted"] = db.query(StarredSession).filter(
-            StarredSession.session_id.in_(sids)
-        ).delete(synchronize_session=False)
-
-    if scan_result.get("asset_refs_bad_project"):
-        names = [r["project"] for r in scan_result["asset_refs_bad_project"]]
-        counts["asset_refs_bad_project_deleted"] = db.query(AssetRef).filter(
-            AssetRef.project.in_(names)
-        ).delete(synchronize_session=False)
-
-    if scan_result.get("asset_marks_bad_project"):
-        names = [r["project"] for r in scan_result["asset_marks_bad_project"]]
-        counts["asset_marks_bad_project_deleted"] = db.query(AssetMark).filter(
-            AssetMark.project.in_(names)
-        ).delete(synchronize_session=False)
-
-    if scan_result.get("dangling_subagents"):
-        ids = [s["id"] for s in scan_result["dangling_subagents"]]
-        counts["dangling_subagents_deleted"] = db.query(Agent).filter(
-            Agent.id.in_(ids)
-        ).delete(synchronize_session=False)
-
-    return counts
 
 
 # ---------------------------------------------------------------------------
@@ -428,14 +398,9 @@ def apply_all(db: SASession, result: dict[str, Any]) -> dict[str, Any]:
     applied.update(_apply_fk_orphans(db, fk_rescan))
 
     # 3. Starred sessions pointing at missing JSONL
-    missing = result["sessions"].get("starred_missing_jsonl", [])
-    if missing:
-        sids = [m["session_id"] for m in missing]
-        applied["starred_missing_jsonl_deleted"] = db.query(StarredSession).filter(
-            StarredSession.session_id.in_(sids)
-        ).delete(synchronize_session=False)
-    else:
-        applied["starred_missing_jsonl_deleted"] = 0
+    applied["starred_missing_jsonl_deleted"] = _delete_rows(
+        db, StarredSession.session_id, [m["session_id"] for m in result["sessions"]["starred_missing_jsonl"]],
+    )
 
     try:
         db.commit()

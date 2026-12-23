@@ -90,7 +90,7 @@ def test_a_project_on_a_disk_that_is_not_mounted_stays(world, db_session):
     assert rows(db_session) == before
 
 
-def test_rows_that_belong_to_nothing_go(world, db_session):
+def test_rows_that_belong_to_nothing_go(world, db_session, capsys):
     """Such rows are from databases that were older than the foreign keys."""
     db_session.execute(text("PRAGMA foreign_keys=OFF"))
     db_session.add_all([
@@ -102,8 +102,13 @@ def test_rows_that_belong_to_nothing_go(world, db_session):
         AssetMark(project="none", path="a.png", starred=True),
     ])
     db_session.commit()
-    reconcile.main(["--apply"])
+    capsys.readouterr()
+    reconcile.main(["--json", "--apply"])
     assert rows(db_session) == IN_ORDER
+    applied = json.loads(capsys.readouterr().out)["applied"]
+    assert {name for name, count in applied.items() if count == 1} == {
+        "messages_bad_agent_deleted", "agents_bad_project_deleted", "tasks_bad_project_deleted",
+        "starred_bad_project_deleted", "asset_marks_bad_project_deleted", "dangling_subagents_deleted"}
 
 
 def test_a_star_goes_with_its_transcript_but_not_all_at_once(world, db_session):
