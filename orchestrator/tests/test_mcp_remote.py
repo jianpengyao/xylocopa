@@ -1,0 +1,396 @@
+"""Remote MCP endpoint (mcp_remote.py): the gates in front of MCP, the tool
+tiers, and attention_summary over a throwaway database.
+
+Requests go through Starlette's TestClient with a loopback peer, the way
+uvicorn (bound to 127.0.0.1, proxy_headers off) sees traffic from the local
+TLS proxy; X-Forwarded-For stands in for the proxy's client-IP header.
+"""
+
+import json
+import os
+import stat
+from datetime import datetime, timedelta, timezone
+
+import pytest
+from sqlalchemy import create_engine
+from sqlalchemy.orm import sessionmaker
+from starlette.testclient import TestClient
+
+import mcp_remote
+import mcp_server
+from models import (Agent, AgentMode, AgentStatus, Base, Message, MessageRole, MessageStatus,
+                    Project, Task, TaskStatus)
+
+PORT = 8092
+HOST = "127.0.0.1:8092"
+ANTHROPIC_IP = "160.79.105.7"
+
+
+@pytest.fixture
+def remote_db(tmp_path, monkeypatch):
+    """A file DB with the real schema, plugged into mcp_server's read path."""
+    db_path = tmp_path / "orchestrator.db"
+    engine = create_engine(f"sqlite:///{db_path}")
+    Base.metadata.create_all(engine)
+    Session = sessionmaker(bind=engine)
+    now = datetime.now(timezone.utc).replace(tzinfo=None)
+    with Session() as s:
+        s.add(Project(name="demo", display_name="Demo", path=str(tmp_path / "demo")))
+        s.flush()
+        s.add_all([
+            Agent(id="a1unread00001", project="demo", name="finished-agent", mode=AgentMode.AUTO,
+                  status=AgentStatus.IDLE, unread_count=2, last_message_preview="done: tests pass",
+                  last_message_at=now),
+            Agent(id="a2running0001", project="demo", name="busy-agent", mode=AgentMode.AUTO,
+                  status=AgentStatus.EXECUTING, last_message_at=now),
+            Agent(id="a3stopped0001", project="demo", name="old-agent", mode=AgentMode.AUTO,
+                  status=AgentStatus.STOPPED, last_message_at=now - timedelta(days=3)),
+            Task(id="t1failed00001", project_name="demo", title="flaky build",
+                 status=TaskStatus.FAILED, error_message="exit 1", created_at=now),
+            Task(id="t2inbox000001", project_name="demo", title="later",
+                 status=TaskStatus.INBOX, created_at=now),
+        ])
+        s.flush()
+        s.add_all([
+            _card_msg("a2running0001", "toolu_open", now, answer=None),
+            _card_msg("a1unread00001", "toolu_done", now, answer="Plan A"),
+            _card_msg("a3stopped0001", "toolu_stale", now, answer=None),
+        ])
+        s.commit()
+    engine.dispose()
+    monkeypatch.setattr(mcp_server, "DB_PATH", str(db_path))
+    monkeypatch.setattr(mcp_server, "_WriteSession", None)  # rebind writes to this DB
+    return db_path
+
+
+def _card_msg(agent_id, tool_use_id, when, answer):
+    item = {
+        "type": "ask_user_question", "tool_use_id": tool_use_id, "answer": answer,
+        "questions": [
+            {"question": "Which plan?", "header": "Plan", "multiSelect": False,
+             "options": [{"label": "Plan A", "description": "safe"},
+                         {"label": "Plan B", "description": "fast"}]},
+            {"question": "Push after?", "header": "Push", "multiSelect": False,
+             "options": [{"label": "Yes"}, {"label": "No"}]},
+        ],
+    }
+    return Message(agent_id=agent_id, role=MessageRole.AGENT, content="asks",
+                   status=MessageStatus.COMPLETED, tool_use_id=tool_use_id,
+                   meta_json=json.dumps({"interactive": [item]}), created_at=when)
+
+
+@pytest.fixture
+def token(tmp_path, monkeypatch):
+    monkeypatch.setattr(mcp_remote, "STATE_DIR", str(tmp_path / "remote_mcp"))
+    return mcp_remote.new_token()
+
+
+def _client(tier="inbox", allow_cidrs=None):
+    app = mcp_remote.build_app(tier, "box.example.ts.net", PORT, allow_cidrs)
+    return TestClient(app, base_url=f"http://{HOST}", client=("127.0.0.1", 50000))
+
+
+def _rpc(c, method, params=None, token=None, headers=None):
+    h = {"Accept": "application/json, text/event-stream",
+         "Content-Type": "application/json", "Host": HOST}
+    if token:
+        h["Authorization"] = f"Bearer {token}"
+    h.update(headers or {})
+    return c.post("/mcp", headers=h,
+                  json={"jsonrpc": "2.0", "id": 1, "method": method, "params": params or {}})
+
+
+def _call(c, token, name, arguments=None):
+    r = _rpc(c, "tools/call", {"name": name, "arguments": arguments or {}}, token=token)
+    assert r.status_code == 200, r.text
+    return r.json()["result"]["content"][0]["text"]
+
+
+# -- token storage -----------------------------------------------------------
+
+def test_token_stored_as_hash_only_with_0600(token):
+    path = mcp_remote._token_file()
+    content = open(path).read()
+    assert token not in content
+    assert content.strip() == mcp_remote._hash_token(token)
+    assert stat.S_IMODE(os.stat(path).st_mode) == 0o600
+    assert mcp_remote.token_ok(token)
+    assert not mcp_remote.token_ok(token + "x")
+    assert not mcp_remote.token_ok("")
+
+
+def test_revoke_refuses_immediately(token, remote_db):
+    with _client() as c:
+        assert _rpc(c, "tools/list", token=token).status_code == 200
+        assert mcp_remote.revoke_token()
+        assert _rpc(c, "tools/list", token=token).status_code == 401
+
+
+# -- gates -------------------------------------------------------------------
+
+def test_missing_or_wrong_token_is_401(token):
+    with _client() as c:
+        r = _rpc(c, "tools/list")
+        assert r.status_code == 401
+        assert r.headers["www-authenticate"].startswith("Bearer")
+        assert _rpc(c, "tools/list", token="xyr_wrong").status_code == 401
+        assert _rpc(c, "tools/list", headers={"Authorization": token}).status_code == 401
+
+
+def test_ip_gate_runs_before_auth(token):
+    with _client() as c:
+        # A proxied request from outside Anthropic's ranges is refused even with the token.
+        r = _rpc(c, "tools/list", token=token, headers={"X-Forwarded-For": "8.8.8.8"})
+        assert r.status_code == 403
+        # Only the proxy's own (last) entry counts: a client-supplied prefix can't spoof it.
+        r = _rpc(c, "tools/list", token=token,
+                 headers={"X-Forwarded-For": f"{ANTHROPIC_IP}, 8.8.8.8"})
+        assert r.status_code == 403
+        r = _rpc(c, "tools/list", token=token, headers={"X-Forwarded-For": ANTHROPIC_IP})
+        assert r.status_code == 200
+
+
+def test_allow_any_skips_ip_gate_but_not_auth(token):
+    with _client(allow_cidrs="any") as c:
+        assert _rpc(c, "tools/list", headers={"X-Forwarded-For": "8.8.8.8"}).status_code == 401
+
+
+def test_only_mcp_path_answers(token):
+    with _client() as c:
+        h = {"Host": HOST, "Authorization": f"Bearer {token}"}
+        assert c.get("/", headers=h).status_code == 404
+        assert c.get("/api/agents", headers=h).status_code == 404
+        assert c.get("/healthz", headers={"Host": HOST}).status_code == 200
+        # health is for this machine only, not through the proxy
+        assert c.get("/healthz", headers={"Host": HOST,
+                                          "X-Forwarded-For": ANTHROPIC_IP}).status_code == 404
+
+
+def test_unknown_host_header_rejected(token):
+    with _client() as c:
+        r = _rpc(c, "tools/list", token=token, headers={"Host": "evil.example.com"})
+        assert r.status_code == 421
+
+
+def test_repeated_bad_tokens_throttled(token):
+    with _client(allow_cidrs="any") as c:
+        hdr = {"X-Forwarded-For": "203.0.113.9"}
+        for _ in range(mcp_remote.AUTH_FAIL_LIMIT):
+            assert _rpc(c, "tools/list", token="xyr_guess", headers=hdr).status_code == 401
+        # Locked out for that IP, even with the right token …
+        assert _rpc(c, "tools/list", token=token, headers=hdr).status_code == 429
+        # … but not for others.
+        other = {"X-Forwarded-For": "198.51.100.1"}
+        assert _rpc(c, "tools/list", token=token, headers=other).status_code == 200
+
+
+def test_shared_anthropic_egress_never_throttled(token):
+    # Any Claude user can aim a connector at this URL; bad tokens arriving
+    # through Anthropic's shared egress must not lock out the real connector.
+    with _client() as c:
+        hdr = {"X-Forwarded-For": ANTHROPIC_IP}
+        for _ in range(mcp_remote.AUTH_FAIL_LIMIT + 5):
+            assert _rpc(c, "tools/list", token="xyr_guess", headers=hdr).status_code == 401
+        assert _rpc(c, "tools/list", token=token, headers=hdr).status_code == 200
+
+
+# -- tiers -------------------------------------------------------------------
+
+def test_tiers_are_cumulative():
+    read = set(mcp_remote.tools_for_tier("read"))
+    inbox = set(mcp_remote.tools_for_tier("inbox"))
+    dispatch = set(mcp_remote.tools_for_tier("dispatch"))
+    act = set(mcp_remote.tools_for_tier("act"))
+    assert {"attention_summary", "agent_list", "session_tail"} <= read
+    assert not read & {"task_create", "task_update", "task_dispatch"}
+    assert inbox - read == {"task_create", "task_update"}
+    assert dispatch - inbox == {"task_dispatch"}
+    assert act - dispatch == {"agent_send", "agent_answer"}
+    # Nothing that deletes, stops or archives, at any tier.
+    for name in act:
+        assert not any(v in name for v in ("delete", "archive", "kill", "stop", "drop"))
+
+
+@pytest.mark.parametrize("tier", ["read", "inbox", "act"])
+def test_tools_list_matches_tier(token, tier):
+    with _client(tier) as c:
+        r = _rpc(c, "tools/list", token=token)
+        tools = {t["name"]: t for t in r.json()["result"]["tools"]}
+    assert set(tools) == set(mcp_remote.tools_for_tier(tier))
+    assert tools["agent_list"]["annotations"]["readOnlyHint"] is True
+    if tier != "read":
+        assert tools["task_create"]["annotations"]["readOnlyHint"] is False
+        assert "project" in tools["task_create"]["inputSchema"]["required"]
+    if tier == "act":
+        for name in ("agent_send", "agent_answer"):
+            assert tools[name]["annotations"]["destructiveHint"] is True
+
+
+# -- tools -------------------------------------------------------------------
+
+def test_attention_summary(token, remote_db):
+    with _client("read") as c:
+        text = _call(c, token, "attention_summary")
+    finished = text.split("## Finished, unread replies")[1].split("##")[0]
+    running = text.split("## Running now")[1].split("##")[0]
+    assert "finished-agent" in finished and "done: tests pass" in finished
+    assert "busy-agent" in running
+    assert "old-agent" not in text
+    assert "[FAILED] flaky build" in text and "exit 1" in text
+    assert "INBOX: 1" in text
+
+
+def test_task_create_requires_project(token, remote_db):
+    with _client("inbox") as c:
+        text = _call(c, token, "task_create", {"title": "x", "project": " "})
+    assert "`project` is required" in text
+
+
+def test_attention_lists_open_question_cards(token, remote_db):
+    with _client("read") as c:
+        text = _call(c, token, "attention_summary")
+    waiting = text.split("## Waiting for your answer")[1].split("\n## ")[0]
+    assert "(1)" in waiting
+    assert "toolu_open" in waiting and "busy-agent" in waiting
+    assert "Q1 [Plan] Which plan?" in waiting and "0. Plan A — safe" in waiting
+    assert "1. No" in waiting
+    assert "toolu_done" not in text      # answered
+    assert "toolu_stale" not in text     # agent stopped
+
+
+# -- act tools ---------------------------------------------------------------
+
+@pytest.fixture
+def backend(monkeypatch):
+    """Stand-in for the loopback backend: records calls, answers 201."""
+    calls = []
+
+    def fake(method, path, body=None):
+        calls.append((method, path, body))
+        return 201, {"id": "m1"}
+
+    monkeypatch.setattr(mcp_remote, "backend_call", fake)
+    return calls
+
+
+def test_agent_send_relays_with_prefix(remote_db, backend):
+    out = mcp_remote.agent_send("a2running", "  run the tests\x07 again  ")
+    assert backend == [("POST", "/api/agents/a2running0001/messages",
+                        {"content": "[via Claude Duet] run the tests again"})]
+    assert "busy-agent" in out and "queued" in out
+
+
+@pytest.mark.parametrize("agent_id, message, expect", [
+    ("a2running0001", "   ", "empty"),
+    ("a2running0001", "x" * 4001, "limit"),
+    ("a2r", "hi", "at least 6"),
+    ("a3stopped0001", "hi", "STOPPED"),
+    ("zzzzzzzz", "hi", "No agent"),
+])
+def test_agent_send_refusals(remote_db, backend, agent_id, message, expect):
+    assert expect in mcp_remote.agent_send(agent_id, message)
+    assert backend == []
+
+
+def test_agent_send_ambiguous_prefix(remote_db, backend):
+    # Two live agents share the 6-char prefix "a2runn": refuse rather than guess.
+    engine = create_engine(f"sqlite:///{remote_db}")
+    with sessionmaker(bind=engine)() as s:
+        s.add(Agent(id="a2runnXXXXXX", project="demo", name="twin", mode=AgentMode.AUTO,
+                    status=AgentStatus.IDLE))
+        s.commit()
+    engine.dispose()
+    assert "several agents" in mcp_remote.agent_send("a2runn", "hi")
+    assert backend == []
+
+
+def test_agent_answer_posts_each_question(remote_db, backend):
+    out = mcp_remote.agent_answer("a2running0001", "toolu_open", [1, 0])
+    assert backend == [
+        ("POST", "/api/agents/a2running0001/answer",
+         {"tool_use_id": "toolu_open", "type": "ask_user_question",
+          "selected_index": 1, "question_index": 0}),
+        ("POST", "/api/agents/a2running0001/answer",
+         {"tool_use_id": "toolu_open", "type": "ask_user_question",
+          "selected_index": 0, "question_index": 1}),
+    ]
+    assert "Q1 → Plan B" in out and "Q2 → Yes" in out
+
+
+@pytest.mark.parametrize("tool_use_id, choices, expect", [
+    ("toolu_open", [0], "2 question(s)"),
+    ("toolu_open", [0, 5], "options 0–1"),
+    ("toolu_done", [0, 0], "No unanswered card"),
+])
+def test_agent_answer_validates_against_card(remote_db, backend, tool_use_id, choices, expect):
+    assert expect in mcp_remote.agent_answer("a2running0001", tool_use_id, choices)
+    assert backend == []
+
+
+# -- bridge session ----------------------------------------------------------
+
+class FakeBackend:
+    """Replaces _http: 401 with a scripted reason until told otherwise."""
+
+    def __init__(self):
+        self.reasons = []      # popped per call; "" → 201
+        self.tokens = []
+
+    def __call__(self, method, path, body, token):
+        self.tokens.append(token)
+        reason = self.reasons.pop(0) if self.reasons else ""
+        if reason:
+            return 401, {"x-auth-reason": reason}, {"detail": reason}
+        return 201, {}, {"ok": True}
+
+
+def _bridge_rows(db_path):
+    import sqlite3
+    c = sqlite3.connect(db_path)
+    try:
+        return c.execute("SELECT id, device_label, revoked_at FROM auth_sessions "
+                         "ORDER BY created_at").fetchall()
+    finally:
+        c.close()
+
+
+@pytest.fixture
+def fake_http(monkeypatch, token):
+    fake = FakeBackend()
+    monkeypatch.setattr(mcp_remote, "_http", fake)
+    return fake
+
+
+def test_bridge_session_created_once_and_reused(remote_db, fake_http):
+    assert mcp_remote.backend_call("GET", "/api/x") == (201, {"ok": True})
+    assert mcp_remote.backend_call("GET", "/api/x") == (201, {"ok": True})
+    rows = _bridge_rows(remote_db)
+    assert len(rows) == 1 and rows[0][1] == mcp_remote.BRIDGE_LABEL and rows[0][2] is None
+    assert fake_http.tokens[0] == fake_http.tokens[1]
+    path = mcp_remote._bridge_file()
+    assert stat.S_IMODE(os.stat(path).st_mode) == 0o600
+
+
+def test_idle_bridge_session_is_replaced(remote_db, fake_http):
+    mcp_remote.backend_call("GET", "/api/x")
+    fake_http.reasons = ["idle"]
+    assert mcp_remote.backend_call("GET", "/api/x")[0] == 201
+    rows = _bridge_rows(remote_db)
+    assert len(rows) == 2
+    assert rows[0][2] is not None and rows[1][2] is None   # old signed out, new live
+    assert fake_http.tokens[-1] != fake_http.tokens[0]
+
+
+def test_signed_out_bridge_session_stays_out(remote_db, fake_http):
+    mcp_remote.backend_call("GET", "/api/x")
+    fake_http.reasons = ["revoked"]
+    with pytest.raises(mcp_remote.BridgeError, match="bridge-reset"):
+        mcp_remote.backend_call("GET", "/api/x")
+    assert len(_bridge_rows(remote_db)) == 1   # no new session minted
+
+
+def test_bridge_reset_signs_out(remote_db, fake_http):
+    mcp_remote.backend_call("GET", "/api/x")
+    assert mcp_remote.revoke_bridge()
+    assert _bridge_rows(remote_db)[0][2] is not None
+    assert not os.path.exists(mcp_remote._bridge_file())
