@@ -144,15 +144,19 @@ export default function AgentsPage({ theme, onToggleTheme, isActive = true }) {
     }
   }, [agentsActions, syncFromAgents]);
 
-  // Background 5s poll. Uses merge semantics so a transient API miss
-  // doesn't blow away rows held by the store (e.g. a partial response
-  // mid-write). Deletes are surfaced via the explicit-invalidation
-  // path above (agents-data-changed → load() → seed()).
+  // Background 5s poll. Merges, so that an agent whose agent_created
+  // arrives while the list is on its way stays. An agent that was there
+  // before the request and isn't in the answer was deleted.
+  const agentsRef = useRef(agents);
+  agentsRef.current = agents;
   const pollTick = useCallback(async () => {
+    const before = agentsRef.current;
     try {
       const data = await fetchAgents();
       const list = Array.isArray(data) ? data : [];
       agentsActions.setMany(list, "merge");
+      const alive = new Set(list.map((a) => a.id));
+      for (const { id } of before) if (!alive.has(id)) agentsActions.remove(id);
       cacheAgentBriefs(list);
       syncFromAgents(list);
     } catch (err) {
@@ -335,6 +339,12 @@ export default function AgentsPage({ theme, onToggleTheme, isActive = true }) {
     // (AgentsContext.jsx:123-128). Other subscribers (AgentChatPage on a
     // direct subagent URL, parent-view cards) still receive the event.
     if (d.is_subagent) return;
+    // agent_created is sent only for agents of tasks. Any other new agent
+    // shows up here first, and an update has too few fields for a row.
+    if (!agentsRef.current.some((a) => a.id === agent_id)) {
+      pollTick();
+      return;
+    }
     const partial = {};
     if (d.status !== undefined) partial.status = d.status;
     if (d.unread_count !== undefined) partial.unread_count = d.unread_count;
@@ -353,7 +363,7 @@ export default function AgentsPage({ theme, onToggleTheme, isActive = true }) {
       const existing = agentBriefCache.get(agent_id);
       if (existing) agentBriefCache.set(agent_id, { ...existing, ...partial });
     }
-  }, [agentsActions]));
+  }, [agentsActions, pollTick]));
 
   // New agent appearance via WebSocket (agent_created events).
   // Backend emits this right after a new Agent row is committed, with the
