@@ -683,14 +683,14 @@ html { font-size: calc(var(--td-text-scale, 1) * 100%); }
   --color-body:       #33443e;
   --color-label:      #46554e;
   --color-dim:        #546259;
-  --color-faint:      #626e67;
+  --color-faint:      #5b6760;
   --color-ghost:      #a8afa6;
 
   --color-divider:    #e3ddce;
   --color-edge:       #d2cbba;
   --color-ring-hover: #928a76;
 
-  --color-hint:       #626e67;
+  --color-hint:       #5b6760;
   --color-shadow:     rgba(60,48,20,0.07);
   --color-skel:       #ede8dc;
   --color-glass:      #fdfbf6;
@@ -733,6 +733,9 @@ html { font-size: calc(var(--td-text-scale, 1) * 100%); }
   --chart-emerald:  #7fa33a;
   --chart-orange:   #a9713a;
   --chart-rose:     #c43a63;
+  --chart-good-text: #456812;   /* the number in a ring */
+  --chart-mid-text:  #755506;
+  --chart-bad-text:  #a81c48;
   --login-glow-1:   rgba(43,100,85,0.28);
   --login-glow-2:   rgba(210,166,60,0.22);
   --login-glow-3:   rgba(124,196,174,0.25);
@@ -742,6 +745,7 @@ html { font-size: calc(var(--td-text-scale, 1) * 100%); }
   --color-amber-400: #755506;
   --color-amber-500: #755506;
   --color-amber-600: #755506;
+  --color-amber-700: #755506;
   --color-orange-400: #755506;
   --color-orange-500: #755506;
   --color-orange-600: #755506;
@@ -749,18 +753,35 @@ html { font-size: calc(var(--td-text-scale, 1) * 100%); }
   --color-green-600: #456812;
   --color-emerald-400: #456812;
   --color-emerald-500: #456812;
+  --color-emerald-600: #456812;
+  --color-emerald-700: #3c5a10;
+  --color-red-300: #a81c48;
   --color-red-400: #a81c48;
-  --color-gray-400: #626e67;
+  --color-red-500: #b92c57;
+  --color-red-600: #a81c48;
+  --color-red-700: #8c173c;
+  --color-gray-400: #5b6760;
+  --color-gray-500: #868f89;
+  --color-gray-600: #5b6760;
+  --color-slate-400: #868f89;
   --color-zinc-300: #46554e;   /* the hover step of zinc-400 */
-  --color-zinc-400: #626e67;
+  --color-zinc-400: #5b6760;
   --color-zinc-500: #546259;
+  --color-zinc-600: #46554e;
   --color-blue-300: #2b5f86;
   --color-blue-400: #2b5f86;
+  --color-blue-500: #2b5f86;
+  --color-blue-600: #2b5f86;
   --color-indigo-400: #2b6455;   /* "Save" and "set aside" are the app's green */
   --color-indigo-500: #2b6455;
   --color-violet-400: #6d4a94;
+  --color-violet-500: #8a6a9c;
+  --color-violet-600: #6d4a94;
   --color-purple-400: #4c5b54;   /* the worktree chip needs nobody */
   --color-purple-500: #4c5b54;
+  --color-purple-600: #4c5b54;
+  --color-purple-700: #4c5b54;
+  --color-purple-900: #c1b391;   /* a fifth of it, under a sub-agent */
 }
 
 .theme-pine {
@@ -774,15 +795,15 @@ html { font-size: calc(var(--td-text-scale, 1) * 100%); }
   --color-heading:    #f3efe6;
   --color-body:       #d6d5cb;
   --color-label:      #b3beb6;
-  --color-dim:        #a5b1aa;
-  --color-faint:      #909d96;
+  --color-dim:        #a9b5ae;
+  --color-faint:      #a0ada6;
   --color-ghost:      #53615a;
 
   --color-divider:    #2a3b35;
   --color-edge:       #3c5049;
   --color-ring-hover: #6f8980;
 
-  --color-hint:       #98a59e;
+  --color-hint:       #a0ada6;
   --color-shadow:     rgba(0,0,0,0.35);
   --color-skel:       #2a3b35;
   --color-glass:      #22312c;
@@ -838,14 +859,30 @@ html { font-size: calc(var(--td-text-scale, 1) * 100%); }
   --color-emerald-300: #b8d36a;
   --color-emerald-400: #b8d36a;
   --color-emerald-500: #b8d36a;
+  --color-red-300: #ffb3be;
   --color-red-400: #ff8fa0;
+  --color-red-500: #c9355f;   /* only filled, under white */
+  --color-red-600: #b02a52;
+  --color-gray-400: #a0ada6;
+  --color-gray-500: #8a9790;
+  --color-gray-600: #5f7068;
+  --color-slate-400: #a0ada6;
+  --color-zinc-300: #c5cdc7;   /* the hover step of zinc-400 */
+  --color-zinc-400: #a9b5ae;
+  --color-zinc-500: #98a59e;
+  --color-zinc-600: #4c5d55;   /* only filled, under white */
   --color-blue-300: #8fbbdd;
   --color-blue-400: #8fbbdd;
+  --color-blue-500: #8fbbdd;
   --color-indigo-400: #7cc4ae;
   --color-indigo-500: #2f7a67;   /* only filled, under white */
   --color-violet-400: #bfa6ea;
+  --color-violet-500: #b48fc4;
+  --color-violet-600: #6a5384;   /* only filled, under white */
+  --color-purple-300: #b0bbb3;
   --color-purple-400: #b0bbb3;
   --color-purple-500: #b0bbb3;
+  --color-purple-900: #98cbb4;   /* a fifth of it, under a sub-agent */
 }
 
 /* What needs the user now. The other palettes keep the colors of the classes
@@ -869,13 +906,28 @@ html:is(.theme-cream, .theme-pine):not(.eink) .ring-amber-400 { --tw-ring-color:
 /* "Auto" and "Task" are on nearly every row and need nobody. */
 html:is(.theme-cream, .theme-pine):not(.eink) .tag-quiet { background-color: var(--color-elevated); color: var(--color-label); }
 html.theme-pine:not(.eink) .bg-indigo-500:hover { background-color: #368070; }
+html.theme-pine:not(.eink) .bg-zinc-600:hover { background-color: #5a6d64; }
+html.theme-pine:not(.eink) .bg-violet-600:hover { background-color: #7d6399; }
+html.theme-pine:not(.eink) .bg-gray-400.text-white { background-color: var(--color-gray-600); }
+html.theme-pine:not(.eink) .text-red-500 { color: var(--color-red-400); }
 html.theme-cream:not(.eink) .icon-gold { color: #a77c10; }
+html.theme-cream:not(.eink) .star-on-photo { color: #ffd86b; }
 html.theme-cream:not(.eink) .bg-amber-500:not(.needs-you, .needs-you *) { background-color: #8f6a0c; }
 /* half-transparent small print would be too pale on cream */
 html.theme-cream:not(.eink) :is([class*="text-amber-300/"], [class*="text-amber-400/"]):not(.needs-you) { color: var(--color-amber-400); }
 html.theme-cream:not(.eink) :is([class*="text-red-300/"], [class*="text-red-400/"]) { color: var(--color-danger); }
 html.theme-cream:not(.eink) [class*="text-blue-300/"] { color: var(--color-blue-300); }
 html.theme-pine:not(.eink) :is(.bg-amber-500, .bg-orange-500).text-white { color: var(--color-attn-ink); }
+/* a planned or waiting message is filled, too, and has white letters */
+html.theme-cream:not(.eink) .bg-amber-600\/80 { background-color: #7f6318; }
+html.theme-cream:not(.eink) .bg-bubble-60 { background-color: rgb(var(--color-bubble-rgb) / 0.88); }
+/* the ticks and links in the dark bubble of the user */
+html.theme-cream:not(.eink) :is(.bg-bubble, .bg-bubble-60) {
+  --color-ok: #b8d36a;
+  --color-ok-rgb: 184 211 106;
+  --color-accent: #7cc4ae;
+  --color-accent-rgb: 124 196 174;
+}
 .theme-cream ::selection { background-color: rgba(43,100,85,0.22); }
 .theme-pine ::selection { background-color: rgba(124,196,174,0.30); }
 
@@ -2032,6 +2084,15 @@ svg text { font-family: inherit; }
   .border-edge        { border-color: var(--color-edge); }
   .border-ring-hover  { border-color: var(--color-ring-hover); }
   .border-input       { border-color: var(--color-input); }
+
+  /* Without a rule a line is drawn in the color of the text, so in black. */
+  .divide-divider > :not(:last-child) { border-color: var(--color-divider); }
+  .border-page        { border-color: var(--color-page); }
+  .border-divider\/40, .border-divider\/50, .border-edge\/30 { border-color: var(--color-divider); }
+  .ring-edge\/10, .ring-edge\/20, .ring-edge\/40 { --tw-ring-color: var(--color-divider); }
+  .bg-edge            { background-color: var(--color-edge); }
+  .bg-divider         { background-color: var(--color-divider); }
+  .stroke-elevated    { stroke: var(--color-elevated); }
 
   .hover\:ring-ring-hover:hover { --tw-ring-color: var(--color-ring-hover); }
 

@@ -28,13 +28,17 @@ describe.each(["cream", "pine"])("the colors of %s", (id) => {
   const t = tokens(id);
   const c = (name) => rgb(name.startsWith("#") ? name : t[name]);
   const TEXT = ["accent", "ok", "danger", "attn-text", "amber-400", "amber-500", "orange-400",
-    "emerald-400", "red-400", "blue-400", "indigo-400", "violet-400", "purple-400"];
+    "emerald-400", "red-400", "red-300", "blue-400", "indigo-400", "violet-400", "purple-400"];
+  // The grades that only a light page uses for text ("text-red-600 dark:text-red-400").
+  if (id === "cream") TEXT.push("amber-700", "emerald-700", "red-600", "blue-600", "violet-600", "purple-600", "purple-700",
+    "chart-good-text", "chart-mid-text", "chart-bad-text");
   const pairs = [
-    ...["heading", "body", "label", "dim", "faint", "hint"].flatMap((name) => [[name, "page"], [name, "surface"]]),
-    ...["heading", "body", "label", "dim"].flatMap((name) => [[name, "input"], [name, "elevated"]]),
+    ...["heading", "body", "label", "dim", "faint", "hint", "gray-400", "zinc-400"]
+      .flatMap((name) => ["page", "surface", "input", "elevated"].map((ground) => [name, ground])),
+    ["zinc-500", "page"], ["zinc-500", "surface"],
     ...TEXT.flatMap((name) => [[name, "page"], [name, "surface"]]),
     ["accent-ink", "accent"], ["attn-ink", "attn"], ["bubble-ink", "bubble"], ["bubble-dim", "bubble"],
-    ["#ffffff", "amber-600"], ["#ffffff", "green-600"],
+    ...["amber-600", "green-600", "red-500", "red-600", "gray-600", "zinc-600", "violet-600"].map((ground) => ["#ffffff", ground]),
   ];
 
   it.each(pairs)("%s can be read on %s", (text, ground) => {

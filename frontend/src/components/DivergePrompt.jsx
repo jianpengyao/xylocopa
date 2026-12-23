@@ -126,11 +126,11 @@ export default function DivergePrompt({ agentId, message, onClose, onDiverged })
         .dark .diverge-title { color: #f5f5f7; }
         .diverge-hint {
           font-size: 11px;
-          color: rgba(28, 28, 30, 0.5);
+          color: rgba(28, 28, 30, 0.68);
           margin: 6px 0 8px;
           line-height: 1.4;
         }
-        .dark .diverge-hint { color: rgba(245, 245, 247, 0.5); }
+        .dark .diverge-hint { color: rgba(245, 245, 247, 0.65); }
         .diverge-textarea {
           width: 100%;
           border-radius: 10px;
@@ -144,23 +144,23 @@ export default function DivergePrompt({ agentId, message, onClose, onDiverged })
           transition: border-color 0.15s;
         }
         .diverge-textarea:focus { border-color: rgba(0, 0, 0, 0.20); }
-        .diverge-textarea::placeholder { color: rgba(28, 28, 30, 0.35); }
+        .diverge-textarea::placeholder { color: rgba(28, 28, 30, 0.62); }
         .dark .diverge-textarea {
           background: rgba(255, 255, 255, 0.04);
           border-color: rgba(255, 255, 255, 0.10);
           color: #f5f5f7;
         }
         .dark .diverge-textarea:focus { border-color: rgba(255, 255, 255, 0.25); }
-        .dark .diverge-textarea::placeholder { color: rgba(245, 245, 247, 0.35); }
+        .dark .diverge-textarea::placeholder { color: rgba(245, 245, 247, 0.6); }
         .diverge-btn-cancel {
           font-size: 12px;
           padding: 4px 12px;
           border-radius: 9999px;
-          color: rgba(28, 28, 30, 0.55);
+          color: rgba(28, 28, 30, 0.68);
           transition: background-color 0.15s;
         }
         .diverge-btn-cancel:hover { background-color: rgba(0, 0, 0, 0.05); }
-        .dark .diverge-btn-cancel { color: rgba(245, 245, 247, 0.55); }
+        .dark .diverge-btn-cancel { color: rgba(245, 245, 247, 0.65); }
         .dark .diverge-btn-cancel:hover { background-color: rgba(255, 255, 255, 0.06); }
         .diverge-btn-go {
           font-size: 12px;

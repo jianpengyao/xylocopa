@@ -62,10 +62,10 @@ function UsageBar({ label, pct, detail }) {
 function HealthCard({ label, status }) {
   const color = HEALTH_COLORS[status] || HEALTH_COLORS.unknown;
   return (
-    <div className="rounded-xl bg-surface shadow-card p-4 flex items-center gap-3 min-w-0">
-      <span className={`inline-block w-2.5 h-2.5 rounded-full ${color}`} />
+    <div className="rounded-xl bg-surface shadow-card px-3 py-4 sm:px-4 flex items-center gap-2 sm:gap-3 min-w-0">
+      <span className={`shrink-0 inline-block w-2.5 h-2.5 rounded-full ${color}`} />
       <div className="min-w-0">
-        <p className="text-xs text-dim uppercase tracking-wider">{label}</p>
+        <p className="text-[11px] sm:text-xs text-dim uppercase tracking-wide sm:tracking-wider">{label}</p>
         <p className="text-sm font-medium text-heading truncate">{status}</p>
       </div>
     </div>
@@ -83,7 +83,7 @@ const STORAGE_COLORS = {
   emerald: { dot: "bg-chart-emerald", stroke: "var(--chart-emerald)" },
   orange: { dot: "bg-chart-orange", stroke: "var(--chart-orange)" },
   rose: { dot: "bg-chart-rose", stroke: "var(--chart-rose)" },
-  gray: { dot: "bg-gray-400", stroke: "#9ca3af" },
+  gray: { dot: "bg-gray-400", stroke: "var(--color-gray-400)" },
 };
 
 function formatBytes(bytes) {
