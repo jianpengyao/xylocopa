@@ -99,6 +99,7 @@ BRIDGE_USER_AGENT = "xylocopa-remote-mcp"
 SEND_PREFIX = "[via Claude Duet] "
 MAX_SEND_CHARS = 4000
 MAX_CARD_CHARS = 6000  # of an approval card; the web UI shows all of it
+MAX_TEXT_CHARS = 1000  # of a question, or of an option's label or description
 
 logger = logging.getLogger("xylocopa.mcp_remote")
 
@@ -493,6 +494,12 @@ def _pending_cards(db, project: str = "", agent_id: str = "") -> list[dict]:
     return cards
 
 
+def _one_line(value, limit: int = MAX_TEXT_CHARS) -> str:
+    """On one line. The user decides on what Claude reads out, so a cut has to show."""
+    text = " ".join(str(value or "").split())
+    return text if len(text) <= limit else text[:limit] + "… (cut; full text in the web UI)"
+
+
 def _card_lines(card: dict) -> list[str]:
     it = card["item"]
     head = (f"- **{card['agent_name']}** — {card['project']} · agent `{card['agent_id']}`"
@@ -501,13 +508,11 @@ def _card_lines(card: dict) -> list[str]:
         lines = [head, f"  question card `{card['tool_use_id']}` — reply with agent_answer "
                        "(one option number per question), or in the Xylocopa web UI"]
         for qi, q in enumerate(it.get("questions") or []):
-            text = " ".join(str(q.get("question", "")).split())[:240]
             multi = " (multi-select: answer in the web UI)" if q.get("multiSelect") else ""
-            lines.append(f"  Q{qi + 1} [{q.get('header', '')}] {text}{multi}")
+            lines.append(f"  Q{qi + 1} [{q.get('header', '')}] {_one_line(q.get('question'))}{multi}")
             for oi, opt in enumerate(q.get("options") or []):
-                label = " ".join(str(opt.get("label", "")).split())[:100]
-                desc = " ".join(str(opt.get("description", "")).split())[:140]
-                lines.append(f"     {oi}. {label}" + (f" — {desc}" if desc else ""))
+                desc = _one_line(opt.get("description"))
+                lines.append(f"     {oi}. {_one_line(opt.get('label'))}" + (f" — {desc}" if desc else ""))
         return lines
     if card["type"] == "exit_plan_mode":
         return [head, "  wants its plan approved — approve in the Xylocopa web UI"]

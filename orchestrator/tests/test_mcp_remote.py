@@ -262,6 +262,22 @@ def test_attention_lists_open_question_cards(token, remote_db):
     assert "toolu_stale" not in text     # agent stopped
 
 
+def test_texts_of_a_question_are_whole_or_marked(token, remote_db):
+    """The user decides by what Claude reads out: the end of a text can be the catch."""
+    texts = {"question": "Which tables should " + "really " * 90 + "stay?",
+             "label": "Rebuild " + "all " * 40 + "of them",
+             "description": "Slow. " * 100 + "It also overwrites runs/final"}
+    long = "x" * 1001
+    _add_card(remote_db, {"type": "ask_user_question", "questions": [
+        {"question": texts["question"], "header": "Tables", "options": [
+            {"label": texts["label"], "description": texts["description"]},
+            {"label": "None", "description": long}]}]})
+    with _client("read") as c:
+        waiting = _waiting(c, token)
+    assert f"  Q1 [Tables] {texts['question']}\n     0. {texts['label']} — {texts['description']}\n" in waiting
+    assert f"     1. None — {long[:-1]}… (cut; full text in the web UI)\n" in waiting
+
+
 def _add_card(remote_db, item):
     """An unanswered permission card in busy-agent's chat (routers/hooks.py, _ask_with_card)."""
     engine = create_engine(f"sqlite:///{remote_db}")
