@@ -937,20 +937,23 @@ async def _launch_tmux_background(
     from websocket import emit_agent_update
 
     def _mark_error(reason: str):
-        """Transition agent to ERROR status on launch failure."""
+        """End the agent as ERROR. Claude goes, too: it may have the prompt
+        already, and would work on without anybody seeing it."""
+        pane_tail = (capture_tmux_pane(pane_id) or "").strip()[-1000:]
         db = SessionLocal()
         try:
             agent = db.get(Agent, agent_id)
             if agent:
                 ad.error_agent_cleanup(
-                    db, agent, reason,
+                    db, agent, reason, kill_tmux=True,
                     add_message=False, fail_executing=False,
                     cancel_tasks=False,
                 )
                 db.commit()
         finally:
             db.close()
-        logger.warning("tmux launch failed for agent %s: %s", agent_id, reason)
+        logger.warning("tmux launch failed for agent %s: %s — the pane showed:\n%s",
+                       agent_id, reason, pane_tail)
 
     # Register the SessionStart hook future BEFORE waiting on the
     # semaphore: claude was already started by the synchronous request
