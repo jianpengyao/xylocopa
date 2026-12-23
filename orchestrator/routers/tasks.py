@@ -5,7 +5,6 @@ import json
 import logging
 import os
 import re
-import shlex
 import threading
 import uuid as _uuid
 
@@ -15,7 +14,7 @@ from fastapi import APIRouter, Depends, HTTPException, Query, Request
 from sqlalchemy import func
 from sqlalchemy.orm import Session
 
-from config import CC_MODEL, CLAUDE_BIN, OPENAI_API_KEY, VALID_MODELS
+from config import CC_MODEL, OPENAI_API_KEY, VALID_MODELS
 from database import get_db
 from models import Agent, AgentMode, AgentStatus, Message, MessageRole, MessageStatus, Project, Task, TaskStatus
 from project_programs import require_allowed
@@ -25,7 +24,7 @@ from task_state import TaskStateMachine
 from websocket import emit_task_update, emit_agent_update, emit_agent_created
 from task_service import build_task
 from route_helpers import (
-    check_project_capacity, create_tmux_claude_session,
+    check_project_capacity, claude_command, create_tmux_claude_session,
     generate_worktree_name_local, get_task_or_404, graceful_kill_tmux_agent, resolve_project_path,
     sanitize_worktree_name, tmux_session_candidates, tmux_session_name,
 )
@@ -229,25 +228,16 @@ async def _launch_task_agent(db: Session, agent: Agent, proj: Project, prompt: s
     # Pre-generate session UUID and write .owner sidecar
     pre_session_id = str(_uuid.uuid4())
     from agent_dispatcher import _write_session_owner
-    from routers.agents import _launch_tmux_background, _model_for_cli, _preflight_claude_project
+    from routers.agents import _launch_tmux_background, _preflight_claude_project
     from session_cache import session_source_dir
     _sdir = session_source_dir(proj.path)
     os.makedirs(_sdir, exist_ok=True)
     _write_session_owner(_sdir, pre_session_id, agent.id)
 
-    # Build claude command (interactive mode)
-    cmd_parts = [CLAUDE_BIN, "--session-id", pre_session_id,
-                 "--output-format", "stream-json", "--verbose"]
-    if agent.skip_permissions:
-        cmd_parts.append("--dangerously-skip-permissions")
-    if agent.model:
-        cmd_parts += ["--model", _model_for_cli(agent.model)]
-    if agent.effort:
-        cmd_parts += ["--effort", agent.effort]
-    if agent.worktree:
-        cmd_parts += ["--worktree", agent.worktree]
-    claude_cmd = " ".join(shlex.quote(p) for p in cmd_parts)
-
+    claude_cmd = claude_command(
+        session_id=pre_session_id, model=agent.model, effort=agent.effort,
+        worktree=agent.worktree, skip_permissions=agent.skip_permissions,
+    )
     _preflight_claude_project(proj.path)
     # 5 sync `tmux` subprocess calls (kill/new-session/display-message/send-keys×2)
     # would otherwise stall the event loop ~150-300ms during dispatch.

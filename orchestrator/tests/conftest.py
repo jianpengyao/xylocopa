@@ -232,6 +232,7 @@ def launches(monkeypatch, tmp_path):
     monkeypatch.setattr("routers.agents._create_tmux_claude_session", made._create)
     monkeypatch.setattr("routers.agents.create_tmux_claude_session", made._create)
     monkeypatch.setattr("routers.tasks.create_tmux_claude_session", made._create)
+    monkeypatch.setattr("route_helpers.create_tmux_claude_session", made._create)
     yield made
     for session in made.sessions():
         subprocess.run(["tmux", "kill-session", "-t", session], capture_output=True)

@@ -38,7 +38,7 @@ from schemas import (
     SendMessage, UpdateMessage,
 )
 from route_helpers import (
-    check_project_capacity, compute_successor_id,
+    check_project_capacity, claude_command, compute_successor_id,
     create_tmux_claude_session, enrich_agent_briefs,
     get_agent_or_404, get_project_or_404,
     generate_worktree_name_local, graceful_kill_tmux,
@@ -56,15 +56,6 @@ from task_state import TaskStateMachine
 from websocket import emit_task_update, emit_agent_update
 
 logger = logging.getLogger("orchestrator")
-
-_MODEL_TO_ALIAS = {
-    "claude-opus-4-6": "opus",
-    "claude-sonnet-5": "sonnet",
-}
-
-def _model_for_cli(model: str) -> str:
-    """Use alias for 1M-capable models so ANTHROPIC_DEFAULT_*_MODEL env var takes effect."""
-    return _MODEL_TO_ALIAS.get(model, model)
 
 router = APIRouter(tags=["agents"])
 
@@ -578,12 +569,9 @@ async def create_agent(body: AgentCreate, request: Request, db: Session = Depend
     else:
         # Non-sync mode: launch a tmux session and send the prompt.
         # All agents must be tmux-managed — no subprocess dispatch.
-        import shlex
         import secrets
         import subprocess as _sp
         import uuid as _uuid
-
-        from config import CLAUDE_BIN
 
         # Get existing tmux session names for collision check
         try:
@@ -608,18 +596,10 @@ async def create_agent(body: AgentCreate, request: Request, db: Session = Depend
         os.makedirs(_sdir, exist_ok=True)
         _write_session_owner(_sdir, pre_session_id, agent_id)
 
-        # Build claude command (interactive mode — no -p)
-        cmd_parts = [CLAUDE_BIN, "--session-id", pre_session_id,
-                     "--output-format", "stream-json", "--verbose"]
-        if body.skip_permissions:
-            cmd_parts.append("--dangerously-skip-permissions")
-        if agent_model:
-            cmd_parts += ["--model", _model_for_cli(agent_model)]
-        if body.effort:
-            cmd_parts += ["--effort", body.effort]
-        if wt:
-            cmd_parts += ["--worktree", wt]
-        claude_cmd = " ".join(shlex.quote(p) for p in cmd_parts)
+        claude_cmd = claude_command(
+            session_id=pre_session_id, model=agent_model, effort=body.effort,
+            worktree=wt, skip_permissions=body.skip_permissions,
+        )
 
         _preflight_claude_project(project.path)
         pane_id = await asyncio.to_thread(
@@ -697,10 +677,6 @@ async def launch_tmux_agent(request: Request, db: Session = Depends(get_db)):
     A background task detects the session JSONL and starts live-syncing
     the conversation into the webapp.
     """
-    import shlex
-    import subprocess
-    from config import CLAUDE_BIN
-
     body = await request.json()
     project_name = body.get("project")
     prompt = body.get("prompt", "").strip()
@@ -765,20 +741,14 @@ async def launch_tmux_agent(request: Request, db: Session = Depends(get_db)):
     import uuid as _uuid
     pre_session_id = str(_uuid.uuid4())
 
-    # Build the claude command in INTERACTIVE mode (no -p, so the user
-    # gets the full TUI and can attach via tmux).
-    cmd_parts = [CLAUDE_BIN,
-                  "--session-id", pre_session_id,
-                  "--output-format", "stream-json", "--verbose"]
-    if skip_permissions:
-        cmd_parts.append("--dangerously-skip-permissions")
-    if model:
-        cmd_parts += ["--model", _model_for_cli(model)]
-    if effort:
-        cmd_parts += ["--effort", effort]
-    if worktree:
-        cmd_parts += ["--worktree", worktree]
-    claude_cmd = " ".join(shlex.quote(p) for p in cmd_parts)
+    model = model or proj.default_model or CC_MODEL
+    if model not in VALID_MODELS:
+        logger.warning("Invalid model %r for tmux agent, falling back to %s", model, CC_MODEL)
+        model = CC_MODEL
+    claude_cmd = claude_command(
+        session_id=pre_session_id, model=model, effort=effort,
+        worktree=worktree, skip_permissions=skip_permissions,
+    )
 
     # Pre-write .owner sidecar before launching Claude.
     # Slug is unknown at this point — will be backfilled by the sync loop.
@@ -801,17 +771,13 @@ async def launch_tmux_agent(request: Request, db: Session = Depends(get_db)):
 
     # Create Agent record immediately so the frontend can navigate to it.
     agent_name = (prompt or "CLI session")[:80]
-    resolved_model = model or proj.default_model
-    if resolved_model not in VALID_MODELS:
-        logger.warning("Invalid model %r for tmux agent, falling back to %s", resolved_model, CC_MODEL)
-        resolved_model = CC_MODEL
     agent = Agent(
         id=agent_hex,
         project=project_name,
         name=agent_name,
         mode=AgentMode.AUTO,
         status=AgentStatus.STARTING,
-        model=resolved_model,
+        model=model,
         cli_sync=True,
         tmux_pane=pane_id,
         effort=effort if effort else None,
@@ -1621,7 +1587,7 @@ async def convert_and_adopt_unlinked_session(
     launch_cwd = entry_cwd if entry_cwd and os.path.isdir(entry_cwd) else proj.path
     sid_jsonl = os.path.join(_ssd(launch_cwd), f"{session_id}.jsonl")
     has_jsonl = os.path.isfile(sid_jsonl) and os.path.getsize(sid_jsonl) > 0
-    sid_flag = "--resume" if has_jsonl else "--session-id"
+    sid_flag = "resume" if has_jsonl else "session_id"
 
     # Pre-write .owner so the sync engine can claim the sid on first turn
     # (mirrors launch_tmux_agent's pre-launch ownership stamping).
@@ -1634,12 +1600,7 @@ async def convert_and_adopt_unlinked_session(
         logger.warning("convert-and-adopt: pre-write .owner failed: %s", e)
 
     tmux_name = tmux_session_name(agent_hex)
-    import shlex
-    claude_cmd = " ".join(shlex.quote(p) for p in [
-        "claude", "--dangerously-skip-permissions",
-        "--model", _model_for_cli(proj.default_model or CC_MODEL),
-        sid_flag, session_id,
-    ])
+    claude_cmd = claude_command(model=proj.default_model or CC_MODEL, **{sid_flag: session_id})
     _preflight_claude_project(proj.path)
     try:
         pane_id = await _asyncio.to_thread(
@@ -2607,21 +2568,10 @@ async def resume_agent(agent_id: str, request: Request, db: Session = Depends(ge
     try:
         if resume_mode == "tmux":
             # Launch a new tmux session and resume the CLI session in it
-            import shlex
-            import subprocess
-            from config import CLAUDE_BIN
-
-            cmd_parts = [CLAUDE_BIN,
-                          "--output-format", "stream-json", "--verbose"]
-            if agent.skip_permissions:
-                cmd_parts.append("--dangerously-skip-permissions")
-            if agent.model:
-                cmd_parts += ["--model", _model_for_cli(agent.model)]
-            if agent.worktree:
-                cmd_parts += ["--worktree", agent.worktree]
-            if agent.session_id:
-                cmd_parts += ["--resume", agent.session_id]
-            claude_cmd = " ".join(shlex.quote(p) for p in cmd_parts)
+            claude_cmd = claude_command(
+                resume=agent.session_id, model=agent.model, effort=agent.effort,
+                worktree=agent.worktree, skip_permissions=agent.skip_permissions,
+            )
 
             tmux_session = tmux_session_name(agent.id)
             _preflight_claude_project(project.path)
@@ -3314,11 +3264,9 @@ async def diverge_message(
     given or the source agent is task-bound; its panel attributes (model,
     effort, worktree, priority, ...) inherit from the source task/agent.
     """
-    import shlex
     import uuid as _uuid
 
     from agent_dispatcher import _write_session_owner
-    from config import CLAUDE_BIN
     from models import CCSession
     from session_cache import session_source_dir
     from session_fork import fork_session_lines
@@ -3430,17 +3378,10 @@ async def diverge_message(
     except OSError as e:
         logger.warning("diverge: pre-write .owner failed: %s", e)
 
-    cmd_parts = [CLAUDE_BIN, "--output-format", "stream-json", "--verbose"]
-    if agent.skip_permissions:
-        cmd_parts.append("--dangerously-skip-permissions")
-    if agent.model:
-        cmd_parts += ["--model", _model_for_cli(agent.model)]
-    if agent.effort:
-        cmd_parts += ["--effort", agent.effort]
-    if agent.worktree:
-        cmd_parts += ["--worktree", agent.worktree]
-    cmd_parts += ["--resume", new_sid]
-    claude_cmd = " ".join(shlex.quote(p) for p in cmd_parts)
+    claude_cmd = claude_command(
+        resume=new_sid, model=agent.model, effort=agent.effort,
+        worktree=agent.worktree, skip_permissions=agent.skip_permissions,
+    )
 
     _preflight_claude_project(project.path)
     tmux_name = tmux_session_name(agent_hex)
