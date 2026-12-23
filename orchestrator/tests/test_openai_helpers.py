@@ -1,5 +1,70 @@
 """The small OpenAI calls: titles, hints, names, voice clean-up. OpenAI itself is never asked."""
 
+import types
+
+import pytest
+
+
+class FakeOpenAI:
+    """Answers every chat completion with *text*, and keeps what it was asked."""
+
+    def __init__(self, text, finish_reason="stop", before_answer=None):
+        self.asked = []
+
+        async def create(**kw):
+            self.asked.append(kw)
+            if before_answer:
+                before_answer()
+            message = types.SimpleNamespace(content=text)
+            return types.SimpleNamespace(choices=[types.SimpleNamespace(message=message, finish_reason=finish_reason)])
+
+        self.chat = types.SimpleNamespace(completions=types.SimpleNamespace(create=create))
+
+
+async def _refine(client, monkeypatch, text, answer, **kw):
+    fake = FakeOpenAI(answer, **kw)
+    monkeypatch.setattr("voice.OPENAI_API_KEY", "test-key")
+    monkeypatch.setattr("voice._get_client", lambda: fake)
+    resp = await client.post("/api/voice/refine", json={"text": text})
+    assert resp.status_code == 200
+    return resp.json()["text"], fake.asked[0]
+
+
+# ---- Voice ----
+
+DICTATION = "嗯 第一 修复登录页面 第二 跑一下测试 第三 如果测试没过先别提交 " * 60  # about five minutes
+
+
+@pytest.mark.anyio
+async def test_a_clean_up_that_was_cut_does_not_replace_the_dictation(client, monkeypatch):
+    """The page deletes the recording and the raw text as soon as it has the answer."""
+    text, asked = await _refine(client, monkeypatch, DICTATION, DICTATION[:1100], finish_reason="length")
+    assert text == DICTATION.strip()
+    assert asked["max_tokens"] > 2 * len(DICTATION.strip())
+
+
+@pytest.mark.anyio
+@pytest.mark.parametrize("answer", [
+    "",
+    "用户想修复登录页面并跑测试。",  # a summary
+    "Sure! " + "Here is how the middleware works. " * 200,  # an answer
+])
+async def test_an_answer_or_a_summary_does_not_replace_the_dictation(client, monkeypatch, answer):
+    text, _ = await _refine(client, monkeypatch, DICTATION, answer)
+    assert text == DICTATION.strip()
+
+
+@pytest.mark.anyio
+@pytest.mark.parametrize("raw, answer", [
+    ("嗯 就是说 那个 中间件 为什么 为什么 每次都跑两遍", "中间件为什么每次都跑两遍？"),
+    ("um", "Um."),
+    ("um uh yes", "Yes."),
+])
+async def test_a_clean_up_is_used_also_when_filler_words_are_gone(client, monkeypatch, raw, answer):
+    text, asked = await _refine(client, monkeypatch, raw, f"<transcript>\n{answer}\n</transcript>")
+    assert text == answer
+    assert raw in asked["messages"][1]["content"]
+
 
 # ---- Model names ----
 
