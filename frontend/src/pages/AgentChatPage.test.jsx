@@ -348,3 +348,24 @@ describe("an undelivered message", () => {
     expect(screen.getByText("plan.txt")).toBeInTheDocument();
   });
 });
+
+describe("the stop dialog", () => {
+  it("stays open with its note if the agent could not be stopped", async () => {
+    server.agents[A] = agent(A, { task_id: "t1" });
+    api.fetchTaskV2.mockResolvedValue({ id: "t1", title: "T", status: "EXECUTING" });
+    await open(A);
+    await press(screen.getByText("Stop"));
+    await press(screen.getByText("Redo"));
+    const note = () => screen.queryByPlaceholderText(/What should be done differently/);
+    fireEvent.change(note(), { target: { value: "use the small model" } });
+    const stop = () => press(screen.getAllByText("Stop").at(-1));
+
+    api.stopAgent.mockImplementationOnce(offline);
+    await stop();
+    expect(note()).toHaveValue("use the small model");
+
+    await stop();
+    expect(api.stopAgent).toHaveBeenLastCalledWith(A, expect.objectContaining({ incompleteReason: "use the small model" }));
+    expect(screen.queryByText("Stop Agent?")).toBeNull();
+  });
+});

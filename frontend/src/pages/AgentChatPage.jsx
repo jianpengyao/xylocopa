@@ -4138,16 +4138,16 @@ function AgentChat({ id, embedded, onClose, onNavigateAgent }) {
             ? "Agent stopped — task dropped"
             : "Agent stopped — task returned to inbox";
       showToast(generateSummary && agent?.task_id ? label + " (generating insights...)" : label);
+      setShowStopConfirm(false);
+      setTaskOutcome("complete");
+      setIncompleteReason("");
+      clearFeedbackAttachments();
       loadData();
       window.dispatchEvent(new CustomEvent("agents-data-changed"));
     } catch (err) {
       showToast("Failed: " + err.message, "error");
     } finally {
       setStopping(false);
-      setShowStopConfirm(false);
-      setTaskOutcome("complete");
-      setIncompleteReason("");
-      clearFeedbackAttachments();
     }
   };
 
