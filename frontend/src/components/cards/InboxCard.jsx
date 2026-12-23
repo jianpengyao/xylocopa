@@ -170,9 +170,11 @@ export default memo(function InboxCard({ task, selecting, selected, onToggle, on
   const saveDesc = useCallback(async (text, files = filesRef.current) => {
     filesRef.current = files;
     const parts = [text.trim(), ...files.map((f) => `[Attached file: ${f}]`)];
-    descRef.current.draft.sending(text);
+    // A file goes along with a newer text from elsewhere: that one isn't the user's.
+    const own = text === descRef.current.draft.text;
+    if (own) descRef.current.draft.sending(text);
     await updateTaskV2(task.id, { description: parts.filter(Boolean).join("\n") || null });
-    descRef.current.draft.markSaved(text);
+    if (own) descRef.current.draft.markSaved(text);
     onRefresh?.();
   }, [task.id, onRefresh]);
 

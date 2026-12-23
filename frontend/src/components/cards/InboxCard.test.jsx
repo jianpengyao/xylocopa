@@ -188,6 +188,20 @@ describe("InboxCard description: a draft doesn't replace something newer", () =>
     expect(sent("description")).toEqual(["old text, much longer"]);
   });
 
+  it("still asks after a file was attached, because that saved the newer text", async () => {
+    await showList({ open: true });
+    await type("typed");
+    task = { ...task, description: "of an agent" };
+    await refreshList();
+    const picker = document.querySelector('input[type="file"]');
+    await act(async () => fireEvent.change(picker, { target: { files: [new File(["x"], "a.png")] } }));
+    expect(sent("description")).toEqual(["of an agent\n[Attached file: /u/a.png]"]);
+
+    await leaveEditor();
+    expect(confirm).toHaveBeenCalledTimes(1);
+    expect(sent("description").at(-1)).toBe("typed\n[Attached file: /u/a.png]");
+  });
+
   it("asks before the start, too, if the text changed while the user was typing", async () => {
     await showList({ open: true });
     await type("old text, longer");
