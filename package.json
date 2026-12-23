@@ -1,6 +1,6 @@
 {
   "name": "create-tidier",
-  "version": "0.21.0",
+  "version": "1.0.0",
   "description": "One-command installer for Tidier — multi-agent Claude Code dashboard",
   "bin": {
     "create-tidier": "./install.js"
