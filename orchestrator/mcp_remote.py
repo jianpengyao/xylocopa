@@ -558,9 +558,10 @@ def attention_summary(project: str = "") -> str:
     options, each approval card with what would be deleted and why), live
     agents (finished with unread replies first, then running), agents that
     errored in the last 24h, and tasks waiting on the user (REVIEW,
-    CONFLICT, FAILED, TIMEOUT in the last 7 days), plus INBOX / queued
-    counts. Start here, then use session_tail on an agent to read what it
-    said. Approval cards can only be answered by the user, in Xylocopa.
+    CONFLICT, FAILED, TIMEOUT in the last 7 days, and INBOX tasks that could
+    not start, with the reason), plus INBOX / queued counts. Start here, then
+    use session_tail on an agent to read what it said. Approval cards can only
+    be answered by the user, in Xylocopa.
 
     Args:
         project: Limit to one project (optional).
@@ -594,9 +595,11 @@ def attention_summary(project: str = "") -> str:
         waiting = db.execute(
             "SELECT id, title, project_name, status, error_message, "
             "       COALESCE(completed_at, started_at, created_at) AS ts "
-            "FROM tasks WHERE status IN ('REVIEW', 'CONFLICT', 'FAILED', 'TIMEOUT') "
+            "FROM tasks WHERE (status IN ('REVIEW', 'CONFLICT', 'FAILED', 'TIMEOUT') "
             "  AND COALESCE(completed_at, started_at, created_at) >= datetime('now', '-7 days')"
-            + task_proj_sql + " ORDER BY ts DESC LIMIT 30",
+            # Queued, but not started (project_programs.py). Nothing says when, so whatever its age.
+            "  OR status = 'INBOX' AND error_message != '')"
+            + task_proj_sql + " ORDER BY status = 'INBOX' DESC, ts DESC LIMIT 30",
             proj_args,
         ).fetchall()
         counts = dict(db.execute(
@@ -634,8 +637,7 @@ def attention_summary(project: str = "") -> str:
     out.append(f"\n## Tasks waiting on the user, last 7 days ({len(waiting)})")
     out += [
         f"- [{r['status']}] {r['title'] or '(untitled)'} — {r['project_name']} · id `{r['id']}`"
-        + (f"\n  error: {' '.join((r['error_message'] or '').split())[:160]}"
-           if r["error_message"] else "")
+        + (f"\n  error: {_one_line(r['error_message'], 300)}" if r["error_message"] else "")
         for r in waiting
     ] or ["- none"]
     out.append(

@@ -3058,6 +3058,11 @@ Here are the day's conversations (with timestamps):
                         task.id, TaskStatus.INBOX.value, task.project_name or "",
                         title=task.title,
                     ))
+                    try:
+                        from notify import notify
+                        notify("notify_at", "", task.title or "Untitled task", e.message, url=f"/tasks/{task.id}")
+                    except Exception:  # the other tasks still have to start
+                        logger.exception("Task %s: push failed", task.id)
                 continue
             except Exception:
                 logger.exception("Task %s: tmux dispatch failed", task.id)

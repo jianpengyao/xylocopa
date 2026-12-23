@@ -247,6 +247,27 @@ def test_attention_summary(token, remote_db):
     assert "INBOX: 1" in text
 
 
+def test_attention_lists_a_task_that_came_back_to_the_inbox(token, remote_db):
+    """The queue could not start it (project_programs.py). It may be an old task."""
+    from project_programs import ProgramsNotAllowed
+    reason = ProgramsNotAllowed("a-project-with-quite-a-long-name", []).message
+    engine = create_engine(f"sqlite:///{remote_db}")
+    with sessionmaker(bind=engine)() as s:
+        s.add(Task(id="t3heldback001", project_name="demo", title="tables", status=TaskStatus.INBOX,
+                   error_message=reason, created_at=datetime(2026, 1, 1)))
+        s.add(Task(id="t4oldfailed01", project_name="demo", title="long ago", status=TaskStatus.FAILED,
+                   created_at=datetime(2026, 1, 1)))
+        s.commit()
+    engine.dispose()
+    with _client("read") as c:
+        text = _call(c, token, "attention_summary")
+        other = _call(c, token, "attention_summary", {"project": "other"})
+    tasks = text.split("## Tasks waiting on the user, last 7 days")[1].split("\n## ")[0]
+    assert tasks.startswith(" (2)\n- [INBOX] tables — demo · id `t3heldback001`\n  error: " + reason + "\n")
+    assert "[FAILED] flaky build" in tasks and "later" not in tasks and "long ago" not in tasks
+    assert "INBOX: 2" in text and "tables" not in other
+
+
 def test_task_create_requires_project(token, remote_db):
     with _client("inbox") as c:
         text = _call(c, token, "task_create", {"title": "x", "project": " "})

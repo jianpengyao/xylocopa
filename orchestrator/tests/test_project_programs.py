@@ -527,6 +527,37 @@ async def test_queued_task_returns_to_the_inbox_with_the_reason(session, project
     assert task.status == TaskStatus.EXECUTING and task.error_message is None
 
 
+@pytest.mark.anyio
+async def test_queued_task_that_cannot_start_sends_a_push(session, project, launched, monkeypatch):
+    """The user has put the phone away. Once for each attempt, not for each look at the queue."""
+    from agent_dispatcher import AgentDispatcher
+    dispatcher = AgentDispatcher(MagicMock())
+    monkeypatch.setattr(dispatcher, "_emit", lambda coro: coro.close())
+    pushed = []
+    monkeypatch.setattr("notify._send", lambda *args: pushed.append(args))
+    session.add(Task(id="task1", title="Tables", project_name="app", status=TaskStatus.PENDING))
+    session.commit()
+
+    for attempt in (1, 2):
+        for _ in range(3):
+            await dispatcher._dispatch_pending_tasks(session)
+        assert len(pushed) == attempt
+        title, body, url, channel = pushed[-1]
+        assert (title, url, channel) == ("Tables", "/tasks/task1", "notify_at")
+        assert body.startswith("Not started: app brings programs") and "have not allowed" in body
+        session.get(Task, "task1").status = TaskStatus.PENDING
+        session.commit()
+
+    # Without the push the task still comes back, and the next one has its turn.
+    def _broken(*args):
+        raise RuntimeError("no push today")
+    monkeypatch.setattr("notify._send", _broken)
+    session.add(Task(id="task2", title="t", project_name="app", status=TaskStatus.PENDING))
+    session.commit()
+    await dispatcher._dispatch_pending_tasks(session)
+    assert [session.get(Task, name).status for name in ("task1", "task2")] == [TaskStatus.INBOX] * 2
+
+
 # ---- Upgrade and preflight ----
 
 def test_existing_projects_keep_what_they_start(tmp_path, monkeypatch, clone):
