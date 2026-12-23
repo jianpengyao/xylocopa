@@ -72,6 +72,9 @@ _CLAUDE_SESSION_VARS = {
     "CLAUDE_CODE_MESSAGING_SOCKET", "CLAUDE_CODE_MESSAGING_TOKEN",
     "CLAUDE_CODE_STARTER_READS_FOLDER_SETTINGS", "CLAUDE_EFFORT", "CLAUDE_PID",
 }
+# pm2 talks to the backend over a file that its children don't have: node ends at
+# once when it finds the number of it.
+_PM2_VARS = {"NODE_CHANNEL_FD", "NODE_CHANNEL_SERIALIZATION_MODE"}
 _SECRET_NAME = re.compile(r"KEY|TOKEN|SECRET|PASSW|PRIVATE|CREDENTIAL|PROBE_URL")
 _CLAUDE_LOGIN = ("ANTHROPIC_", "CLAUDE_", "AWS_", "GOOGLE_", "AZURE_")
 
@@ -82,7 +85,7 @@ def private_env_vars() -> set[str]:
     What Claude Code itself logs in with stays."""
     secrets = {name for name in dotenv_values(env_file.ENV_PATH)
                if _SECRET_NAME.search(name) and not name.startswith(_CLAUDE_LOGIN)}
-    return SUBPROCESS_STRIP_VARS | _CLAUDE_SESSION_VARS | secrets
+    return SUBPROCESS_STRIP_VARS | _CLAUDE_SESSION_VARS | _PM2_VARS | secrets
 
 
 def subprocess_clean_env() -> dict[str, str]:
