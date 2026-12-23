@@ -74,7 +74,18 @@
           });
           store.setItem(SLUG+"-copied","1");
         }
-        try{copyOldKeys(localStorage);copyOldKeys(sessionStorage)}catch(_){} // full or blocked
+        // The caches of before may have filled the storage. Nothing reads them any more.
+        function dropOldCaches(store){
+          Object.keys(store).forEach(function(key){
+            if(key.indexOf("-cache")>0&&NAMES.slice(1).some(function(old){return key.indexOf(old.short+":")===0}))store.removeItem(key);
+          });
+        }
+        ["localStorage","sessionStorage"].forEach(function(name){
+          try{
+            var store=window[name];
+            try{copyOldKeys(store)}catch(_){dropOldCaches(store);copyOldKeys(store)}
+          }catch(_){} // blocked, or full of other things
+        });
         // Force-clear stale PWA caches — MANUAL gate. Bump CV to trigger a
         // one-time unregister+clear+reload across all clients. Intentionally
         // NOT keyed to the per-build hash: the SW (autoUpdate) already picks

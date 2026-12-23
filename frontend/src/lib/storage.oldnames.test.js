@@ -2,7 +2,7 @@ import { describe, it, expect, vi, beforeEach, afterEach } from "vitest";
 /* global process */
 import fs from "node:fs";
 import path from "node:path";
-import { fillBrand } from "./brand";
+import { fillBrand, named } from "./brand";
 
 // What a browser stored under the names the app had before. The keys stand here as
 // they are in those browsers: a rename must not touch this file. The scripts come from
@@ -114,6 +114,24 @@ describe("settings stored under a previous name", () => {
     expect(safeSetItem("draft:chat:x", "text")).toBe(true);
     full.mockRestore();
     expect(localStorage.getItem("xy:device-id")).toBe("device-of-xylocopa");
+  });
+
+  it("find room when the old caches have filled the storage", async () => {
+    store({ ...OLD, [named("agent-brief-cache:v1")]: "new" });
+    sessionStorage.setItem("xy:attn-chat:v1", '[{"id":"1","text":"hi"}]');
+    let cache = "";
+    for (let size = 2 ** 22; size >= 1; size /= 2) { // to the last character
+      try { localStorage.setItem("xy:agent-brief-cache:v1", cache + "B".repeat(size)); cache += "B".repeat(size); } catch { /* too much */ }
+    }
+    expect(() => localStorage.setItem("x", "")).toThrow("quota");
+    await openPage();
+    expect((await import("./api")).deviceId()).toBe("device-of-xylocopa");
+    expect((await import("./notifications")).isAgentMuted("aaaa1111bbbb")).toBe(true);
+    expect((await import("./textScale")).getTextScale()).toBe(1.2);
+    expect(document.documentElement).toHaveClass("dark", "theme-nord");
+    for (const [key, value] of Object.entries(OLD)) expect(localStorage.getItem(key)).toBe(value);
+    expect(Object.keys(localStorage).filter((key) => key.includes("-cache"))).toEqual([named("agent-brief-cache:v1")]);
+    expect((await import("../components/attention/chatStore")).loadTranscript()).toHaveLength(1);
   });
 
   it("take the conversation of an open tab along", async () => {
