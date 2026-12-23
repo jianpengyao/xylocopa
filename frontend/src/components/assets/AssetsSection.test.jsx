@@ -255,6 +255,6 @@ describe("AssetsSection", () => {
   it("shows the empty state when the project has no assets", async () => {
     fetchProjectAssets.mockResolvedValue({ assets: [], indexed_at: null });
     renderSection();
-    expect(await screen.findByText("No assets yet")).toBeInTheDocument();
+    expect(await screen.findByText("Nothing here yet")).toBeInTheDocument();
   });
 });

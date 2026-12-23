@@ -165,9 +165,9 @@ describe("a chat that opens in the place of another one", () => {
   it("doesn't take over the open stop dialog", async () => {
     await open(A);
     await press(screen.getByText("Stop"));
-    expect(screen.getByText("Stop Agent?")).toBeInTheDocument();
+    expect(screen.getByText("Stop this agent?")).toBeInTheDocument();
     await switchTo(B);
-    expect(screen.queryByText("Stop Agent?")).toBeNull();
+    expect(screen.queryByText("Stop this agent?")).toBeNull();
   });
 
   it("doesn't take over messages and the read position from a late answer", async () => {
@@ -465,6 +465,6 @@ describe("the stop dialog", () => {
 
     await stop();
     expect(api.stopAgent).toHaveBeenLastCalledWith(A, expect.objectContaining({ incompleteReason: "use the small model" }));
-    expect(screen.queryByText("Stop Agent?")).toBeNull();
+    expect(screen.queryByText("Stop this agent?")).toBeNull();
   });
 });

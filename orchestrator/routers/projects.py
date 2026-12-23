@@ -1641,13 +1641,13 @@ async def archive_project(name: str, request: Request, db: Session = Depends(get
         .all()
     )
     if active_agents:
-        names = ", ".join(f"{a.name} ({a.status.value})" for a in active_agents[:5])
-        more = "" if len(active_agents) <= 5 else f" (+{len(active_agents) - 5} more)"
+        names = ", ".join(a.name for a in active_agents[:5])
+        more = "" if len(active_agents) <= 5 else f" and {len(active_agents) - 5} more"
         raise HTTPException(
             status_code=409,
             detail=(
-                f"Cannot archive '{name}' — {len(active_agents)} active session(s): "
-                f"{names}{more}. Stop them first, then retry."
+                f"Can't archive {name} yet, it has agents that aren't stopped: "
+                f"{names}{more}. Stop them first."
             ),
         )
 

@@ -128,7 +128,7 @@ describe("SecuritySettings", () => {
     expect(within(rows[1]).getByText(/2 h ago · 100\.64\.0\.11/)).toBeInTheDocument();
   });
 
-  it("Revoke signs that device out and refreshes the list", async () => {
+  it("Sign out signs that device out and refreshes the list", async () => {
     api.revokeAuthSession.mockResolvedValue({ ok: true, current: false });
     renderCard();
     const list = await screen.findByTestId("device-list");

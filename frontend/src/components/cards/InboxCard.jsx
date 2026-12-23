@@ -866,13 +866,10 @@ export default memo(function InboxCard({ task, selecting, selected, onToggle, on
 
                   <button type="button" onClick={handleDispatch}
                     disabled={!task.project_name}
-                    className={`h-8 px-3 gap-1.5 rounded-full flex items-center justify-center shrink-0 text-xs font-medium active:scale-90 transition-all ${
+                    className={`h-8 px-3 rounded-full flex items-center justify-center shrink-0 text-xs font-medium active:scale-90 transition-all ${
                       task.project_name ? "bg-accent text-accent-ink hover:opacity-90" : "bg-elevated text-faint cursor-not-allowed"
                     }`}
                     title={task.project_name ? "Start" : "Pick a project first"}>
-                    <svg className="w-4 h-4" fill="none" stroke="currentColor" strokeWidth={2} viewBox="0 0 24 24">
-                      <path strokeLinecap="round" strokeLinejoin="round" d="M6 12L3.269 3.126A59.768 59.768 0 0121.485 12 59.77 59.77 0 013.27 20.876L5.999 12zm0 0h7.5" />
-                    </svg>
                     Start
                   </button>
                 </div>

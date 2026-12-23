@@ -55,10 +55,10 @@ describe("the inbox", () => {
     let answer;
     server.routes["GET /api/v2/tasks"] = () => new Promise((resolve) => { answer = resolve; });
     await open();
-    expect(screen.queryByText("Inbox zero")).toBeNull();
+    expect(screen.queryByText("Nothing saved")).toBeNull();
     await act(async () => answer([]));
     await settle();
-    expect(screen.getByText("Inbox zero")).toBeInTheDocument();
+    expect(screen.getByText("Nothing saved")).toBeInTheDocument();
   });
 
   it("shows why the queue could not start a task", async () => {

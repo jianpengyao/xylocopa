@@ -834,12 +834,12 @@ async def dispatch_task_v2(task_id: str, request: Request, db: Session = Depends
     """
     task = get_task_or_404(db, task_id)
     if not task.project_name:
-        raise HTTPException(400, "Task requires a project_name before dispatch")
+        raise HTTPException(400, "Pick a project for this task first.")
     if not task.title:
-        raise HTTPException(400, "Task requires a title before dispatch")
+        raise HTTPException(400, "This task needs a title first.")
     # Validate transition
     if not can_transition(task.status, TaskStatus.EXECUTING):
-        raise HTTPException(409, f"Invalid task transition: {task.status.value} -> executing (task {task.id})")
+        raise HTTPException(409, "This task can't be started now. Reload the page to see how it stands.")
 
     proj = db.query(Project).filter(Project.name == task.project_name).first()
     if not proj:
@@ -898,7 +898,7 @@ async def cancel_task_v2(task_id: str, request: Request, db: Session = Depends(g
     """Cancel a task. Stops agent if running."""
     task = get_task_or_404(db, task_id)
     if not can_transition(task.status, TaskStatus.CANCELLED):
-        raise HTTPException(409, f"Invalid task transition: {task.status.value} -> cancelled (task {task.id})")
+        raise HTTPException(409, "This task can't be stopped or deleted any more.")
     ad = getattr(request.app.state, "agent_dispatcher", None)
     _stop_task_agents(db, task, ad, "Stopped. Task dropped.")
     TaskStateMachine.transition(task, TaskStatus.CANCELLED)

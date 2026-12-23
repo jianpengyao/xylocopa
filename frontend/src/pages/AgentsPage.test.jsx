@@ -40,7 +40,7 @@ describe("the list", () => {
   it.each([
     ["All5", ["a1", "a2", "a3", "a4", "a5"]],
     ["Active4", ["a1", "a2", "a4", "a5"]],
-    ["Insights2", ["a4", "a5"]],
+    ["Lessons2", ["a4", "a5"]],
     ["Stopped1", ["a3"]],
   ])("shows under the tab %s what its number counts", async (tab, ids) => {
     agents.push(agent("a4", { has_pending_suggestions: true }), agent("a5", { insight_status: "failed" }));
@@ -69,7 +69,7 @@ describe("the list", () => {
     server.routes["GET /api/agents"] = () => { throw new Refused(500, "database is locked"); };
     await open();
     expect(screen.getByText("Couldn't load the chats: database is locked")).toBeInTheDocument();
-    expect(screen.queryByText("No agents yet")).toBeNull();
+    expect(screen.queryByText("No chats yet")).toBeNull();
     server.routes["GET /api/agents"] = () => agents;
     await tap(button("Retry"));
     expect(names()).toHaveLength(3);
@@ -217,7 +217,7 @@ describe("several agents at once", () => {
     await tap(button("Delete 1"));
     expect(writes(server)).toEqual([]);
     await tap(button("Delete 1"));
-    expect(confirm).toHaveBeenLastCalledWith(expect.stringContaining("Permanently delete 1 agent "));
+    expect(confirm).toHaveBeenLastCalledWith(expect.stringContaining("Permanently delete 1 chat "));
     expect(writes(server)).toEqual(["DELETE /api/agents/a3/permanent"]);
     expect(names()).toEqual(["Agent a2", "Agent a1"]);
   });
@@ -305,9 +305,9 @@ describe("sessions that were found on the computer", () => {
   it("ends the program in a terminal only after a question", async () => {
     await open();
     confirm.mockReturnValueOnce(false);
-    await tap(button("Move to tmux"));
+    await tap(button("Move here"));
     expect(writes(server)).toEqual([]);
-    await tap(button("Move to tmux"));
+    await tap(button("Move here"));
     expect(writes(server)).toEqual(["POST /api/unlinked-sessions/k2/convert-and-adopt"]);
   });
 

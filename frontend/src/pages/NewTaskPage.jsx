@@ -693,14 +693,14 @@ export default function NewTaskPage({ embedded = false, onClose, contextPath }) 
                   type="button"
                   onClick={() => dismiss()}
                   disabled={!canSubmit}
-                  className={`h-10 px-3.5 gap-1.5 rounded-full flex items-center justify-center shrink-0 text-sm font-medium transition-all active:scale-90 ${
+                  className={`h-10 px-3 gap-1 rounded-full flex items-center justify-center shrink-0 text-sm font-medium transition-all active:scale-90 ${
                     !canSubmit
                       ? "bg-elevated text-dim cursor-not-allowed"
                       : "bg-indigo-500 hover:bg-indigo-400 text-white"
                   }`}
                   title="Save for later"
                 >
-                  <svg className="w-5 h-5" fill="none" stroke="currentColor" strokeWidth={2} viewBox="0 0 24 24">
+                  <svg className="w-4 h-4" fill="none" stroke="currentColor" strokeWidth={2} viewBox="0 0 24 24">
                     <path strokeLinecap="round" strokeLinejoin="round" d="M20 13V6a2 2 0 00-2-2H6a2 2 0 00-2 2v7m16 0v5a2 2 0 01-2 2H6a2 2 0 01-2-2v-5m16 0h-2.586a1 1 0 00-.707.293l-2.414 2.414a1 1 0 01-.707.293h-2.172a1 1 0 01-.707-.293l-2.414-2.414A1 1 0 006.586 13H4" />
                   </svg>
                   Save
@@ -709,14 +709,14 @@ export default function NewTaskPage({ embedded = false, onClose, contextPath }) 
                   type="button"
                   onClick={launchAgent}
                   disabled={!canSubmit}
-                  className={`h-10 px-3.5 gap-1.5 rounded-full flex items-center justify-center shrink-0 text-sm font-medium active:scale-90 transition-all ${
+                  className={`h-10 px-3 gap-1 rounded-full flex items-center justify-center shrink-0 text-sm font-medium active:scale-90 transition-all ${
                     !project || !canSubmit
                       ? "bg-elevated text-dim cursor-not-allowed"
                       : "bg-accent text-accent-ink hover:opacity-90"
                   }`}
                   title={project ? "Start now (⌘/Ctrl+Enter)" : "Pick a project first"}
                 >
-                  <svg className="w-5 h-5" fill="none" stroke="currentColor" strokeWidth={2} viewBox="0 0 24 24">
+                  <svg className="w-4 h-4" fill="none" stroke="currentColor" strokeWidth={2} viewBox="0 0 24 24">
                     <path strokeLinecap="round" strokeLinejoin="round" d="M6 12L3.269 3.126A59.768 59.768 0 0121.485 12 59.77 59.77 0 013.27 20.876L5.999 12zm0 0h7.5" />
                   </svg>
                   Start

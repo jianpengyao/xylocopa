@@ -276,7 +276,7 @@ describe("InboxCard attachments", () => {
 describe("InboxCard worktree name", () => {
   const openPicker = async () => {
     fireEvent.click(screen.getByText("Worktree"));
-    return screen.findByPlaceholderText("name (blank = random)");
+    return screen.findByPlaceholderText("name (empty = random)");
   };
   // As with a keyboard: each key adds to what the field shows.
   const keys = async (field, text) => {
@@ -344,7 +344,7 @@ describe("InboxCard errors", () => {
     dispatchTask.mockRejectedValue(new Error("Project is at capacity"));
     await showList({ open: true });
     await act(async () => fireEvent.click(screen.getByTitle("Start")));
-    expect(screen.getByText("Start failed: Project is at capacity")).toBeInTheDocument();
+    expect(screen.getByText("Couldn't start: Project is at capacity")).toBeInTheDocument();
     expect(screen.getByText("Login")).toBeInTheDocument();
   });
 

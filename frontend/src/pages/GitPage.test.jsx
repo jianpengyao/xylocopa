@@ -124,21 +124,21 @@ describe("GitPage section ordering", () => {
     renderGitPage();
 
     await waitFor(() => {
-      expect(screen.getByText("Commit Log")).toBeInTheDocument();
+      expect(screen.getByText("Commits")).toBeInTheDocument();
     });
 
     const headings = screen.getAllByRole("heading", { level: 2 });
     const headingTexts = headings.map((h) => h.textContent.trim());
 
-    expect(headingTexts).toEqual(["Worktrees", "Branches", "Status", "Commit Log"]);
+    expect(headingTexts).toEqual(["Worktrees", "Branches", "Status", "Commits"]);
   });
 });
 
 // =============================================================================
-// Merge All button visibility
+// Merge all button visibility
 // =============================================================================
-describe("Merge All button visibility", () => {
-  it("does NOT show Merge All when only main worktree exists", async () => {
+describe("Merge all button visibility", () => {
+  it("does NOT show Merge all when only main worktree exists", async () => {
     setupMocks({ worktrees: MOCK_WORKTREES_SINGLE });
     renderGitPage();
 
@@ -146,19 +146,19 @@ describe("Merge All button visibility", () => {
       expect(screen.getByText("Worktrees")).toBeInTheDocument();
     });
 
-    expect(screen.queryByText("Merge All")).not.toBeInTheDocument();
+    expect(screen.queryByText("Merge all")).not.toBeInTheDocument();
   });
 
-  it("shows Merge All when multiple worktrees exist", async () => {
+  it("shows Merge all when multiple worktrees exist", async () => {
     setupMocks({ worktrees: MOCK_WORKTREES_MULTI });
     renderGitPage();
 
     await waitFor(() => {
-      expect(screen.getByText("Merge All")).toBeInTheDocument();
+      expect(screen.getByText("Merge all")).toBeInTheDocument();
     });
   });
 
-  it("does NOT show Merge All when worktrees array is empty", async () => {
+  it("does NOT show Merge all when worktrees array is empty", async () => {
     setupMocks({ worktrees: [] });
     renderGitPage();
 
@@ -166,23 +166,23 @@ describe("Merge All button visibility", () => {
       expect(screen.getByText("Worktrees")).toBeInTheDocument();
     });
 
-    expect(screen.queryByText("Merge All")).not.toBeInTheDocument();
+    expect(screen.queryByText("Merge all")).not.toBeInTheDocument();
   });
 });
 
 // =============================================================================
-// Merge All button behavior
+// Merge all button behavior
 // =============================================================================
-describe("Merge All button behavior", () => {
+describe("Merge all button behavior", () => {
   it("calls launchTmuxAgent with correct params on click", async () => {
     setupMocks({ worktrees: MOCK_WORKTREES_MULTI });
     renderGitPage();
 
     await waitFor(() => {
-      expect(screen.getByText("Merge All")).toBeInTheDocument();
+      expect(screen.getByText("Merge all")).toBeInTheDocument();
     });
 
-    fireEvent.click(screen.getByText("Merge All"));
+    fireEvent.click(screen.getByText("Merge all"));
 
     await waitFor(() => {
       expect(launchTmuxAgent).toHaveBeenCalledTimes(1);
@@ -201,10 +201,10 @@ describe("Merge All button behavior", () => {
     renderGitPage();
 
     await waitFor(() => {
-      expect(screen.getByText("Merge All")).toBeInTheDocument();
+      expect(screen.getByText("Merge all")).toBeInTheDocument();
     });
 
-    fireEvent.click(screen.getByText("Merge All"));
+    fireEvent.click(screen.getByText("Merge all"));
 
     await waitFor(() => {
       expect(mockNavigate).toHaveBeenCalledWith("/agents/agent-123", expect.objectContaining({ state: expect.any(Object) }));
@@ -221,10 +221,10 @@ describe("Merge All button behavior", () => {
     renderGitPage();
 
     await waitFor(() => {
-      expect(screen.getByText("Merge All")).toBeInTheDocument();
+      expect(screen.getByText("Merge all")).toBeInTheDocument();
     });
 
-    fireEvent.click(screen.getByText("Merge All"));
+    fireEvent.click(screen.getByText("Merge all"));
 
     await waitFor(() => {
       expect(screen.getByText("Creating…")).toBeInTheDocument();
@@ -248,13 +248,13 @@ describe("Merge All button behavior", () => {
     renderGitPage();
 
     await waitFor(() => {
-      expect(screen.getByText("Merge All")).toBeInTheDocument();
+      expect(screen.getByText("Merge all")).toBeInTheDocument();
     });
 
-    fireEvent.click(screen.getByText("Merge All"));
+    fireEvent.click(screen.getByText("Merge all"));
 
     await waitFor(() => {
-      expect(screen.getByText("Merge All error: Server error")).toBeInTheDocument();
+      expect(screen.getByText("Couldn't merge all: Server error")).toBeInTheDocument();
     });
 
     // Should NOT navigate
@@ -266,10 +266,10 @@ describe("Merge All button behavior", () => {
     renderGitPage();
 
     await waitFor(() => {
-      expect(screen.getByText("Merge All")).toBeInTheDocument();
+      expect(screen.getByText("Merge all")).toBeInTheDocument();
     });
 
-    fireEvent.click(screen.getByText("Merge All"));
+    fireEvent.click(screen.getByText("Merge all"));
 
     await waitFor(() => {
       expect(launchTmuxAgent).toHaveBeenCalledTimes(1);
@@ -370,7 +370,7 @@ describe("Prompts that merge and delete", () => {
     fireEvent.click(screen.getAllByText("Merge…").find((el) => el.tagName === "BUTTON"));
     fireEvent.click(screen.getAllByRole("menuitem")[direction]);
   };
-  const mergeAll = () => fireEvent.click(screen.getByText("Merge All"));
+  const mergeAll = () => fireEvent.click(screen.getByText("Merge all"));
   const clean = () => {
     fireEvent.click(screen.getByText("Clean"));
     fireEvent.click(screen.getByText("feature-x"));
@@ -380,7 +380,7 @@ describe("Prompts that merge and delete", () => {
   it.each([
     ["merge into the current branch", merge(0)],
     ["merge into another branch", merge(1)],
-    ["Merge All", mergeAll, { worktrees: MOCK_WORKTREES_MULTI }],
+    ["Merge all", mergeAll, { worktrees: MOCK_WORKTREES_MULTI }],
     ["Clean", clean],
   ])("%s leaves the work of others alone", async (_, click, mocks) => {
     const prompt = await promptAfter(click, mocks);
@@ -411,7 +411,7 @@ describe("Prompts that merge and delete", () => {
     expect(await promptAfter(merge(1), REMOTE)).toContain("leave the push to me");
   });
 
-  it("Merge All doesn't expect a branch called main, and keeps worktrees with unsaved work", async () => {
+  it("Merge all doesn't expect a branch called main, and keeps worktrees with unsaved work", async () => {
     const prompt = await promptAfter(mergeAll, { worktrees: MOCK_WORKTREES_MULTI });
     expect(prompt).toContain("(main or master)");
     expect(prompt).toContain("Don't use --force.");
