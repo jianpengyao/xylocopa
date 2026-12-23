@@ -8,7 +8,8 @@ import tempfile
 import subprocess
 from datetime import datetime, timedelta, timezone
 
-from sqlalchemy import text
+from sqlalchemy import func, text
+from sqlalchemy.exc import SQLAlchemyError
 from sqlalchemy.orm import Session as SASession
 
 logger = logging.getLogger("orchestrator.orphan_cleanup")
@@ -17,7 +18,7 @@ from config import CLAUDE_HOME
 from database import engine
 from session_cache import CACHE_DIR
 
-# Default retention: agents older than this are eligible for cleanup
+# Default retention: agents not used for this long are eligible for cleanup
 STALE_AGENT_DAYS = 30
 
 
@@ -189,32 +190,27 @@ def delete_orphans(scan_result: dict) -> dict:
     # Hard-delete project rows whose folder is gone.  Models declare
     # ON DELETE CASCADE on the FKs, but historical SQLite tables were created
     # before those constraints landed and SQLite doesn't backfill them — so
-    # cascade is unreliable in practice.  Wipe related rows explicitly.
+    # cascade is unreliable in practice.  Wipe related rows explicitly; tasks
+    # before agents, because old tables refuse to delete an agent with a task.
     deleted_projects = 0
-    orphan_projects = scan_result.get("orphan_projects", [])
-    if orphan_projects:
-        with engine.begin() as conn:
-            for p in orphan_projects:
-                name = p["name"]
-                try:
-                    # messages → cascade through agents
-                    conn.execute(text(
-                        "DELETE FROM messages WHERE agent_id IN "
-                        "(SELECT id FROM agents WHERE project = :n)"
-                    ), {"n": name})
-                    conn.execute(text("DELETE FROM agents WHERE project = :n"), {"n": name})
-                    conn.execute(text(
-                        "DELETE FROM tasks WHERE project_name = :n OR project = :n"
-                    ), {"n": name})
-                    conn.execute(text("DELETE FROM starred_sessions WHERE project = :n"), {"n": name})
-                    conn.execute(text("DELETE FROM progress_insights WHERE project = :n"), {"n": name})
-                    conn.execute(text("DELETE FROM session_view_events WHERE project = :n"), {"n": name})
-                    conn.execute(text("DELETE FROM asset_refs WHERE project = :n"), {"n": name})
-                    conn.execute(text("DELETE FROM asset_marks WHERE project = :n"), {"n": name})
-                    conn.execute(text("DELETE FROM projects WHERE name = :n"), {"n": name})
-                    deleted_projects += 1
-                except Exception as e:
-                    logger.warning("Failed to hard-delete project %s: %s", name, e)
+    for p in scan_result.get("orphan_projects", []):
+        try:
+            with engine.begin() as conn:  # one for each project: all of it goes, or nothing
+                for delete in (
+                    "messages WHERE agent_id IN (SELECT id FROM agents WHERE project = :n)",
+                    "tasks WHERE project_name = :n",
+                    "agents WHERE project = :n",
+                    "starred_sessions WHERE project = :n",
+                    "progress_insights WHERE project = :n",
+                    "session_view_events WHERE project = :n",
+                    "asset_refs WHERE project = :n",
+                    "asset_marks WHERE project = :n",
+                    "projects WHERE name = :n",
+                ):
+                    conn.execute(text(f"DELETE FROM {delete}"), {"n": p["name"]})
+            deleted_projects += 1
+        except SQLAlchemyError as e:
+            logger.warning("Failed to hard-delete project %s: %s", p["name"], e)
 
     return {
         "deleted_sessions": deleted_sessions,
@@ -230,9 +226,9 @@ def delete_orphans(scan_result: dict) -> dict:
 # Stale agent cleanup — removes old stopped/error agents and their subagents
 # ---------------------------------------------------------------------------
 
-def _active_tmux_sessions() -> set[str]:
+def _active_tmux_sessions() -> set[str] | None:
     """Return set of active orchestrator-managed tmux session names
-    (new ``xy-`` and legacy ``ah-`` prefixes)."""
+    (new ``xy-`` and legacy ``ah-`` prefixes). None if tmux doesn't answer."""
     from route_helpers import is_managed_tmux_session
     try:
         result = subprocess.run(
@@ -244,13 +240,16 @@ def _active_tmux_sessions() -> set[str]:
                 s.strip() for s in result.stdout.splitlines()
                 if s.strip() and is_managed_tmux_session(s.strip())
             }
-    except (FileNotFoundError, subprocess.SubprocessError, OSError) as e:
-        logger.debug("Failed to list tmux sessions: %s", e)
+    except FileNotFoundError:
+        logger.debug("No tmux, no sessions")
+    except (subprocess.SubprocessError, OSError) as e:
+        logger.warning("Failed to list tmux sessions: %s", e)
+        return None
     return set()
 
 
 def scan_stale_agents(db: SASession, *, max_age_days: int = STALE_AGENT_DAYS) -> dict:
-    """Find parent agents eligible for cleanup (stopped/error, older than max_age_days).
+    """Find parent agents eligible for cleanup (stopped/error, not used for max_age_days).
 
     Skips:
     - Agents with starred sessions
@@ -272,7 +271,7 @@ def scan_stale_agents(db: SASession, *, max_age_days: int = STALE_AGENT_DAYS) ->
     from route_helpers import tmux_session_to_agent_prefix
     active_tmux = _active_tmux_sessions()
     protected_prefixes = {
-        prefix for s in active_tmux
+        prefix for s in active_tmux or ()
         if (prefix := tmux_session_to_agent_prefix(s)) is not None
     }
 
@@ -282,7 +281,7 @@ def scan_stale_agents(db: SASession, *, max_age_days: int = STALE_AGENT_DAYS) ->
         .filter(
             Agent.status.in_([AgentStatus.STOPPED, AgentStatus.ERROR]),
             Agent.is_subagent == False,  # noqa: E712
-            Agent.created_at < cutoff,
+            func.coalesce(Agent.last_message_at, Agent.created_at) < cutoff,
         )
         .all()
     )
@@ -300,8 +299,8 @@ def scan_stale_agents(db: SASession, *, max_age_days: int = STALE_AGENT_DAYS) ->
             skipped_starred += 1
             continue
 
-        # Skip agents with active tmux sessions
-        if agent.id[:8] in protected_prefixes:
+        # Skip agents with active tmux sessions, or all if nobody knows which are active
+        if active_tmux is None or agent.id[:8] in protected_prefixes:
             skipped_tmux += 1
             continue
 
@@ -350,82 +349,37 @@ def scan_stale_agents(db: SASession, *, max_age_days: int = STALE_AGENT_DAYS) ->
 
 
 def delete_stale_agents(db: SASession, scan_result: dict) -> dict:
-    """Delete stale parent agents, cascading to their subagents and messages.
+    """Delete stale parent agents with their subagents, messages and files.
 
     Also cleans up orphan subagents whose parents no longer exist.
     """
-    from models import Agent, Message, Task
-    from session_cache import cleanup_source_session
+    from display_writer import delete_agent as delete_display_file
+    from models import Agent, Message, Project, Task
+    from session_cache import cleanup_source_session, evict_session
+    from session_history import remove_history
 
-    deleted_agents = 0
-    deleted_subagents = 0
+    # Each agent goes together with its subagents.
+    groups = [
+        [parent, *(row[0] for row in db.query(Agent.id).filter(
+            Agent.parent_id == parent, Agent.is_subagent == True))]  # noqa: E712
+        for parent in (entry["agent_id"] for entry in scan_result.get("eligible_agents", []))
+    ] + [[sub_id] for sub_id in scan_result.get("orphan_subagent_ids", [])]
+
+    deleted = []  # (agent id, whether it is a subagent, session id, worktree, project path)
     deleted_messages = 0
-    cleaned_files = 0
-
-    for entry in scan_result.get("eligible_agents", []):
-        agent_id = entry["agent_id"]
-        agent = db.get(Agent, agent_id)
-        if not agent:
-            continue
-
-        # Collect all IDs: parent + subagents
-        child_ids = [
-            row[0] for row in db.query(Agent.id)
-            .filter(Agent.parent_id == agent_id, Agent.is_subagent == True)  # noqa: E712
-            .all()
-        ]
-        all_ids = [agent_id] + child_ids
-
-        # Collect session info for file cleanup
-        session_infos = []
-        for a in db.query(Agent).filter(Agent.id.in_(all_ids)).all():
-            if a.session_id:
-                session_infos.append((a.session_id, a.project, a.worktree))
-
-        # Delete messages
-        msg_count = db.query(Message).filter(
-            Message.agent_id.in_(all_ids)
+    for ids in groups:
+        deleted += (
+            db.query(Agent.id, Agent.is_subagent, Agent.session_id, Agent.worktree, Project.path)
+            .outerjoin(Project, Agent.project == Project.name)
+            .filter(Agent.id.in_(ids))
+        )
+        deleted_messages += db.query(Message).filter(
+            Message.agent_id.in_(ids)
         ).delete(synchronize_session=False)
-        deleted_messages += msg_count
-
-        # Unlink tasks
-        db.query(Task).filter(Task.agent_id.in_(all_ids)).update(
+        db.query(Task).filter(Task.agent_id.in_(ids)).update(
             {Task.agent_id: None}, synchronize_session=False
         )
-
-        # Delete subagents first, then parent
-        sub_count = db.query(Agent).filter(
-            Agent.parent_id == agent_id, Agent.is_subagent == True  # noqa: E712
-        ).delete(synchronize_session=False)
-        deleted_subagents += sub_count
-
-        db.delete(agent)
-        deleted_agents += 1
-
-        # Clean session files
-        for sid, proj_name, worktree in session_infos:
-            from models import Project
-            project = db.query(Project).filter(Project.name == proj_name).first()
-            if project:
-                if cleanup_source_session(sid, project.path, worktree):
-                    cleaned_files += 1
-
-    # Clean up orphan subagents
-    orphan_ids = scan_result.get("orphan_subagent_ids", [])
-    if orphan_ids:
-        msg_count = db.query(Message).filter(
-            Message.agent_id.in_(orphan_ids)
-        ).delete(synchronize_session=False)
-        deleted_messages += msg_count
-
-        db.query(Task).filter(Task.agent_id.in_(orphan_ids)).update(
-            {Task.agent_id: None}, synchronize_session=False
-        )
-
-        orphan_count = db.query(Agent).filter(
-            Agent.id.in_(orphan_ids)
-        ).delete(synchronize_session=False)
-        deleted_subagents += orphan_count
+        db.query(Agent).filter(Agent.id.in_(ids)).delete(synchronize_session=False)
 
     try:
         db.commit()
@@ -434,14 +388,21 @@ def delete_stale_agents(db: SASession, scan_result: dict) -> dict:
         logger.error("Failed to commit stale agent cleanup", exc_info=True)
         return {"error": "commit failed"}
 
-    logger.info(
-        "Stale agent cleanup: %d agents, %d subagents, %d messages deleted, %d files cleaned",
-        deleted_agents, deleted_subagents, deleted_messages, cleaned_files,
-    )
+    # The files last: they must stay if the database keeps the agents.
+    cleaned_files = 0
+    for agent_id, _, session_id, worktree, project_path in deleted:
+        if session_id and project_path:
+            cleaned_files += cleanup_source_session(session_id, project_path, worktree)
+            evict_session(session_id, project_path, worktree)
+        delete_display_file(agent_id)
+        remove_history(agent_id)
 
-    return {
-        "deleted_agents": deleted_agents,
+    deleted_subagents = sum(1 for _, is_subagent, *_ in deleted if is_subagent)
+    result = {
+        "deleted_agents": len(deleted) - deleted_subagents,
         "deleted_subagents": deleted_subagents,
         "deleted_messages": deleted_messages,
         "cleaned_files": cleaned_files,
     }
+    logger.info("Stale agent cleanup: %s", result)
+    return result
