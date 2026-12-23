@@ -599,6 +599,12 @@ export const setTelemetryEnabled = (enabled) =>
     body: JSON.stringify({ enabled }),
   });
 
+// The connector for Claude Duet and claude.ai (routers/remote_mcp.py)
+export const fetchRemoteMcp = () => request("/api/remote-mcp");
+export const setRemoteMcp = (change) =>
+  request("/api/remote-mcp", { method: "PUT", body: JSON.stringify(change) });
+export const createRemoteMcpToken = () => request("/api/remote-mcp/token", { method: "POST" });
+
 // --- Projects ---
 const e = encodeURIComponent;
 export const fetchProjects = () => request("/api/projects");

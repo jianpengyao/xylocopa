@@ -984,6 +984,7 @@ from routers.assets import router as assets_router
 from routers.probes import router as probes_router
 from routers.terminal import router as terminal_router
 from routers.attention import router as attention_router
+from routers.remote_mcp import router as remote_mcp_router
 
 app.include_router(auth_router)
 app.include_router(auth_settings_router)
@@ -1006,3 +1007,4 @@ app.include_router(assets_router)
 app.include_router(probes_router)
 app.include_router(terminal_router)
 app.include_router(attention_router)
+app.include_router(remote_mcp_router)

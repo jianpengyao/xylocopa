@@ -57,6 +57,11 @@ Requests and tool calls are logged to `logs/mcp-remote.log`.
 
 ## Setup
 
+**Monitor & Settings → Claude Duet** in the web UI goes through these steps with
+you. It turns the endpoint on and off, creates the token and shows what is still
+missing. Only the `tailscale` command and the part in Claude are left to you, and
+Xylocopa doesn't have to restart. By hand:
+
 ```bash
 # 1. Token (printed once)
 .venv/bin/python orchestrator/mcp_remote.py new-token
@@ -79,9 +84,13 @@ they are off.
 5. In Claude: **Settings → Connectors → Add custom connector**, URL
    `https://<machine>.<tailnet>.ts.net/mcp`, sign-in method **API key**, sent as
    **Authorization: Bearer**, paste the token. Duet uses the connectors on your
-   Claude account.
+   Claude account. Claude can't change the key of a connector: after a new token,
+   remove the connector there and add it again.
 
 ## Turning it off
+
+**Turn off** in the web UI stops the process and keeps the token for later. To
+refuse the token as well:
 
 ```bash
 .venv/bin/python orchestrator/mcp_remote.py revoke   # refuse every request now, sign out the bridge

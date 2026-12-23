@@ -10,6 +10,7 @@ import { getOrbEnabled, setOrbEnabled } from "../lib/orbMode";
 import ThemeSettings from "../components/ThemeSettings";
 import TextSizeSettings from "../components/TextSizeSettings";
 import SecuritySettings from "../components/SecuritySettings";
+import RemoteMcpSettings from "../components/RemoteMcpSettings";
 
 
 const HEALTH_COLORS = {
@@ -312,7 +313,7 @@ export default function MonitorPage({ theme, onToggleTheme }) {
 
   return (
     <div className="h-full flex flex-col">
-      <PageHeader title="Monitor" theme={theme} onToggleTheme={onToggleTheme}>
+      <PageHeader title="Monitor & Settings" hideMonitor theme={theme} onToggleTheme={onToggleTheme}>
         <div className="px-4 pb-2 flex items-center justify-between">
           <span className="text-xs text-faint">Auto-refreshing every 5s</span>
           <button
@@ -419,6 +420,9 @@ export default function MonitorPage({ theme, onToggleTheme }) {
 
         {/* Security: idle lock, signed-in devices, password, sign out */}
         <SecuritySettings />
+
+        {/* Connector for Claude Duet and claude.ai: setup steps, on/off */}
+        <RemoteMcpSettings />
 
         {/* Display: theme palettes + custom editor */}
         <ThemeSettings theme={theme} />
