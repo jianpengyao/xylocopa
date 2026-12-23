@@ -4,6 +4,7 @@ The old names stand here as they are, not taken from brand.py: these tests have 
 fail when a name is missing there. So a rename must not change this file.
 """
 
+import hashlib
 import json
 import os
 import subprocess
@@ -67,7 +68,7 @@ def test_the_duet_token_stays_valid(tmp_path, monkeypatch):
 def test_no_duet_token_gets_published(tmp_path, monkeypatch, prefix):
     for name in [name for name in os.environ if name.startswith("GIT_")]:
         monkeypatch.delenv(name)
-    token = prefix + "Zq8vT2mKx7RbN4wLc9YpH3sJd6GfA5eUoW1iXtCkVn0"  # 43 characters
+    token = prefix + hashlib.sha256(b"token").hexdigest()[:43]
 
     def git(*arguments, **options):
         return subprocess.run(["git", "-C", str(tmp_path), "-c", "user.name=t", "-c", "user.email=t@localhost", *arguments],
