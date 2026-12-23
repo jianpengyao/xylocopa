@@ -1,5 +1,8 @@
 """Renaming a project takes everything along that names it."""
 
+import os
+import subprocess
+
 import pytest
 import yaml
 
@@ -100,3 +103,58 @@ async def test_nothing_changes_if_the_folder_cannot_be_renamed(client, db_sessio
     db_session.expire_all()
     assert [p.name for p in db_session.query(Project)] == ["old"]
     assert yaml.safe_load((project / "registry.yaml").read_text())["projects"][0]["name"] == "old"
+
+
+def git(folder, *args):
+    return subprocess.run(["git", "-c", "user.name=t", "-c", "user.email=t@example.com", *args], cwd=folder,
+                          check=True, capture_output=True, text=True).stdout.strip()
+
+
+@pytest.mark.anyio
+async def test_worktrees_go_on_after_a_rename(client, db_session, project):
+    from session_cache import session_source_dir
+    old, tree = project / "old", project / "old" / ".claude" / "worktrees" / "try"
+    git(old, "init", "-q")
+    git(old, "commit", "-q", "--allow-empty", "-m", "first")
+    git(old, "worktree", "add", "-q", "-b", "try", str(tree))
+    (tree / "notes.txt").write_text("not committed yet")
+    os.makedirs(session_source_dir(str(tree)))
+    open(os.path.join(session_source_dir(str(tree)), "s1.jsonl"), "w").close()
+
+    r = await client.put("/api/projects/old/rename", json={"new_name": "new"})
+    assert r.status_code == 200, r.text
+    tree = project / "new" / ".claude" / "worktrees" / "try"
+    assert git(tree, "status", "--porcelain") == "?? notes.txt"
+    assert str(tree) in git(project / "new", "worktree", "list")
+    assert os.listdir(session_source_dir(str(tree))) == ["s1.jsonl"]
+
+
+@pytest.mark.anyio
+async def test_deleting_a_project_elsewhere_leaves_the_folder_of_its_name(client, db_session, project, tmp_path_factory):
+    elsewhere = tmp_path_factory.mktemp("disk") / "work"
+    elsewhere.mkdir()
+    db_session.add(Project(name="work", display_name="work", path=str(elsewhere)))
+    db_session.commit()
+    (project / "work").mkdir()  # nobody's project
+    r = await client.delete("/api/projects/work")
+    assert r.status_code == 200, r.text
+    assert (project / "work").is_dir() and elsewhere.is_dir()
+    assert str(elsewhere) in r.json()["detail"]
+
+
+@pytest.mark.anyio
+async def test_work_in_a_worktree_is_not_committed_when_it_becomes_a_project(client, db_session, project):
+    from main import app
+    from worker_manager import WorkerManager
+    git(project / "old", "init", "-q")
+    git(project / "old", "commit", "-q", "--allow-empty", "-m", "first")
+    git(project / "old", "worktree", "add", "-q", "-b", "side", str(project / "side"))
+    (project / "side" / "draft.txt").write_text("mine")
+    app.state.worker_manager = WorkerManager()
+    try:
+        r = await client.post("/api/projects", json={"name": "side"})
+    finally:
+        del app.state.worker_manager
+    assert r.status_code == 201, r.text
+    assert git(project / "side", "log", "--format=%s") == "first"
+    assert "?? draft.txt" in git(project / "side", "status", "--porcelain")

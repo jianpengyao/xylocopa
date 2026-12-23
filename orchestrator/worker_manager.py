@@ -82,7 +82,7 @@ class WorkerManager:
         shutil.rmtree(unfinished, ignore_errors=True)
         try:
             subprocess.run(
-                ["git", "clone", git_url, unfinished],
+                ["git", "clone", "--", git_url, unfinished],
                 check=True, capture_output=True, text=True, timeout=120,
             )
             os.rename(unfinished, project_path)

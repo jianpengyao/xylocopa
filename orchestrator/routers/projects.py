@@ -196,6 +196,11 @@ def _registry_path() -> str:
     return os.path.join(PROJECT_CONFIGS_PATH, "registry.yaml")
 
 
+def _worktree_folders(project_path: str) -> list[str]:
+    folder = os.path.join(project_path, ".claude", "worktrees")
+    return [os.path.join(folder, name) for name in sorted(os.listdir(folder))] if os.path.isdir(folder) else []
+
+
 def _remove_from_registry(name: str):
     """Remove a project entry from registry.yaml."""
     data = read_registry(_registry_path())
@@ -1683,7 +1688,8 @@ async def create_project(body: ProjectCreate, request: Request, db: Session = De
             wm.ensure_project_dir(body.name)
 
         # Auto-init git repo if not already one
-        if os.path.isdir(proj.path) and not os.path.isdir(os.path.join(proj.path, ".git")):
+        # In a worktree or submodule .git is a file.
+        if os.path.isdir(proj.path) and not os.path.exists(os.path.join(proj.path, ".git")):
             await asyncio.to_thread(_init_repository, proj.path)
             logger.info("Auto-initialized git repo for %s", body.name)
 
@@ -1693,7 +1699,7 @@ async def create_project(body: ProjectCreate, request: Request, db: Session = De
 
     # Append to registry.yaml
     data = read_registry(_registry_path())
-    entry = {"name": body.name, "path": os.path.join(projects_dir, body.name)}
+    entry = {"name": body.name, "path": proj.path}
     if body.git_url:
         entry["git_remote"] = body.git_url
     if body.description:
@@ -1789,14 +1795,22 @@ async def rename_project(name: str, body: ProjectRename, request: Request, db: S
 
     new_proj.path = new_path
 
+    # A worktree and its repository name each other by absolute path, and each
+    # worktree has a Claude session folder of its own.
+    moved = [(old_path, new_path)] if new_path != old_path else []
+    if moved and (worktrees := [path for path in _worktree_folders(new_path) if os.path.isfile(os.path.join(path, ".git"))]):
+        from git_manager import GitManager
+        await asyncio.to_thread(GitManager()._run_git, new_path, ["worktree", "repair", *worktrees])
+        moved += [(old_path + path[len(new_path):], path) for path in worktrees]
+
     # cc_sessions.project_path is a string column (not FK) that mirrors
     # Project.path. Migrate it in lockstep with the directory rename so
     # session lookups (e.g. resolving an agent's parent CC session by
     # encoded project path) keep working.
-    if new_path != old_path:
+    for old, new in moved:
         db.execute(
             text("UPDATE cc_sessions SET project_path = :new WHERE project_path = :old"),
-            {"new": new_path, "old": old_path},
+            {"new": new, "old": old},
         )
 
     db.commit()
@@ -1820,23 +1834,24 @@ async def rename_project(name: str, body: ProjectRename, request: Request, db: S
     if new_path != old_path:
         from session_cache import session_source_dir, session_cache_dir, invalidate_path_cache
 
-        for label, dir_fn in [
-            ("Claude session", session_source_dir),
-            ("session cache", session_cache_dir),
-        ]:
-            old_dir = dir_fn(old_path)
-            new_dir = dir_fn(new_path)
-            if not os.path.isdir(old_dir):
-                continue
-            if os.path.exists(new_dir):
-                logger.info("Skipped %s migration — target already exists: %s", label, new_dir)
-                continue
-            os.rename(old_dir, new_dir)
-            logger.info("Migrated %s dir: %s → %s", label, old_dir, new_dir)
+        for old, new in moved:
+            for label, dir_fn in [
+                ("Claude session", session_source_dir),
+                ("session cache", session_cache_dir),
+            ]:
+                old_dir = dir_fn(old)
+                new_dir = dir_fn(new)
+                if not os.path.isdir(old_dir):
+                    continue
+                if os.path.exists(new_dir):
+                    logger.info("Skipped %s migration — target already exists: %s", label, new_dir)
+                    continue
+                os.rename(old_dir, new_dir)
+                logger.info("Migrated %s dir: %s → %s", label, old_dir, new_dir)
 
-        # Invalidate cached lookups for both old and new paths
-        invalidate_path_cache(old_path)
-        invalidate_path_cache(new_path)
+            # Invalidate cached lookups for both old and new paths
+            invalidate_path_cache(old)
+            invalidate_path_cache(new)
 
         # Fallback: scan for any old session dirs matching the project basename
         from session_cache import migrate_session_dirs
@@ -1910,9 +1925,13 @@ async def delete_project(name: str, request: Request, db: Session = Depends(get_
     """Delete a project — unregisters and moves files to .trash. Works even if not registered."""
     _validate_folder_name(name)
     import shutil
+    from config import PROJECTS_DIR
     from models import Task
 
     proj = db.get(Project, name)
+    projects_dir = PROJECTS_DIR or "/projects"
+    src = os.path.join(projects_dir, name)
+    project_path = proj.path if proj else src
 
     # If registered, clean up DB resources
     if proj:
@@ -1931,7 +1950,6 @@ async def delete_project(name: str, request: Request, db: Session = Depends(get_
                     pass
 
         # Read before the rows go; the files follow once the database has changed.
-        project_path = proj.path
         sessions = [(a.session_id, a.worktree) for a in agents_to_delete if a.session_id]
         agent_ids = [a.id for a in agents_to_delete]
         msg_ids = [m.id for m in db.query(Message.id).filter(Message.agent_id.in_(agent_ids))]
@@ -1961,12 +1979,11 @@ async def delete_project(name: str, request: Request, db: Session = Depends(get_
                 except OSError:
                     pass
 
-    # Move files to .trash regardless of DB registration
-    from config import PROJECTS_DIR
-    projects_dir = PROJECTS_DIR or "/projects"
-    src = os.path.join(projects_dir, name)
+    # Move files to .trash regardless of DB registration. A project somewhere else
+    # keeps its files, and so does another folder of this name.
+    outcome = f"files stay in {project_path}"
     trashed = name
-    if os.path.isdir(src):
+    if os.path.isdir(src) and os.path.realpath(src) == os.path.realpath(project_path):
         trash_dir = os.path.join(projects_dir, ".trash")
         os.makedirs(trash_dir, exist_ok=True)
         # The trash may hold an earlier project of this name: "name-2", "name-3", ...
@@ -1977,6 +1994,7 @@ async def delete_project(name: str, request: Request, db: Session = Depends(get_
         try:
             shutil.move(src, dst)
             logger.info("Moved %s to %s", src, dst)
+            outcome = f"files moved to .trash/{trashed}"
         except OSError as e:
             logger.error("Failed to move project to trash: %s", e)
             raise HTTPException(status_code=500, detail=f"Failed to move files to trash: {e}")
@@ -1989,8 +2007,8 @@ async def delete_project(name: str, request: Request, db: Session = Depends(get_
     except Exception:
         logger.debug("dropbox engine delete notify failed", exc_info=True)
 
-    logger.info("Project '%s' deleted (moved to .trash/%s)", name, trashed)
-    return {"detail": f"Project '{name}' deleted — files moved to .trash/{trashed}"}
+    logger.info("Project '%s' deleted (%s)", name, outcome)
+    return {"detail": f"Project '{name}' deleted — {outcome}"}
 
 
 @router.get("/api/projects/{name}/agents", response_model=list[AgentBrief])
