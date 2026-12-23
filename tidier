@@ -1,7 +1,7 @@
 #!/bin/bash
 # Tidier management CLI (cross-platform — Linux + macOS)
 # Uses pm2 for process management.
-# Usage: tidier {start|stop|restart|status|logs|kill|startup}
+# Usage: tidier {start|stop|restart|status|logs|kill|startup|move}
 
 set -uo pipefail
 
@@ -18,6 +18,12 @@ _resolve_dir() {
 }
 PROJECT_DIR="$(_resolve_dir)"
 ECOSYSTEM="$PROJECT_DIR/ecosystem.config.cjs"
+
+# Take over the data of Xylocopa, or go back (move/cli.py)
+if [ "${1:-}" = "move" ]; then
+    shift
+    exec python3 -I "$PROJECT_DIR/move/cli.py" "$@"
+fi
 
 # Ensure pm2 is available
 if ! command -v pm2 >/dev/null 2>&1; then
@@ -65,7 +71,7 @@ case "${1:-}" in
         echo "Follow the instructions above if prompted."
         ;;
     *)
-        echo "Usage: tidier {start|stop|restart|status|logs|kill|startup}"
+        echo "Usage: tidier {start|stop|restart|status|logs|kill|startup|move}"
         echo ""
         echo "Commands:"
         echo "  start    Start backend and frontend"
@@ -75,6 +81,7 @@ case "${1:-}" in
         echo "  logs     Tail logs (backend|frontend|all)"
         echo "  kill     Force-kill all Tidier processes"
         echo "  startup  Enable auto-start on boot (pm2 startup)"
+        echo "  move     Take over the data of Xylocopa (check|run|back|remove-old)"
         exit 1
         ;;
 esac
