@@ -29,7 +29,8 @@ from models import (
 from agent_dispatcher import ACTIVE_STATUSES, ALIVE_STATUSES, TERMINAL_STATUSES
 from plat import platform as _platform
 from outside_changes import HOOK_ARGUMENTS
-from project_programs import require_allowed
+from project_programs import AGENT_SETTINGS, require_allowed
+from project_scaffolder import link_out_of_project
 from settings_file import update_json
 from schemas import (
     AgentBrief, AgentCreate, AgentInsightSuggestionOut, AgentOut,
@@ -316,6 +317,9 @@ def _write_agent_hooks_config(project_path: str, approve_mcp_servers: bool = Fal
     without its own dialog. Only for a project whose programs the user has
     allowed (project_programs.py).
     """
+    if link_out_of_project(project_path, AGENT_SETTINGS):
+        logger.warning("No hooks written in %s: %s is a link out of the project", project_path, AGENT_SETTINGS)
+        return  # require_allowed() refuses every launch here
     own_hooks = _agent_hooks()
 
     def change(settings: dict):
@@ -330,7 +334,7 @@ def _write_agent_hooks_config(project_path: str, approve_mcp_servers: bool = Fal
             settings["enableAllProjectMcpServers"] = True
         return approve or hooks != before
 
-    update_json(os.path.join(project_path, ".claude", "settings.local.json"), change)
+    update_json(os.path.join(project_path, AGENT_SETTINGS), change)
 
 
 def _write_mcp_config(project_path: str):
@@ -353,6 +357,10 @@ def _write_mcp_config(project_path: str):
 
     mcp_server_path = os.path.join(xylocopa_root, "orchestrator", "mcp_server.py")
     if not os.path.isfile(mcp_server_path):
+        return
+
+    if link_out_of_project(project_path, ".mcp.json"):
+        logger.warning("No MCP entry written in %s: .mcp.json is a link out of the project", project_path)
         return
 
     own_entry = {"command": "python3", "args": [mcp_server_path]}
