@@ -322,6 +322,20 @@ describe("InboxCard errors", () => {
     expect(screen.getByText("Login")).toBeInTheDocument();
   });
 
+  it("is out of sight while the task starts, and can be edited if that failed", async () => {
+    let fail;
+    dispatchTask.mockImplementation(() => new Promise((_, reject) => { fail = reject; }));
+    await showList({ open: true });
+    await act(async () => fireEvent.click(screen.getByTitle("Start task")));
+    expect(screen.queryByRole("button", { name: /Login/ })).toBeNull();
+
+    await act(async () => fail(new Error("Project is at capacity")));
+    expect(editor().innerText).toBe("old text");
+    await type("old text, longer");
+    await leaveEditor();
+    expect(task.description).toBe("old text, longer");
+  });
+
   it("shows the message of a failed dictation", async () => {
     await showList({ open: true });
     act(() => useVoiceRecorder.mock.lastCall[0].onError("Transcription failed — try again."));

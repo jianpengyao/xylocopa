@@ -466,10 +466,9 @@ export default memo(function InboxCard({ task, selecting, selected, onToggle, on
   // collapsed preview: draft text if editing, otherwise server text
   const preview = descText || null;
 
-  if (dispatching) return null;
-
   return (
-    <div className="relative" data-popup-bounds>
+    // Hidden, not removed, while the task starts: its text is set and read directly in the page.
+    <div className="relative" data-popup-bounds hidden={dispatching}>
       <CardShell taskId={task.id} expanded={expanded} selecting={selecting} selected={selected}>
         <div
           className={`flex items-start gap-3 px-5 cursor-pointer transition-[padding] duration-400 ease-[cubic-bezier(0.22,1.15,0.36,1)] ${
