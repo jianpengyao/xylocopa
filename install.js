@@ -65,6 +65,7 @@ function ask(question, defaultVal) {
     });
     rl.on('SIGINT', () => process.exit(130));
     rl.on('close', () => {
+      if (process.stdin.readableEnded && !nobody) console.log();
       nobody = process.stdin.readableEnded;
       resolve(defaultVal || '');
     });

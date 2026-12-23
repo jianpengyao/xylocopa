@@ -136,7 +136,8 @@ case "$CMD" in
         ;;
     startup)
         "$SCRIPT_DIR/heal-venv.sh" || echo "heal-venv: continuing despite errors"
-        pm2 start "$ECOSYSTEM" 2>/dev/null || true
+        # Only if it isn't running: pm2 would restart it
+        curl -sf "http://localhost:${PORT}/api/health" >/dev/null 2>&1 || pm2 start "$ECOSYSTEM" 2>/dev/null || true
         _save_list
         if systemctl is-enabled "pm2-$(id -un)" >/dev/null 2>&1; then
             echo "pm2 already starts with this computer, and Tidier with it."
