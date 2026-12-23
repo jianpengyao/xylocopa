@@ -279,6 +279,30 @@ async def test_old_gap_waits_for_a_hook_and_is_read_once(loop, monkeypatch):
 
 
 @pytest.mark.anyio
+@pytest.mark.parametrize("entries", [
+    [_entry("system", "n1", 60, subtype="informational", content="Remote Control disconnected")],
+    [_entry("system", "n1", 60, subtype="local_command", content="<local-command-stdout>Kept model as Opus</local-command-stdout>")],
+    [_user("n1", "<bash-input>ls</bash-input>", 60), _user("n2", "<bash-stdout>x</bash-stdout><bash-stderr></bash-stderr>", 61)],
+])
+async def test_agent_that_did_nothing_stays_as_it_is(loop, entries):
+    loop.write(*END)
+    loop.start()
+    await loop.until(lambda: loop.pushes)
+    await loop.polls(1)
+    before = loop.agent()
+    loop.write(*entries)
+    await loop.polls()
+    after = loop.agent()
+    assert after.status == AgentStatus.IDLE
+    assert (after.last_message_preview, after.last_message_at) == ("FINAL ANSWER", before.last_message_at)
+
+    # Nor does it hide an answer whose hook was lost.
+    loop.write(_user("u2", "and this", 70), _text("a2", "SECOND ANSWER", 80), _stop("s2", 81))
+    await loop.until(lambda: len(loop.pushes) == 2)
+    assert loop.chat()[-1] == "SECOND ANSWER"
+
+
+@pytest.mark.anyio
 async def test_open_question_is_notified_once(loop):
     """After a restart the import can start before a question that is known."""
     ask = _tool("q1", 5, name="AskUserQuestion", questions=[{"question": "Which one?", "options": []}])
@@ -288,7 +312,7 @@ async def test_open_question_is_notified_once(loop):
     assert loop.pushes == ["[interactive cards] Which one?"]
 
     loop.ctx().last_turn_count = 0
-    loop.write(_user("u2", "never mind", 9))
+    loop.write(_user("u2", "never mind", 9), _tool("t2", 10))
     await loop.until(lambda: len(loop.chat(MessageRole.USER)) == 2)
     await loop.polls(1)
     assert len(loop.pushes) == 1
@@ -342,7 +366,7 @@ async def test_rotation_uses_the_count_of_its_caller(loop, counts):
     from sync_engine import count_usage
     loop.write(_answer("a1", "FINAL ANSWER", 10, input_tokens=7, output_tokens=5), END[1])
     loop.start()
-    await loop.until(lambda: loop.pushes)
+    await loop.until(lambda: loop.get(CCSession, "s1").total_output_tokens == 5)
     loop.write(_answer("a2", "one more", 20, input_tokens=1, output_tokens=2))
     await count_usage(loop.ctx())
     counts.clear()
@@ -372,6 +396,38 @@ async def test_rotation_during_the_count_has_the_last_word(loop, counts):
     await drain
     assert loop.get(CCSession, "s1").end_reason == "rotation"
     assert loop.get(CCSession, "s1").total_output_tokens == 2
+
+
+@pytest.mark.anyio
+async def test_tokens_are_recorded_if_the_agent_is_stopped_during_the_count(loop, counts):
+    loop.write(_answer("a1", "FINAL ANSWER", 10, output_tokens=5), END[1])
+    loop.start()
+    await loop.until(lambda: loop.pushes and counts)
+    await loop.stop()
+    assert loop.get(CCSession, "s1").total_output_tokens == 0
+    await loop.until(lambda: loop.get(CCSession, "s1").total_output_tokens == 5)
+
+
+@pytest.mark.anyio
+async def test_a_slow_count_does_not_replace_a_later_one(loop, monkeypatch):
+    import session_history
+    from sync_engine import count_usage, counted_usage
+    waits = [0.3, 0]
+
+    def _count(path):
+        wait = waits.pop(0)
+        time.sleep(wait)
+        return {"output": wait}
+    monkeypatch.setattr(session_history, "sum_jsonl_usage", _count)
+    loop.start()
+    await loop.polls(1)
+    ctx = loop.ctx()
+    slow = asyncio.ensure_future(count_usage(ctx))
+    await asyncio.sleep(0.1)
+    loop.write(_tool("t2", 3))
+    assert await count_usage(ctx) == {"output": 0}
+    assert await slow == {"output": 0.3}
+    assert counted_usage(ctx, ctx.jsonl_path) == {"output": 0}
 
 
 def test_memory_of_a_big_transcript_is_given_back(monkeypatch, tmp_path):

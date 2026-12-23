@@ -106,7 +106,8 @@ async def count_usage(ctx: SyncContext) -> dict:
         except OSError:
             size = -1
         totals = await asyncio.to_thread(sum_jsonl_usage, ctx.jsonl_path)
-        ctx.usage = (size, totals)
+        if counted_usage(ctx, ctx.jsonl_path) is None:  # else a later count was faster
+            ctx.usage = (size, totals)
     return totals
 
 
@@ -234,6 +235,9 @@ def _belongs_to_hook(ctx: SyncContext, turns) -> bool:
     that is written later can change the result:
     - There is nothing new at the end. Gaps further up wait for a hook, since
       their old turns would land at the bottom of the chat.
+    - The agent did nothing: a notice ("Remote Control disconnected"), or a
+      `!command` that the user typed in the terminal. A resting agent would
+      show it in place of its answer, or as EXECUTING.
     - The last turn is text. More text would become part of it, but the import
       never goes back to a turn, so the rest would be missing in the chat.
     - A turn ended and the next one already runs: importing the end would set
@@ -255,7 +259,7 @@ def _belongs_to_hook(ctx: SyncContext, turns) -> bool:
             break
         if not _is_unimported_turn(turn[0], turn[4]):
             new.append(turn)
-    if not new:
+    if not any(turn[0] == "assistant" or turn[4] in ("stop_hook", "interrupt", "rate_limit") for turn in new):
         return True
 
     later = []  # turns after the last end of a turn
@@ -740,20 +744,22 @@ def _handle_streaming_update(ad, ctx: SyncContext, turns, current_size) -> str:
     return "turn_updated"
 
 
-async def _record_usage(db, ctx: SyncContext, agent, turns, new_turns):
+async def _record_usage(ctx: SyncContext, turns, new_turns):
     """cc_sessions live-event bookkeeping after an import.
 
     Best-effort — wrapped in a broad try/except since this is a side-table.
-    Skipped silently if the writer module isn't importable yet.
+    Skipped silently if the writer module isn't importable yet. It has its own
+    DB session, because it goes on when the sync task is cancelled.
     """
+    db = SessionLocal()
     try:
         import cc_session_writer as _ccw
 
         _cc_totals = await count_usage(ctx)
         # The session may have rotated during the count. Its row has the
         # final totals and its end then (_rotate_agent_session).
-        db.refresh(agent)
-        if agent.session_id not in (None, ctx.session_id):
+        agent = db.get(Agent, ctx.agent_id)
+        if not agent or agent.session_id not in (None, ctx.session_id):
             return
 
         # Determine started_at from the first turn's timestamp
@@ -813,6 +819,8 @@ async def _record_usage(db, ctx: SyncContext, agent, turns, new_turns):
             "cc_session bookkeeping failed for agent %s",
             ctx.agent_id[:8], exc_info=True,
         )
+    finally:
+        db.close()
 
 
 # ---------------------------------------------------------------------------
@@ -1399,9 +1407,10 @@ async def sync_import_new_turns(ad, ctx: SyncContext, hook: bool = True):
                 logger.debug("asset_index schedule failed", exc_info=True)
 
         # Last, because it reads the whole file: neither the chat nor the push
-        # waits for it. The snapshot below shows its totals.
+        # waits for it. The snapshot below shows its totals. Nobody would count
+        # again for an agent that is stopped meanwhile, so it isn't cancelled.
         if _actually_inserted > 0:
-            await _record_usage(db, ctx, agent, turns, new_turns)
+            await asyncio.shield(_record_usage(ctx, turns, new_turns))
 
             # Push an updated token-budget snapshot whenever a new assistant
             # turn lands — its `usage` block is what context_usage reads.
