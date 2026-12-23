@@ -83,7 +83,7 @@ export default function WebAppPreview({ project, path, src: directSrc, filename,
         if (!cancelled) setSrc(previewUrl(token, project, path));
       })
       .catch((e) => {
-        if (!cancelled) setError(e.message || "Failed to start preview");
+        if (!cancelled) setError(e.message || "Couldn't start the preview");
       });
     return () => { cancelled = true; };
   }, [project, path, directSrc]);
@@ -160,7 +160,7 @@ export default function WebAppPreview({ project, path, src: directSrc, filename,
         <button
           type="button"
           onClick={() => setShowConsole((v) => !v)}
-          title="Toggle console"
+          title="Console"
           className={`relative p-1.5 rounded hover:bg-hover transition-colors ${showConsole ? "text-accent" : "text-dim hover:text-label"}`}
         >
           <svg className="w-4 h-4" fill="none" stroke="currentColor" strokeWidth={2} viewBox="0 0 24 24">
@@ -176,7 +176,7 @@ export default function WebAppPreview({ project, path, src: directSrc, filename,
           <button
             type="button"
             onClick={onMinimize}
-            title="Minimize — keeps the app running"
+            title="Minimize (the app keeps running)"
             className="p-1.5 rounded hover:bg-hover transition-colors text-dim hover:text-label"
           >
             <svg className="w-4 h-4" fill="none" stroke="currentColor" strokeWidth={2} viewBox="0 0 24 24">

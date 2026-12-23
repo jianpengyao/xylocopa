@@ -65,10 +65,10 @@ function BookmarkRow({ projectName, item, onOpen, isPendingDelete, onTogglePendi
     try {
       const updated = await updateBookmark(projectName, item.message_id, next);
       onPatched?.(item.message_id, updated);
-      toast.success(next ? "Bookmark title saved" : "Reverted to AI summary");
+      toast.success(next ? "Bookmark title saved" : "Back to the summary");
       setEditing(false);
     } catch (err) {
-      toast.error(err?.message || "Failed to save");
+      toast.error(err?.message || "Couldn't save");
     } finally {
       setSaving(false);
     }
@@ -123,7 +123,7 @@ function BookmarkRow({ projectName, item, onOpen, isPendingDelete, onTogglePendi
                       taRef.current?.blur();
                     }
                   }}
-                  placeholder="Title — leave empty to use AI summary"
+                  placeholder="Title (leave empty for the summary)"
                   rows={Math.min(6, Math.max(1, draft.split("\n").length))}
                   disabled={saving}
                   className="w-full bg-input rounded-md px-2 py-0.5 text-[13px] leading-snug font-medium text-heading resize-none outline-none focus:ring-2 focus:ring-accent disabled:opacity-60"
@@ -224,7 +224,7 @@ export default function BookmarksSection({ projectName, items, pendingDeletes, o
             <FluentEmoji char="📌" size={28} />
           </div>
           <p className="text-sm text-dim">No bookmarks yet</p>
-          <p className="text-xs text-faint mt-1">Double-tap any message to save it</p>
+          <p className="text-xs text-faint mt-1">Double-tap a message, then tap the bookmark</p>
         </div>
       </div>
     );

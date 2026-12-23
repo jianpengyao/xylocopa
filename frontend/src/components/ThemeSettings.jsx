@@ -86,8 +86,8 @@ export default function ThemeSettings({ theme }) {
     <section className="rounded-xl bg-surface shadow-card p-4">
       <h3 className="text-sm font-medium text-heading">Theme</h3>
       <p className="text-xs text-dim mt-1 leading-relaxed">
-        Picking a palette also switches to its light/dark base. The sun/moon
-        button in page headers flips between your chosen light and dark palettes.
+        Picking one also switches to light or dark. The sun or moon button on top
+        of a page switches between the light and the dark one you picked.
       </p>
 
       <div className="grid grid-cols-2 sm:grid-cols-4 gap-2 mt-3">
@@ -133,7 +133,7 @@ export default function ThemeSettings({ theme }) {
           Customize
           {activeName && (
             <span className="font-normal text-faint">
-              — showing {activeName}; edits save as Custom
+              ({activeName}, changes are saved as Custom)
             </span>
           )}
         </button>

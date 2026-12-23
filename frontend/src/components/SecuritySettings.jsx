@@ -104,7 +104,7 @@ function protectionErrorText(err) {
       ? err.message
       : "Too many failed attempts. Try again later.";
   }
-  return err?.message || "Could not change password protection";
+  return err?.message || "Couldn't change password protection";
 }
 
 /**
@@ -183,11 +183,11 @@ function PasswordProtectionCard({ protectionOn, settings, onChanged }) {
           <h3 className="text-sm font-medium text-heading">Password protection</h3>
           {protectionOn ? (
             <p className="text-xs text-dim mt-1 leading-relaxed">
-              Password protection is on (DISABLE_AUTH=0) — every device needs the password.
+              Every device needs the password.
             </p>
           ) : (
             <p className="text-xs text-amber-600 dark:text-amber-400 mt-1 leading-relaxed">
-              Password protection is off on this server (DISABLE_AUTH=1). Settings below take effect when it is turned on.
+              Anyone who can reach this server gets in. The settings below only work with a password.
             </p>
           )}
         </div>
@@ -310,7 +310,7 @@ export default function SecuritySettings() {
       setSettings(await fetchAuthSettings());
       setSettingsError("");
     } catch (err) {
-      setSettingsError(err.message || "Could not load security settings");
+      setSettingsError(err.message || "Couldn't load the security settings");
     }
   }, []);
 
@@ -328,7 +328,7 @@ export default function SecuritySettings() {
       setSessions(Array.isArray(r?.sessions) ? r.sessions : []);
       setSessionsError("");
     } catch (err) {
-      setSessionsError(err.message || "Could not load devices");
+      setSessionsError(err.message || "Couldn't load the devices");
     }
   }, []);
 
@@ -395,7 +395,7 @@ export default function SecuritySettings() {
       // AuthGuard's idleTimeoutMinutes drives the activity signal.
       refresh().catch(() => {});
     } catch (err) {
-      setSettingsError(err.message || "Could not save the idle timeout");
+      setSettingsError(err.message || "Couldn't save the idle timeout");
     } finally {
       setSavingIdle(false);
     }
@@ -410,7 +410,7 @@ export default function SecuritySettings() {
         return;
       }
     } catch (err) {
-      setSessionsError(err.message || "Could not sign that device out");
+      setSessionsError(err.message || "Couldn't sign that device out");
     } finally {
       setBusy(null);
     }
@@ -423,7 +423,7 @@ export default function SecuritySettings() {
       const r = await revokeOtherSessions();
       toast.success(r?.revoked ? `Signed out ${r.revoked} other device${r.revoked === 1 ? "" : "s"}` : "No other devices signed in");
     } catch (err) {
-      setSessionsError(err.message || "Could not sign out other devices");
+      setSessionsError(err.message || "Couldn't sign out other devices");
     } finally {
       setBusy(null);
     }
@@ -450,11 +450,11 @@ export default function SecuritySettings() {
       setCurrentPw("");
       setNewPw("");
       setConfirmPw("");
-      toast.success("Password changed — other devices signed out");
+      toast.success("Password changed. Other devices are signed out.");
       refresh().catch(() => {});
       loadSessions();
     } catch (err) {
-      setPwError(err.message || "Could not change the password");
+      setPwError(err.message || "Couldn't change the password");
     } finally {
       setPwBusy(false);
     }
@@ -497,7 +497,7 @@ export default function SecuritySettings() {
             <div className="min-w-0">
               <h3 className="text-sm font-medium text-heading">Lock after inactivity</h3>
               <p className="text-xs text-dim mt-1 leading-relaxed">
-                A device with no taps or keystrokes for this long must enter the password again.
+                Asks for the password again when a device was not used for this long.
               </p>
             </div>
             <select
@@ -520,10 +520,9 @@ export default function SecuritySettings() {
         <div className="rounded-xl bg-surface shadow-card p-4">
           <h3 className="text-sm font-medium text-heading">Signed-in devices</h3>
           <p className="text-xs text-dim mt-1 leading-relaxed">
-            A locked device keeps its notifications. Revoking or signing out a
-            device stops them; they come back when it signs in again.
+            A locked device still gets notifications. A signed-out one doesn't.
           </p>
-          {sessions === null && !sessionsError && <p className="text-xs text-faint mt-2">Loading...</p>}
+          {sessions === null && !sessionsError && <p className="text-xs text-faint mt-2">Loading…</p>}
           {sessions !== null && sessions.length === 0 && (
             <p className="text-xs text-dim mt-2">No signed-in devices.</p>
           )}
@@ -554,7 +553,7 @@ export default function SecuritySettings() {
                       disabled={busy !== null}
                       className={smallButtonClass}
                     >
-                      {busy === s.id ? "Revoking…" : "Revoke"}
+                      {busy === s.id ? "Signing out…" : "Sign out"}
                     </button>
                   )}
                 </li>
@@ -605,7 +604,7 @@ export default function SecuritySettings() {
                 className={inputClass}
               />
               {pwError && <p className="text-xs text-danger">{pwError}</p>}
-              <p className="text-[11px] text-dim">Every other device is signed out; this one stays signed in.</p>
+              <p className="text-[11px] text-dim">Every other device is signed out. This one stays signed in.</p>
               <button
                 type="submit"
                 disabled={pwBusy || !currentPw || !newPw || !confirmPw}
@@ -628,7 +627,7 @@ export default function SecuritySettings() {
           <div className="rounded-xl bg-surface shadow-card p-4 flex items-center justify-between gap-4">
             <div className="min-w-0">
               <h3 className="text-sm font-medium text-heading">Sign out this device</h3>
-              <p className="text-xs text-dim mt-1">Ends this session and clears cached thumbnails.</p>
+              <p className="text-xs text-dim mt-1">Also deletes the thumbnails saved here.</p>
             </div>
             <button
               type="button"

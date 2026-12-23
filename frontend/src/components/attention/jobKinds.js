@@ -166,8 +166,8 @@ const SIGNAL_LABELS = {
   "agent.unread_count": "unread count",
   "agent.last_message_at": "agent activity",
   "agent.last_message_preview": "latest message",
-  "agent.is_generating": "agent generating",
-  "agent.has_pending_suggestions": "pending insights",
+  "agent.is_generating": "agent working",
+  "agent.has_pending_suggestions": "new lessons",
   "agent.context_percent": "context usage",
   "task.status": "task status",
   "task.attempt_number": "retry count",
@@ -198,7 +198,7 @@ export function describeAction(job) {
     case "notify": return "notify me";
     case "message_agent": return "message the agent";
     case "dispatch_task":
-      return job.action_config?.dispatch ? "dispatch a task" : "file a task";
+      return job.action_config?.dispatch ? "start a task" : "save a task";
     case "run_prompt": return "summarize and notify";
     default: return job?.action_type || "";
   }

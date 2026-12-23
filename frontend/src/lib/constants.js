@@ -206,10 +206,16 @@ export const TASK_STATUS_TEXT_COLORS = {
 export const TASK_PERSPECTIVE_TABS = [
   { key: "INBOX", label: "Inbox" },
   { key: "PLANNING", label: "Planning" },
-  { key: "EXECUTING", label: "Executing" },
+  { key: "EXECUTING", label: "Working" },
   { key: "REVIEW", label: "Review" },
   { key: "DONE", label: "Done" },
 ];
+
+/** What a question before cancelling a task has to add: the server then removes its worktree, too. */
+export const worktreeLoss = (task) =>
+  task.worktree_name && (task.attempt_number > 1 || !["INBOX", "PLANNING", "PENDING"].includes(task.status))
+    ? " Its worktree and branch are deleted, too, unless there are uncommitted changes."
+    : "";
 
 // ---- Agent helpers ----
 

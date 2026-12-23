@@ -17,7 +17,7 @@ const STATUS_HEX = {
 const STATUS_LABEL = {
   STARTING: "Starting",
   IDLE: "Idle",
-  EXECUTING: "Executing",
+  EXECUTING: "Working",
   ERROR: "Error",
   STOPPED: "Stopped",
 };
@@ -40,16 +40,16 @@ const TASK_STATUS_HEX = {
 const TASK_STATUS_LABEL = {
   INBOX: "Inbox",
   PLANNING: "Planning",
-  PENDING: "Pending",
-  EXECUTING: "Running",
+  PENDING: "Waiting",
+  EXECUTING: "Working",
   REVIEW: "Review",
   MERGING: "Merging",
   CONFLICT: "Conflict",
   COMPLETE: "Done",
   REJECTED: "Rejected",
-  CANCELLED: "Cancelled",
+  CANCELLED: "Dropped",
   FAILED: "Failed",
-  TIMEOUT: "Timeout",
+  TIMEOUT: "Timed out",
 };
 
 function buildTree(agents) {
@@ -252,7 +252,7 @@ export default function TaskGraphSection({ projectName, visible }) {
       setAgentTaskMap(taskMap);
       setError(null);
     } catch (err) {
-      setError(err.message || "Failed to load task graph");
+      setError(err.message || "Couldn't load the graph");
     } finally {
       setInitialized(true);
     }
@@ -270,7 +270,7 @@ export default function TaskGraphSection({ projectName, visible }) {
   if (!initialized) {
     return (
       <div className="py-8 text-center">
-        <span className="text-dim text-sm animate-pulse">Loading graph...</span>
+        <span className="text-dim text-sm animate-pulse">Loading graph…</span>
       </div>
     );
   }
@@ -292,7 +292,7 @@ export default function TaskGraphSection({ projectName, visible }) {
   if (roots.length === 0) {
     return (
       <div className="py-8 text-center text-faint text-sm">
-        No agents in this project
+        No chats in this project yet
       </div>
     );
   }

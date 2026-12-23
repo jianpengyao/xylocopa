@@ -35,11 +35,11 @@ async function wait() {
   closed.mockClear();
 }
 const isOpen = () => !!text();
-const text = () => screen.queryByPlaceholderText("Describe what needs to be done...");
+const text = () => screen.queryByPlaceholderText("What should get done?");
 const type = (value) => act(async () => fireEvent.change(text(), { target: { value } }));
 const click = (element) => act(async () => fireEvent.click(element));
-const launch = () => click(screen.getByTitle(/^Launch agent/));
-const saveButton = () => screen.getByTitle("Save to inbox & close");
+const launch = () => click(screen.getByTitle(/^Start now/));
+const saveButton = () => screen.getByTitle("Save for later");
 const tapBeside = () => click(document.querySelector("[data-overlay] > div"));
 const attach = (name, type = "text/plain") => act(async () => {
   fireEvent.change(document.querySelector("input[type=file]"), { target: { files: [new File(["x"], name, { type })] } });
@@ -89,7 +89,7 @@ describe("launching an agent from the New Task sheet", () => {
     await launch();
     await wait();
     expect(isOpen()).toBe(false);
-    expect(screen.getByText(/^Launch failed: Failed to fetch/)).toHaveTextContent("New Task");
+    expect(screen.getByText(/^Couldn't start: Failed to fetch/)).toHaveTextContent("when you tap +");
 
     await openSheet();
     expect(text()).toHaveValue("fix the login");
@@ -147,7 +147,7 @@ describe("launching an agent from the New Task sheet", () => {
     await type("fix the login");
     await launch();
     await wait();
-    expect(screen.getByText(/^Launch failed: Project is at capacity/)).toHaveTextContent("inbox");
+    expect(screen.getByText(/^Couldn't start: Project is at capacity/)).toHaveTextContent("Inbox");
     await openSheet();
     expect(text()).toHaveValue("");
   });

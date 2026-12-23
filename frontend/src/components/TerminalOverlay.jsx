@@ -45,7 +45,7 @@ import { useAuth } from "../contexts/AuthContext";
 import { bufferText, parseOsc52, writeClipboard } from "../lib/terminalClipboard";
 import { APP_SLUG } from "../lib/brand";
 
-const SESSION_ENDED_MSG = "Session locked — sign in again";
+const SESSION_ENDED_MSG = "Locked. Sign in again.";
 
 const TERM_FONT =
   "ui-monospace, SFMono-Regular, Menlo, Consolas, 'Liberation Mono', monospace";
@@ -58,12 +58,12 @@ const COPY_DEDUPE_MS = 1500;
 const CLIP_TITLES = {
   copied: "Copied to clipboard",
   pending: "Copy from terminal",
-  failed: "Couldn't copy — select the text below",
+  failed: "Couldn't copy. Select the text below.",
   pasted: "Pasted",
-  "paste-held": "Waiting for the connection — the paste goes in once it's back",
-  "paste-dropped": "Not connected — nothing was pasted",
-  "paste-empty": "Nothing to paste — the clipboard has no text",
-  "paste-failed": "Can't read the clipboard — tap Paste again, then confirm the system's Paste prompt",
+  "paste-held": "Waiting for the connection. The text goes in once it's back.",
+  "paste-dropped": "Not connected. Nothing was pasted.",
+  "paste-empty": "Nothing to paste. The clipboard has no text.",
+  "paste-failed": "Can't read the clipboard. Tap Paste again, then confirm the system's Paste prompt.",
 };
 const PASTE_STATES = new Set(["paste-held", "paste-dropped", "paste-empty", "paste-failed"]);
 const PASTED_BAR_MS = 1500;
@@ -714,7 +714,7 @@ export default function TerminalOverlay({ agentId, agentName, shell = false, onC
         <button
           type="button"
           onClick={onClose}
-          title="Close (detach — session keeps running)"
+          title="Close (it keeps running)"
           className="w-8 h-8 flex items-center justify-center rounded-lg text-dim hover:text-heading hover:bg-hover transition-colors"
         >
           <ArrowLeft className="w-4.5 h-4.5" strokeWidth={2} />
@@ -744,7 +744,7 @@ export default function TerminalOverlay({ agentId, agentName, shell = false, onC
           <TextSelect className="w-4 h-4" strokeWidth={2} />
         </button>
         <div className="text-[10px] text-faint pr-1 text-right shrink-0">
-          close = detach only
+          keeps running if closed
         </div>
       </div>
 
@@ -842,7 +842,7 @@ export default function TerminalOverlay({ agentId, agentName, shell = false, onC
                 {status === "error"
                   ? errMsg || "Connection error"
                   : status === "exited"
-                    ? "tmux client detached"
+                    ? "Terminal closed here"
                     : "Connection lost"}
               </div>
               <button

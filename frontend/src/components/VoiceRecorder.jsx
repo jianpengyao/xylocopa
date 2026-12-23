@@ -17,7 +17,7 @@ export default function VoiceRecorder({
         type="button"
         onClick={onToggle}
         disabled={busy}
-        title={refining ? "Refining..." : recording ? "Stop recording" : "Start voice input"}
+        title={refining ? "Refining…" : recording ? "Stop recording" : "Start voice input"}
         className={`shrink-0 w-10 h-10 rounded-full flex items-center justify-center transition-colors ${className} ${
           recording
             ? "bg-red-500 hover:bg-red-600 text-white"

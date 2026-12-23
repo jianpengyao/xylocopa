@@ -347,7 +347,7 @@ function linkifyAgentIds(text, keyPrefix) {
           e.stopPropagation();
           navigator.clipboard.writeText(agentId).catch(() => console.warn("Clipboard write failed"));
         }}
-        title="Click to open, double-tap to copy"
+        title="Tap to open, double-tap to copy"
       >
         {agentId}
       </a>

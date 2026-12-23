@@ -350,7 +350,7 @@ describe("an undelivered message", () => {
     await attach("plan.txt");
     const request = reply();
     api.sendMessage.mockImplementationOnce(() => request.promise);
-    await press(screen.getByTitle("Schedule message for later"));
+    await press(screen.getByTitle("Send later"));
     await press(screen.getByText("Tomorrow"));
     expect(api.sendMessage).toHaveBeenCalledWith(A, "tomorrow, please\n[Attached file: /uploads/plan.txt]",
       { scheduled_at: expect.any(String) });
@@ -375,7 +375,7 @@ describe("the edit of a queued message", () => {
     server.queue[A] = [queued("use the big model")];
     await open(A);
     await act(async () => fireEvent.doubleClick(screen.getByText("use the big model").closest(".rounded-2xl")));
-    await press(screen.getByTitle("Modify"));
+    await press(screen.getByTitle("Edit"));
     type(text);
   }
 

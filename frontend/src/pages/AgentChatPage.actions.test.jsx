@@ -136,7 +136,7 @@ describe("a question of the agent", () => {
     refuse("POST /api/agents/a1/answer");
     await open();
     await tap(option("Left"));
-    expect(screen.getByText("Failed to send answer: tmux is gone")).toBeInTheDocument();
+    expect(screen.getByText("Couldn't send the answer: tmux is gone")).toBeInTheDocument();
     expect(option("Left")).toBeEnabled();
   });
 
@@ -202,13 +202,13 @@ describe("the head of the chat", () => {
 
   it("sets the agent aside, and brings it back", async () => {
     await open();
-    await tap(button("Defer (hide until later)"));
+    await tap(button("Set aside"));
     await tap(button(/^Tomorrow/));
     expect(new Date(agent.deferred_to).getTime()).toBeGreaterThan(Date.now());
     await tap(button(/^Hidden until/));
     await tap(button(/^Clear|^Remove/));
     expect(agent.deferred_to).toBeNull();
-    expect(button("Defer (hide until later)")).toBeInTheDocument();
+    expect(button("Set aside")).toBeInTheDocument();
   });
 
   it("still shows until when the agent is set aside if another time couldn't be saved", async () => {
@@ -218,7 +218,7 @@ describe("the head of the chat", () => {
     refuse("PUT /api/agents/a1", "database is locked");
     await tap(button(/^Hidden until/));
     await tap(button(/^Tomorrow/));
-    expect(screen.getByText("Failed to defer agent: database is locked")).toBeInTheDocument();
+    expect(screen.getByText("Couldn't set it aside: database is locked")).toBeInTheDocument();
     expect(button(/^Hidden until/).title).toBe(before);
   });
 
@@ -229,7 +229,7 @@ describe("the head of the chat", () => {
     expect(screen.getByText("Notifications muted for this agent")).toBeInTheDocument();
     refuse("PUT /api/agents/a1", "database is locked");
     await tap(button("Unmute notifications"));
-    expect(screen.getByText("Failed to save mute setting: database is locked")).toBeInTheDocument();
+    expect(screen.getByText("Couldn't mute or unmute: database is locked")).toBeInTheDocument();
     expect(screen.queryByText("Notifications enabled for this agent")).toBeNull();
     expect(button("Unmute notifications")).toBeInTheDocument();
   });
@@ -240,7 +240,7 @@ describe("the head of the chat", () => {
     expect(button("Unstar session")).toBeInTheDocument();
     refuse("DELETE /api/projects/demo/sessions/s1/star", "no");
     await tap(button("Unstar session"));
-    expect(screen.getByText("Failed to update star: no")).toBeInTheDocument();
+    expect(screen.getByText("Couldn't change the star: no")).toBeInTheDocument();
     expect(button("Unstar session")).toBeInTheDocument();
   });
 

@@ -260,10 +260,10 @@ function OrbAttentionButton() {
     : jobCount > 0 ? String(jobCount) : null;
 
   const label = hasUnread
-    ? `Assistant — ${total} unread message${total === 1 ? "" : "s"}, tap to open, long-press for split screen`
+    ? `Assistant: ${total} unread message${total === 1 ? "" : "s"}. Tap to open, long-press for split screen`
     : jobCount > 0
-      ? `Assistant — ${jobCount} pending job${jobCount === 1 ? "" : "s"}`
-      : "Assistant — tap to chat, long-press for split screen";
+      ? `Assistant: ${jobCount} pending job${jobCount === 1 ? "" : "s"}`
+      : "Assistant. Tap to chat, long-press for split screen";
 
   return (
     <>

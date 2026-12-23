@@ -255,7 +255,7 @@ describe("offline page probing", () => {
     await flush();
     expect(page.location.reload).toHaveBeenCalledTimes(1);
     expect(window.sessionStorage.getItem(FLAG)).toBe("1");
-    expect(page.msg()).toBe("Server reachable — loading the app…");
+    expect(page.msg()).toBe("The server is back. Loading the app…");
     // No background probing while the reload is pending.
     await advance(19000);
     expect(page.calls).toHaveLength(1);

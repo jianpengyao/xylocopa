@@ -128,12 +128,12 @@ const AgentRow = memo(function AgentRow({
             <div className="shrink-0 flex items-center gap-1.5">
               {agent.insight_status === "generating" && !agent.has_pending_suggestions && (
                 <span className="inline-flex items-center text-[10px] font-semibold px-1.5 py-px rounded-full bg-blue-500/15 text-blue-400 animate-pulse">
-                  generating
+                  writing lessons
                 </span>
               )}
               {agent.has_pending_suggestions && (
                 <span className="inline-flex items-center text-[10px] font-semibold px-1.5 py-px rounded-full bg-amber-500/15 text-amber-600 dark:text-amber-400">
-                  insights
+                  lessons
                 </span>
               )}
               {agent.unread_count > 0 && (

@@ -178,7 +178,7 @@ afterEach(() => {
 describe("this device", () => {
   it("turning protection on: signed in at once, auth mode flips without /login, socket returns with a ticket", async () => {
     renderApp();
-    expect(await screen.findByText(/Password protection is off on this server \(DISABLE_AUTH=1\)/)).toBeInTheDocument();
+    expect(await screen.findByText(/^Anyone who can reach this server gets in\. The settings/)).toBeInTheDocument();
     await waitFor(() => expect(sockets()).toHaveLength(1));
     const bare = sockets()[0];
     expect(bare.url).not.toContain("ticket=");
@@ -206,7 +206,7 @@ describe("this device", () => {
 
   it("a wrong password while turning on stores nothing and stays off", async () => {
     renderApp();
-    await screen.findByText(/Password protection is off on this server/);
+    await screen.findByText(/^Anyone who can reach this server gets in\. The settings/);
     await confirmSwitch("Turn on", "wrong-password");
     expect(await within(card()).findByRole("alert")).toHaveTextContent("Password is wrong");
     expect(server.authOff).toBe(true);
@@ -219,7 +219,7 @@ describe("this device", () => {
     server.tokens.add("tds_me");
     localStorage.setItem("cc-auth-token", "tds_me");
     renderApp();
-    expect(await screen.findByText(/Password protection is on \(DISABLE_AUTH=0\)/)).toBeInTheDocument();
+    expect(await screen.findByText("Every device needs the password.")).toBeInTheDocument();
     expect(screen.getByRole("button", { name: "Sign out" })).toBeInTheDocument();
     await waitFor(() => expect(sockets()).toHaveLength(1));
     const ticketed = sockets()[0];
@@ -243,7 +243,7 @@ describe("this device", () => {
     server.tokens.add("tds_me");
     localStorage.setItem("cc-auth-token", "tds_me");
     renderApp();
-    await screen.findByText(/Password protection is on \(DISABLE_AUTH=0\)/);
+    await screen.findByText("Every device needs the password.");
     await confirmSwitch("Turn off", "wrong-password");
     expect(await within(card()).findByRole("alert")).toHaveTextContent("Password is wrong");
     expect(server.authOff).toBe(false);
@@ -271,7 +271,7 @@ describe("other devices", () => {
     "booted with protection off: the server's 4001 (%s) on the bare socket lands on /login",
     async (reason) => {
       renderApp();
-      await screen.findByText(/Password protection is off on this server/);
+      await screen.findByText(/^Anyone who can reach this server gets in\. The settings/);
       await waitFor(() => expect(sockets()).toHaveLength(1));
       act(() => sockets()[0]._open());
       server.authOff = false; // turned on from another device

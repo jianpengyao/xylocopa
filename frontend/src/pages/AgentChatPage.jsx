@@ -287,7 +287,7 @@ function InsightsBubble({ insights }) {
         <svg className="w-4 h-4 text-accent shrink-0" fill="none" stroke="currentColor" strokeWidth={1.5} viewBox="0 0 24 24">
           <path strokeLinecap="round" strokeLinejoin="round" d="M9.663 17h4.673M12 3v1m6.364 1.636l-.707.707M21 12h-1M4 12H3m3.343-5.657l-.707-.707m2.828 9.9a5 5 0 117.072 0l-.548.547A3.374 3.374 0 0014 18.469V19a2 2 0 11-4 0v-.531c0-.895-.356-1.754-.988-2.386l-.548-.547z" />
         </svg>
-        <span className="text-xs text-label flex-1 min-w-0">Past Insights ({insights.length})</span>
+        <span className="text-xs text-label flex-1 min-w-0">Earlier lessons ({insights.length})</span>
         <svg className={`w-3 h-3 text-dim shrink-0 transition-transform ${expanded ? "rotate-180" : ""}`} fill="none" stroke="currentColor" strokeWidth={2} viewBox="0 0 24 24">
           <path strokeLinecap="round" d="m19 9-7 7-7-7" />
         </svg>
@@ -341,7 +341,7 @@ function QuestionBubble({ item, agentId, onAnswered }) {
       onAnswered?.();
     } catch (e) {
       console.error("Failed to answer:", e);
-      setSubmitError("Failed to send answer: " + (e.message || "Unknown error"));
+      setSubmitError("Couldn't send the answer: " + (e.message || "Unknown error"));
       setChosenIndices(prev => { const next = { ...prev }; delete next[qi]; return next; });
     } finally {
       setSubmittingQi(null);
@@ -402,13 +402,13 @@ function QuestionBubble({ item, agentId, onAnswered }) {
         let badgeText = null;
         let badgeClass = "";
         if (isDismissed) {
-          badgeText = "Dismissed";
+          badgeText = "Skipped";
           badgeClass = "danger-tint-15 text-danger";
         } else if (item.auto_approved) {
-          badgeText = "Auto-approved";
+          badgeText = "Allowed";
           badgeClass = "bg-elevated text-dim";
         } else if (answeredIdx != null) {
-          badgeText = "Choice Sent";
+          badgeText = "Answered";
           badgeClass = "accent-tint-15 text-accent";
         }
 
@@ -478,7 +478,7 @@ function QuestionBubble({ item, agentId, onAnswered }) {
             {submittingQi === qi && (
               <p className="text-xs text-dim mt-2 flex items-center gap-1.5">
                 <span className="inline-block w-1.5 h-1.5 rounded-full bg-accent animate-pulse" />
-                Sending answer...
+                Sending the answer…
               </p>
             )}
           </div>
@@ -559,10 +559,10 @@ function PermissionPromptBubble({ item, agentId, onAnswered }) {
   let badgeText = null;
   let badgeClass = "";
   if (isDismissed) {
-    badgeText = "Dismissed";
+    badgeText = "Skipped";
     badgeClass = "danger-tint-15 text-danger";
   } else if (item.auto_approved) {
-    badgeText = "Auto-approved";
+    badgeText = "Allowed";
     badgeClass = "bg-elevated text-dim";
   } else if (item.answer === "Timed out") {
     badgeText = "Timed out";
@@ -581,7 +581,7 @@ function PermissionPromptBubble({ item, agentId, onAnswered }) {
     <div className="mt-3 rounded-xl bg-surface p-3">
       <div className="flex items-center gap-2 mb-1.5">
         <span className="inline-block px-2 py-0.5 rounded-full accent-tint-15 text-accent text-[10px] font-semibold uppercase tracking-wider">
-          {item.review ? q.header : "Permission"}
+          {item.review ? q.header : "Needs your OK"}
         </span>
         {item.tool_name && !item.review && (
           <span className="text-xs text-dim font-mono">{item.tool_name}</span>
@@ -592,7 +592,7 @@ function PermissionPromptBubble({ item, agentId, onAnswered }) {
           </span>
         )}
       </div>
-      <p className="text-sm text-heading font-medium mb-2 break-words">{q.question || "Permission required"}</p>
+      <p className="text-sm text-heading font-medium mb-2 break-words">{q.question || "Can I do this?"}</p>
       {item.review && <ChangeReview item={item} />}
       <div className="space-y-1.5">
         {options.map((opt, oi) => {
@@ -639,7 +639,7 @@ function PermissionPromptBubble({ item, agentId, onAnswered }) {
       {submitting && (
         <p className="text-xs text-dim mt-2 flex items-center gap-1.5">
           <span className="inline-block w-1.5 h-1.5 rounded-full bg-accent animate-pulse" />
-          Sending response...
+          Sending the answer…
         </p>
       )}
       {error && <p className="text-xs text-red-400 mt-2 px-1">{error}</p>}
@@ -767,7 +767,7 @@ function ProgressSuggestionsCard({ agentId, onApplied, onDiscarded }) {
         <svg className="w-4 h-4 text-amber-400" fill="none" stroke="currentColor" strokeWidth={2} viewBox="0 0 24 24">
           <path strokeLinecap="round" strokeLinejoin="round" d="M9.663 17h4.673M12 3v1m6.364 1.636l-.707.707M21 12h-1M4 12H3m3.343-5.657l-.707-.707m2.828 9.9a5 5 0 117.072 0l-.548.547A3.374 3.374 0 0014 18.469V19a2 2 0 11-4 0v-.531c0-.895-.356-1.754-.988-2.386l-.548-.547z" />
         </svg>
-        <span className="text-sm font-medium text-amber-300">Progress Insights</span>
+        <span className="text-sm font-medium text-amber-300">What this agent learned</span>
         <span className="text-xs text-dim ml-auto">{selected.size}/{suggestions.length} selected</span>
       </div>
       <div className="space-y-2 mb-3">
@@ -828,7 +828,7 @@ function ProgressSuggestionsCard({ agentId, onApplied, onDiscarded }) {
           onClick={handleApply}
           className="px-3 py-1.5 rounded-lg bg-amber-600 hover:bg-amber-500 text-white text-sm font-semibold transition-colors disabled:opacity-50"
         >
-          {submitting ? "Applying..." : `Apply Selected (${selected.size})`}
+          {submitting ? "Applying…" : `Keep ${selected.size})`}
         </button>
         <button
           type="button"
@@ -836,7 +836,7 @@ function ProgressSuggestionsCard({ agentId, onApplied, onDiscarded }) {
           onClick={handleDiscard}
           className="px-3 py-1.5 rounded-lg bg-input hover:bg-elevated text-body text-sm transition-colors"
         >
-          Discard All
+          Discard all
         </button>
       </div>
     </div>
@@ -865,7 +865,7 @@ function InsightStatusCard({ status, agentId, onRetry }) {
           <circle className="opacity-25" cx="12" cy="12" r="10" stroke="currentColor" strokeWidth="4" />
           <path className="opacity-75" fill="currentColor" d="M4 12a8 8 0 018-8V0C5.373 0 0 5.373 0 12h4z" />
         </svg>
-        <span className="text-sm text-blue-300/70">Generating insights...</span>
+        <span className="text-sm text-blue-300/70">Writing down the lessons…</span>
       </div>
     );
   }
@@ -876,7 +876,7 @@ function InsightStatusCard({ status, agentId, onRetry }) {
         <svg className="w-4 h-4 text-red-400/60" fill="none" stroke="currentColor" strokeWidth={2} viewBox="0 0 24 24">
           <path strokeLinecap="round" strokeLinejoin="round" d="M12 9v2m0 4h.01m-6.938 4h13.856c1.54 0 2.502-1.667 1.732-2.5L13.732 4.5c-.77-.833-2.694-.833-3.464 0L3.34 16.5c-.77.833.192 2.5 1.732 2.5z" />
         </svg>
-        <span className="text-sm text-red-300/70">Insight generation failed</span>
+        <span className="text-sm text-red-300/70">Couldn't write down the lessons</span>
       </div>
       <button
         type="button"
@@ -884,7 +884,7 @@ function InsightStatusCard({ status, agentId, onRetry }) {
         disabled={submitting}
         className="text-xs px-2.5 py-1 rounded-lg bg-red-500/20 text-red-300/80 hover:bg-red-500/30 transition-colors disabled:opacity-50"
       >
-        {submitting ? "Retrying..." : "Retry"}
+        {submitting ? "Retrying…" : "Retry"}
       </button>
     </div>
   );
@@ -892,7 +892,7 @@ function InsightStatusCard({ status, agentId, onRetry }) {
 
 function InsightsHistoryCard({ agentId }) {
   // Seed from cache so re-entry / refresh paints the collapsed card
-  // immediately. Empty cache → fall back to the "Loading insights…"
+  // immediately. Empty cache → fall back to the "Loading the lessons…"
   // shimmer below until the first fetch resolves.
   const cached = processedSuggestionsCache.get(agentId);
   const [items, setItems] = useState(() => cached?.items || []);
@@ -922,7 +922,7 @@ function InsightsHistoryCard({ agentId }) {
           <svg className="w-4 h-4 text-amber-400/60 animate-pulse" fill="none" stroke="currentColor" strokeWidth={2} viewBox="0 0 24 24">
             <path strokeLinecap="round" strokeLinejoin="round" d="M9.663 17h4.673M12 3v1m6.364 1.636l-.707.707M21 12h-1M4 12H3m3.343-5.657l-.707-.707m2.828 9.9a5 5 0 117.072 0l-.548.547A3.374 3.374 0 0014 18.469V19a2 2 0 11-4 0v-.531c0-.895-.356-1.754-.988-2.386l-.548-.547z" />
           </svg>
-          <span className="text-sm text-amber-300/50">Loading insights…</span>
+          <span className="text-sm text-amber-300/50">Loading the lessons…</span>
         </div>
       </div>
     );
@@ -944,11 +944,11 @@ function InsightsHistoryCard({ agentId }) {
         </svg>
         <span className="text-sm text-amber-300/70 font-medium">
           {allDiscarded
-            ? `Insights discarded (${rejected.length})`
-            : `${accepted.length} insight${accepted.length !== 1 ? "s" : ""} applied`}
+            ? `Lessons thrown away (${rejected.length})`
+            : `${accepted.length} lesson${accepted.length !== 1 ? "s" : ""} saved`}
           {!allDiscarded && rejected.length > 0 && (
             <span className="text-dim font-normal ml-1">
-              ({rejected.length} discarded)
+              ({rejected.length} thrown away)
             </span>
           )}
         </span>
@@ -1012,7 +1012,7 @@ function PlanBubble({ item, agentId, onAnswered }) {
       onAnswered?.();
     } catch (e) {
       console.error("Failed to answer plan:", e);
-      setPlanError("Failed to send plan response: " + (e.message || "Unknown error"));
+      setPlanError("Couldn't send the answer: " + (e.message || "Unknown error"));
       setChosenIdx(null); // revert on failure
     } finally {
       setSubmitting(false);
@@ -1023,13 +1023,13 @@ function PlanBubble({ item, agentId, onAnswered }) {
   let badgeText = null;
   let badgeClass = "";
   if (isDismissed) {
-    badgeText = "Dismissed";
+    badgeText = "Skipped";
     badgeClass = "danger-tint-15 text-danger";
   } else if (item.auto_approved) {
-    badgeText = "Auto-approved";
+    badgeText = "Allowed";
     badgeClass = "bg-elevated text-dim";
   } else if (isAnswered) {
-    badgeText = effectiveIdx != null ? "Choice Sent" : "Answered";
+    badgeText = "Answered";
     badgeClass = "accent-tint-15 text-accent";
   }
 
@@ -1037,7 +1037,7 @@ function PlanBubble({ item, agentId, onAnswered }) {
     <div className="mt-3 rounded-xl bg-surface p-3">
       <div className="flex items-center gap-2 mb-2">
         <span className="inline-block px-2 py-0.5 rounded-full accent-tint-15 text-accent text-[10px] font-semibold uppercase tracking-wider">
-          Plan Approval
+          Plan to check
         </span>
         {planContent && (
           <button
@@ -1107,7 +1107,7 @@ function PlanBubble({ item, agentId, onAnswered }) {
       {submitting && (
         <p className="text-xs text-dim mt-2 flex items-center gap-1.5">
           <span className="inline-block w-1.5 h-1.5 rounded-full bg-accent animate-pulse" />
-          Sending response...
+          Sending the answer…
         </p>
       )}
       {planError && (
@@ -1342,7 +1342,7 @@ function ChatBubbleImpl({ message, project, onCancelMessage, onUpdateMessage, on
         onAfterBookmark?.(message.id, "added");
       }
     } catch (err) {
-      bubbleToast.error(err?.message || "Failed to update bookmark");
+      bubbleToast.error(err?.message || "Couldn't change the bookmark");
     }
   };
   const handleDivergeOpen = (e) => {
@@ -1360,7 +1360,7 @@ function ChatBubbleImpl({ message, project, onCancelMessage, onUpdateMessage, on
     if (prefill) {
       try { safeSetItem(`draft:chat:${agent.id}`, prefill); } catch { /* ignore */ }
     }
-    bubbleToast.success("Diverged");
+    bubbleToast.success("New chat started");
     navigate(`/agents/${agent.id}`);
   };
   // Touch end — double-tap detection. Skip if the finger moved significantly
@@ -1451,7 +1451,7 @@ function ChatBubbleImpl({ message, project, onCancelMessage, onUpdateMessage, on
         {/* A permission card has no text of its own: no empty bubble above it. */}
         <div className={isUser ? "flex items-center gap-2 max-w-full" : message.source === "hook" && !displayContent ? "hidden" : undefined}>
         {isUndeliveredTimedOut && (
-          <div className="flex-shrink-0 text-red-400" title="Message not delivered — Claude may not have received this">
+          <div className="flex-shrink-0 text-red-400" title="Not delivered. Claude may not have seen it.">
             <svg className="w-5 h-5" fill="none" stroke="currentColor" strokeWidth={2} viewBox="0 0 24 24">
               <path strokeLinecap="round" strokeLinejoin="round" d="M12 9v4m0 4h.01M12 2L2 20h20L12 2z" />
             </svg>
@@ -1543,14 +1543,14 @@ function ChatBubbleImpl({ message, project, onCancelMessage, onUpdateMessage, on
             {isUser && message.source === "web" && !isPreDelivery && (isSlashCommand ? (
               (message.delivered_at || status === "delivered" || isExecuted) && (
                 (message.completed_at || isExecuted) ? (
-                  <span className="ml-auto text-ok" title={`Executed ${message.completed_at ? new Date(message.completed_at).toLocaleTimeString() : ""}`}>
+                  <span className="ml-auto text-ok" title={`Done ${message.completed_at ? new Date(message.completed_at).toLocaleTimeString() : ""}`}>
                     <svg className="w-4 h-3.5" fill="none" stroke="currentColor" strokeWidth={2.5} viewBox="0 0 28 24">
                       <path strokeLinecap="round" strokeLinejoin="round" d="M2 13l4 4L16 7" />
                       <path strokeLinecap="round" strokeLinejoin="round" d="M10 13l4 4L24 7" />
                     </svg>
                   </span>
                 ) : (
-                  <span className="ml-auto text-accent-60" title="Received — executing...">
+                  <span className="ml-auto text-accent-60" title="Received. Working on it…">
                     <svg className="w-3.5 h-3.5" fill="none" stroke="currentColor" strokeWidth={2.5} viewBox="0 0 24 24">
                       <path strokeLinecap="round" strokeLinejoin="round" d="M5 13l4 4L19 7" />
                     </svg>
@@ -1558,7 +1558,7 @@ function ChatBubbleImpl({ message, project, onCancelMessage, onUpdateMessage, on
                 )
               )
             ) : isExecuted ? (
-              <span className="ml-auto text-ok" title={`Executed ${message.completed_at ? new Date(message.completed_at).toLocaleTimeString() : ""}`}>
+              <span className="ml-auto text-ok" title={`Done ${message.completed_at ? new Date(message.completed_at).toLocaleTimeString() : ""}`}>
                 <svg className="w-4 h-3.5" fill="none" stroke="currentColor" strokeWidth={2.5} viewBox="0 0 28 24">
                   <path strokeLinecap="round" strokeLinejoin="round" d="M2 13l4 4L16 7" />
                   <path strokeLinecap="round" strokeLinejoin="round" d="M10 13l4 4L24 7" />
@@ -1577,13 +1577,13 @@ function ChatBubbleImpl({ message, project, onCancelMessage, onUpdateMessage, on
                 </svg>
               </span>
             ) : isUndeliveredTimedOut ? (
-              <span className="ml-auto text-red-400" title="Undelivered">
+              <span className="ml-auto text-red-400" title="Not delivered">
                 <svg className="w-3.5 h-3.5" fill="none" stroke="currentColor" strokeWidth={2.5} viewBox="0 0 24 24">
                   <path strokeLinecap="round" strokeLinejoin="round" d="M6 18L18 6M6 6l12 12" />
                 </svg>
               </span>
             ) : (
-              <span className="ml-auto text-accent-40" title="Sending...">
+              <span className="ml-auto text-accent-40" title="Sending…">
                 <svg className="w-3.5 h-3.5" fill="none" stroke="currentColor" strokeWidth={2.5} viewBox="0 0 24 24">
                   <path strokeLinecap="round" strokeLinejoin="round" d="M5 13l4 4L19 7" opacity="0.5" />
                 </svg>
@@ -1645,7 +1645,7 @@ function ChatBubbleImpl({ message, project, onCancelMessage, onUpdateMessage, on
                   <button
                     type="button"
                     onClick={() => setShowEditPicker(v => !v)}
-                    title={`Reschedule (${new Date(message.scheduled_at).toLocaleString([], DATE_SHORT)})`}
+                    title={`Change the time (${new Date(message.scheduled_at).toLocaleString([], DATE_SHORT)})`}
                     className="px-3 py-2 text-amber-400 hover:bg-amber-600/10 transition-colors"
                   >
                     <svg className="w-4 h-4" fill="none" stroke="currentColor" strokeWidth={2} viewBox="0 0 24 24">
@@ -1654,7 +1654,7 @@ function ChatBubbleImpl({ message, project, onCancelMessage, onUpdateMessage, on
                   </button>
                   {showEditPicker && (
                     <SendLaterPicker
-                      title="Schedule At"
+                      title="Send later"
                       onSelect={(iso) => {
                         onUpdateMessage?.(message.id, { scheduled_at: iso });
                         setShowEditPicker(false);
@@ -1691,7 +1691,7 @@ function ChatBubbleImpl({ message, project, onCancelMessage, onUpdateMessage, on
                 <button
                   type="button"
                   onClick={handleDivergeOpen}
-                  title="Diverge — branch a new conversation from here"
+                  title="New chat from here"
                   className="px-3 py-2 text-accent hover:accent-tint-10 transition-colors"
                 >
                   <svg className="w-4 h-4" fill="none" stroke="currentColor" strokeWidth={2} viewBox="0 0 24 24">
@@ -1706,7 +1706,7 @@ function ChatBubbleImpl({ message, project, onCancelMessage, onUpdateMessage, on
                 <button
                   type="button"
                   onClick={handleEdit}
-                  title="Modify"
+                  title="Edit"
                   className="px-3 py-2 text-heading hover:bg-input transition-colors"
                 >
                   <svg className="w-4 h-4" fill="none" stroke="currentColor" strokeWidth={2} viewBox="0 0 24 24">
@@ -1821,7 +1821,7 @@ function ActiveToolEntry({ entry, nameColor }) {
       )}
       <span className={nameColor(entry)}>{entry.name}</span>
       {entry.summary && <span className="text-faint truncate max-w-[160px]">{entry.summary}</span>}
-      {entry.kind === "permission" && <span className="text-amber-400/70">awaiting permission</span>}
+      {entry.kind === "permission" && <span className="text-amber-400/70">waiting for your OK</span>}
       {entry.kind !== "permission" && elapsed > 2 && <span className="text-faint">({elapsed}s)</span>}
     </div>
   );
@@ -1896,7 +1896,7 @@ function InitializingIndicator() {
         <span className="typing-dot" style={{ animationDelay: "200ms" }} />
         <span className="typing-dot" style={{ animationDelay: "400ms" }} />
       </div>
-      <span className="text-sm text-dim">Starting agent...</span>
+      <span className="text-sm text-dim">Starting…</span>
     </div>
   );
 }
@@ -1917,13 +1917,13 @@ function SyncPrompt({ agentId, onSync }) {
   };
   return (
     <div className="flex flex-col items-center justify-center py-16 gap-4">
-      <span className="text-sm text-dim">CLI session detected</span>
+      <span className="text-sm text-dim">This chat is not loaded yet</span>
       <button
         onClick={handleSync}
         disabled={syncing}
         className="px-4 py-2 rounded-lg bg-bubble text-bubble-ink text-sm font-medium hover:opacity-90 disabled:opacity-50 transition-colors"
       >
-        {syncing ? "Syncing..." : "Sync Now"}
+        {syncing ? "Loading…" : "Load it"}
       </button>
     </div>
   );
@@ -2350,14 +2350,14 @@ function ChatInput({ agentId, project, onSend, onSendLater, disabled, disabledRe
           onKeyDown={handleKeyDown}
           onPaste={handlePaste}
           onBlur={handleBlur}
-          placeholder={isEditing ? "Edit message..." : tmuxMode ? "Send via tmux..." : isBusy ? "Send (queued until ready)..." : disabled ? disabledReason : "Type a message..."}
+          placeholder={isEditing ? "Edit message" : tmuxMode ? "Message" : isBusy ? "Message (sent when the agent is done)" : disabled ? disabledReason : "Message"}
           disabled={!canType}
           rows={2}
           className="w-full min-h-[48px] max-h-[180px] rounded-xl bg-transparent px-3 py-2 text-sm text-heading placeholder-hint resize-none focus:outline-none transition-colors disabled:opacity-50"
         />
         {(voice.streamingText || voice.refining) && (
           <div className="px-3 pb-1 text-sm text-accent-70 italic animate-pulse">
-            {voice.refining ? "Refining..." : voice.streamingText}
+            {voice.refining ? "Refining…" : voice.streamingText}
           </div>
         )}
         {/* Attachment preview chips (hidden while editing — they belong to the draft) */}
@@ -2447,7 +2447,7 @@ function ChatInput({ agentId, project, onSend, onSendLater, disabled, disabledRe
               type="button"
               onClick={handleEscape}
               disabled={escapeDisabled || !escapeAvailable || !escapeUrgent || escCooldown}
-              title={escapeDisabled ? "Agent is stopped" : !escapeAvailable ? "No tmux pane attached" : "Send Escape to agent (dismiss prompt)"}
+              title={escapeDisabled ? "The agent is stopped" : !escapeAvailable ? "No terminal open" : "Interrupt (Esc)"}
               className={`shrink-0 w-10 h-10 rounded-full flex items-center justify-center transition-colors ${
                 escapeDisabled || !escapeAvailable
                   ? "bg-elevated text-dim/30 cursor-not-allowed"
@@ -2468,7 +2468,7 @@ function ChatInput({ agentId, project, onSend, onSendLater, disabled, disabledRe
               type="button"
               onClick={() => hasContent && setShowPicker(!showPicker)}
               disabled={!hasContent}
-              title="Schedule message for later"
+              title="Send later"
               className={`shrink-0 w-10 h-10 rounded-full flex items-center justify-center transition-colors ${
                 !hasContent
                   ? "bg-elevated text-dim cursor-not-allowed"
@@ -2481,7 +2481,7 @@ function ChatInput({ agentId, project, onSend, onSendLater, disabled, disabledRe
             </button>
             {showPicker && (
               <SendLaterPicker
-                title="Schedule At"
+                title="Send later"
                 onSelect={handleSchedule}
                 onClose={() => setShowPicker(false)}
               />
@@ -2979,7 +2979,7 @@ function AgentChat({ id, embedded, onClose, onNavigateAgent }) {
       if (controller.signal.aborted) return;
       if (!initialLoadDone.current) {
         console.error("AgentChatPage: initial load failed", err);
-        showToast("Failed to load agent: " + (err.message || "Unknown error"), "error");
+        showToast("Couldn't load this chat: " + (err.message || "Unknown error"), "error");
       }
     } finally {
       if (!controller.signal.aborted) setLoading(false);
@@ -3343,7 +3343,7 @@ function AgentChat({ id, embedded, onClose, onNavigateAgent }) {
       // Rollback on failure
       setStarred(prevStarred);
       window.dispatchEvent(new CustomEvent("agent-star-changed", { detail: { agentId: id, starred: prevStarred } }));
-      showToast("Failed to update star: " + err.message, "error");
+      showToast("Couldn't change the star: " + err.message, "error");
     } finally {
       setStarLoading(false);
     }
@@ -3354,10 +3354,10 @@ function AgentChat({ id, embedded, onClose, onNavigateAgent }) {
     setAgentMuted(id, nextMuted); // tells every pane, this one included
     try {
       await updateAgent(id, { muted: nextMuted });
-      showToast(nextMuted ? "Notifications muted for this agent" : "Notifications enabled for this agent");
+      showToast(nextMuted ? "Chat muted" : "Chat unmuted");
     } catch (err) {
       setAgentMuted(id, !nextMuted);
-      showToast("Failed to save mute setting: " + (err.message || "Unknown error"), "error");
+      showToast("Couldn't mute or unmute: " + (err.message || "Unknown error"), "error");
     }
   };
 
@@ -3369,10 +3369,10 @@ function AgentChat({ id, embedded, onClose, onNavigateAgent }) {
       await updateAgent(id, { deferred_to: iso });
       window.dispatchEvent(new CustomEvent("agent-defer-changed", { detail: { agentId: id, deferredTo: iso } }));
       const when = new Date(iso);
-      showToast(`Notifications deferred until ${when.toLocaleString()}`);
+      showToast(`Set aside until ${when.toLocaleString()}`);
     } catch (err) {
       setDeferredTo(prev);
-      showToast("Failed to defer agent: " + (err.message || "Unknown error"), "error");
+      showToast("Couldn't set it aside: " + (err.message || "Unknown error"), "error");
     }
   };
 
@@ -3383,10 +3383,10 @@ function AgentChat({ id, embedded, onClose, onNavigateAgent }) {
     try {
       await updateAgent(id, { deferred_to: null });
       window.dispatchEvent(new CustomEvent("agent-defer-changed", { detail: { agentId: id, deferredTo: null } }));
-      showToast("Defer cleared");
+      showToast("Back in your chats");
     } catch (err) {
       setDeferredTo(prev);
-      showToast("Failed to clear defer: " + (err.message || "Unknown error"), "error");
+      showToast("Couldn't bring it back: " + (err.message || "Unknown error"), "error");
     }
   };
 
@@ -3976,7 +3976,7 @@ function AgentChat({ id, embedded, onClose, onNavigateAgent }) {
       // No loadData() — agent state is already patched and the suggestion
       // rows are fetched by ProgressSuggestionsCard on mount. A full refetch
       // here used to clobber the just-patched state with a stale brief.
-      showToast("Insights ready for review");
+      showToast("New lessons to look at");
     }
 
   }, [id, agent?.project, agent?.session_id, agent?.id]);
@@ -4051,7 +4051,7 @@ function AgentChat({ id, embedded, onClose, onNavigateAgent }) {
       window.dispatchEvent(new CustomEvent("agent-renamed", { detail: { agentId: id, name: trimmed } }));
       showToast("Renamed");
     } catch (err) {
-      showToast("Rename failed: " + err.message, "error");
+      showToast("Couldn't rename: " + err.message, "error");
     }
     setEditingName(false);
   };
@@ -4070,7 +4070,7 @@ function AgentChat({ id, embedded, onClose, onNavigateAgent }) {
       await sendMessage(id, content, { scheduled_at: scheduledAt });
       const when = new Date(scheduledAt);
       const timeStr = when.toLocaleTimeString([], TIME_SHORT);
-      showToast(`Scheduled for ${timeStr}`);
+      showToast(`Goes out at ${timeStr}`);
       loadData();
     } catch (err) {
       showToast("Failed: " + err.message, "error");
@@ -4151,13 +4151,13 @@ function AgentChat({ id, embedded, onClose, onNavigateAgent }) {
         incompleteReason: (taskOutcome !== "complete" && feedbackText) ? feedbackText : null,
       });
       const label = !agent?.task_id
-        ? "Agent stopped"
+        ? "Stopped"
         : taskOutcome === "complete"
-          ? "Agent stopped — task complete"
+          ? "Stopped. Task done."
           : taskOutcome === "drop"
-            ? "Agent stopped — task dropped"
-            : "Agent stopped — task returned to inbox";
-      showToast(generateSummary && agent?.task_id ? label + " (generating insights...)" : label);
+            ? "Stopped. Task dropped."
+            : "Stopped. Task is back in your Inbox.";
+      showToast(generateSummary && agent?.task_id ? label + " Writing down the lessons…" : label);
       setShowStopConfirm(false);
       setTaskOutcome("complete");
       setIncompleteReason("");
@@ -4186,7 +4186,7 @@ function AgentChat({ id, embedded, onClose, onNavigateAgent }) {
       try {
         const info = JSON.parse(err.message);
         if (info.reason === "superseded") {
-          showToast("This agent was continued by a successor", "error");
+          showToast("This chat goes on in a newer one", "error");
           loadData(); // refresh to pick up successor_id
           return;
         }
@@ -4224,7 +4224,7 @@ function AgentChat({ id, embedded, onClose, onNavigateAgent }) {
   if (!agent) {
     return (
       <div className="flex flex-col items-center justify-center py-20 text-faint">
-        <p>Agent not found</p>
+        <p>Chat not found</p>
         <button type="button" onClick={() => { if (onClose) onClose(); else navigate("/agents"); }} className="mt-2 text-sm text-accent underline">
           Back to Agents
         </button>
@@ -4246,27 +4246,27 @@ function AgentChat({ id, embedded, onClose, onNavigateAgent }) {
     healthChipCls = "bg-gray-500/15 text-gray-400";
     healthDotColor = "bg-gray-400";
     healthLabel = "...";
-    healthTitle = "Checking...";
+    healthTitle = "Checking…";
   } else if (!isHealthy) {
     healthChipCls = "danger-tint-15 text-danger";
     healthDotColor = "bg-danger";
-    healthLabel = "Error";
-    healthTitle = "System issue";
+    healthLabel = "Problem";
+    healthTitle = "Something is wrong. Tap to see what.";
   } else if (_memHigh) {
     healthChipCls = "danger-tint-15 text-danger";
     healthDotColor = "bg-danger";
     healthLabel = `Mem ${_memLabel}`;
-    healthTitle = `High memory: ${_memLabel} (steady ~200 MB)`;
+    healthTitle = `Uses ${_memLabel} of memory. About 200 MB is normal. A restart helps.`;
   } else if (_memWarn) {
     healthChipCls = "bg-amber-500/15 text-amber-500";
     healthDotColor = "bg-amber-500";
     healthLabel = `Mem ${_memLabel}`;
-    healthTitle = `Elevated memory: ${_memLabel}`;
+    healthTitle = `Uses ${_memLabel} of memory. About 200 MB is normal.`;
   } else {
     healthChipCls = "ok-tint-15 text-ok";
     healthDotColor = "bg-ok";
     healthLabel = "OK";
-    healthTitle = "System healthy";
+    healthTitle = "All good";
   }
   const _healthPulse = (!isHealthy && health !== null) || _memHigh;
 
@@ -4284,8 +4284,8 @@ function AgentChat({ id, embedded, onClose, onNavigateAgent }) {
 
   let disabledReason = "";
   if (isStarting) disabledReason = "Agent is starting…";
-  else if (isStopped) disabledReason = "Agent is stopped — click Resume to restart";
-  else if (isError) disabledReason = "Agent errored — click Resume to restart";
+  else if (isStopped) disabledReason = "Stopped. Tap Resume to go on.";
+  else if (isError) disabledReason = "Something broke. Tap Resume to try again.";
 
   return (
     <div ref={kbContainerRef} className="flex flex-col h-full relative">
@@ -4375,7 +4375,7 @@ function AgentChat({ id, embedded, onClose, onNavigateAgent }) {
                     onClick={() => embedded && onNavigateAgent ? onNavigateAgent(agent.successor_id) : navigate(`/agents/${agent.successor_id}`, { state: forwardState(location) })}
                     className="px-2 py-0.5 flex items-center gap-0.5 rounded-full text-[10px] font-medium bg-violet-600 hover:bg-violet-500 text-white transition-colors"
                   >
-                    Continued
+                    Newer chat
                     <svg className="w-2.5 h-2.5" fill="none" stroke="currentColor" strokeWidth={2.5} viewBox="0 0 24 24">
                       <path strokeLinecap="round" strokeLinejoin="round" d="M13.5 4.5L21 12m0 0l-7.5 7.5M21 12H3" />
                     </svg>
@@ -4557,7 +4557,7 @@ function AgentChat({ id, embedded, onClose, onNavigateAgent }) {
               <button
                 type="button"
                 onClick={() => setShowTerminal(true)}
-                title="Terminal (attach to tmux session)"
+                title="Open its terminal"
                 className="shrink-0 w-7 h-7 flex items-center justify-center rounded-lg text-zinc-400 hover:text-zinc-300 hover:bg-input transition-colors"
               >
                 <SquareTerminal className="w-4 h-4" strokeWidth={1.75} />
@@ -4573,7 +4573,7 @@ function AgentChat({ id, embedded, onClose, onNavigateAgent }) {
                   } catch {}
                   setTimeout(() => setSyncRefreshing(false), 400);
                 }}
-                title="Refresh (incremental sync)"
+                title="Refresh"
                 className="shrink-0 w-7 h-7 flex items-center justify-center rounded-lg text-zinc-400 hover:text-zinc-300 hover:bg-input transition-colors"
               >
                 <svg className={`w-4 h-4 ${syncRefreshing ? "animate-spin-reverse" : ""}`} fill="none" stroke="currentColor" strokeWidth={1.75} viewBox="0 0 24 24">
@@ -4608,8 +4608,8 @@ function AgentChat({ id, embedded, onClose, onNavigateAgent }) {
                   type="button"
                   onClick={() => setShowDeferPicker(v => !v)}
                   title={deferredTo
-                    ? `Hidden until ${new Date(deferredTo).toLocaleString()}`
-                    : "Defer (hide until later)"}
+                    ? `Set aside until ${new Date(deferredTo).toLocaleString()}`
+                    : "Set aside"}
                   className="w-7 h-7 flex items-center justify-center rounded-lg hover:bg-input transition-colors"
                 >
                   <Hourglass
@@ -4621,7 +4621,7 @@ function AgentChat({ id, embedded, onClose, onNavigateAgent }) {
                 </button>
                 {showDeferPicker && (
                   <SendLaterPicker
-                    title="Defer Until"
+                    title="Set aside until"
                     onSelect={handleDeferSelect}
                     onClose={() => setShowDeferPicker(false)}
                     onClear={deferredTo ? handleDeferClear : undefined}
@@ -4633,7 +4633,7 @@ function AgentChat({ id, embedded, onClose, onNavigateAgent }) {
                 type="button"
                 onClick={handleToggleStar}
                 disabled={starLoading}
-                title={starred ? "Unstar session" : "Star session"}
+                title={starred ? "Unstar" : "Star"}
                 className="w-7 h-7 flex items-center justify-center rounded-lg hover:bg-input transition-colors disabled:opacity-50"
               >
                 {starred ? (
@@ -4679,10 +4679,10 @@ function AgentChat({ id, embedded, onClose, onNavigateAgent }) {
                 has lazy-loaded all the way back — matching the natural
                 position of "first thing said in this conversation". */}
             {loadingMore && (
-              <div className="text-center py-3 text-xs opacity-60">Loading older messages...</div>
+              <div className="text-center py-3 text-xs opacity-60">Loading older messages…</div>
             )}
             {!hasMore && messages.length > 0 && (
-              <div className="text-center py-3 text-xs opacity-40">Beginning of conversation</div>
+              <div className="text-center py-3 text-xs opacity-40">Start of the chat</div>
             )}
 
             {(() => {
@@ -4772,7 +4772,7 @@ function AgentChat({ id, embedded, onClose, onNavigateAgent }) {
                   return (
                     <div key={msg.id} data-msg-id={msg.id} data-msg-type="retry_marker" className="mx-auto w-[85%] mb-3 rounded-xl bg-orange-500/8 border border-orange-500/20 px-4 py-3">
                       <div className="flex items-center gap-1.5 mb-2">
-                        <span className="text-[10px] font-semibold text-orange-600 dark:text-orange-400 mr-1">Attempts</span>
+                        <span className="text-[10px] font-semibold text-orange-600 dark:text-orange-400 mr-1">Tries</span>
                         <div className="flex flex-wrap items-center gap-1.5">
                           {attempts.map((a, i) => (
                             <button
@@ -4795,7 +4795,7 @@ function AgentChat({ id, embedded, onClose, onNavigateAgent }) {
                             onClick={() => embedded && onNavigateAgent ? onNavigateAgent(selAgent.agent_id) : navigate(`/agents/${selAgent.agent_id}`, { state: forwardState(location) })}
                             className="ml-auto text-[10px] text-orange-600 dark:text-orange-400 hover:underline"
                           >
-                            Enter Chat →
+                            Open chat →
                           </button>
                         )}
                       </div>
@@ -4806,11 +4806,11 @@ function AgentChat({ id, embedded, onClose, onNavigateAgent }) {
                         <details className="mt-2">
                           <summary className="text-[10px] font-medium text-orange-600 dark:text-orange-400 cursor-pointer select-none list-none flex items-center gap-1">
                             <span className="transition-transform duration-200 text-[8px] [details[open]>&]:rotate-90">▶</span>
-                            Agent Summary
+                            Summary
                           </summary>
                           <div className="mt-1">
                             {taskData.agent_summary === ":::generating:::" ? (
-                              <p className="text-xs text-dim/50 italic">Generating summary...</p>
+                              <p className="text-xs text-dim/50 italic">Writing a summary…</p>
                             ) : (
                               <p className="text-xs text-dim/80 whitespace-pre-wrap">{taskData.agent_summary}</p>
                             )}
@@ -4821,7 +4821,7 @@ function AgentChat({ id, embedded, onClose, onNavigateAgent }) {
                         <details className="mt-2">
                           <summary className="text-[10px] font-medium text-orange-600 dark:text-orange-400 cursor-pointer select-none list-none flex items-center gap-1">
                             <span className="transition-transform duration-200 text-[8px] [details[open]>&]:rotate-90">▶</span>
-                            User Feedback
+                            Your feedback
                           </summary>
                           <div className="mt-1">
                             <p className="text-xs text-dim/80 whitespace-pre-wrap">{taskData.retry_context}</p>
@@ -4881,7 +4881,7 @@ function AgentChat({ id, embedded, onClose, onNavigateAgent }) {
                     <div key={msg.id} data-msg-id={msg.id} data-msg-type="failed_msg" className="flex justify-end my-2">
                       <div className="max-w-[min(85%,30rem)] min-w-0 flex flex-col items-end">
                         <div className="flex items-center gap-2 max-w-full">
-                          <div className="flex-shrink-0 text-red-400" title="Message not delivered">
+                          <div className="flex-shrink-0 text-red-400" title="Not delivered">
                             <svg className="w-5 h-5" fill="none" stroke="currentColor" strokeWidth={2} viewBox="0 0 24 24">
                               <path strokeLinecap="round" strokeLinejoin="round" d="M12 9v4m0 4h.01M12 2L2 20h20L12 2z" />
                             </svg>
@@ -4892,8 +4892,8 @@ function AgentChat({ id, embedded, onClose, onNavigateAgent }) {
                             </div>
                             <div className="text-xs mt-1 flex items-center gap-1.5 text-red-300">
                               {relativeTime(msg.created_at)}
-                              <span className="text-red-400">undelivered</span>
-                              <span className="ml-auto text-red-400" title="Undelivered">
+                              <span className="text-red-400">not delivered</span>
+                              <span className="ml-auto text-red-400" title="Not delivered">
                                 <svg className="w-3.5 h-3.5" fill="none" stroke="currentColor" strokeWidth={2.5} viewBox="0 0 24 24">
                                   <path strokeLinecap="round" strokeLinejoin="round" d="M6 18L18 6M6 6l12 12" />
                                 </svg>
@@ -4947,8 +4947,8 @@ function AgentChat({ id, embedded, onClose, onNavigateAgent }) {
           agent?.has_pending_suggestions
             ? <ProgressSuggestionsCard
                 agentId={id}
-                onApplied={(n) => showToast(`${n} insight${n !== 1 ? "s" : ""} applied to PROGRESS.md`)}
-                onDiscarded={() => showToast("Suggestions discarded")}
+                onApplied={(n) => showToast(`${n} lesson${n !== 1 ? "s" : ""} saved to PROGRESS.md`)}
+                onDiscarded={() => showToast("Lessons thrown away")}
               />
             : <InsightsHistoryCard agentId={id} />
         )}
@@ -5017,9 +5017,9 @@ function AgentChat({ id, embedded, onClose, onNavigateAgent }) {
       {showStopConfirm && (
         <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/60 p-4">
           <div className="bg-surface rounded-2xl p-6 max-w-sm w-full space-y-4 shadow-card">
-            <h3 className="text-lg font-bold text-heading">Stop Agent?</h3>
+            <h3 className="text-lg font-bold text-heading">Stop this agent?</h3>
             <p className="text-sm text-label">
-              This will stop the agent. You won't be able to send more messages.
+              The chat stays. Tap Resume when you want to go on.
             </p>
             {agent?.task_id && (
               <>
@@ -5066,7 +5066,7 @@ function AgentChat({ id, embedded, onClose, onNavigateAgent }) {
                       value={incompleteReason}
                       onChange={(e) => setIncompleteReason(e.target.value)}
                       onPaste={handleFeedbackPaste}
-                      placeholder="What should be done differently? (optional)"
+                      placeholder="What should it do differently? (optional)"
                       rows={3}
                       className="w-full px-3 py-2 rounded-lg bg-input border border-divider text-body text-sm placeholder:text-dim resize-none focus:outline-none focus:ring-1 focus:ring-amber-500/50"
                     />
@@ -5141,7 +5141,7 @@ function AgentChat({ id, embedded, onClose, onNavigateAgent }) {
                     onChange={(e) => setGenerateSummary(e.target.checked)}
                     className="w-4 h-4 rounded border-divider bg-input text-amber-500 focus:ring-amber-500/50"
                   />
-                  <span className="text-sm text-body">Generate progress summary</span>
+                  <span className="text-sm text-body">Write down what it learned</span>
                 </label>
               </>
             )}
@@ -5152,7 +5152,7 @@ function AgentChat({ id, embedded, onClose, onNavigateAgent }) {
                 onClick={handleStop}
                 className="flex-1 min-h-[44px] rounded-lg bg-red-600 hover:bg-red-500 text-white font-semibold text-sm transition-colors disabled:opacity-50"
               >
-                {stopping ? "Stopping..." : "Stop"}
+                {stopping ? "Stopping…" : "Stop"}
               </button>
               <button
                 type="button"

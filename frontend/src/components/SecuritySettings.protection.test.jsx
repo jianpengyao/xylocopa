@@ -96,7 +96,7 @@ describe("Password protection card: off", () => {
   it("the switch mirrors DISABLE_AUTH=1; only the switch opens the confirm form", async () => {
     renderCard({ authDisabled: true });
     // Before the settings arrive the card follows this device's auth check.
-    expect(within(card()).getByText(/Password protection is off on this server \(DISABLE_AUTH=1\)/)).toBeInTheDocument();
+    expect(within(card()).getByText(/^Anyone who can reach this server gets in\. The settings/)).toBeInTheDocument();
     expect(theSwitch()).toHaveAttribute("aria-checked", "false");
     expect(screen.queryByLabelText("Password")).toBeNull();
     await openForm();
@@ -119,8 +119,8 @@ describe("Password protection card: off", () => {
     expect(api.setAuthProtection).toHaveBeenCalledTimes(1);
     expect(api.setAuthProtection.mock.calls[0][0]).toMatchObject({ enabled: true, password: "pw-123456" });
     expect(api.setAuthProtection.mock.calls[0][0]).not.toHaveProperty("new_password");
-    expect(within(card()).getByText(/Password protection is on \(DISABLE_AUTH=0\) — every device needs the password\./)).toBeInTheDocument();
-    expect(screen.queryByText(/Password protection is off on this server/)).toBeNull();
+    expect(within(card()).getByText("Every device needs the password.")).toBeInTheDocument();
+    expect(screen.queryByText(/^Anyone who can reach this server gets in\. The settings/)).toBeNull();
     expect(screen.queryByLabelText("Password")).toBeNull();
     expect(await screen.findByText("Password protection is on")).toBeInTheDocument(); // toast
     // One re-check (AuthGuard flips authDisabled), not a second one from the
@@ -197,7 +197,7 @@ describe("Password protection card: on", () => {
     localStorage.setItem("cc-auth-token", "tds_me");
     api.setAuthProtection.mockResolvedValue({ settings: OFF() });
     renderCard({ authDisabled: false });
-    expect(within(card()).getByText(/Password protection is on \(DISABLE_AUTH=0\)/)).toBeInTheDocument();
+    expect(within(card()).getByText("Every device needs the password.")).toBeInTheDocument();
     expect(theSwitch()).toHaveAttribute("aria-checked", "true");
     await openForm();
     expect(within(card()).queryByRole("button", { name: "Turn on" })).toBeNull();
@@ -205,7 +205,7 @@ describe("Password protection card: on", () => {
     fireEvent.click(within(card()).getByRole("button", { name: "Turn off" }));
     await waitFor(() => expect(theSwitch()).toHaveAttribute("aria-checked", "false"));
     expect(api.setAuthProtection.mock.calls[0][0]).toEqual({ enabled: false, password: "pw-123456" });
-    expect(within(card()).getByText(/Password protection is off on this server \(DISABLE_AUTH=1\)/)).toBeInTheDocument();
+    expect(within(card()).getByText(/^Anyone who can reach this server gets in\. The settings/)).toBeInTheDocument();
     expect(await screen.findByText("Password protection is off")).toBeInTheDocument();
     expect(refresh).toHaveBeenCalledTimes(1);
     expect(mockNavigate).not.toHaveBeenCalled();
@@ -231,7 +231,7 @@ describe("Password protection card: on", () => {
     renderCard({ authDisabled: false });
     await waitFor(() => expect(theSwitch()).toHaveAttribute("aria-checked", "false"));
     await waitFor(() => expect(refresh).toHaveBeenCalledTimes(1));
-    expect(within(card()).getByText(/Password protection is off on this server/)).toBeInTheDocument();
+    expect(within(card()).getByText(/^Anyone who can reach this server gets in\. The settings/)).toBeInTheDocument();
   });
 });
 

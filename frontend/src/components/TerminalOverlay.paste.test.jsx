@@ -193,7 +193,7 @@ describe("TerminalOverlay paste while the terminal is not attached", () => {
       await advance(5000);
     }
     expect(screen.getByText("Connection lost")).toBeInTheDocument();
-    expect(screen.getByText("Not connected — nothing was pasted")).toBeInTheDocument();
+    expect(screen.getByText("Not connected. Nothing was pasted.")).toBeInTheDocument();
     for (const ws of sockets()) expect(inputs(ws)).toEqual([]);
   });
 });

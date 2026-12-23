@@ -2,7 +2,7 @@ import { useState, useEffect, useCallback, useRef } from "react";
 import { Bell } from "lucide-react";
 import { useParams, useNavigate, useLocation } from "react-router-dom";
 import { fetchTaskV2, updateTaskV2, dispatchTask, cancelTask } from "../lib/api";
-import { TASK_STATUS_COLORS, TASK_STATUS_TEXT_COLORS, projectBadgeColor, modelDisplayName, POLL_INTERVAL } from "../lib/constants";
+import { TASK_STATUS_COLORS, TASK_STATUS_TEXT_COLORS, projectBadgeColor, modelDisplayName, POLL_INTERVAL, worktreeLoss } from "../lib/constants";
 import { relativeTime, renderMarkdown, durationDisplay, elapsedDisplay, toLocalInputValue, DATE_SHORT } from "../lib/formatters";
 import { serverNow } from "../lib/serverTime";
 import ProjectSelector from "../components/ProjectSelector";
@@ -225,7 +225,7 @@ export default function TaskDetailPage({ theme, onToggleTheme }) {
             <span className="text-[10px] px-1.5 py-0.5 rounded bg-emerald-500/15 text-emerald-400">Tmux</span>
           )}
           {task.attempt_number > 1 && (
-            <span className="text-[10px] px-1.5 py-0.5 rounded bg-orange-500/15 text-orange-400">Attempt #{task.attempt_number}</span>
+            <span className="text-[10px] px-1.5 py-0.5 rounded bg-orange-500/15 text-orange-400">Try #{task.attempt_number}</span>
           )}
           <span className="text-[10px] text-faint">{relativeTime(task.created_at)}</span>
           {elapsed != null && (
@@ -276,7 +276,7 @@ export default function TaskDetailPage({ theme, onToggleTheme }) {
                 <ProjectSelector value={projectDraft.text ?? saved.project} onChange={projectDraft.setText} />
               </div>
               <div>
-                <label className="block text-xs font-medium text-label mb-1">Remind At</label>
+                <label className="block text-xs font-medium text-label mb-1">Remind me</label>
                 <div className="relative">
                   <button type="button" onClick={() => setShowRemindPicker(v => !v)}
                     className={`w-full flex items-center gap-2 rounded-lg border px-3 py-2 text-sm transition-colors ${
@@ -341,7 +341,7 @@ export default function TaskDetailPage({ theme, onToggleTheme }) {
                   <svg className="w-4 h-4 text-amber-400 mt-0.5 shrink-0" fill="none" stroke="currentColor" strokeWidth={2} viewBox="0 0 24 24">
                     <path strokeLinecap="round" strokeLinejoin="round" d="M12 9v2m0 4h.01m-6.938 4h13.856c1.54 0 2.502-1.667 1.732-2.999L13.732 4.001c-.77-1.333-2.694-1.333-3.464 0L3.34 16.001C2.57 17.334 3.532 19 5.072 19z" />
                   </svg>
-                  <p className="text-xs text-amber-400/80">Assign a project to enable planning and dispatch</p>
+                  <p className="text-xs text-amber-400/80">Pick a project, then start it</p>
                 </div>
               )}
             </>
@@ -363,7 +363,7 @@ export default function TaskDetailPage({ theme, onToggleTheme }) {
                 dur: durationDisplay(task.created_at, task.started_at) });
             }
             if (task.completed_at) {
-              const termLabel = task.status === "COMPLETE" ? "Completed" : task.status === "FAILED" ? "Failed" : task.status === "TIMEOUT" ? "Timed Out" : task.status === "CANCELLED" ? "Dropped" : task.status === "REJECTED" ? "Rejected" : "Ended";
+              const termLabel = task.status === "COMPLETE" ? "Done" : task.status === "FAILED" ? "Failed" : task.status === "TIMEOUT" ? "Timed out" : task.status === "CANCELLED" ? "Dropped" : task.status === "REJECTED" ? "Rejected" : "Ended";
               const termColor = task.status === "COMPLETE" ? "text-ok" : task.status === "CANCELLED" ? "text-gray-400" : "text-danger";
               const termBg = task.status === "COMPLETE" ? "bg-ok" : task.status === "CANCELLED" ? "bg-gray-500" : "bg-danger";
               steps.push({ label: termLabel, ts: task.completed_at, icon: "end", color: termColor, bg: termBg,
@@ -435,7 +435,7 @@ export default function TaskDetailPage({ theme, onToggleTheme }) {
                   <svg className="w-3.5 h-3.5" fill="none" stroke="currentColor" strokeWidth={2} viewBox="0 0 24 24">
                     <path strokeLinecap="round" strokeLinejoin="round" d="M8 12h.01M12 12h.01M16 12h.01M21 12c0 4.418-4.03 8-9 8a9.863 9.863 0 01-4.255-.949L3 20l1.395-3.72C3.512 15.042 3 13.574 3 12c0-4.418 4.03-8 9-8s9 3.582 9 8z" />
                   </svg>
-                  View conversation
+                  Open chat
                 </button>
               </div>
             </div>
@@ -444,7 +444,7 @@ export default function TaskDetailPage({ theme, onToggleTheme }) {
           {/* ── Last agent message preview ── */}
           {task.last_agent_message && (
             <div className="rounded-xl bg-surface shadow-card p-3">
-              <div className="text-faint text-[10px] uppercase tracking-wider font-medium mb-1.5">Last Agent Message</div>
+              <div className="text-faint text-[10px] uppercase tracking-wider font-medium mb-1.5">Last message</div>
               <div className="text-sm text-body bg-inset rounded-lg p-2.5 max-h-[120px] overflow-y-auto">
                 <p className="line-clamp-4 whitespace-pre-wrap">{task.last_agent_message}</p>
               </div>
@@ -456,22 +456,22 @@ export default function TaskDetailPage({ theme, onToggleTheme }) {
           {/* REVIEW: agent summary + verification */}
           {task.status === "REVIEW" && (
             <div className="rounded-xl bg-surface shadow-card p-3 space-y-3">
-              <h3 className="text-sm font-medium text-amber-400">Ready for Review</h3>
+              <h3 className="text-sm font-medium text-amber-400">Ready for you to check</h3>
               {task.agent_summary ? (
                 <div className="text-sm text-body bg-inset rounded-lg p-3 max-h-[400px] overflow-y-auto">
                   {renderMarkdown(task.agent_summary, task.project_name)}
                 </div>
               ) : (
-                <p className="text-sm text-dim">Agent completed — review the conversation below.</p>
+                <p className="text-sm text-dim">The agent is done. Read the chat below.</p>
               )}
               {(() => {
                 const arts = task.review_artifacts ? (() => { try { return JSON.parse(task.review_artifacts); } catch { return {}; } })() : {};
                 if (!arts.verify_status || arts.verify_status === "running") return null;
                 const colors = { pass: "text-ok ok-tint-10", fail: "text-danger danger-tint-10", warn: "text-amber-600 dark:text-amber-400 bg-amber-500/10", done: "text-accent accent-tint-10", error: "text-danger danger-tint-10" };
-                const labels = { pass: "Verification Passed", fail: "Verification Failed", warn: "Verification Warning", done: "Verification Complete", error: "Verification Error" };
+                const labels = { pass: "Check passed", fail: "Check failed", warn: "Check has a warning", done: "Check done", error: "Check broke off" };
                 return (
                   <div className="space-y-2">
-                    <h4 className={`text-xs font-medium ${(colors[arts.verify_status] || "text-dim").split(" ")[0]}`}>{labels[arts.verify_status] || "Verification"}</h4>
+                    <h4 className={`text-xs font-medium ${(colors[arts.verify_status] || "text-dim").split(" ")[0]}`}>{labels[arts.verify_status] || "Check"}</h4>
                     {arts.verify_result && (
                       <div className={`text-xs rounded-lg p-3 max-h-[300px] overflow-y-auto ${colors[arts.verify_status] || "bg-inset text-body"}`}>
                         <pre className="whitespace-pre-wrap font-mono">{arts.verify_result}</pre>
@@ -483,7 +483,7 @@ export default function TaskDetailPage({ theme, onToggleTheme }) {
                         onClick={() => navigate(`/agents/${arts.verify_agent_id}`, { state: forwardState(location) })}
                         className="inline-flex items-center gap-1 text-xs text-accent hover:opacity-80"
                       >
-                        View verification agent
+                        Open the chat of the check
                       </button>
                     )}
                   </div>
@@ -496,14 +496,14 @@ export default function TaskDetailPage({ theme, onToggleTheme }) {
           {task.status === "MERGING" && (
             <div className="rounded-xl bg-surface shadow-card p-3 flex items-center gap-3">
               <span className="w-2 h-2 rounded-full bg-purple-500 animate-pulse" />
-              <span className="text-sm text-label">Merging branch...</span>
+              <span className="text-sm text-label">Merging the branch…</span>
               {task.merge_agent_id && (
                 <a
                   href={`/agents/${task.merge_agent_id}`}
                   className="text-xs text-accent hover:underline ml-auto"
                   onClick={(e) => { e.preventDefault(); navigate(`/agents/${task.merge_agent_id}`, { state: forwardState(location) }); }}
                 >
-                  View merge agent
+                  Open the chat of the merge
                 </a>
               )}
             </div>
@@ -512,7 +512,7 @@ export default function TaskDetailPage({ theme, onToggleTheme }) {
           {/* CONFLICT */}
           {task.status === "CONFLICT" && (
             <div className="rounded-xl bg-surface shadow-card p-3 space-y-2">
-              <h3 className="text-sm font-medium text-red-400">Merge Conflict</h3>
+              <h3 className="text-sm font-medium text-red-400">Merge conflict</h3>
               {task.error_message && (
                 <pre className="text-xs text-body bg-inset rounded-lg p-3 overflow-x-auto">{task.error_message}</pre>
               )}
@@ -522,7 +522,7 @@ export default function TaskDetailPage({ theme, onToggleTheme }) {
           {/* COMPLETE: agent summary */}
           {task.status === "COMPLETE" && task.agent_summary && (
             <div className="rounded-xl bg-surface shadow-card p-3 space-y-2">
-              <div className="text-faint text-[10px] uppercase tracking-wider font-medium">Agent Summary</div>
+              <div className="text-faint text-[10px] uppercase tracking-wider font-medium">Summary</div>
               <div className="text-sm text-body">{renderMarkdown(task.agent_summary, task.project_name)}</div>
             </div>
           )}
@@ -545,7 +545,7 @@ export default function TaskDetailPage({ theme, onToggleTheme }) {
           {/* FAILED / TIMEOUT: error message */}
           {(task.status === "FAILED" || task.status === "TIMEOUT") && (
             <div className="rounded-xl bg-surface shadow-card p-3 space-y-2">
-              <h3 className="text-sm font-medium text-red-400">{task.status === "TIMEOUT" ? "Timed Out" : "Failed"}</h3>
+              <h3 className="text-sm font-medium text-red-400">{task.status === "TIMEOUT" ? "Timed out" : "Failed"}</h3>
               {task.error_message && (
                 <pre className="text-xs text-body bg-inset rounded-lg p-3 overflow-x-auto whitespace-pre-wrap">{task.error_message}</pre>
               )}
@@ -556,7 +556,7 @@ export default function TaskDetailPage({ theme, onToggleTheme }) {
           {task.attempt_number > 1 && task.retry_context && (
             <details className="rounded-xl bg-surface shadow-card p-3">
               <summary className="text-sm font-medium text-label cursor-pointer">
-                Previous attempt context
+                From the last try
               </summary>
               <pre className="mt-2 text-xs text-body bg-inset rounded-lg p-3 overflow-x-auto whitespace-pre-wrap">
                 {task.retry_context}
@@ -623,17 +623,17 @@ export default function TaskDetailPage({ theme, onToggleTheme }) {
               {/* Attempt */}
               {task.attempt_number > 1 && (
                 <div className="flex items-center justify-between">
-                  <span className="text-xs text-label">Attempt</span>
+                  <span className="text-xs text-label">Try</span>
                   <span className="text-[11px] text-dim">#{task.attempt_number}</span>
                 </div>
               )}
               {/* Flags */}
               <div className="flex items-center justify-between">
-                <span className="text-xs text-label">Flags</span>
+                <span className="text-xs text-label">Options</span>
                 <div className="flex items-center gap-1.5">
                   {task.use_worktree && <span className="text-[10px] px-1.5 py-px rounded bg-purple-500/15 text-purple-600 dark:text-purple-400">Worktree</span>}
                   {task.sync_mode && <span className="text-[10px] px-1.5 py-px rounded bg-emerald-500/15 text-emerald-600 dark:text-emerald-400">Sync</span>}
-                  {task.skip_permissions && <span className="text-[10px] px-1.5 py-px rounded bg-amber-500/15 text-amber-600 dark:text-amber-400">Skip perms</span>}
+                  {task.skip_permissions && <span className="text-[10px] px-1.5 py-px rounded bg-amber-500/15 text-amber-600 dark:text-amber-400">Auto</span>}
                   {!task.use_worktree && !task.sync_mode && !task.skip_permissions && <span className="text-[11px] text-faint">None</span>}
                 </div>
               </div>
@@ -658,14 +658,14 @@ export default function TaskDetailPage({ theme, onToggleTheme }) {
               type="button"
               onClick={() => doAction(dispatchTask, id)}
               disabled={actionLoading || !task.project_name}
-              title={!task.project_name ? "Set a project before dispatching" : "Dispatch directly"}
+              title={!task.project_name ? "Pick a project first" : "Start"}
               className="whitespace-nowrap px-4 py-2 rounded-lg bg-accent text-accent-ink text-sm font-medium hover:opacity-90 disabled:opacity-50 transition-colors"
             >
-              Dispatch
+              Start
             </button>
             <button
               type="button"
-              onClick={() => { if (confirm("Delete this task?")) doDelete(); }}
+              onClick={() => { if (confirm("Delete this task?" + worktreeLoss(task))) doDelete(); }}
               disabled={actionLoading}
               className="whitespace-nowrap px-4 py-2 rounded-lg bg-red-600/80 text-white text-sm font-medium hover:bg-red-500 disabled:opacity-50 transition-colors"
             >
@@ -683,7 +683,7 @@ export default function TaskDetailPage({ theme, onToggleTheme }) {
               disabled={actionLoading || !task.project_name}
               className="whitespace-nowrap px-4 py-2 rounded-lg bg-accent text-accent-ink text-sm font-medium hover:opacity-90 disabled:opacity-50 transition-colors"
             >
-              Dispatch
+              Start
             </button>
             <button
               type="button"
@@ -695,7 +695,7 @@ export default function TaskDetailPage({ theme, onToggleTheme }) {
             </button>
             <button
               type="button"
-              onClick={() => { if (confirm("Delete this task?")) doDelete(); }}
+              onClick={() => { if (confirm("Delete this task?" + worktreeLoss(task))) doDelete(); }}
               disabled={actionLoading}
               className="whitespace-nowrap px-4 py-2 rounded-lg bg-red-600/80 text-white text-sm font-medium hover:bg-red-500 disabled:opacity-50 transition-colors"
             >
@@ -708,11 +708,11 @@ export default function TaskDetailPage({ theme, onToggleTheme }) {
         {task.status === "PENDING" && (
           <button
             type="button"
-            onClick={() => { if (confirm("Cancel this task?")) doDelete(); }}
+            onClick={() => { if (confirm("Stop this task?" + worktreeLoss(task))) doDelete(); }}
             disabled={actionLoading}
             className="whitespace-nowrap px-4 py-2 rounded-lg bg-red-600 text-white text-sm font-medium hover:bg-red-500 disabled:opacity-50 transition-colors"
           >
-            Cancel
+            Stop
           </button>
         )}
 
@@ -720,11 +720,11 @@ export default function TaskDetailPage({ theme, onToggleTheme }) {
         {task.status === "EXECUTING" && (
           <button
             type="button"
-            onClick={() => { if (confirm("Cancel this task?")) doDelete(); }}
+            onClick={() => { if (confirm("Stop this task?" + worktreeLoss(task))) doDelete(); }}
             disabled={actionLoading}
             className="whitespace-nowrap px-4 py-2 rounded-lg bg-red-600 text-white text-sm font-medium hover:bg-red-500 disabled:opacity-50 transition-colors"
           >
-            Cancel
+            Stop
           </button>
         )}
 
@@ -732,7 +732,7 @@ export default function TaskDetailPage({ theme, onToggleTheme }) {
         {(task.status === "REVIEW" || task.status === "CONFLICT") && (
           <button
             type="button"
-            onClick={() => { if (confirm("Delete this task?")) doDelete(); }}
+            onClick={() => { if (confirm("Delete this task?" + worktreeLoss(task))) doDelete(); }}
             disabled={actionLoading}
             className="whitespace-nowrap px-4 py-2 rounded-lg bg-red-600/80 text-white text-sm font-medium hover:bg-red-500 disabled:opacity-50 transition-colors"
           >
@@ -749,11 +749,11 @@ export default function TaskDetailPage({ theme, onToggleTheme }) {
               disabled={actionLoading || !task.project_name}
               className="whitespace-nowrap px-4 py-2 rounded-lg bg-accent text-accent-ink text-sm font-medium hover:opacity-90 disabled:opacity-50 transition-colors"
             >
-              Retry
+              Start again
             </button>
             <button
               type="button"
-              onClick={() => { if (confirm("Delete this task?")) doDelete(); }}
+              onClick={() => { if (confirm("Delete this task?" + worktreeLoss(task))) doDelete(); }}
               disabled={actionLoading}
               className="whitespace-nowrap px-4 py-2 rounded-lg bg-red-600/80 text-white text-sm font-medium hover:bg-red-500 disabled:opacity-50 transition-colors"
             >

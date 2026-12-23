@@ -18,9 +18,9 @@ vi.mock("../components/RemoteMcpSettings", () => ({ default: () => null }));
 it("names the dispatcher when it is what doesn't work", () => {
   monitor.health = { status: "ok", db: "ok", claude_cli: "ok", dispatcher: "ok" };
   const { rerender } = render(<MonitorPage />);
-  expect(screen.queryByText("Dispatcher")).toBeNull();
+  expect(screen.queryByText("Agents")).toBeNull();
 
   monitor.health = { status: "degraded", db: "ok", claude_cli: "ok", dispatcher: "error" };
   rerender(<MonitorPage theme="dark" />);
-  expect(screen.getByText("Dispatcher").nextSibling.textContent).toBe("error");
+  expect(screen.getByText("Agents").nextSibling.textContent).toBe("error");
 });

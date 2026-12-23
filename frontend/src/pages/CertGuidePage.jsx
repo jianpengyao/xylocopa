@@ -34,7 +34,7 @@ const iosCertSteps = [
     // website" exception, which iOS can drop without notice; every load is
     // then refused (TLS alert certificate_unknown) until the exception is
     // granted again. Seen on an iPhone that ran this way for months.
-    note: "Installing the profile is not enough. Without this switch the app only works on Safari's temporary \"visit this website\" exception, and it stops loading whenever iOS drops that exception.",
+    note: "The profile alone isn't enough. Without this switch the app stops opening as soon as iOS forgets the exception you made in Safari.",
   },
 ];
 
@@ -52,7 +52,7 @@ const iosPwaSteps = [
   {
     num: 3,
     title: "Done!",
-    desc: `The ${APP_NAME} icon appears on your Home Screen. Tap it and set your password.`,
+    desc: `The ${APP_NAME} icon appears on your Home Screen. Tap it and sign in.`,
   },
 ];
 
@@ -66,17 +66,17 @@ const androidCertSteps = [
   {
     num: 2,
     title: "Set a screen lock first (if you haven't)",
-    desc: "Android won't let you install a CA without a PIN, pattern, or password. Settings → Security → Screen lock.",
+    desc: "Android only takes a certificate if the phone has a PIN, pattern or password. Settings → Security → Screen lock.",
   },
   {
     num: 3,
     title: "Install certificate",
-    desc: "Settings → Security → Encryption & credentials → Install a certificate → CA certificate → pick the downloaded file. Path varies by ROM — if you can't find it, search Settings for \"certificate\".",
+    desc: "Settings → Security → Encryption & credentials → Install a certificate → CA certificate → pick the downloaded file. Not there? Search Settings for \"certificate\".",
   },
   {
     num: 4,
     title: "Confirm trust warning",
-    desc: "Tap \"Install anyway\" — Android warns that user-installed CAs are less trusted; that's expected.",
+    desc: "Tap \"Install anyway\". Android shows this warning for every certificate you install yourself.",
   },
 ];
 
@@ -94,7 +94,7 @@ const androidPwaSteps = [
   {
     num: 3,
     title: "Done!",
-    desc: `The ${APP_NAME} icon appears on your Home Screen. The bee icon loads from a public CDN, so it shows up correctly even though the server uses a private certificate.`,
+    desc: `The ${APP_NAME} icon appears on your Home Screen. Tap it and sign in.`,
   },
 ];
 
@@ -131,7 +131,7 @@ function CertRegenSection() {
   const handleRegenerate = async () => {
     const cleaned = ip.trim();
     if (!/^[0-9.]+$/.test(cleaned)) {
-      setMsg({ kind: "error", text: "Enter a valid IP first" });
+      setMsg({ kind: "error", text: "That isn't an IP address" });
       return;
     }
     setRegenerating(true);
@@ -155,7 +155,7 @@ function CertRegenSection() {
       // this IP — no leaf fingerprint change, no Safari trust loss, no
       // reload needed.  This is the happy path on repeat clicks.
       if (j.skipped) {
-        setMsg({ kind: "ok", text: "Already covered — no regen needed." });
+        setMsg({ kind: "ok", text: "This address is in the certificate already. Nothing to do." });
         refreshSan();
       } else {
         setMsg({ kind: "ok", text: "Done. Reloading…" });
@@ -175,8 +175,8 @@ function CertRegenSection() {
           1
         </div>
         <div className="min-w-0 flex-1">
-          <div className="font-medium text-heading text-sm">Confirm IP address</div>
-          <p className="text-xs text-dim mt-0.5">The address you're using to access this app.</p>
+          <div className="font-medium text-heading text-sm">Check the address</div>
+          <p className="text-xs text-dim mt-0.5">The address you open this app with.</p>
           <input
             type="text"
             value={ip}
@@ -186,7 +186,7 @@ function CertRegenSection() {
           />
           {coveredIps !== null && ip.trim() && (
             <p className={`text-xs mt-1.5 ${isCovered ? "text-emerald-400" : "text-amber-400"}`}>
-              {isCovered ? "✓ Already in cert" : "⚠ Not in cert yet — click Regenerate to add"}
+              {isCovered ? "✓ In the certificate" : "⚠ Not in the certificate yet"}
             </p>
           )}
         </div>
@@ -197,19 +197,19 @@ function CertRegenSection() {
           2
         </div>
         <div className="min-w-0 flex-1">
-          <div className="font-medium text-heading text-sm">Regenerate certificate</div>
-          <p className="text-xs text-dim mt-0.5">Re-issues the cert for this IP only.</p>
+          <div className="font-medium text-heading text-sm">Make a new certificate</div>
+          <p className="text-xs text-dim mt-0.5">It is made for this address.</p>
           <button
             type="button"
             onClick={handleRegenerate}
             disabled={regenerating || isCovered}
             className="mt-2 px-3 py-1.5 rounded-md text-xs bg-accent hover:opacity-90 disabled:opacity-40 disabled:cursor-not-allowed text-white"
           >
-            {regenerating ? "Regenerating…" : isCovered ? "No regen needed" : "Regenerate"}
+            {regenerating ? "Making it…" : isCovered ? "Nothing to do" : "Make it"}
           </button>
           {msg?.kind === "signin" ? (
             <p className="text-xs mt-2 text-danger">
-              Sign in first to regenerate the certificate.{" "}
+              Sign in first to make a new certificate.{" "}
               <a href="/login" className="text-accent underline">Sign in</a>
             </p>
           ) : msg && (
@@ -340,8 +340,8 @@ export default function CertGuidePage() {
         {/* Step 1: Regenerate cert for the current IP (only needed if the
             host's address changed since the last cert was signed). */}
         <div className="text-center mb-5">
-          <h1 className="text-lg font-semibold text-heading">Step 1: Regenerate Certificate</h1>
-          <p className="text-sm text-dim mt-1">Sign a fresh cert for the address you're using</p>
+          <h1 className="text-lg font-semibold text-heading">Step 1: Check the certificate</h1>
+          <p className="text-sm text-dim mt-1">It has to name the address you open the app with</p>
         </div>
 
         <div className="rounded-2xl bg-surface/60 backdrop-blur-md border border-divider/50 p-5 shadow-lg">
@@ -350,8 +350,8 @@ export default function CertGuidePage() {
 
         {/* Section 2: CA Certificate (must be done first) */}
         <div className="text-center mt-8 mb-5">
-          <h1 className="text-lg font-semibold text-heading">Step 2: Trust Certificate</h1>
-          <p className="text-sm text-dim mt-1">Required for voice input, file uploads, and the app to work without warnings</p>
+          <h1 className="text-lg font-semibold text-heading">Step 2: Trust the certificate</h1>
+          <p className="text-sm text-dim mt-1">Needed for voice, for uploads, and to open the app without a warning</p>
         </div>
 
         <div className="rounded-2xl bg-surface/60 backdrop-blur-md border border-divider/50 p-5 shadow-lg">
@@ -365,7 +365,7 @@ export default function CertGuidePage() {
         <div className="text-center mt-8 mb-5">
           <h2 className="text-base font-semibold text-heading">Step 3: Add to Home Screen</h2>
           <p className="text-sm text-dim mt-1">
-            {isAndroid ? "Install as a PWA from Chrome" : "Install as a PWA from Safari"}
+            {isAndroid ? "Do this in Chrome. Then it opens like any other app" : "Do this in Safari. Then it opens like any other app"}
           </p>
         </div>
 
@@ -383,7 +383,7 @@ export default function CertGuidePage() {
                   onClick={handleAndroidInstall}
                   className="mt-4 w-full py-3 rounded-xl font-medium bg-accent hover:opacity-90 active:scale-[0.98] text-white transition-all"
                 >
-                  Install {APP_NAME} App
+                  Install {APP_NAME}
                 </button>
               )}
             </>

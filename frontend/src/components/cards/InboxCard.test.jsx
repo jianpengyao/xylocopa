@@ -208,7 +208,7 @@ describe("InboxCard description: a draft doesn't replace something newer", () =>
     task = { ...task, description: "written on the desktop" };
     await refreshList();
     confirm.mockReturnValue(false);
-    await act(async () => fireEvent.click(screen.getByTitle("Start task"))); // on a phone the editor keeps the focus
+    await act(async () => fireEvent.click(screen.getByTitle("Start"))); // on a phone the editor keeps the focus
     expect(confirm).toHaveBeenCalledTimes(1);
     expect(sent("description")).toEqual([]);
     expect(dispatchTask).toHaveBeenCalledWith("T1");
@@ -323,7 +323,7 @@ describe("InboxCard worktree name", () => {
     await keys(field, "fix-login");
     let nameAtStart;
     dispatchTask.mockImplementation(async () => { nameAtStart = task.worktree_name; });
-    await act(async () => fireEvent.click(screen.getByTitle("Start task")));
+    await act(async () => fireEvent.click(screen.getByTitle("Start")));
     expect(nameAtStart).toBe("fix-login");
   });
 });
@@ -343,7 +343,7 @@ describe("InboxCard errors", () => {
   it("says why the task didn't start", async () => {
     dispatchTask.mockRejectedValue(new Error("Project is at capacity"));
     await showList({ open: true });
-    await act(async () => fireEvent.click(screen.getByTitle("Start task")));
+    await act(async () => fireEvent.click(screen.getByTitle("Start")));
     expect(screen.getByText("Start failed: Project is at capacity")).toBeInTheDocument();
     expect(screen.getByText("Login")).toBeInTheDocument();
   });
@@ -352,7 +352,7 @@ describe("InboxCard errors", () => {
     let fail;
     dispatchTask.mockImplementation(() => new Promise((_, reject) => { fail = reject; }));
     await showList({ open: true });
-    await act(async () => fireEvent.click(screen.getByTitle("Start task")));
+    await act(async () => fireEvent.click(screen.getByTitle("Start")));
     expect(screen.queryByRole("button", { name: /Login/ })).toBeNull();
 
     await act(async () => fail(new Error("Project is at capacity")));

@@ -163,7 +163,7 @@ export default function TrashPage({ theme, onToggleTheme }) {
 
   return (
     <div className="h-full flex flex-col">
-      <PageHeader title="Deleted Projects" theme={theme} onToggleTheme={onToggleTheme} actions={!selecting ? backButton : undefined}>
+      <PageHeader title="Deleted projects" theme={theme} onToggleTheme={onToggleTheme} actions={!selecting ? backButton : undefined}>
         {selecting && (
           <div className="grid grid-cols-3 items-center px-4 pb-2">
             <button
@@ -171,7 +171,7 @@ export default function TrashPage({ theme, onToggleTheme }) {
               onClick={allSelected ? deselectAll : selectAll}
               className="justify-self-start text-sm font-medium text-accent hover:opacity-80 transition-colors px-2 py-1"
             >
-              {allSelected ? "Deselect All" : "Select All"}
+              {allSelected ? "Deselect all" : "Select all"}
             </button>
             <span className="justify-self-center text-sm text-label">
               {selected.size > 0 ? `${selected.size} selected` : "Select projects"}
@@ -191,7 +191,7 @@ export default function TrashPage({ theme, onToggleTheme }) {
 
         {loading && (
           <div className="flex justify-center py-12">
-            <span className="text-dim text-sm animate-pulse">Loading...</span>
+            <span className="text-dim text-sm animate-pulse">Loading…</span>
           </div>
         )}
 

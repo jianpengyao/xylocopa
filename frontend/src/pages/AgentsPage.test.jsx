@@ -55,7 +55,7 @@ describe("the list", () => {
     expect(names()).toContain("Agent a1");
     await tap(button("Active2"));
     expect(names()).toEqual(["Agent a2"]);
-    await tap(button("Deferred (1)"));
+    await tap(button("Set aside (1)"));
     expect(names()).toEqual(["Agent a2", "Agent a1"]);
   });
 
@@ -68,12 +68,12 @@ describe("the list", () => {
   it("says so when the server can't be reached, and loads after Retry", async () => {
     server.routes["GET /api/agents"] = () => { throw new Refused(500, "database is locked"); };
     await open();
-    expect(screen.getByText("Failed to fetch agents: database is locked")).toBeInTheDocument();
+    expect(screen.getByText("Couldn't load the chats: database is locked")).toBeInTheDocument();
     expect(screen.queryByText("No agents yet")).toBeNull();
     server.routes["GET /api/agents"] = () => agents;
     await tap(button("Retry"));
     expect(names()).toHaveLength(3);
-    expect(screen.queryByText(/Failed to fetch/)).toBeNull();
+    expect(screen.queryByText(/Couldn't load/)).toBeNull();
   });
 
   it("keeps what it shows while the server is away", async () => {
@@ -164,7 +164,7 @@ describe("search", () => {
       results: ["m1", "m2", "m3", "m4"].map((id) => ({ message_id: id, agent_id: "a3", agent_name: "Agent a3", project: "demo", content_snippet: `${query.q} in ${id}`, created_at: "2026-01-01T10:00:00Z" })),
     });
     await open();
-    await type(screen.getByPlaceholderText("Search agents & messages..."), "pars");
+    await type(screen.getByPlaceholderText("Search chats"), "pars");
     expect(names().sort()).toEqual(["Agent a2", "Parser"]);
     await settle(300);
     expect(screen.getByText("4 messages found")).toBeInTheDocument();
@@ -175,7 +175,7 @@ describe("search", () => {
 
   it("asks the server once per word and not per letter", async () => {
     await open();
-    const field = screen.getByPlaceholderText("Search agents & messages...");
+    const field = screen.getByPlaceholderText("Search chats");
     for (const text of ["pa", "par", "pars"]) await type(field, text);
     await settle(300);
     expect(server.asked("GET /api/messages/search").map((r) => r.query.q)).toEqual(["pars"]);
@@ -240,7 +240,7 @@ describe("several agents at once", () => {
   it("leaves alone a selected agent that the search has hidden", async () => {
     await open();
     await select("a1", "a2");
-    await type(screen.getByPlaceholderText("Search agents & messages..."), "words of a2");
+    await type(screen.getByPlaceholderText("Search chats"), "words of a2");
     await tap(button("Stop 1"));
     expect(writes(server)).toEqual(["DELETE /api/agents/a2"]);
   });
@@ -288,18 +288,18 @@ describe("sessions that were found on the computer", () => {
 
   it("adopts one into its project", async () => {
     await open();
-    await tap(button("Adopt"));
+    await tap(button("Add"));
     expect(server.asked("POST /api/unlinked-sessions/k1/adopt")[0].body).toEqual({ project: "demo" });
     expect(button(/1 session detected/)).toBeInTheDocument();
-    expect(buttons("Adopt")).toEqual([]);
+    expect(buttons("Add")).toEqual([]);
   });
 
   it("says why adopting failed and keeps the session", async () => {
     server.routes["POST /api/unlinked-sessions/:key/adopt"] = () => { throw new Refused(409, "pane is gone"); };
     await open();
-    await tap(button("Adopt"));
+    await tap(button("Add"));
     expect(screen.getByText("pane is gone")).toBeInTheDocument();
-    expect(button("Adopt")).toBeEnabled();
+    expect(button("Add")).toBeEnabled();
   });
 
   it("ends the program in a terminal only after a question", async () => {

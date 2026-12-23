@@ -172,8 +172,8 @@ describe("the project itself", () => {
   it("shows at once that it is archived or active again", async () => {
     await open();
     await tap(button("Archive"));
-    expect(badge()).toBe("Inactive");
-    await tap(visibleButtons("Activate")[0]);
+    expect(badge()).toBe("Archived");
+    await tap(visibleButtons("Unarchive")[0]);
     expect(badge()).toBe("Active");
     expect(button("Archive")).toBeInTheDocument();
   });
@@ -224,7 +224,7 @@ describe("the update of CLAUDE.md", () => {
     await open();
     await tap(button("Refresh CLAUDE.md"));
     await settle(2000);
-    expect(button("Analyzing...")).toBeDisabled();
+    expect(button("Analyzing…")).toBeDisabled();
     status = { status: "complete", data: {} };
     await settle(2000);
     expect(button(/Review Updates/)).toBeEnabled();

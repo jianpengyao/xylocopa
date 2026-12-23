@@ -222,7 +222,7 @@ export default function AssetsSection({ projectName, visible }) {
       assetsCache.set(projectName, includeMissing, { assets: list, indexedAt: res?.indexed_at || null });
     } catch (err) {
       if (seq !== seqRef.current) return;
-      setError(err?.message || "Failed to load assets");
+      setError(err?.message || "Couldn't load the assets");
     }
   }, [projectName, includeMissing]);
   const loadRef = useRef(load);
@@ -546,7 +546,7 @@ export default function AssetsSection({ projectName, visible }) {
             disabled={visibleList.length === 0}
             className="justify-self-start text-sm font-medium text-accent hover:opacity-80 disabled:opacity-40 transition-colors px-2 py-1 -ml-2"
           >
-            {allSelected ? "Deselect All" : "Select All"}
+            {allSelected ? "Deselect all" : "Select all"}
           </button>
           <span className="justify-self-center text-sm text-label whitespace-nowrap">
             {selectedVisible.length > 0 ? `${selectedVisible.length} selected` : "Select assets"}
@@ -657,9 +657,9 @@ export default function AssetsSection({ projectName, visible }) {
           <div className="mb-2 opacity-70">
             <FluentEmoji char="🖼️" size={28} />
           </div>
-          <p className="text-sm text-dim">No assets yet</p>
+          <p className="text-sm text-dim">Nothing here yet</p>
           <p className="text-xs text-faint mt-1 px-6">
-            Images, videos, web apps, documents and Claude artifacts agents share in chat collect here
+            Pictures, videos and pages your agents show you in a chat land here
           </p>
         </div>
       ) : visibleList.length === 0 ? (

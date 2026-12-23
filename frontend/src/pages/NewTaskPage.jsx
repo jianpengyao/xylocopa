@@ -356,9 +356,9 @@ export default function NewTaskPage({ embedded = false, onClose, contextPath }) 
         });
         clearAllDrafts();
         clearAttachments();
-        showToast("Saved to inbox");
+        showToast("Saved to your Inbox");
       } catch (err) {
-        showToast("Failed to save: " + err.message, "error");
+        showToast("Couldn't save: " + err.message, "error");
         dismissClosingRef.current = false;
         return;
       }
@@ -407,10 +407,10 @@ export default function NewTaskPage({ embedded = false, onClose, contextPath }) 
       setDescription("");
       clearAttachments();
       setNotifyAt(null);
-      showToast("Saved to inbox");
+      showToast("Saved to your Inbox");
       textareaRef.current?.focus();
     } catch (err) {
-      showToast("Failed to save: " + err.message, "error");
+      showToast("Couldn't save: " + err.message, "error");
     } finally {
       submittingRef.current = false;
       setSubmitting(false);
@@ -463,16 +463,16 @@ export default function NewTaskPage({ embedded = false, onClose, contextPath }) 
 
     // Background: create + dispatch. Toast on failure only.
     (async () => {
-      let left = "your text is back when you open New Task again";
+      let left = "Your text is back when you tap + again.";
       try {
         const task = await keepUntilSent(
           { description, attachments: uploaded.map(draftAttachmentForCache) },
           () => createTaskV2(payload),
         );
-        left = "the task is in the inbox";
+        left = "The task is in your Inbox.";
         await dispatchTask(task.id);
       } catch (err) {
-        showToast(`Launch failed: ${err.message} — ${left}`, "error");
+        showToast(`Couldn't start: ${err.message.replace(/\.$/, "")}. ${left}`, "error");
       } finally {
         submittingRef.current = false;
         setSubmitting(false);
@@ -484,7 +484,7 @@ export default function NewTaskPage({ embedded = false, onClose, contextPath }) 
   const handlePickReminder = (isoString) => {
     setNotifyAt(isoString);
     setShowSchedulePicker(false);
-    showToast("Reminder attached");
+    showToast("Reminder set");
   };
 
   const hasContent = description.trim() || attachments.some((a) => a.uploadedPath);
@@ -548,13 +548,13 @@ export default function NewTaskPage({ embedded = false, onClose, contextPath }) 
                   }
                 }}
                 onPaste={handlePaste}
-                placeholder="Describe what needs to be done..."
+                placeholder="What should get done?"
                 rows={3}
                 className="w-full min-h-[60px] max-h-[180px] bg-transparent text-sm text-heading placeholder-hint/40 resize-none focus:outline-none leading-relaxed"
               />
               {voice.refining && (
                 <div className="text-sm text-accent-70 italic animate-pulse">
-                  Refining...
+                  Refining…
                 </div>
               )}
               {attachments.length > 0 && (
@@ -593,7 +593,7 @@ export default function NewTaskPage({ embedded = false, onClose, contextPath }) 
                       ? "accent-tint-15 text-accent"
                       : `bg-elevated text-faint ${projectFlash ? "bookmark-flash" : ""}`
                   }`}>
-                  {project || "Project"}
+                  {project || "Pick a project"}
                 </TagPicker>
                 <TagPicker options={WT_PICKER} value={!!worktree} placement="top"
                   keepOpenOnSelect={(v) => v === true}
@@ -613,7 +613,7 @@ export default function NewTaskPage({ embedded = false, onClose, contextPath }) 
                       type="text"
                       name="worktree-name"
                       autoComplete="off"
-                      placeholder={worktree === "..." ? "generating..." : "name (blank = auto)"}
+                      placeholder={worktree === "..." ? "generating…" : "name (empty = auto)"}
                       value={worktree === "auto" || worktree === "..." ? "" : worktree}
                       onClick={(e) => e.stopPropagation()}
                       onChange={(e) => { e.stopPropagation(); const val = e.target.value || "auto"; setWorktree(val); try { localStorage.setItem("pref:worktree", val); } catch {} }}
@@ -693,31 +693,33 @@ export default function NewTaskPage({ embedded = false, onClose, contextPath }) 
                   type="button"
                   onClick={() => dismiss()}
                   disabled={!canSubmit}
-                  className={`w-10 h-10 rounded-full flex items-center justify-center transition-all active:scale-90 ${
+                  className={`h-10 px-3.5 gap-1.5 rounded-full flex items-center justify-center shrink-0 text-sm font-medium transition-all active:scale-90 ${
                     !canSubmit
                       ? "bg-elevated text-dim cursor-not-allowed"
                       : "bg-indigo-500 hover:bg-indigo-400 text-white"
                   }`}
-                  title="Save to inbox & close"
+                  title="Save for later"
                 >
                   <svg className="w-5 h-5" fill="none" stroke="currentColor" strokeWidth={2} viewBox="0 0 24 24">
                     <path strokeLinecap="round" strokeLinejoin="round" d="M20 13V6a2 2 0 00-2-2H6a2 2 0 00-2 2v7m16 0v5a2 2 0 01-2 2H6a2 2 0 01-2-2v-5m16 0h-2.586a1 1 0 00-.707.293l-2.414 2.414a1 1 0 01-.707.293h-2.172a1 1 0 01-.707-.293l-2.414-2.414A1 1 0 006.586 13H4" />
                   </svg>
+                  Save
                 </button>
                 <button
                   type="button"
                   onClick={launchAgent}
                   disabled={!canSubmit}
-                  className={`w-10 h-10 rounded-full flex items-center justify-center active:scale-90 transition-all ${
+                  className={`h-10 px-3.5 gap-1.5 rounded-full flex items-center justify-center shrink-0 text-sm font-medium active:scale-90 transition-all ${
                     !project || !canSubmit
                       ? "bg-elevated text-dim cursor-not-allowed"
                       : "bg-accent text-accent-ink hover:opacity-90"
                   }`}
-                  title={project ? "Launch agent (⌘/Ctrl+Enter)" : "Pick a project to launch"}
+                  title={project ? "Start now (⌘/Ctrl+Enter)" : "Pick a project first"}
                 >
                   <svg className="w-5 h-5" fill="none" stroke="currentColor" strokeWidth={2} viewBox="0 0 24 24">
                     <path strokeLinecap="round" strokeLinejoin="round" d="M6 12L3.269 3.126A59.768 59.768 0 0121.485 12 59.77 59.77 0 013.27 20.876L5.999 12zm0 0h7.5" />
                   </svg>
+                  Start
                 </button>
               </div>
           </form>

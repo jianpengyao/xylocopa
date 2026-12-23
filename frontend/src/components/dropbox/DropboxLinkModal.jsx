@@ -77,7 +77,7 @@ export default function DropboxLinkModal({ open, appKey, linkMode, returnTo, onC
       // Prefer relay_start_url when present (relay mode); fall back to authorize_url (direct)
       window.location.assign(res.relay_start_url || res.authorize_url);
     } catch (err) {
-      setError(err.message || "Failed to start link flow");
+      setError(err.message || "Couldn't start the sign-in");
       setBusy(false);
     }
   }, [returnTo]);
@@ -91,7 +91,7 @@ export default function DropboxLinkModal({ open, appKey, linkMode, returnTo, onC
       setAuthorizeUrl(res.authorize_url);
       setStep("code");
     } catch (err) {
-      setError(err.message || "Failed to start link flow");
+      setError(err.message || "Couldn't start the sign-in");
     } finally {
       setBusy(false);
     }
@@ -108,7 +108,7 @@ export default function DropboxLinkModal({ open, appKey, linkMode, returnTo, onC
       setAccount(res.account);
       setStep("connected");
     } catch (err) {
-      setError(err.message || "Authorization failed");
+      setError(err.message || "Couldn't connect to Dropbox");
     } finally {
       setBusy(false);
     }
@@ -126,9 +126,9 @@ export default function DropboxLinkModal({ open, appKey, linkMode, returnTo, onC
     return (
       <div className="fixed inset-0 z-[60] flex items-center justify-center bg-black/60 p-4">
         <div className="bg-surface rounded-2xl p-6 max-w-sm w-full space-y-4 shadow-card">
-          <h3 className="text-lg font-bold text-heading">Dropbox app key not configured</h3>
+          <h3 className="text-lg font-bold text-heading">Dropbox app key missing</h3>
           <div className="text-xs text-dim space-y-2">
-            <p>This build has no Dropbox app key. Set <code className="text-heading font-mono">DROPBOX_APP_KEY</code> in <code className="text-heading font-mono">.env</code> (your own app):</p>
+            <p>Dropbox needs an app key of your own. Put <code className="text-heading font-mono">DROPBOX_APP_KEY</code> in <code className="text-heading font-mono">.env</code>:</p>
             <ol className="list-decimal list-inside space-y-1">
               <li>Go to <a href="https://www.dropbox.com/developers/apps" target="_blank" rel="noopener noreferrer" className="text-accent underline">dropbox.com/developers/apps</a></li>
               <li>Create app: Scoped access, App folder</li>
@@ -198,7 +198,7 @@ export default function DropboxLinkModal({ open, appKey, linkMode, returnTo, onC
                 onClick={handleContinueRedirect}
                 className="flex-1 min-h-[44px] rounded-lg bg-accent hover:opacity-90 text-accent-ink font-semibold text-sm transition-colors disabled:opacity-50 disabled:cursor-not-allowed"
               >
-                {busy ? "Redirecting..." : "Continue to Dropbox"}
+                {busy ? "Redirecting…" : "Continue to Dropbox"}
               </button>
             </div>
             {relayCaption && (
@@ -226,7 +226,7 @@ export default function DropboxLinkModal({ open, appKey, linkMode, returnTo, onC
               onClick={() => window.open(authorizeUrl, "_blank", "noopener,noreferrer")}
               className="w-full min-h-[44px] rounded-lg bg-accent hover:opacity-90 text-accent-ink font-semibold text-sm transition-colors"
             >
-              Open Dropbox Authorization
+              Open Dropbox
             </button>
             <input
               type="text"
@@ -250,7 +250,7 @@ export default function DropboxLinkModal({ open, appKey, linkMode, returnTo, onC
                 onClick={handleCompleteCode}
                 className="flex-1 min-h-[44px] rounded-lg bg-accent hover:opacity-90 text-accent-ink font-semibold text-sm transition-colors disabled:opacity-50 disabled:cursor-not-allowed"
               >
-                {busy ? "Verifying..." : "Submit"}
+                {busy ? "Verifying…" : "Submit"}
               </button>
             </div>
           </>

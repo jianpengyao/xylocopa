@@ -46,7 +46,7 @@ describe("the inbox", () => {
     tasks[1].deferred_to = "2030-01-01T10:00:00Z";
     await open();
     expect(titles()).toEqual(["t3"]);
-    await tap(button("Deferred (2)"));
+    await tap(button("Set aside (2)"));
     expect(titles()).toEqual(["t3", "t2", "t1"]);
   });
 
@@ -105,7 +105,7 @@ describe("dragging a card", () => {
     await open();
     await drag("t3", 200);
     expect(titles()).toEqual(["t3", "t2", "t1"]);
-    expect(screen.getByText("Failed to save the order: database is locked")).toBeInTheDocument();
+    expect(screen.getByText("Couldn't save the order: database is locked")).toBeInTheDocument();
   });
 
   it("moves all selected cards together", async () => {
@@ -121,7 +121,7 @@ describe("several tasks at once", () => {
   it("starts those that have a project", async () => {
     await open();
     await longPress(card("t1"));
-    await tap(button("Select All"));
+    await tap(button("Select all"));
     await tap(button("Start 2"));
     expect(writes(server).sort()).toEqual(["POST /api/v2/tasks/t1/dispatch", "POST /api/v2/tasks/t2/dispatch"]);
     expect(screen.getByText("Started 2 tasks")).toBeInTheDocument();
@@ -168,7 +168,7 @@ describe("several tasks at once", () => {
     server.routes["POST /api/v2/tasks/batch-process"] = { agent_id: "a7" };
     await open();
     await select("t1", "t2");
-    await tap(button("AI 2"));
+    await tap(button("Tidy 2"));
     expect(server.asked("POST /api/v2/tasks/batch-process")[0].body.task_ids.sort()).toEqual(["t1", "t2"]);
     expect(where()).toBe("/agents/a7");
   });
@@ -176,8 +176,8 @@ describe("several tasks at once", () => {
   it("says why no agent sorts the inbox", async () => {
     server.routes["POST /api/v2/tasks/batch-process"] = () => { throw new Refused(400, "No inbox tasks to process"); };
     await open();
-    await tap(button("AI"));
-    expect(screen.getByText("Batch process failed: No inbox tasks to process")).toBeInTheDocument();
+    await tap(button("Tidy up"));
+    expect(screen.getByText("Couldn't tidy up: No inbox tasks to process")).toBeInTheDocument();
     expect(buttons("AI")[0]).toBeEnabled();
   });
 });

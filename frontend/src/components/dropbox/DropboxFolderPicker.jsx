@@ -155,7 +155,7 @@ export default function DropboxFolderPicker({
         if (!cancelled) {
           setLoading(false);
           setDryRunStatus("error");
-          setDryRunError(err.message || "Failed to load folders");
+          setDryRunError(err.message || "Couldn't load the folders");
         }
       }
     })();
@@ -240,7 +240,7 @@ export default function DropboxFolderPicker({
       onSaved(updated);
       onClose();
     } catch (err) {
-      setSaveError(err.message || "Failed to save");
+      setSaveError(err.message || "Couldn't save");
     } finally {
       setSaving(false);
     }
@@ -263,14 +263,14 @@ export default function DropboxFolderPicker({
     <div className="fixed inset-0 z-[60] flex items-center justify-center bg-black/60 p-4">
       <div className="bg-surface rounded-2xl p-6 max-w-md w-full shadow-card max-h-[85vh] flex flex-col space-y-4">
         <div className="flex items-center justify-between">
-          <h3 className="text-lg font-bold text-heading">Select Folders</h3>
+          <h3 className="text-lg font-bold text-heading">Select folders</h3>
           {remoteRoot && (
             <span className="text-xs text-dim font-mono truncate ml-2">{remoteRoot}</span>
           )}
         </div>
 
         {loading ? (
-          <p className="text-sm text-dim py-4 text-center">Loading folders...</p>
+          <p className="text-sm text-dim py-4 text-center">Loading folders…</p>
         ) : (
           <>
             {/* Select all / Deselect all bar */}
@@ -370,7 +370,7 @@ export default function DropboxFolderPicker({
                   {formatBytes(selectedTotals.bytes)}
                 </span>
                 {dryRunStatus === "running" && (
-                  <span className="text-dim">Scanning...</span>
+                  <span className="text-dim">Scanning…</span>
                 )}
                 {dryRunError && (
                   <span className="text-danger truncate ml-2">{dryRunError}</span>
@@ -378,7 +378,7 @@ export default function DropboxFolderPicker({
               </div>
               {selectedTotals.files > BUDGET_FILES && (
                 <p className="text-xs text-danger">
-                  Warning: {selectedTotals.files.toLocaleString()} files exceeds the {BUDGET_FILES.toLocaleString()} file budget
+                  {selectedTotals.files.toLocaleString()} files are more than the limit of {BUDGET_FILES.toLocaleString()}
                 </p>
               )}
 
@@ -399,7 +399,7 @@ export default function DropboxFolderPicker({
                   onClick={handleSave}
                   className="flex-1 min-h-[44px] rounded-lg bg-accent hover:opacity-90 text-accent-ink font-semibold text-sm transition-colors disabled:opacity-50 disabled:cursor-not-allowed"
                 >
-                  {saving ? "Saving..." : "Save"}
+                  {saving ? "Saving…" : "Save"}
                 </button>
               </div>
             </div>

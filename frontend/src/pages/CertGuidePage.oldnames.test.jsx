@@ -13,7 +13,7 @@ it("a new certificate covers the addresses with the old names, and the guide nam
   render(<CertGuidePage />);
   expect(screen.getByText(/turn on "mkcert".* or "xylocopa"/)).toBeInTheDocument();
   fireEvent.change(screen.getAllByRole("textbox")[0], { target: { value: "100.64.0.10" } });
-  fireEvent.click(await screen.findByRole("button", { name: "Regenerate" }));
+  fireEvent.click(await screen.findByRole("button", { name: "Make it" }));
   await waitFor(() => expect(fetch).toHaveBeenCalledWith("/api/cert/regenerate", expect.anything()));
   const { body } = fetch.mock.calls.find(([url]) => url === "/api/cert/regenerate")[1];
   expect(JSON.parse(body).dns).toEqual(expect.arrayContaining(["xylocopa", "agenthive", "localhost"]));

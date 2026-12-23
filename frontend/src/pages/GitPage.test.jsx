@@ -211,7 +211,7 @@ describe("Merge All button behavior", () => {
     });
   });
 
-  it("shows Creating... text while agent is being created", async () => {
+  it("shows Creating… text while agent is being created", async () => {
     let resolveCreate;
     launchTmuxAgent.mockReturnValue(new Promise((r) => { resolveCreate = r; }));
     setupMocks({ worktrees: MOCK_WORKTREES_MULTI });
@@ -227,11 +227,11 @@ describe("Merge All button behavior", () => {
     fireEvent.click(screen.getByText("Merge All"));
 
     await waitFor(() => {
-      expect(screen.getByText("Creating...")).toBeInTheDocument();
+      expect(screen.getByText("Creating…")).toBeInTheDocument();
     });
 
     // Button should be disabled during loading
-    const btn = screen.getByText("Creating...").closest("button");
+    const btn = screen.getByText("Creating…").closest("button");
     expect(btn).toBeDisabled();
 
     // Resolve and verify it returns to normal
@@ -290,7 +290,7 @@ describe("Worktree rendering", () => {
     renderGitPage();
 
     await waitFor(() => {
-      expect(screen.getByText("No additional worktrees.")).toBeInTheDocument();
+      expect(screen.getByText("No worktrees.")).toBeInTheDocument();
     });
   });
 
@@ -428,7 +428,7 @@ describe("Project loading", () => {
 
     await waitFor(() => {
       expect(
-        screen.getByText("No projects registered. Add a project to view its git history.")
+        screen.getByText("No projects yet. Add one to see its git history.")
       ).toBeInTheDocument();
     });
   });

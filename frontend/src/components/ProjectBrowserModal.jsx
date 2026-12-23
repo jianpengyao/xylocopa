@@ -192,7 +192,7 @@ function FileViewer({ project, node }) {
     );
   }
 
-  if (loading) return <div className="flex items-center justify-center h-40 text-label text-sm">Loading...</div>;
+  if (loading) return <div className="flex items-center justify-center h-40 text-label text-sm">Loading…</div>;
   if (error) return <div className="p-4 text-label text-sm">{error}</div>;
   if (isMarkdown) return <div className="p-4 max-w-3xl mx-auto">{renderMarkdown(content, project)}</div>;
   return (
@@ -475,7 +475,7 @@ export default function ProjectBrowserModal({ project, agentId, onClose, initial
             </button>
           )}
           <h2 className="text-base font-bold text-heading flex-1 truncate">
-            {viewingFile ? viewingFile.path : "Browse Files"}
+            {viewingFile ? viewingFile.path : "Files"}
           </h2>
           {viewingFile && (
             <button
@@ -501,7 +501,7 @@ export default function ProjectBrowserModal({ project, agentId, onClose, initial
           {viewingFile ? (
             <FileViewer project={project} node={viewingFile} />
           ) : loading ? (
-            <div className="p-4 text-label text-sm">Loading...</div>
+            <div className="p-4 text-label text-sm">Loading…</div>
           ) : error ? (
             <div className="p-4 text-red-400 text-sm">{error}</div>
           ) : tree.length === 0 ? (
