@@ -33,6 +33,8 @@ export default function TagPicker({ options, value, onSelect, className, childre
   };
 
   const handleClose = useCallback(() => {
+    // An open field in `extra` is left now: once the popover is gone, it gets no blur.
+    if (popRef.current?.contains(document.activeElement)) document.activeElement.blur();
     setVisible(false);
     clearTimeout(closeTimer.current);
     closeTimer.current = setTimeout(() => setOpen(false), 250);

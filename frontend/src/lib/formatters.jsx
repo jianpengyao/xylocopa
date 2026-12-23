@@ -553,6 +553,12 @@ export function stripAttachmentTags(text) {
   return text.replace(/\n?\[Attached file: [^\]]+\]/g, "").trim();
 }
 
+/** Split a task description into { text, files[] }: files are the paths of its [Attached file: ...] tags. */
+export function splitAttachments(desc) {
+  const files = [...(desc || "").matchAll(/\[Attached file: ([^\]]+)\]/g)].map((m) => m[1]);
+  return { text: stripAttachmentTags(desc || ""), files };
+}
+
 function classifyExt(filename) {
   if (IMAGE_EXTS.test(filename)) return "image";
   if (VIDEO_EXTS.test(filename)) return "video";

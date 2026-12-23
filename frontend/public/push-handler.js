@@ -81,17 +81,13 @@ self.addEventListener("notificationclick", (event) => {
 
   event.waitUntil(
     clients.matchAll({ type: "window", includeUncontrolled: true }).then((windowClients) => {
-      // Focus existing tab if one is open
-      for (const client of windowClients) {
-        if (client.url.includes(self.location.origin)) {
-          client.focus();
-          // Let the app decide how to navigate (split-screen aware)
-          client.postMessage({ type: "notification-navigate", url });
-          return;
-        }
-      }
-      // Otherwise open a new tab
-      return clients.openWindow(url);
+      // Focus the app if it is open. A tab with a file (/api/files/...) has no app in it.
+      const app = windowClients.find(({ url }) =>
+        url.startsWith(`${self.location.origin}/`) && !url.startsWith(`${self.location.origin}/api/`));
+      if (!app) return clients.openWindow(url);
+      app.focus();
+      // Let the app decide how to navigate (split-screen aware)
+      app.postMessage({ type: "notification-navigate", url });
     }),
   );
 });

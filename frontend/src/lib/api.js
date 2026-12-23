@@ -672,8 +672,9 @@ export const mintPreviewToken = (project) =>
   request("/api/preview/token", { method: "POST", body: JSON.stringify({ project }) });
 export const fetchProjectFile = (project, path) =>
   request(`/api/projects/${e(project)}/file?path=${e(path)}`);
-export const updateProjectFile = (project, path, content) =>
-  request(`/api/projects/${e(project)}/file`, { method: "PUT", body: JSON.stringify({ path, content }) });
+/** With the `version` that the text started from, a file that has changed since is left alone (409). */
+export const updateProjectFile = (project, path, content, version) =>
+  request(`/api/projects/${e(project)}/file`, { method: "PUT", body: JSON.stringify({ path, content, version }) });
 export const fetchProjectTree = (project, depth = 3) =>
   request(`/api/projects/${e(project)}/tree?depth=${depth}`);
 export const browseProjectFile = (project, path) =>

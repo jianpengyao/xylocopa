@@ -4,20 +4,24 @@ import { renderMarkdown } from "../lib/formatters";
 
 export default function ProjectFileModal({ project, filename, onClose }) {
   const [content, setContent] = useState("");
+  const [version, setVersion] = useState(null); // of the file that `content` is from
   const [exists, setExists] = useState(true);
   const [loading, setLoading] = useState(true);
   const [editing, setEditing] = useState(false);
   const [draft, setDraft] = useState("");
   const [saving, setSaving] = useState(false);
   const [error, setError] = useState(null);
+  const [saveError, setSaveError] = useState(null);
   const textareaRef = useRef(null);
 
   const load = useCallback(async () => {
     setLoading(true);
     setError(null);
+    setSaveError(null);
     try {
       const res = await fetchProjectFile(project, filename);
       setExists(res.exists);
+      setVersion(res.version);
       setContent(res.content || "");
       setDraft(res.content || "");
     } catch (e) {
@@ -29,17 +33,23 @@ export default function ProjectFileModal({ project, filename, onClose }) {
 
   useEffect(() => { load(); }, [load]);
 
+  // Escape leaves the editor but keeps what was typed
+  const hasChanges = draft !== content;
+  const close = useCallback(() => {
+    if (!hasChanges || confirm("Discard unsaved changes?")) onClose();
+  }, [hasChanges, onClose]);
+
   // Escape to close (but not when editing)
   useEffect(() => {
     const handler = (e) => {
       if (e.key === "Escape") {
         if (editing) setEditing(false);
-        else onClose();
+        else close();
       }
     };
     window.addEventListener("keydown", handler);
     return () => window.removeEventListener("keydown", handler);
-  }, [onClose, editing]);
+  }, [close, editing]);
 
   // Lock body scroll
   useEffect(() => {
@@ -56,39 +66,49 @@ export default function ProjectFileModal({ project, filename, onClose }) {
 
   const handleScaffold = async () => {
     setSaving(true);
-    setError(null);
+    setSaveError(null);
     try {
       const res = await updateProjectFile(project, filename, "");
       if (res.saved) {
+        setVersion(res.version);
         setContent(res.content);
         setDraft(res.content);
         setExists(true);
       }
     } catch (e) {
-      setError(e.message);
+      setSaveError(e);
     } finally {
       setSaving(false);
     }
   };
 
-  const handleSave = async () => {
+  const save = async (startedFrom) => {
     setSaving(true);
-    setError(null);
+    setSaveError(null);
     try {
-      const res = await updateProjectFile(project, filename, draft);
+      const res = await updateProjectFile(project, filename, draft, startedFrom);
       if (res.saved) {
+        setVersion(res.version);
         setContent(res.content);
         setEditing(false);
       }
     } catch (e) {
-      setError(e.message);
+      setSaveError(e);
     } finally {
       setSaving(false);
     }
   };
 
+  // Someone else, mostly an agent, has written the file since it was read.
+  const outdated = saveError?.status === 409;
+  const discard = () => {
+    setEditing(false);
+    setDraft(content);
+    setSaveError(null);
+    if (outdated) load();
+  };
+
   const label = filename === "CLAUDE.md" ? "CLAUDE.md" : "PROGRESS.md";
-  const hasChanges = draft !== content;
 
   return (
     <div className="fixed inset-0 z-50 flex flex-col bg-page">
@@ -96,7 +116,7 @@ export default function ProjectFileModal({ project, filename, onClose }) {
       <div className="shrink-0 flex items-center gap-2 px-4 py-3 border-b border-divider safe-area-pt">
         <button
           type="button"
-          onClick={() => { if (editing && hasChanges) { if (confirm("Discard unsaved changes?")) { setEditing(false); setDraft(content); onClose(); } } else onClose(); }}
+          onClick={close}
           className="w-8 h-8 flex items-center justify-center rounded-lg hover:bg-input transition-colors"
         >
           <svg className="w-5 h-5 text-label" fill="none" stroke="currentColor" strokeWidth={2} viewBox="0 0 24 24">
@@ -112,14 +132,14 @@ export default function ProjectFileModal({ project, filename, onClose }) {
               <>
                 <button
                   type="button"
-                  onClick={() => { setEditing(false); setDraft(content); }}
+                  onClick={discard}
                   className="px-3 py-1.5 text-xs font-medium rounded-lg bg-zinc-500/15 text-label hover:bg-zinc-500/25 transition-colors"
                 >
                   Cancel
                 </button>
                 <button
                   type="button"
-                  onClick={handleSave}
+                  onClick={() => save(version)}
                   disabled={saving || !hasChanges}
                   className="px-3 py-1.5 text-xs font-medium rounded-lg accent-tint-15 text-accent hover:accent-tint-25 transition-colors disabled:opacity-40"
                 >
@@ -145,7 +165,32 @@ export default function ProjectFileModal({ project, filename, onClose }) {
           <div className="flex items-center justify-center h-40 text-label text-sm">Loading...</div>
         ) : error ? (
           <div className="p-4 text-red-400 text-sm">{error}</div>
-        ) : !exists ? (
+        ) : (<>
+        {saveError && (
+          <div className="p-4 flex flex-wrap items-center gap-2 text-red-400 text-sm">
+            {saveError.message}
+            {outdated && (
+              <>
+                <button
+                  type="button"
+                  onClick={() => save()}
+                  disabled={saving}
+                  className="px-3 py-1.5 text-xs font-medium rounded-lg bg-zinc-500/15 text-label hover:bg-zinc-500/25 transition-colors"
+                >
+                  Save anyway
+                </button>
+                <button
+                  type="button"
+                  onClick={() => { if (confirm("Discard unsaved changes?")) discard(); }}
+                  className="px-3 py-1.5 text-xs font-medium rounded-lg bg-zinc-500/15 text-label hover:bg-zinc-500/25 transition-colors"
+                >
+                  Load the new version
+                </button>
+              </>
+            )}
+          </div>
+        )}
+        {!exists ? (
           <div className="flex flex-col items-center justify-center h-64 gap-4">
             <p className="text-label text-sm">{filename} does not exist in this project.</p>
             <button
@@ -170,6 +215,7 @@ export default function ProjectFileModal({ project, filename, onClose }) {
             {renderMarkdown(content, project)}
           </div>
         )}
+        </>)}
       </div>
     </div>
   );

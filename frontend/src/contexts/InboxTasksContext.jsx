@@ -42,7 +42,7 @@ export function InboxTasksProvider({ children }) {
       // version stamp — list every field the InboxCard reads.
       const hash = list.map((t) => [
         t.id, t.status, t.sort_order ?? "",
-        t.title || "", (t.description || "").length,
+        t.title || "", t.description || "",
         t.project_name || "", t.priority ?? 0,
         t.attempt_number ?? 1, t.agent_summary || "",
         t.retry_context || "", t.model || "", t.effort || "",

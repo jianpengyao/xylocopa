@@ -1,12 +1,13 @@
 import { memo, useState, useRef, useEffect, useLayoutEffect, useCallback, useMemo } from "react";
 import { Bell, Hourglass } from "lucide-react";
 import { modelDisplayName, MODEL_OPTIONS } from "../../lib/constants";
-import { relativeTime } from "../../lib/formatters";
+import { relativeTime, splitAttachments } from "../../lib/formatters";
 import { updateTaskV2, uploadFile, cancelTask, dispatchTask, regenerateTaskSummary } from "../../lib/api";
 import useVoiceRecorder from "../../hooks/useVoiceRecorder";
-import useDraft from "../../hooks/useDraft";
+import useEditDraft from "../../hooks/useEditDraft";
 import useLongPress from "../../hooks/useLongPress";
 import useProjects from "../../hooks/useProjects";
+import { useToast } from "../../contexts/ToastContext";
 import CardShell, { cardPadding, isCollapseZone } from "./CardShell";
 import TagPicker from "./TagPicker";
 import ImageLightbox from "../ImageLightbox";
@@ -31,19 +32,6 @@ const AUTO_PICKER = [
   { value: true, label: "On" },
   { value: false, label: "Off" },
 ];
-
-const ATTACH_RE = /\[Attached file: ([^\]]+)\]/g;
-
-/** Split description into { text, files[] } */
-function parseDesc(desc) {
-  if (!desc) return { text: "", files: [] };
-  const files = [];
-  let m;
-  while ((m = ATTACH_RE.exec(desc)) !== null) files.push(m[1]);
-  ATTACH_RE.lastIndex = 0;
-  const text = desc.replace(ATTACH_RE, "").replace(/\n{2,}/g, "\n").trim();
-  return { text, files };
-}
 
 function fileName(path) {
   return path.split("/").pop() || path;
@@ -84,15 +72,21 @@ export default memo(function InboxCard({ task, selecting, selected, onToggle, on
   const projColor = "accent-tint-15 text-accent";
   const isExpanded = expanded && !selecting;
   const { projects } = useProjects();
+  const toast = useToast();
   const projectPicker = useMemo(() => [
     { value: "", label: "None" },
     ...projects.map(p => ({ value: p.name, label: p.name })),
   ], [projects]);
 
   const savedDesc = task.description || "";
-  const parsed = useMemo(() => parseDesc(savedDesc), [savedDesc]);
-  const parsedRef = useRef(parsed);
-  parsedRef.current = parsed;
+  const parsed = useMemo(() => splitAttachments(savedDesc), [savedDesc]);
+  // The attached files, with those that were just saved and that the list doesn't have yet
+  const filesRef = useRef(parsed.files);
+  useLayoutEffect(() => { filesRef.current = parsed.files; }, [parsed]);
+
+  // The worktree name as typed, until the task has it
+  const [worktreeName, setWorktreeName] = useState(null);
+  useEffect(() => { setWorktreeName(null); }, [task.worktree_name]);
 
   const [dispatching, setDispatching] = useState(false);
   const [previewIndex, setPreviewIndex] = useState(null);
@@ -163,55 +157,57 @@ export default memo(function InboxCard({ task, selecting, selected, onToggle, on
   const filePickerOpenRef = useRef(false);
 
   // Draft-based description persistence (same pattern as chat input)
-  const [draftText, setDraftText] = useDraft(`inbox-desc:${task.id}`, null);
-  const draftTextRef = useRef(draftText);
-  draftTextRef.current = draftText;
+  const draft = useEditDraft(`inbox-desc:${task.id}`, parsed.text);
+  const { outdated } = draft;
   const saveTimerRef = useRef(null);
 
-  // Effective description text: draft overrides server state
-  const descText = draftText !== null ? draftText : (parsed.text || "");
+  // Effective description text: draft overrides server state, unless that is newer
+  const descText = outdated ? parsed.text : draft.text ?? parsed.text;
+  const descRef = useRef(null);
+  descRef.current = { draft, descText };
 
-  /** Rebuild full description from text + attached files */
-  const buildFullDesc = useCallback((text, files) => {
-    const parts = [text.trim()];
-    for (const f of files) parts.push(`[Attached file: ${f}]`);
-    return parts.filter(Boolean).join("\n") || null;
-  }, []);
+  /** Save text + attached files as the description */
+  const saveDesc = useCallback(async (text, files = filesRef.current) => {
+    filesRef.current = files;
+    const parts = [text.trim(), ...files.map((f) => `[Attached file: ${f}]`)];
+    descRef.current.draft.sending(text);
+    await updateTaskV2(task.id, { description: parts.filter(Boolean).join("\n") || null });
+    descRef.current.draft.markSaved(text);
+    onRefresh?.();
+  }, [task.id, onRefresh]);
 
   // Flush pending description to server immediately
-  const flushServerSave = useCallback(() => {
+  const flushServerSave = useCallback(async () => {
     clearTimeout(saveTimerRef.current);
-    const text = draftTextRef.current;
-    if (text == null) return;
-    const p = parsedRef.current;
-    if (text !== (p.text || "").trim()) {
-      const newDesc = buildFullDesc(text, p.files);
-      updateTaskV2(task.id, { description: newDesc }).then(() => onRefresh?.());
-    }
-  }, [task.id, buildFullDesc, onRefresh]);
+    const text = descRef.current.draft.settle();
+    if (text !== null) await saveDesc(text);
+  }, [saveDesc]);
 
   // Debounced server save (800ms after last keystroke)
   const debouncedServerSave = useCallback(() => {
     clearTimeout(saveTimerRef.current);
-    saveTimerRef.current = setTimeout(flushServerSave, 800);
+    saveTimerRef.current = setTimeout(() => {
+      if (!descRef.current.draft.outdated) flushServerSave();
+    }, 800);
   }, [flushServerSave]);
-
-  // Clear draft once server state catches up
-  useEffect(() => {
-    if (draftText == null) return;
-    if (draftText === (parsed.text || "")) setDraftText(null);
-  }, [task.description, draftText, parsed.text, setDraftText]);
 
   // Cleanup debounce timer on unmount
   useEffect(() => () => clearTimeout(saveTimerRef.current), []);
 
-  // Collapse: flush any pending description edits to server, exit edit mode
+  // Collapse: exit edit mode
   useEffect(() => {
     if (isExpanded) return;
     setTitleEditing(false);
     setDescEditing(false);
-    flushServerSave();
-  }, [isExpanded, flushServerSave]);
+  }, [isExpanded]);
+
+  // Not typing (any more): flush what the server doesn't have. If somebody else
+  // changed the description meanwhile, ask as soon as the card is open.
+  useEffect(() => {
+    if (descEditing) return;
+    if (!outdated) flushServerSave();
+    else if (isExpanded) descRef.current.draft.settle();
+  }, [isExpanded, descEditing, outdated, flushServerSave]);
 
   // --- draft persistence (survives app close/restart) ---
   useLayoutEffect(() => {
@@ -220,9 +216,12 @@ export default memo(function InboxCard({ task, selecting, selected, onToggle, on
       const td = localStorage.getItem(`draft:inbox-title:${task.id}`);
       if (td && titleRef.current) titleRef.current.innerText = td;
     } catch {}
-    // Restore description content from draft or server state
-    if (editRef.current) editRef.current.innerText = descText;
   }, [isExpanded, task.id]);
+
+  // Show the draft or the server state, but never change it under the user's hands
+  useLayoutEffect(() => {
+    if (isExpanded && !descEditing) editRef.current.innerText = descText;
+  }, [isExpanded, descEditing, descText]);
 
   // Sync caret placement on the very same paint frame that flips
   // contentEditable=true. Runs after React commits the DOM (so the
@@ -267,8 +266,7 @@ export default memo(function InboxCard({ task, selecting, selected, onToggle, on
       } catch {}
     };
     const handleDescInput = () => {
-      const t = descEl?.innerText?.trim() || "";
-      setDraftText(t);
+      descRef.current.draft.setText(descEl?.innerText?.trim() || "");
       debouncedServerSave();
     };
     titleEl?.addEventListener("input", saveTitleDraft);
@@ -283,7 +281,7 @@ export default memo(function InboxCard({ task, selecting, selected, onToggle, on
       document.removeEventListener("visibilitychange", onVis);
       window.removeEventListener("pagehide", flush);
     };
-  }, [isExpanded, task.id, task.title, setDraftText, debouncedServerSave]);
+  }, [isExpanded, task.id, task.title, debouncedServerSave]);
 
   // Clear filePickerOpen flag when the file picker is cancelled (no file selected)
   useEffect(() => {
@@ -324,23 +322,18 @@ export default memo(function InboxCard({ task, selecting, selected, onToggle, on
     if (consumeExpandFocusGuard()) e.preventDefault();
   };
 
-  const handleDescBlur = useCallback(() => {
-    setDescEditing(false);
-    flushServerSave();
-  }, [flushServerSave]);
-
   // --- voice recording ---
   const appendToDesc = useCallback((text) => {
-    const currentText = draftTextRef.current != null ? draftTextRef.current : (parsedRef.current.text || "");
-    const updated = currentText ? currentText + "\n" + text : text;
+    const { draft, descText } = descRef.current;
+    const updated = [draft.text ?? descText, text].filter(Boolean).join("\n");
     if (editRef.current) editRef.current.innerText = updated;
-    setDraftText(updated);
-    updateTaskV2(task.id, { description: buildFullDesc(updated, parsedRef.current.files) }).then(() => onRefresh?.());
-  }, [task.id, buildFullDesc, setDraftText, onRefresh]);
+    draft.setText(updated);
+    if (!draft.outdated) saveDesc(updated);
+  }, [saveDesc]);
 
   const voice = useVoiceRecorder({
     onTranscript: appendToDesc,
-    onError: () => {},
+    onError: (msg) => toast.error(msg),
     persistKey: `voice:inbox:${task.id}`,
   });
 
@@ -360,14 +353,13 @@ export default memo(function InboxCard({ task, selecting, selected, onToggle, on
       try {
         const result = await uploadFile(file, task.project_name || null);
         uploadedPaths.push(result.path);
-      } catch { /* skip */ }
+      } catch (err) {
+        toast.error(`Upload failed: ${err.message}`);
+      }
     }
     if (uploadedPaths.length === 0) return;
-    const currentText = draftTextRef.current != null ? draftTextRef.current : (parsedRef.current.text || "");
-    const newFiles = [...parsedRef.current.files, ...uploadedPaths];
-    await updateTaskV2(task.id, { description: buildFullDesc(currentText, newFiles) });
-    onRefresh?.();
-  }, [task.id, buildFullDesc, onRefresh]);
+    await saveDesc(descRef.current.descText, [...filesRef.current, ...uploadedPaths]);
+  }, [task.project_name, saveDesc, toast]);
 
   const handleFileSelect = async (e) => {
     e.stopPropagation();
@@ -389,11 +381,8 @@ export default memo(function InboxCard({ task, selecting, selected, onToggle, on
   };
 
   const removeFile = useCallback(async (filePath) => {
-    const currentText = draftTextRef.current != null ? draftTextRef.current : (parsedRef.current.text || "");
-    const newFiles = parsedRef.current.files.filter(f => f !== filePath);
-    await updateTaskV2(task.id, { description: buildFullDesc(currentText, newFiles) });
-    onRefresh?.();
-  }, [task.id, buildFullDesc, onRefresh]);
+    await saveDesc(descRef.current.descText, filesRef.current.filter(f => f !== filePath));
+  }, [saveDesc]);
 
   // --- notify_at ---
   const [showRemindPicker, setShowRemindPicker] = useState(false);
@@ -429,16 +418,13 @@ export default memo(function InboxCard({ task, selecting, selected, onToggle, on
     setDispatching(true);
     try {
       // Flush any pending description edits to server before dispatch
-      clearTimeout(saveTimerRef.current);
-      const text = draftTextRef.current;
-      if (text != null && text !== (parsedRef.current.text || "").trim()) {
-        await updateTaskV2(task.id, { description: buildFullDesc(text, parsedRef.current.files) });
-      }
-      setDraftText(null);
+      await flushServerSave();
+      await saveWorktreeName();
       await dispatchTask(task.id);
       try { localStorage.removeItem(`draft:inbox-title:${task.id}`); } catch {}
       onRefresh?.();
-    } catch {
+    } catch (err) {
+      toast.error(`Start failed: ${err.message}`);
       setDispatching(false);
     }
   };
@@ -473,14 +459,16 @@ export default memo(function InboxCard({ task, selecting, selected, onToggle, on
     await updateTaskV2(task.id, { [field]: value });
     onRefresh?.();
   };
+  const saveWorktreeName = async () => {
+    if (worktreeName !== null && worktreeName !== (task.worktree_name || "")) await update("worktree_name", worktreeName);
+  };
 
   // collapsed preview: draft text if editing, otherwise server text
   const preview = descText || null;
 
-  if (dispatching) return null;
-
   return (
-    <div className="relative" data-popup-bounds>
+    // Hidden, not removed, while the task starts: its text is set and read directly in the page.
+    <div className="relative" data-popup-bounds hidden={dispatching}>
       <CardShell taskId={task.id} expanded={expanded} selecting={selecting} selected={selected}>
         <div
           className={`flex items-start gap-3 px-5 cursor-pointer transition-[padding] duration-400 ease-[cubic-bezier(0.22,1.15,0.36,1)] ${
@@ -589,7 +577,7 @@ export default memo(function InboxCard({ task, selecting, selected, onToggle, on
                   suppressContentEditableWarning
                   onMouseDown={handleDescMouseDown}
                   onClick={handleDescClick}
-                  onBlur={handleDescBlur}
+                  onBlur={() => setDescEditing(false)}
                   onPaste={handlePaste}
                   onKeyDown={(e) => { if (e.key === "Enter") e.stopPropagation(); }}
                   className="text-sm leading-relaxed outline-none whitespace-pre-wrap min-h-[60px] cursor-text text-body"
@@ -743,9 +731,11 @@ export default memo(function InboxCard({ task, selecting, selected, onToggle, on
                       <input
                         type="text"
                         placeholder="name (blank = random)"
-                        value={task.worktree_name || ""}
+                        value={worktreeName ?? (task.worktree_name || "")}
                         onClick={(e) => e.stopPropagation()}
-                        onChange={(e) => { e.stopPropagation(); update("worktree_name", e.target.value); }}
+                        onChange={(e) => { e.stopPropagation(); setWorktreeName(e.target.value); }}
+                        onBlur={saveWorktreeName}
+                        onKeyDown={(e) => { if (e.key === "Enter") { e.stopPropagation(); e.target.blur(); } }}
                         className="w-full mt-1 px-2 py-1.5 rounded-lg text-xs bg-elevated text-heading placeholder-hint outline-none border border-edge/30 focus:border-accent transition-colors"
                       />
                     ) : null}>

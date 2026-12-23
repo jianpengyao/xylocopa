@@ -10,7 +10,7 @@ import SendLaterPicker from "../components/SendLaterPicker";
 import usePageVisible from "../hooks/usePageVisible";
 import useWebSocket, { useWsEvent, registerViewingTasks, unregisterViewingTasks } from "../hooks/useWebSocket";
 import { useToast } from "../contexts/ToastContext";
-import useDraft from "../hooks/useDraft";
+import useEditDraft from "../hooks/useEditDraft";
 import { forwardState } from "../lib/nav";
 import { taskDetailCache, taskBriefCache } from "../lib/detailCache";
 import TaskDetailSkeleton from "../components/skeletons/TaskDetailSkeleton";
@@ -29,15 +29,16 @@ export default function TaskDetailPage({ theme, onToggleTheme }) {
   const [error, setError] = useState(null);
   const [actionLoading, setActionLoading] = useState(false);
   const [editMode, setEditMode] = useState(false);
-  const [editTitle, setEditTitle, clearTitleDraft] = useDraft(`task-edit:${id}:title`);
-  const [editDesc, setEditDesc, clearDescDraft] = useDraft(`task-edit:${id}:desc`);
-  const [editProject, setEditProject, clearProjectDraft] = useDraft(`task-edit:${id}:project`);
-  const [editNotifyAt, setEditNotifyAt, clearNotifyDraft] = useDraft(`task-edit:${id}:notifyAt`);
-  const [showRemindPicker, setShowRemindPicker] = useState(false);
-
-  const clearAllDrafts = () => {
-    clearTitleDraft(); clearDescDraft(); clearProjectDraft(); clearNotifyDraft();
+  const saved = task && {
+    title: task.title || "", desc: task.description || "", project: task.project_name || "",
+    notifyAt: toLocalInputValue(task.notify_at),
   };
+  const titleDraft = useEditDraft(`task-edit:${id}:title`, saved && saved.title);
+  const descDraft = useEditDraft(`task-edit:${id}:desc`, saved && saved.desc);
+  const projectDraft = useEditDraft(`task-edit:${id}:project`, saved && saved.project);
+  const notifyDraft = useEditDraft(`task-edit:${id}:notifyAt`, saved && saved.notifyAt);
+  const drafts = [titleDraft, descDraft, projectDraft, notifyDraft];
+  const [showRemindPicker, setShowRemindPicker] = useState(false);
 
   const pollRef = useRef(null);
   const visible = usePageVisible();
@@ -88,13 +89,16 @@ export default function TaskDetailPage({ theme, onToggleTheme }) {
   }, [id]);
 
   const toast = useToast();
+  /** Returns whether it worked. */
   const doAction = async (fn, ...args) => {
     setActionLoading(true);
     try {
       await fn(...args);
       await load();
+      return true;
     } catch (err) {
       toast.error(err.message);
+      return false;
     } finally {
       setActionLoading(false);
     }
@@ -113,39 +117,30 @@ export default function TaskDetailPage({ theme, onToggleTheme }) {
   };
 
   const handleSaveEdit = async () => {
+    const [title, desc, project, notifyAt] = drafts.map((d) => d.settle());
     const updates = {};
-    if (editTitle && editTitle !== task.title) updates.title = editTitle;
-    if (editDesc !== (task.description || "")) updates.description = editDesc;
-    if (editProject && editProject !== task.project_name) updates.project_name = editProject;
-    const origNotify = toLocalInputValue(task.notify_at);
-    if (editNotifyAt !== origNotify) updates.notify_at = editNotifyAt ? new Date(editNotifyAt).toISOString() : null;
-    if (Object.keys(updates).length > 0) {
-      await doAction(updateTaskV2, id, updates);
-    }
-    clearAllDrafts();
+    if (title) updates.title = title;
+    if (desc !== null) updates.description = desc;
+    if (project) updates.project_name = project;
+    if (notifyAt !== null) updates.notify_at = notifyAt ? new Date(notifyAt).toISOString() : null;
+    if (Object.keys(updates).length > 0 && !(await doAction(updateTaskV2, id, updates))) return;
+    leaveEdit();
+  };
+
+  const leaveEdit = () => {
+    drafts.forEach((d) => d.drop());
     setEditMode(false);
   };
 
-  // Auto-enter edit mode if drafts exist (crash recovery)
+  // Auto-enter edit mode if something was typed and not saved (crash recovery)
   const draftCheckedRef = useRef(false);
   useEffect(() => {
     if (!task || draftCheckedRef.current) return;
     draftCheckedRef.current = true;
     const canEditTask = task.status === "INBOX" || task.status === "PLANNING";
-    if (canEditTask) {
-      const hasDraft = localStorage.getItem(`draft:task-edit:${id}:title`) !== null
-        || localStorage.getItem(`draft:task-edit:${id}:desc`) !== null;
-      if (hasDraft) setEditMode(true);
-    }
+    if (canEditTask && drafts.map((d) => d.settle()).some((text) => text !== null)) setEditMode(true);
+    // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [task, id]);
-
-  const startEdit = () => {
-    setEditTitle(task.title);
-    setEditDesc(task.description || "");
-    setEditProject(task.project_name || "");
-    setEditNotifyAt(toLocalInputValue(task.notify_at));
-    setEditMode(true);
-  };
 
   // The seed (brief or full cache) means we usually have `task` set even
   // while loading is true — in that case the existing render path uses
@@ -169,6 +164,8 @@ export default function TaskDetailPage({ theme, onToggleTheme }) {
   }
 
   if (!task) return null;
+
+  const editNotifyAt = notifyDraft.text ?? saved.notifyAt;
 
   const dotColor = TASK_STATUS_COLORS[task.status] || "bg-gray-500";
   const textColor = TASK_STATUS_TEXT_COLORS[task.status] || "text-dim";
@@ -260,23 +257,23 @@ export default function TaskDetailPage({ theme, onToggleTheme }) {
                 <input
                   autoComplete="off"
                   type="text"
-                  value={editTitle}
-                  onChange={(e) => setEditTitle(e.target.value)}
+                  value={titleDraft.text ?? saved.title}
+                  onChange={(e) => titleDraft.setText(e.target.value)}
                   className="w-full rounded-lg bg-input border border-edge px-3 py-2 text-heading text-sm focus:border-accent focus:outline-none"
                 />
               </div>
               <div>
                 <label className="block text-xs font-medium text-label mb-1">Description</label>
                 <textarea
-                  value={editDesc}
-                  onChange={(e) => setEditDesc(e.target.value)}
+                  value={descDraft.text ?? saved.desc}
+                  onChange={(e) => descDraft.setText(e.target.value)}
                   rows={4}
                   className="w-full rounded-lg bg-input border border-edge px-3 py-2 text-heading text-sm resize-none focus:border-accent focus:outline-none"
                 />
               </div>
               <div>
                 <label className="block text-xs font-medium text-label mb-1">Project</label>
-                <ProjectSelector value={editProject} onChange={setEditProject} />
+                <ProjectSelector value={projectDraft.text ?? saved.project} onChange={projectDraft.setText} />
               </div>
               <div>
                 <label className="block text-xs font-medium text-label mb-1">Remind At</label>
@@ -290,9 +287,9 @@ export default function TaskDetailPage({ theme, onToggleTheme }) {
                   </button>
                   {showRemindPicker && (
                     <SendLaterPicker
-                      onSelect={(iso) => { setEditNotifyAt(toLocalInputValue(iso)); setShowRemindPicker(false); }}
+                      onSelect={(iso) => { notifyDraft.setText(toLocalInputValue(iso)); setShowRemindPicker(false); }}
                       onClose={() => setShowRemindPicker(false)}
-                      onClear={editNotifyAt ? () => { setEditNotifyAt(""); setShowRemindPicker(false); } : undefined}
+                      onClear={editNotifyAt ? () => { notifyDraft.setText(""); setShowRemindPicker(false); } : undefined}
                     />
                   )}
                 </div>
@@ -308,7 +305,7 @@ export default function TaskDetailPage({ theme, onToggleTheme }) {
                 </button>
                 <button
                   type="button"
-                  onClick={() => { clearAllDrafts(); setEditMode(false); }}
+                  onClick={leaveEdit}
                   className="px-4 py-2 rounded-lg bg-elevated text-label text-sm hover:text-heading transition-colors"
                 >
                   Cancel
@@ -328,7 +325,7 @@ export default function TaskDetailPage({ theme, onToggleTheme }) {
               {canEdit && (
                 <button
                   type="button"
-                  onClick={startEdit}
+                  onClick={() => setEditMode(true)}
                   className="w-full rounded-xl bg-surface shadow-card p-3 flex items-center gap-2 text-sm text-label hover:text-heading transition-colors"
                 >
                   <svg className="w-4 h-4 text-accent" fill="none" stroke="currentColor" strokeWidth={2} viewBox="0 0 24 24">

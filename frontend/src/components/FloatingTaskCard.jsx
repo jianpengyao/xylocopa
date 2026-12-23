@@ -1,11 +1,12 @@
 import { useState, useEffect, useRef, useMemo } from "react";
 import { useNavigate, useLocation } from "react-router-dom";
 import { fetchTaskV2, updateTaskV2 } from "../lib/api";
-import { renderMarkdown, relativeTime } from "../lib/formatters";
+import { renderMarkdown, splitAttachments } from "../lib/formatters";
 import { modelDisplayName } from "../lib/constants";
 import { uploadUrl } from "../lib/urls";
 import ImageLightbox from "./ImageLightbox";
-import useDraft from "../hooks/useDraft";
+import useEditDraft from "../hooks/useEditDraft";
+import { useToast } from "../contexts/ToastContext";
 import { forwardState } from "../lib/nav";
 
 const STATUS_DOT = {
@@ -33,16 +34,6 @@ const STATUS_LABEL = {
   rejected: "Rejected",
 };
 
-const ATTACH_RE = /\[Attached file: ([^\]]+)\]/g;
-function parseDesc(desc) {
-  if (!desc) return { text: "", files: [] };
-  const files = [];
-  let m;
-  while ((m = ATTACH_RE.exec(desc)) !== null) files.push(m[1]);
-  ATTACH_RE.lastIndex = 0;
-  const text = desc.replace(ATTACH_RE, "").replace(/\n{2,}/g, "\n").trim();
-  return { text, files };
-}
 function fileName(p) { return p.split("/").pop() || p; }
 function isImagePath(p) { return /\.(png|jpe?g|gif|webp|svg|bmp|ico)$/i.test(p); }
 
@@ -51,16 +42,19 @@ export default function FloatingTaskCard({ taskId, onClose, onAction }) {
   const location = useLocation();
   const [task, setTask] = useState(null);
   const [loading, setLoading] = useState(true);
-  const [editingTitle, setEditingTitle] = useState(false);
-  const [editingDesc, setEditingDesc] = useState(false);
+  const [editing, setEditing] = useState(null); // "title", "description" or "note"
   const [selectedPill, setSelectedPill] = useState(null);
-  const [editingNote, setEditingNote] = useState(false);
   const [lightboxIndex, setLightboxIndex] = useState(null);
-  const [titleDraft, setTitleDraft, clearTitleDraft] = useDraft(taskId ? `task-edit:${taskId}:title` : null);
-  const [descDraft, setDescDraft, clearDescDraft] = useDraft(taskId ? `task-edit:${taskId}:desc` : null);
-  const [noteDraft, setNoteDraft, clearNoteDraft] = useDraft(taskId ? `task-edit:${taskId}:note` : null);
+  const drafts = {
+    title: useEditDraft(taskId ? `task-edit:${taskId}:title` : null, task && (task.title || "")),
+    description: useEditDraft(taskId ? `task-edit:${taskId}:desc` : null, task && (task.description || "")),
+    note: useEditDraft(taskId ? `task-edit:${taskId}:note` : null, task && (task.note || "")),
+  };
+  const draftsRef = useRef(drafts);
+  draftsRef.current = drafts;
+  const toast = useToast();
   const cardRef = useRef(null);
-  const parsed = useMemo(() => parseDesc(task?.description), [task?.description]);
+  const parsed = useMemo(() => splitAttachments(task?.description), [task?.description]);
 
   useEffect(() => {
     if (!taskId) return;
@@ -69,50 +63,48 @@ export default function FloatingTaskCard({ taskId, onClose, onAction }) {
       .then((t) => {
         setTask(t);
         if (t.attempt_agents?.length) setSelectedPill(t.attempt_agents.length - 1);
-        if (localStorage.getItem(`draft:task-edit:${taskId}:title`) === null) setTitleDraft(t.title || "");
-        if (localStorage.getItem(`draft:task-edit:${taskId}:desc`) === null) setDescDraft(t.description || "");
-        if (localStorage.getItem(`draft:task-edit:${taskId}:note`) === null) setNoteDraft(t.note || "");
       })
       .catch((e) => console.warn("Task fetch failed:", e))
       .finally(() => setLoading(false));
   }, [taskId]);
 
+  const close = () => {
+    document.activeElement?.blur(); // saves the open field: once the card is gone, it can't
+    onClose();
+  };
+  const closeRef = useRef(close);
+  closeRef.current = close;
   useEffect(() => {
     const handler = (e) => {
-      if (cardRef.current && !cardRef.current.contains(e.target)) onClose();
+      if (cardRef.current && !cardRef.current.contains(e.target)) closeRef.current();
     };
     document.addEventListener("mousedown", handler);
     return () => document.removeEventListener("mousedown", handler);
-  }, [onClose]);
+  }, []);
 
-  const saveTitle = async () => {
-    if (!task || titleDraft.trim() === task.title) { setEditingTitle(false); return; }
-    try {
-      const updated = await updateTaskV2(task.id, { title: titleDraft.trim() });
-      setTask(updated);
-      clearTitleDraft();
-    } catch (e) { console.warn("Task update failed:", e); }
-    setEditingTitle(false);
+  const edit = (field) => { drafts[field].settle(); setEditing(field); };
+  const value = (field) => drafts[field].text ?? (task[field] || "");
+
+  /** When a field is left. If it can't be saved, it stays open with its text. */
+  const save = async (field) => {
+    const { text } = drafts[field];
+    const next = text?.trim();
+    if (text !== null && next !== (task[field] || "")) {
+      try {
+        setTask(await updateTaskV2(task.id, { [field]: next || null }));
+      } catch (e) {
+        toast.error(`Failed to save: ${e.message}`);
+        return;
+      }
+      const now = draftsRef.current[field];
+      now.markSaved(next);
+      if (now.text !== text) return; // the user types again
+    }
+    leave(field);
   };
-
-  const saveDesc = async () => {
-    if (!task || descDraft.trim() === (task.description || "")) { setEditingDesc(false); return; }
-    try {
-      const updated = await updateTaskV2(task.id, { description: descDraft.trim() });
-      setTask(updated);
-      clearDescDraft();
-    } catch (e) { console.warn("Task update failed:", e); }
-    setEditingDesc(false);
-  };
-
-  const saveNote = async () => {
-    if (!task || noteDraft.trim() === (task.note || "")) { setEditingNote(false); return; }
-    try {
-      const updated = await updateTaskV2(task.id, { note: noteDraft.trim() || null });
-      setTask(updated);
-      clearNoteDraft();
-    } catch (e) { console.warn("Note update failed:", e); }
-    setEditingNote(false);
+  const leave = (field) => {
+    drafts[field].drop();
+    setEditing((open) => (open === field ? null : open));
   };
 
   if (!taskId) return null;
@@ -128,26 +120,26 @@ export default function FloatingTaskCard({ taskId, onClose, onAction }) {
         <div className="px-5 pt-5 pb-3">
           <div className="flex items-start justify-between gap-3">
             <div className="flex-1 min-w-0">
-              {editingTitle ? (
+              {editing === "title" ? (
                 <input
                   autoComplete="off"
                   autoFocus
-                  value={titleDraft}
-                  onChange={(e) => setTitleDraft(e.target.value)}
-                  onBlur={saveTitle}
-                  onKeyDown={(e) => { if (e.key === "Enter") saveTitle(); if (e.key === "Escape") { setTitleDraft(task?.title || ""); setEditingTitle(false); } }}
+                  value={value("title")}
+                  onChange={(e) => drafts.title.setText(e.target.value)}
+                  onBlur={() => save("title")}
+                  onKeyDown={(e) => { if (e.key === "Enter") save("title"); if (e.key === "Escape") leave("title"); }}
                   className="w-full text-lg font-semibold text-heading bg-transparent px-0 py-0 border-0 border-b border-accent focus:outline-none"
                 />
               ) : (
                 <h3
-                  onClick={() => { if (canEdit) setEditingTitle(true); }}
+                  onClick={() => { if (canEdit) edit("title"); }}
                   className={`text-lg font-semibold text-heading leading-snug ${canEdit ? "cursor-pointer hover:text-accent" : ""}`}
                 >
                   {task?.title || "Untitled"}
                 </h3>
               )}
             </div>
-            <button type="button" onClick={onClose}
+            <button type="button" onClick={close}
               className="shrink-0 w-7 h-7 flex items-center justify-center rounded-full text-faint hover:text-body hover:bg-input transition-colors -mt-0.5">
               <svg className="w-4 h-4" fill="none" stroke="currentColor" strokeWidth={2} viewBox="0 0 24 24">
                 <path strokeLinecap="round" strokeLinejoin="round" d="M6 18L18 6M6 6l12 12" />
@@ -211,19 +203,19 @@ export default function FloatingTaskCard({ taskId, onClose, onAction }) {
             {/* ── Description section ── */}
             <div className="px-5 pt-4">
               <p className="text-[11px] font-medium text-dim uppercase tracking-wider mb-2">Description</p>
-              {editingDesc ? (
+              {editing === "description" ? (
                 <textarea
                   autoFocus
-                  value={descDraft}
-                  onChange={(e) => setDescDraft(e.target.value)}
-                  onBlur={saveDesc}
+                  value={value("description")}
+                  onChange={(e) => drafts.description.setText(e.target.value)}
+                  onBlur={() => save("description")}
                   rows={4}
                   className="w-full text-sm text-body bg-transparent px-0 py-0 resize-none focus:outline-none border-0 placeholder-hint"
                   placeholder="Add description..."
                 />
               ) : (
                 <div
-                  onClick={() => { if (canEdit) setEditingDesc(true); }}
+                  onClick={() => { if (canEdit) edit("description"); }}
                   className={canEdit ? "cursor-pointer" : ""}
                 >
                   {parsed.text ? (
@@ -234,7 +226,7 @@ export default function FloatingTaskCard({ taskId, onClose, onAction }) {
                 </div>
               )}
               {/* Attachment thumbnails */}
-              {!editingDesc && parsed.files.length > 0 && (
+              {editing !== "description" && parsed.files.length > 0 && (
                 <div className="flex flex-wrap gap-2 mt-2">
                   {parsed.files.map((f, i) => {
                     const name = fileName(f);
@@ -288,7 +280,7 @@ export default function FloatingTaskCard({ taskId, onClose, onAction }) {
                     ))}
                     <button
                       type="button"
-                      onClick={() => { onClose(); navigate(`/agents/${task.attempt_agents[sel].agent_id}`, { state: forwardState(location) }); }}
+                      onClick={() => { close(); navigate(`/agents/${task.attempt_agents[sel].agent_id}`, { state: forwardState(location) }); }}
                       className="ml-auto text-[11px] font-medium text-accent hover:opacity-80 transition-colors"
                     >
                       Enter Chat &rarr;
@@ -319,21 +311,21 @@ export default function FloatingTaskCard({ taskId, onClose, onAction }) {
             {/* ── Quick Note — personal memo, not sent to model ── */}
             <div className="px-5 pt-4">
               <p className="text-[11px] font-medium text-dim uppercase tracking-wider mb-2">Quick Note</p>
-              {editingNote || !task.note ? (
+              {editing === "note" || !task.note ? (
                 <textarea
-                  autoFocus={editingNote}
-                  value={noteDraft}
-                  onChange={(e) => setNoteDraft(e.target.value)}
-                  onFocus={() => setEditingNote(true)}
-                  onBlur={saveNote}
-                  onKeyDown={(e) => { if (e.key === "Escape") { setNoteDraft(task.note || ""); setEditingNote(false); } }}
+                  autoFocus={editing === "note"}
+                  value={value("note")}
+                  onChange={(e) => drafts.note.setText(e.target.value)}
+                  onFocus={() => setEditing("note")}
+                  onBlur={() => save("note")}
+                  onKeyDown={(e) => { if (e.key === "Escape") leave("note"); }}
                   rows={2}
                   className="w-full text-sm text-body bg-transparent px-0 py-0 resize-none focus:outline-none border-0 placeholder-hint"
                   placeholder="Jot something down..."
                 />
               ) : (
                 <div
-                  onClick={() => { setNoteDraft(task.note || ""); setEditingNote(true); }}
+                  onClick={() => edit("note")}
                   className="cursor-pointer"
                 >
                   <div className="text-sm text-body leading-relaxed prose-sm">{renderMarkdown(task.note, task.project_name)}</div>
