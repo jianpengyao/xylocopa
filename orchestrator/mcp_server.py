@@ -103,6 +103,15 @@ def _get_db() -> sqlite3.Connection | None:
     return conn
 
 
+def _available_projects(names) -> str:
+    """The projects an agent can name: not the hidden ones of Xylocopa itself."""
+    return f"Available: {', '.join(sorted(n for n in names if not n.startswith('.')))}"
+
+
+def _project_not_found(name: str, names) -> str:
+    return f"Project `{name}` not found.\n{_available_projects(names)}"
+
+
 # ---------------------------------------------------------------------------
 # MCP Server
 # ---------------------------------------------------------------------------
@@ -587,14 +596,7 @@ def task_create(
         if project:
             proj = db.query(Project).filter_by(name=project).one_or_none()
             if proj is None:
-                available = sorted(
-                    p.name for p in db.query(Project).all()
-                    if not p.name.startswith(".")
-                )
-                return (
-                    f"Project `{project}` not found.\n"
-                    f"Available: {', '.join(available)}"
-                )
+                return _project_not_found(project, (p.name for p in db.query(Project)))
         else:
             cwd = os.getcwd()  # without links, so the paths have to be, too
             candidates = [
@@ -604,14 +606,10 @@ def task_create(
             ]
             candidates.sort(key=lambda p: len(os.path.realpath(p.path)), reverse=True)
             if not candidates:
-                available = sorted(
-                    p.name for p in db.query(Project).all()
-                    if not p.name.startswith(".")
-                )
                 return (
                     f"Could not infer project from cwd ({cwd}).\n"
                     f"Pass `project` explicitly. "
-                    f"Available: {', '.join(available)}"
+                    + _available_projects(p.name for p in db.query(Project))
                 )
             proj = candidates[0]
             project = proj.name
@@ -702,14 +700,7 @@ def task_update(
         if project:
             proj = db.query(Project).filter_by(name=project).one_or_none()
             if proj is None:
-                available = sorted(
-                    p.name for p in db.query(Project).all()
-                    if not p.name.startswith(".")
-                )
-                return (
-                    f"Project `{project}` not found.\n"
-                    f"Available: {', '.join(available)}"
-                )
+                return _project_not_found(project, (p.name for p in db.query(Project)))
             if task.project_name != project:
                 task.project_name = project
                 changes.append(f"project={project}")
@@ -1124,15 +1115,8 @@ def project_get(name: str) -> str:
     try:
         row = _project_row(db, name)
         if row is None:
-            available = sorted(
-                r["name"] for r in db.execute(
-                    "SELECT name FROM projects WHERE archived = 0"
-                ).fetchall()
-            )
-            return (
-                f"Project `{name}` not found.\n"
-                f"Available: {', '.join(available)}"
-            )
+            return _project_not_found(name, (
+                r["name"] for r in db.execute("SELECT name FROM projects WHERE archived = 0")))
 
         agent_total = db.execute(
             "SELECT COUNT(*) FROM agents WHERE project = ?", (name,)
@@ -2290,15 +2274,8 @@ def dropbox_count(project: str) -> str:
             (project,),
         ).fetchone()
         if row is None:
-            available = sorted(
-                r[0] for r in db.execute(
-                    "SELECT name FROM projects WHERE archived = 0"
-                ).fetchall()
-            )
-            return (
-                f"Project `{project}` not found.\n"
-                f"Available: {', '.join(available)}"
-            )
+            return _project_not_found(project, (
+                r["name"] for r in db.execute("SELECT name FROM projects WHERE archived = 0")))
         proj_path = row["path"]
         folders_json = row["dropbox_folders"]
         ignore_text = row["dropbox_ignore"]

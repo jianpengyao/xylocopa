@@ -223,6 +223,8 @@ def test_which_projects_an_agent_sees(world):
     assert "**app**" in names and "old" not in names and "xylo-internal" not in names
     assert "**old** [ARCHIVED]" in call("project_list", include_archived=True)
     assert "agents: 2 total, 1 active" in call("project_get", name="web")
+    for tool, argument in (("project_get", "name"), ("dropbox_count", "project")):
+        assert call(tool, **{argument: "none"}) == "Project `none` not found.\nAvailable: app, web"
 
 
 def _registry(world):
