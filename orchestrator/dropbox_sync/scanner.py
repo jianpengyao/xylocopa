@@ -24,6 +24,10 @@ class SkipStats:
     symlinks: int = 0
     allowlist: int = 0
     errors: int = 0
+    # Paths that could not be read, and folders without content, like the mount
+    # point of a disk that isn't there. What was in them may still exist; the
+    # project itself is "".
+    unseen: set[str] = field(default_factory=set)
 
     def as_dict(self) -> dict:
         return {
@@ -145,7 +149,9 @@ def scan_project(
     try:
         top_items = list(os.scandir(project_path))
     except OSError:
-        return all_entries, per_top, total_skipped
+        top_items = []
+    if not top_items:
+        total_skipped.unseen.add("")
 
     # Separate root files and directories
     root_files: list[os.DirEntry] = []
@@ -155,8 +161,10 @@ def scan_project(
         try:
             is_symlink = item.is_symlink()
             is_dir = item.is_dir(follow_symlinks=False)
+            is_file = item.is_file(follow_symlinks=False)
         except OSError:
             total_skipped.errors += 1
+            total_skipped.unseen.add(item.name)
             continue
 
         if is_symlink:
@@ -164,8 +172,10 @@ def scan_project(
             continue
         elif is_dir:
             top_dirs.append(item)
-        else:
+        elif is_file:
             root_files.append(item)
+        else:  # a named pipe, socket or device
+            total_skipped.ignored += 1
 
     # Process root files as "." entry
     if root_files:
@@ -198,6 +208,7 @@ def scan_project(
                 except OSError:
                     root_stats.skipped.errors += 1
                     total_skipped.errors += 1
+                    total_skipped.unseen.add(rel_path)
                     continue
 
                 if max_file_bytes is not None and stat.st_size > max_file_bytes:
@@ -256,20 +267,24 @@ def scan_project(
             except OSError:
                 dir_stats.skipped.errors += 1
                 total_skipped.errors += 1
-                continue
+                sub_items = []
+            if not sub_items:
+                total_skipped.unseen.add(os.path.relpath(current, project_path).replace(os.sep, "/"))
 
             for sub in sub_items:
-                try:
-                    is_symlink = sub.is_symlink()
-                    is_dir = sub.is_dir(follow_symlinks=False)
-                except OSError:
-                    dir_stats.skipped.errors += 1
-                    total_skipped.errors += 1
-                    continue
-
                 # Build relative path with "/" separators
                 full = sub.path
                 rel = os.path.relpath(full, project_path).replace(os.sep, "/")
+
+                try:
+                    is_symlink = sub.is_symlink()
+                    is_dir = sub.is_dir(follow_symlinks=False)
+                    is_file = sub.is_file(follow_symlinks=False)
+                except OSError:
+                    dir_stats.skipped.errors += 1
+                    total_skipped.errors += 1
+                    total_skipped.unseen.add(rel)
+                    continue
 
                 if is_symlink:
                     dir_stats.skipped.symlinks += 1
@@ -282,6 +297,11 @@ def scan_project(
                         total_skipped.ignored += 1
                         continue
                     stack.append(full)
+                    continue
+
+                if not is_file:  # a named pipe, socket or device
+                    dir_stats.skipped.ignored += 1
+                    total_skipped.ignored += 1
                     continue
 
                 # Regular file
@@ -311,6 +331,7 @@ def scan_project(
                 except OSError:
                     dir_stats.skipped.errors += 1
                     total_skipped.errors += 1
+                    total_skipped.unseen.add(rel)
                     continue
 
                 if max_file_bytes is not None and stat.st_size > max_file_bytes:

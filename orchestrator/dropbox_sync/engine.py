@@ -1043,7 +1043,7 @@ async def sync_project(project: dict, run_progress: RunProgress) -> None:
 
     # Diff against known state
     known = await asyncio.to_thread(state.get_project_files, name)
-    changed, deleted, unchanged = diff_entries(known, entries)
+    changed, deleted, unchanged = diff_entries(known, entries, skipped.unseen)
 
     # Update run counters
     await asyncio.to_thread(
@@ -1055,6 +1055,7 @@ async def sync_project(project: dict, run_progress: RunProgress) -> None:
     errors = 0
     files_uploaded = 0
     bytes_uploaded = 0
+    files_deleted = 0
 
     # Resume pending sessions
     pending_all = await asyncio.to_thread(state.pending_all, name)
@@ -1377,6 +1378,7 @@ async def sync_project(project: dict, run_progress: RunProgress) -> None:
                             )
                 if successful_deletes:
                     await asyncio.to_thread(state.delete_files, name, successful_deletes)
+                    files_deleted += len(successful_deletes)
             except DropboxAuthError:
                 raise  # Propagate for proper abort
             except DropboxError as exc:
@@ -1400,7 +1402,7 @@ async def sync_project(project: dict, run_progress: RunProgress) -> None:
     # Update run counters — cumulative across the projects of this run
     run_progress.run_files_uploaded += files_uploaded
     run_progress.run_bytes_uploaded += bytes_uploaded
-    run_progress.run_files_deleted += len(deleted) if _cfg.prune else 0
+    run_progress.run_files_deleted += files_deleted
     run_progress.run_errors += errors
     await asyncio.to_thread(
         state.run_update, run_progress.run_id,
@@ -1633,13 +1635,13 @@ async def run_scheduled_check(only: set[str] | None = None) -> list[str]:
             allowlist_exts=allowlist_exts,
         )
 
-        entries, _, _ = await asyncio.to_thread(
+        entries, _, skipped = await asyncio.to_thread(
             scan_project, path, rules,
             max_file_bytes=_cfg.max_file_mb * MiB,
         )
 
         known = await asyncio.to_thread(state.get_project_files, name)
-        changed, deleted, _ = diff_entries(known, entries)
+        changed, deleted, _ = diff_entries(known, entries, skipped.unseen)
 
         pending = await asyncio.to_thread(state.pending_all, name)
 

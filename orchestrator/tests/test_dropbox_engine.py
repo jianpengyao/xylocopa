@@ -1,8 +1,10 @@
 """Tests for dropbox_sync/engine.py — drives sync against FakeDropboxServer."""
 
 import asyncio
+import contextlib
 import json
 import os
+import socket
 import time
 
 import httpx
@@ -1613,3 +1615,26 @@ def test_http_client_has_time_for_a_big_body(sync_dir):
     from dropbox_sync import engine
     timeout = engine._get_http().timeout
     assert timeout.write >= 300 and timeout.read >= 30
+
+
+@pytest.mark.anyio
+async def test_named_pipes_and_sockets_are_no_files(big_run, fake, monkeypatch):
+    """Reading a pipe that nobody writes to would never end."""
+    os.mkdir(os.path.join(big_run.path, "run"))
+    pipes = [os.path.join(big_run.path, name) for name in ("pipe", "run/pipe")]
+    for pipe in pipes:
+        os.mkfifo(pipe)
+    monkeypatch.chdir(big_run.path)  # the path of a socket must be short
+    with socket.socket(socket.AF_UNIX) as listener:
+        listener.bind("run/socket")
+        task = asyncio.ensure_future(big_run())
+        await asyncio.wait([task], timeout=5)
+    ended = task.done()
+    if not ended:  # let the readers go
+        for pipe in pipes:
+            with contextlib.suppress(OSError):
+                os.close(os.open(pipe, os.O_WRONLY | os.O_NONBLOCK))
+    run = await task
+    assert ended
+    assert (run["status"], run["errors"]) == ("ok", 0)
+    assert set(fake.files) == {"/proj/big.bin", "/proj/a.txt"}

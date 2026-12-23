@@ -46,7 +46,7 @@ All under `DROPBOX_SYNC_DIR` (default `data/dropbox/`, gitignored with the rest 
 ## Ignore rules
 
 Evaluated in this order; a path is skipped if any rule matches. Symlinks are
-never followed and never uploaded.
+never followed and never uploaded. Named pipes, sockets and devices are skipped.
 
 1. Folder selection: only the top-level entries listed in `Project.dropbox_folders`
    (`null` = everything). The pseudo-entry `.` stands for files directly in the
@@ -98,7 +98,8 @@ Matching uses `pathspec` (`gitwildmatch`).
   case, the lexicographically first one is synced and the others are reported
   as skipped collisions in the status.
 - Prune (opt-in): state rows whose local file is gone are deleted remotely in
-  `files/delete_batch` groups.
+  `files/delete_batch` groups. What is in a folder that can't be read, or that is
+  there but empty (like the mount point of a disk that isn't mounted), is kept.
 - Renaming a project moves its remote folder (`files/move_v2`) and its state
   rows; deleting a project drops its state rows but leaves the remote files.
 - The engine never blocks the API: all HTTP is `httpx.AsyncClient`, file reads

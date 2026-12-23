@@ -14,7 +14,7 @@ import base64
 import uuid
 
 from fastapi import APIRouter, Depends, HTTPException, Request
-from fastapi.responses import FileResponse, HTMLResponse, Response
+from fastapi.responses import FileResponse, HTMLResponse, Response, StreamingResponse
 from sqlalchemy import func
 from sqlalchemy.orm import Session
 
@@ -920,7 +920,8 @@ async def trigger_manual_backup():
 
 @router.delete("/api/system/backup")
 async def purge_backups():
-    """Delete ALL backup snapshots (not session-cache)."""
+    """Delete ALL backup snapshots (not session-cache), also those that older
+    versions left here as a zip when they were downloaded."""
     import glob as globmod
     import shutil
 
@@ -939,7 +940,11 @@ async def purge_backups():
                 except OSError:
                     pass
         try:
-            shutil.rmtree(d)
+            if os.path.isfile(d):
+                sz = os.path.getsize(d)
+                os.remove(d)
+            else:
+                shutil.rmtree(d)
             freed += sz
             deleted += 1
         except OSError as e:
@@ -964,9 +969,11 @@ async def restore_from_backup(name: str):
     """Restore database and registry from a backup snapshot."""
     from backup import restore_backup
     try:
-        result = restore_backup(name)
+        result = await restore_backup(name)
     except FileNotFoundError:
         raise HTTPException(status_code=404, detail="Backup not found")
+    except ValueError as e:
+        raise HTTPException(status_code=400, detail=str(e))
     return {"detail": "ok", **result}
 
 
@@ -1013,7 +1020,7 @@ async def import_backup_upload(request: Request):
         content = await file.read()
         tmp.write(content)
         tmp.close()
-        name = import_backup(tmp.name)
+        name = await asyncio.to_thread(import_backup, tmp.name)
         return {"detail": "ok", "name": name}
     except ValueError as e:
         raise HTTPException(status_code=400, detail=str(e))
@@ -1027,13 +1034,15 @@ async def download_backup(name: str):
     """Download a backup snapshot as a zip file."""
     from backup import export_backup
     try:
-        zip_path = export_backup(name)
+        zipped = export_backup(name)
     except FileNotFoundError:
         raise HTTPException(status_code=404, detail="Backup not found")
-    return FileResponse(
-        zip_path,
+    size = zipped.tell()
+    zipped.seek(0)
+    return StreamingResponse(
+        iter(lambda: zipped.read(1 << 20), b""),
         media_type="application/zip",
-        filename=f"{name}.zip",
+        headers={"Content-Disposition": f'attachment; filename="{name}.zip"', "Content-Length": str(size)},
     )
 
 
