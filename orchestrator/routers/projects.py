@@ -2,6 +2,7 @@
 
 import asyncio
 import difflib
+import io
 import json
 import logging
 import os
@@ -2706,7 +2707,7 @@ def _is_searchable_file(filename: str) -> bool:
 
 
 @router.get("/api/projects/{name}/search-files")
-async def search_project_files(
+def search_project_files(
     name: str,
     q: str,
     limit: int = 30,
@@ -2790,14 +2791,17 @@ async def search_project_files(
             if not _is_searchable_file(fname):
                 continue
             try:
-                if os.path.getsize(full) > _SEARCH_MAX_FILE_SIZE:
+                # isfile: reading a named pipe or a device never ends
+                if not os.path.isfile(full) or os.path.getsize(full) > _SEARCH_MAX_FILE_SIZE:
                     continue
             except OSError:
                 continue
             try:
                 with open(full, "r", encoding="utf-8", errors="replace") as f:
                     matches = []
-                    for i, line in enumerate(f, 1):
+                    # Files in /proc say they are empty and may never end, too.
+                    lines = io.StringIO(f.read(_SEARCH_MAX_FILE_SIZE))
+                    for i, line in enumerate(lines, 1):
                         if _matches(line):
                             text = line.rstrip("\n")
                             if len(text) > 240:
