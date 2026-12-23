@@ -55,13 +55,17 @@ def _first_wait() -> float:
     Counted from the newest backup on disk: counted from startup, a backend that
     is restarted every day would never make one.
     """
-    made = []
+    now, ages = datetime.now(timezone.utc), []
     for path in glob.glob(os.path.join(BACKUP_DIR, "backup_*", "orchestrator.db")):
         ts = re.fullmatch(r"backup_(\d{8}_\d{6})", os.path.basename(os.path.dirname(path)))
-        if ts:
-            made.append(datetime.strptime(ts[1], "%Y%m%d_%H%M%S").replace(tzinfo=timezone.utc))
+        try:
+            made = datetime.strptime(ts[1] if ts else "", "%Y%m%d_%H%M%S").replace(tzinfo=timezone.utc)
+            if made <= now and os.path.getsize(path):  # the clock was wrong, or it was broken off
+                ages.append((now - made).total_seconds())
+        except (ValueError, OSError):
+            continue  # imported, or not one of ours
     interval = _rt_interval_hours * 3600
-    age = (datetime.now(timezone.utc) - max(made)).total_seconds() if made else interval
+    age = min(ages, default=interval)
     return min(max(interval - age, _OVERDUE_DELAY), interval)
 
 

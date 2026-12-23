@@ -21,7 +21,7 @@ def made(tmp_path, monkeypatch):
         folder = tmp_path / f"backup_{at:%Y%m%d_%H%M%S}"
         folder.mkdir()
         if database:
-            (folder / "orchestrator.db").write_text("")
+            (folder / "orchestrator.db").write_text("x")
     return make
 
 
@@ -39,11 +39,12 @@ def test_overdue_or_none_yet(made, tmp_path):
 
 def test_what_doesnt_count(made, tmp_path):
     made(1, database=False)  # broken off
-    (tmp_path / "backup_imported").mkdir()
-    (tmp_path / "backup_imported" / "orchestrator.db").write_text("")
+    for name in ("backup_imported", "backup_20261340_250000"):
+        (tmp_path / name).mkdir()
+        (tmp_path / name / "orchestrator.db").write_text("x")
     assert backup._first_wait() == backup._OVERDUE_DELAY
     made(-5)  # the clock was wrong
-    assert backup._first_wait() == 24 * HOUR
+    assert backup._first_wait() == backup._OVERDUE_DELAY
 
 
 @pytest.mark.parametrize("enabled", [True, False])
