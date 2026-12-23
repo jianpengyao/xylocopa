@@ -3,9 +3,12 @@
 import json
 import subprocess
 import time
+from datetime import datetime, timezone
+from unittest.mock import MagicMock
 
 import pytest
 
+import agent_dispatcher
 import claude_call
 from claude_call import material, run_claude
 from project_scaffolder import DEFAULT_UNIVERSAL
@@ -196,3 +199,74 @@ async def test_proposal_does_not_replace_newer_changes(client, db_session, tmp_p
         assert path.read_text() == "new\n"
     finally:
         projects._claudemd_job_clear("app")
+
+
+# ---- Insights ----
+
+@pytest.mark.parametrize("answer, entries", [
+    ("1. One\n2.  Two", ["One", "Two"]),
+    ("Here they are:\n\n1. One", ["One"]),
+    ("```\n1. One\n```", ["One"]),
+    ("NONE", []),
+    ("**NONE**\n", []),
+    ("", None),
+    ("I can't do that.", None),
+])
+def test_parse_insights(answer, entries):
+    assert projects._parse_insights(answer) == entries
+
+
+def test_nothing_worth_remembering_is_not_a_failure(claude, monkeypatch):
+    claude("NONE")
+    statuses = []
+    monkeypatch.setattr(projects, "SessionLocal", MagicMock())
+    monkeypatch.setattr(projects, "_gather_agent_conversation_context", lambda db, agent_id: "[USER] thanks")
+    monkeypatch.setattr(projects, "_set_insight_status", lambda agent_id, status, project: statuses.append(status))
+    projects._run_agent_summary_background("a", "agent", "T", "p", "/p")
+    assert statuses == [None]
+
+
+NEW = ["`make_thumb` ignores EXIF", "Nothing in common", "`make_thumb` is slow"]
+EXISTING = "1. `make_thumb` ignores EXIF data\n"
+
+
+@pytest.mark.parametrize("answer, kept", [
+    ("NONE", [0, 1, 2]),
+    ("1", [1, 2]),
+    ("1, 3.", [1]),
+    ("2", [0, 1, 2]),  # wasn't asked about
+    ("None of the entries say anything new", [0, 1, 2]),
+    ("Entry 1 is essentially the same", [0, 1, 2]),
+    ("Execution error", [0, 1, 2]),
+])
+def test_only_named_duplicates_are_left_out(claude, answer, kept):
+    claude(answer)
+    assert agent_dispatcher._grep_dedup_insights(NEW, EXISTING) == [NEW[i] for i in kept]
+    prompt = claude.calls()[-1]["stdin"]
+    assert "NEW 1: " in prompt and "NEW 2: " not in prompt and "NEW 3: " in prompt
+
+
+def test_insights_are_kept_when_the_check_cannot_run(monkeypatch):
+    monkeypatch.setattr(claude_call, "CLAUDE_BIN", "/no/such/claude")
+    assert agent_dispatcher._grep_dedup_insights(NEW, EXISTING) == NEW
+
+
+@pytest.mark.parametrize("answer, data", [
+    ("1. One\n2. Two", {"proposed": "## {today} — Daily Insights\n1. One\n2. Two", "is_append": True}),
+    ("NONE", {"message": "No new insights today"}),
+    ("I can't do that.", None),
+])
+def test_daily_summary(claude, tmp_path, answer, data):
+    claude(answer)
+    try:
+        projects._summarize_progress_background("app", str(tmp_path), "[user] hello")
+        job = projects._progress_job_get("app")
+    finally:
+        projects._progress_job_clear("app")
+    if data is None:
+        assert job["status"] == "error"
+        return
+    today = datetime.now(timezone.utc).date().isoformat()
+    assert job["data"] == {k: v.replace("{today}", today) if isinstance(v, str) else v for k, v in data.items()}
+    if "proposed" in job["data"]:
+        assert agent_dispatcher._INSIGHT_RE.findall(job["data"]["proposed"]) == ["One", "Two"]

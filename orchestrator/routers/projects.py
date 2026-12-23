@@ -535,6 +535,40 @@ def _progress_job_clear(project_name: str):
         _progress_jobs.pop(project_name, None)
 
 
+def _insights_prompt(conversations: str, source: str, most: int) -> str:
+    """Asks for a numbered list, or NONE. *source*: which conversations these are."""
+    return f"""{material("conversations", conversations)}
+
+Write down what is worth remembering from {source} for PROGRESS.md, the project's list of lessons. Later agents are given single entries that match their task, without the rest of the list and without the conversation.
+
+Worth remembering: decisions and their reasons, causes of bugs and how they were fixed, pitfalls, and what turned out not to work. Leave out routine steps, what the task itself says, and what is obvious from reading the code. If something was only assumed and never confirmed, say so.
+
+Answer with a numbered list ("1. ...") of at most {most} entries, one sentence each. A few good entries are better than many thin ones. Each entry is one fact or lesson that can be understood alone, with the names of the files, functions and values it is about, and not one step of a story ("first X, then Y"). Write English also if the conversation is in another language, since the list is searched with English words. If nothing is worth remembering, answer only NONE."""
+
+
+def _parse_insights(answer: str) -> list[str] | None:
+    """The entries of a numbered list. None if the answer is something else."""
+    if answer.strip(" .*`\n") == "NONE":
+        return []
+    return [entry.strip() for entry in re.findall(r"^\d+\.\s+(.+)", answer, re.MULTILINE)] or None
+
+
+def daily_insights(project_name: str, date: str, session_context: str, existing_progress: str) -> str:
+    """The new section for PROGRESS.md, "" if the day has nothing to remember.
+    Raises RuntimeError if Claude has no usable answer."""
+    from agent_dispatcher import _grep_dedup_insights
+
+    result = run_claude(_insights_prompt(session_context, f"these conversations of {date}", most=25),
+                        job="progress_summary", key=project_name, model=SUMMARY_MODEL, effort="medium", timeout=600)
+    entries = _parse_insights(result.stdout) if result.returncode == 0 else None
+    if entries is None:
+        raise RuntimeError(result.stderr[:500] or f"unusable answer: {result.stdout[:200]!r}")
+    entries = _grep_dedup_insights(entries, existing_progress[-50_000:])
+    if not entries:
+        return ""
+    return "\n".join([f"## {date} — Daily Insights", *(f"{i}. {entry}" for i, entry in enumerate(entries, 1))])
+
+
 def _summarize_progress_background(project_name: str, project_path: str,
                                    session_context: str):
     """Run claude -p in a thread to generate a daily summary section (incremental append)."""
@@ -542,7 +576,6 @@ def _summarize_progress_background(project_name: str, project_path: str,
     today = _dt.now(_tz.utc).date().isoformat()
     progress_path = os.path.join(project_path, "PROGRESS.md")
 
-    # Read existing PROGRESS.md for grep-based dedup (applied after LLM generation)
     existing_progress = ""
     try:
         if os.path.isfile(progress_path):
@@ -550,56 +583,13 @@ def _summarize_progress_background(project_name: str, project_path: str,
                 existing_progress = f.read()
     except OSError:
         pass
-    if len(existing_progress) > 50_000:
-        existing_progress = existing_progress[-50_000:]
-
-    prompt = f"""You are a project analyst. Read ALL the following conversations from {today} thoroughly. Extract every meaningful insight, decision, bug fix, design choice, and lesson learned.
-
-ALWAYS respond in English regardless of the source language.
-
-STRICT RULES:
-1. Output ONLY the summary section — no preamble, no explanation, no markdown fences.
-2. Use EXACTLY this format:
-
-## {today} — Daily Insights
-1. [insight or decision — one sentence, specific and actionable]
-2. ...
-
-3. Synthesize across all conversations — do NOT organize by session.
-4. Focus on: new discoveries, architectural decisions, bug root causes & fixes, design choices, gotchas, and lessons that future agents should know.
-5. Omit routine/trivial activity (echo tests, simple file creates). Only include things worth remembering.
-6. Each insight must be self-contained — readable without context of the original conversation.
-7. Max 25 numbered items. Be concise but specific — include file names, function names, and concrete details.
-8. Do NOT output anything before the ## heading or after the last numbered item. If there are no new insights, output only the heading with a single item "No new insights today."
-9. CRITICAL — each insight must be PARALLEL and INDEPENDENT, not sequential. Do NOT write narrative steps like "First did X, then Y, finally Z". Each numbered item should be an atomic, standalone fact or lesson that can be retrieved individually. Bad: "Refactored auth module, then updated tests, then fixed CI". Good: separate items — "Auth module refactored to use middleware pattern (`auth.py`)" / "Auth test suite updated for new middleware API" / "CI config fixed: missing env var `AUTH_SECRET`".
-10. Write insights in English even if the source conversation is in another language.
-
-Here are today's conversations (with timestamps):
-
-{session_context}"""
-
-    from config import CLAUDE_BIN
 
     try:
-        # Run from /tmp to avoid loading project hooks (PreToolUse permission
-        # hook returns {} for non-agent subprocesses, causing empty output).
-        _t0 = _time.monotonic()
-        result = subprocess.run(
-            [CLAUDE_BIN, "-p", "-", "--output-format", "text",
-             "--no-session-persistence", "--model", SUMMARY_MODEL],
-            input=prompt,
-            capture_output=True, text=True, timeout=600,
-            cwd="/tmp",
-            env=subprocess_clean_env(),
-        )
-        _log_claude_subproc("progress_summary", project_name, result.returncode,
-                            result.stdout, result.stderr, _time.monotonic() - _t0)
-
-        if result.returncode != 0:
-            logger.warning("progress summary failed for %s: %s", project_name, result.stderr[:500])
-            _progress_job_set(project_name, status="error", error="Claude agent failed — try again")
-            return
-        new_section = result.stdout.strip()
+        new_section = daily_insights(project_name, today, session_context, existing_progress)
+    except RuntimeError as e:
+        logger.warning("progress summary failed for %s: %s", project_name, e)
+        _progress_job_set(project_name, status="error", error="Claude agent failed — try again")
+        return
     except subprocess.TimeoutExpired:
         _progress_job_set(project_name, status="error", error="Summary timed out (>10min)")
         return
@@ -607,26 +597,8 @@ Here are today's conversations (with timestamps):
         _progress_job_set(project_name, status="error", error="Claude CLI not found")
         return
 
-    if not new_section:
-        _progress_job_set(project_name, status="error", error="Claude agent returned empty output")
-        return
-
-    # Strip markdown fences if LLM wrapped output
-    if new_section.startswith("```"):
-        lines = new_section.split("\n")
-        if lines[-1].strip() == "```":
-            lines = lines[1:-1]
-        else:
-            lines = lines[1:]
-        new_section = "\n".join(lines).strip()
-
-    # Grep-based dedup against existing PROGRESS.md
-    if existing_progress:
-        from agent_dispatcher import _grep_dedup_insights
-        new_section = _grep_dedup_insights(new_section, existing_progress, project_path)
-
     # For manual flow: show proposed section for user review before appending
-    data = {"proposed": new_section, "is_append": True}
+    data = {"proposed": new_section, "is_append": True} if new_section else {"message": "No new insights today"}
     _progress_job_set(project_name, status="complete", data=data)
 
 
@@ -716,8 +688,6 @@ def _run_agent_summary_background(agent_id: str, agent_name: str,
         _INSIGHT_RUNS[agent_id] = {'proc': None, 'cancelled': False}
 
     try:
-        from config import CLAUDE_BIN
-
         own_db = SessionLocal()
         try:
             context = _gather_agent_conversation_context(own_db, agent_id)
@@ -731,121 +701,48 @@ def _run_agent_summary_background(agent_id: str, agent_name: str,
             _set_insight_status(agent_id, "failed", project_name)
             return
 
-        prompt = f"""You are a project analyst. Read the following agent conversation and extract insights worth remembering for PROGRESS.md.
-
-ALWAYS respond in English regardless of the source language.
-
-STRICT RULES:
-1. Output ONLY numbered insights — no preamble, no explanation, no markdown fences.
-2. Focus on: architectural decisions, bug root causes & fixes, design choices, gotchas, and lessons learned.
-3. Omit routine/trivial activity. Only include things worth remembering for future work — if an insight is obvious from reading the code or restates what the task asked for, drop it.
-4. Each insight must be self-contained — readable without the original conversation.
-5. Max 8 items, ONE sentence each. Prefer fewer, denser items over many shallow ones — include file names, function names, concrete details, but no elaboration beyond the single sentence.
-6. CRITICAL — each insight must be PARALLEL and INDEPENDENT, not sequential. Do NOT write narrative steps like "First did X, then Y, finally Z". Each numbered item should be an atomic, standalone fact or lesson that can be retrieved individually. Bad: "Refactored auth module, then updated tests, then fixed CI". Good: separate items — "Auth module refactored to use middleware pattern (`auth.py`)" / "Auth test suite updated for new middleware API" / "CI config fixed: missing env var `AUTH_SECRET`".
-7. Write insights in English even if the source conversation is in another language.
-
-Agent: {agent_name} | Task: {task_title}
-
-{context}"""
-
-        try:
-            # Run from /tmp to avoid loading project hooks (PreToolUse permission
-            # hook returns {} for non-agent subprocesses, causing empty output).
-            # Popen (not run) so cancel_insight_run can terminate the proc mid-flight.
-            proc = subprocess.Popen(
-                [CLAUDE_BIN, "-p", "-", "--output-format", "text",
-                 "--no-session-persistence", "--model", SUMMARY_MODEL],
-                stdin=subprocess.PIPE, stdout=subprocess.PIPE,
-                stderr=subprocess.PIPE, text=True,
-                cwd="/tmp",
-                env=subprocess_clean_env(),
-            )
+        def can_be_cancelled(process: subprocess.Popen) -> None:
             with _INSIGHT_RUNS_LOCK:
                 entry = _INSIGHT_RUNS.get(agent_id)
-                if entry is not None:
-                    if entry.get('cancelled'):
-                        try:
-                            proc.terminate()
-                        except OSError:
-                            pass
-                    else:
-                        entry['proc'] = proc
-
-            _t0 = _time.monotonic()
-            try:
-                stdout, stderr = proc.communicate(input=prompt, timeout=300)
-            except subprocess.TimeoutExpired:
-                proc.kill()
-                stdout, stderr = proc.communicate()
-                _log_claude_subproc("agent_insight_TIMEOUT", agent_id,
-                                    proc.returncode or -1, stdout, stderr,
-                                    _time.monotonic() - _t0)
-                if _is_insight_cancelled(agent_id):
+                if entry is None:
                     return
-                logger.warning("Agent summary timed out for %s", agent_id)
-                _set_insight_status(agent_id, "failed", project_name)
-                return
-            _log_claude_subproc("agent_insight", agent_id, proc.returncode,
-                                stdout, stderr, _time.monotonic() - _t0)
+                entry['proc'] = process
+                if entry['cancelled']:
+                    process.terminate()
 
-            if _is_insight_cancelled(agent_id):
-                return
-
-            if proc.returncode != 0:
-                logger.warning("Agent summary failed for %s (rc=%d): %s",
-                               agent_id, proc.returncode, stderr[:500])
-                _set_insight_status(agent_id, "failed", project_name)
-                return
-
-            raw_output = stdout.strip()
+        prompt = _insights_prompt(
+            f"[TASK] {task_title}\n{context}", f'this conversation of the agent "{agent_name}"', most=8)
+        try:
+            result = run_claude(prompt, job="agent_insight", key=agent_id, model=SUMMARY_MODEL,
+                                effort="medium", timeout=300, started=can_be_cancelled)
+            entries = _parse_insights(result.stdout) if result.returncode == 0 else None
+            problem = result.stderr[:500] or f"unusable answer: {result.stdout[:200]!r}"
+        except subprocess.TimeoutExpired:
+            entries, problem = None, "timed out"
         except FileNotFoundError:
-            if _is_insight_cancelled(agent_id):
-                return
-            logger.warning("Claude CLI not found for agent summary")
-            _set_insight_status(agent_id, "failed", project_name)
-            return
-        except Exception:
-            if _is_insight_cancelled(agent_id):
-                return
+            entries, problem = None, "Claude CLI not found"
+        except Exception as e:
             logger.exception("Unexpected error in agent summary for %s", agent_id)
-            _set_insight_status(agent_id, "failed", project_name)
-            return
+            entries, problem = None, repr(e)
 
         if _is_insight_cancelled(agent_id):
             return
-        # CC prints the literal string "Execution error" (rc=0) when the
-        # inner API call fails — that's a failure, not a summary.
-        if not raw_output or raw_output == "Execution error":
-            logger.info("Claude returned empty/error output for agent %s summary", agent_id)
+        if entries is None:
+            logger.warning("Agent summary failed for %s: %s", agent_id, problem)
             _set_insight_status(agent_id, "failed", project_name)
             return
-
-        # Strip markdown fences if LLM wrapped output
-        if raw_output.startswith("```"):
-            lines = raw_output.split("\n")
-            if lines[-1].strip() == "```":
-                lines = lines[1:-1]
-            else:
-                lines = lines[1:]
-            raw_output = "\n".join(lines).strip()
-
-        # Parse numbered insights
-        insight_items = re.findall(r"^\d+\.\s+(.+)", raw_output, re.MULTILINE)
-        if not insight_items:
-            logger.info("No insights parsed from agent %s summary", agent_id)
-            _set_insight_status(agent_id, "failed", project_name)
-            return
-
-        if _is_insight_cancelled(agent_id):
+        if not entries:
+            logger.info("Nothing worth remembering in the conversation of agent %s", agent_id)
+            _set_insight_status(agent_id, None, project_name)
             return
 
         # Store as AgentInsightSuggestion rows
         own_db = SessionLocal()
         try:
-            for content in insight_items:
+            for content in entries:
                 own_db.add(AgentInsightSuggestion(
                     agent_id=agent_id,
-                    content=content.strip(),
+                    content=content,
                 ))
             agent = own_db.get(Agent, agent_id)
             if agent:
@@ -858,10 +755,10 @@ Agent: {agent_name} | Task: {task_title}
                     _task = own_db.get(Task, agent.task_id)
                     if _task and _task.agent_id == agent_id and _task.status in COMPLETED_STATES:
                         _task.agent_summary = _clip_summary("\n".join(
-                            f"{i+1}. {c.strip()}" for i, c in enumerate(insight_items)
+                            f"{i}. {entry}" for i, entry in enumerate(entries, 1)
                         ))
             own_db.commit()
-            logger.info("Stored %d insight suggestions for agent %s", len(insight_items), agent_id)
+            logger.info("Stored %d insight suggestions for agent %s", len(entries), agent_id)
         finally:
             own_db.close()
 
@@ -873,7 +770,7 @@ Agent: {agent_name} | Task: {task_title}
         loop = _main_event_loop
         if loop and loop.is_running():
             asyncio.run_coroutine_threadsafe(
-                emit_progress_suggestions_ready(agent_id, len(insight_items), project_name),
+                emit_progress_suggestions_ready(agent_id, len(entries), project_name),
                 loop,
             )
             asyncio.run_coroutine_threadsafe(
