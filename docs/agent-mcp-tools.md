@@ -163,7 +163,7 @@ The web UI exposes these. The MCP surface does not — by design.
 - **Hooks, push subscriptions, file uploads, auth.**
 - **Async AI workflows** that produce review-pending changes
   (refresh-claudemd, summarize-progress, rebuild-insights, apply-progress,
-  apply-claudemd). An agent edits CLAUDE.md itself;
+  apply-claudemd). An agent edits CLAUDE.md itself, if the user asks for it;
   `project_regenerate_claude_md` is no replacement, because it drops text (see
   above).
 

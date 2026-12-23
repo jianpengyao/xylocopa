@@ -1278,8 +1278,8 @@ def project_regenerate_claude_md(name: str) -> str:
     rules of more than 40 lines move into README.md, where they replace
     everything from an earlier such move to the end of that file. So read both
     first. If CLAUDE.md has text of its own outside that section, move it into
-    the section before, or ask the user. To correct a few lines, edit the file
-    instead.
+    the section before, or ask the user. If the user wants only a few lines
+    corrected, edit the file instead.
 
     It works without AI. The refresh in the web app is another one: there an AI
     proposes changes, and the user accepts them.
