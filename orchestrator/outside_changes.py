@@ -360,8 +360,9 @@ def _in_repository(change) -> str:
     if not change.path or change.host:
         return f"in {_place(change)}, not checked" if change.path else ""
     try:
-        done = subprocess.run(["git", "status", "--porcelain"], cwd=change.path, stdin=subprocess.DEVNULL,
-                              capture_output=True, text=True, timeout=5)
+        # Without a lock on the index: it would stay there if the time is up.
+        done = subprocess.run(["git", "--no-optional-locks", "status", "--porcelain"], cwd=change.path,
+                              stdin=subprocess.DEVNULL, capture_output=True, text=True, timeout=5)
     except (OSError, subprocess.TimeoutExpired):
         return f"in {_place(change)}"
     lines = done.stdout.splitlines()

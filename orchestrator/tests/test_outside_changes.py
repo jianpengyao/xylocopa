@@ -6,6 +6,7 @@ answer is tested in test_safety_hook.py. And the card that lists edits.
 import asyncio
 import hashlib
 import json
+import os
 import subprocess
 from types import SimpleNamespace
 from unittest.mock import AsyncMock, MagicMock
@@ -571,3 +572,16 @@ def test_review_of_other_commands(world, monkeypatch):
     assert shown["groups"] == [{"reason": "old", "total": "", "targets": [], "more": 0}]
     shown = review(world, bash("rm x\n# ask user: more\npython3 clean.py list.txt"))
     assert shown["title"] == f"Delete x in {proj} and more?"
+
+
+def test_review_does_not_lock_the_repository(world, monkeypatch):
+    """`git status` holds .git/index.lock while it looks, and leaves it there if it is ended."""
+    monkeypatch.setattr(outside_changes._rules(), "TEMP_DIRS", ())
+    proj = world.path / "proj"
+    subprocess.run(["git", "init", "-q"], cwd=proj, check=True)
+    (proj / "x").write_text("1")
+    subprocess.run(["git", "add", "x"], cwd=proj, check=True)
+    os.utime(proj / "x", (1, 1))  # it would write the new date into the index
+    before = (proj / ".git/index").read_bytes()
+    assert "1 file with uncommitted changes" in review(world, bash("git reset --hard"))["groups"][0]["targets"][0]["note"]
+    assert (proj / ".git/index").read_bytes() == before
