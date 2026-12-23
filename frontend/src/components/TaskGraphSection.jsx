@@ -5,11 +5,11 @@ import { AGENT_STATUS_COLORS, AGENT_STATUS_TEXT_COLORS } from "../lib/constants"
 import { relativeTime } from "../lib/formatters";
 import { forwardState } from "../lib/nav";
 
-// Status dot colors for the tree nodes (hex values matching Tailwind classes)
+// Status dot colors for the tree nodes (chart tokens in index.css, or hex values matching Tailwind classes)
 const STATUS_HEX = {
   STARTING: "#6b7280",
-  IDLE: "#22c55e",
-  EXECUTING: "#06b6d4",
+  IDLE: "var(--chart-good)",
+  EXECUTING: "var(--chart-line)",
   ERROR: "#ef4444",
   STOPPED: "#4b5563",
 };
@@ -26,15 +26,15 @@ const TASK_STATUS_HEX = {
   INBOX: "#3b82f6",
   PLANNING: "#8b5cf6",
   PENDING: "#6b7280",
-  EXECUTING: "#06b6d4",
-  REVIEW: "#f59e0b",
+  EXECUTING: "var(--chart-line)",
+  REVIEW: "var(--chart-review)",
   MERGING: "#a855f7",
   CONFLICT: "#ef4444",
-  COMPLETE: "#22c55e",
-  REJECTED: "#f97316",
+  COMPLETE: "var(--chart-good)",
+  REJECTED: "var(--chart-late)",
   CANCELLED: "#4b5563",
   FAILED: "#ef4444",
-  TIMEOUT: "#f97316",
+  TIMEOUT: "var(--chart-late)",
 };
 
 const TASK_STATUS_LABEL = {

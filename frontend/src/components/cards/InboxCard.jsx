@@ -615,7 +615,7 @@ export default memo(function InboxCard({ task, selecting, selected, onToggle, on
                     <WorktreePill name={task.worktree_name} />
                   )}
                   {task.skip_permissions && (
-                    <span className="text-[10px] font-medium px-1.5 py-px rounded-full bg-amber-500/15 text-amber-500 dark:text-amber-400">
+                    <span className="text-[10px] font-medium px-1.5 py-px rounded-full tag-quiet bg-amber-500/15 text-amber-500 dark:text-amber-400">
                       Auto
                     </span>
                   )}
@@ -750,7 +750,7 @@ export default memo(function InboxCard({ task, selecting, selected, onToggle, on
                   </TagPicker>
                   <TagPicker options={AUTO_PICKER} value={!!task.skip_permissions} onSelect={(v) => update("skip_permissions", v)}
                     className={`text-[11px] font-medium px-1.5 py-0.5 rounded-full cursor-pointer active:scale-90 transition-all ${
-                      task.skip_permissions ? "bg-amber-500/15 text-amber-500 dark:text-amber-400" : "bg-elevated text-faint"
+                      task.skip_permissions ? "tag-quiet bg-amber-500/15 text-amber-500 dark:text-amber-400" : "bg-elevated text-faint"
                     }`}>
                     Auto
                   </TagPicker>

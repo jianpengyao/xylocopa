@@ -146,12 +146,12 @@ export default function BottomNavBar({ badges, onDoubleTap, onProjectsTap, onNew
                   read as invisible at 16px: the classic red-500/white with
                   the plain unread FAB, solid amber (attn) with the orb. */}
               {tab.key === "agents" && badges?.agents > 0 && (
-                <span className={`absolute top-1.5 left-[calc(50%+6px)] inline-flex items-center justify-center min-w-[16px] h-[16px] px-1 rounded-full ${orbOn ? "bg-attn" : "bg-red-500"} text-white text-[10px] font-bold leading-none`}>
+                <span className={`absolute top-1.5 left-[calc(50%+6px)] inline-flex items-center justify-center min-w-[16px] h-[16px] px-1 rounded-full needs-you ${orbOn ? "bg-attn" : "bg-red-500"} text-white text-[10px] font-bold leading-none`}>
                   {badges.agents > 99 ? "99+" : badges.agents}
                 </span>
               )}
               {tab.key === "projects" && badges?.projects > 0 && (
-                <span className="absolute top-1.5 left-[calc(50%+6px)] inline-flex items-center justify-center min-w-[16px] h-[16px] px-1 rounded-full bg-amber-500 text-white text-[10px] font-bold leading-none">
+                <span className="absolute top-1.5 left-[calc(50%+6px)] inline-flex items-center justify-center min-w-[16px] h-[16px] px-1 rounded-full needs-you bg-amber-500 text-white text-[10px] font-bold leading-none">
                   {badges.projects}
                 </span>
               )}

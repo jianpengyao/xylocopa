@@ -213,7 +213,7 @@ export default function TasksPage({ theme, onToggleTheme, isActive = true }) {
             title="AI batch process — refine prompts & assign projects"
             className={`h-7 px-2.5 flex items-center gap-1.5 rounded-full text-[11px] font-semibold transition-colors ${
               batchProcessing
-                ? "bg-accent text-white animate-pulse"
+                ? "bg-accent text-accent-ink animate-pulse"
                 : "accent-tint-15 text-accent hover:accent-tint-25 active:scale-95"
             }`}
           >
@@ -297,7 +297,7 @@ export default function TasksPage({ theme, onToggleTheme, isActive = true }) {
               type="button"
               onClick={handleBulkStart}
               disabled={actionLoading || dispatchable.length === 0}
-              className="flex-1 flex items-center justify-center gap-2 min-h-[40px] rounded-lg bg-accent text-white text-sm font-medium hover:bg-accent disabled:opacity-50 disabled:cursor-not-allowed transition-colors"
+              className="flex-1 flex items-center justify-center gap-2 min-h-[40px] rounded-lg bg-accent text-accent-ink text-sm font-medium hover:bg-accent disabled:opacity-50 disabled:cursor-not-allowed transition-colors"
             >
               <svg className="w-4 h-4" fill="none" stroke="currentColor" strokeWidth={2} viewBox="0 0 24 24">
                 <path strokeLinecap="round" strokeLinejoin="round" d="M6 12L3.269 3.126A59.768 59.768 0 0121.485 12 59.77 59.77 0 013.27 20.876L5.999 12zm0 0h7.5" />

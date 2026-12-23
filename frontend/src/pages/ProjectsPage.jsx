@@ -98,7 +98,7 @@ const FolderCard = memo(function FolderCard({ folder, onClick, dragHandleProps, 
       }`}
     >
       {hasPendingClaudeMd && (
-        <span className="absolute top-2.5 right-2.5 flex h-5 w-5 items-center justify-center rounded-full bg-amber-500 text-[9px] font-bold text-white shadow z-10">
+        <span className="absolute top-2.5 right-2.5 flex h-5 w-5 items-center justify-center rounded-full needs-you bg-amber-500 text-[9px] font-bold text-white shadow z-10">
           <span className="absolute inline-flex h-full w-full rounded-full bg-amber-400 opacity-50 animate-ping" />
           <span className="relative">!</span>
         </span>
@@ -531,7 +531,7 @@ function ProjectsPage({ theme, onToggleTheme, isActive = true }) {
                     onClick={() => setFilter(tab.key)}
                     className={`shrink-0 min-h-[36px] px-3 py-1.5 rounded-full text-sm font-medium transition-colors whitespace-nowrap ${
                       isActive
-                        ? "bg-accent text-white"
+                        ? "bg-accent text-accent-ink"
                         : "bg-surface text-label hover:bg-input hover:text-body"
                     }`}
                   >
@@ -652,7 +652,7 @@ function ProjectsPage({ theme, onToggleTheme, isActive = true }) {
               type="button"
               onClick={handleBulkActivate}
               disabled={bulkBusy || selectedArchived.length === 0 || selectedActive.length > 0}
-              className="flex-1 flex items-center justify-center gap-2 min-h-[40px] rounded-lg bg-accent text-white text-sm font-medium hover:bg-accent disabled:opacity-50 disabled:cursor-not-allowed transition-colors"
+              className="flex-1 flex items-center justify-center gap-2 min-h-[40px] rounded-lg bg-accent text-accent-ink text-sm font-medium hover:bg-accent disabled:opacity-50 disabled:cursor-not-allowed transition-colors"
             >
               <svg className="w-4 h-4" fill="none" stroke="currentColor" strokeWidth={2} viewBox="0 0 24 24">
                 <path strokeLinecap="round" strokeLinejoin="round" d="M5 13l4 4L19 7" />

@@ -183,7 +183,7 @@ function BookmarkRow({ projectName, item, onOpen, isPendingDelete, onTogglePendi
                   className={`shrink-0 p-0.5 -my-0.5 rounded transition-colors cursor-pointer ${
                     isPendingDelete
                       ? "text-faint hover:text-amber-500 hover:bg-amber-500/10"
-                      : "text-amber-500 hover:bg-amber-500/15"
+                      : "icon-gold text-amber-500 hover:bg-amber-500/15"
                   }`}
                 >
                   <svg className="w-[15px] h-[15px] block" fill={isPendingDelete ? "none" : "currentColor"} stroke="currentColor" strokeWidth={2} viewBox="0 0 24 24">

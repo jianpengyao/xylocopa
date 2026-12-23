@@ -265,7 +265,7 @@ export default function AuthGuard({ children }) {
             <button
               type="button"
               onClick={() => attemptAuth()}
-              className="px-4 py-2 rounded-lg bg-accent text-white text-sm hover:bg-accent transition-colors"
+              className="px-4 py-2 rounded-lg bg-accent text-accent-ink text-sm hover:bg-accent transition-colors"
             >
               Retry
             </button>
@@ -289,7 +289,7 @@ export default function AuthGuard({ children }) {
         <button
           type="button"
           onClick={() => retryNowRef.current?.()}
-          className="px-4 py-2 rounded-lg bg-accent text-white text-sm hover:bg-accent transition-colors"
+          className="px-4 py-2 rounded-lg bg-accent text-accent-ink text-sm hover:bg-accent transition-colors"
         >
           Retry now
         </button>

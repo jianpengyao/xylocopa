@@ -109,7 +109,7 @@ function ViewMenu({ sort, onSort, toggles }) {
                 {t.count > 0 && <span className="text-xs text-faint tabular-nums">{t.count}</span>}
                 <span
                   className={`shrink-0 w-4 h-4 rounded flex items-center justify-center border transition-colors ${
-                    t.active ? "bg-accent border-accent text-white" : "border-divider"
+                    t.active ? "bg-accent border-accent text-accent-ink" : "border-divider"
                   }`}
                 >
                   {t.active && <Check className="w-3 h-3" strokeWidth={3} />}

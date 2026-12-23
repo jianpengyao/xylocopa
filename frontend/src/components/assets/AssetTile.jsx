@@ -212,7 +212,7 @@ const AssetTile = memo(function AssetTile({
         {selecting ? (
           <span
             className={`absolute top-1.5 left-1.5 w-6 h-6 rounded-full flex items-center justify-center pointer-events-none transition-colors ${
-              selected ? "bg-accent text-white" : "bg-black/25 border-2 border-white/90"
+              selected ? "bg-accent text-accent-ink" : "bg-black/25 border-2 border-white/90"
             }`}
           >
             {selected && <Check className="w-4 h-4" strokeWidth={3} />}

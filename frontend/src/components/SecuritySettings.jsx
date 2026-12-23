@@ -81,7 +81,7 @@ const inputClass =
 const smallButtonClass =
   "px-3 py-1.5 rounded-lg text-xs font-medium border border-divider text-label hover:bg-hover transition-colors disabled:opacity-40 disabled:cursor-not-allowed";
 const primaryButtonClass =
-  "px-3 py-1.5 rounded-lg text-xs font-medium bg-accent-90 text-white hover:bg-accent transition-colors disabled:opacity-40 disabled:cursor-not-allowed";
+  "px-3 py-1.5 rounded-lg text-xs font-medium bg-accent-90 text-accent-ink hover:bg-accent transition-colors disabled:opacity-40 disabled:cursor-not-allowed";
 const dangerButtonClass =
   "px-3 py-1.5 rounded-lg text-xs font-medium border danger-edge-40 text-danger hover:danger-tint-25 transition-colors disabled:opacity-40 disabled:cursor-not-allowed";
 
@@ -609,7 +609,7 @@ export default function SecuritySettings() {
               <button
                 type="submit"
                 disabled={pwBusy || !currentPw || !newPw || !confirmPw}
-                className="px-3 py-1.5 rounded-lg text-xs font-medium bg-accent-90 text-white hover:bg-accent transition-colors disabled:opacity-40 disabled:cursor-not-allowed"
+                className="px-3 py-1.5 rounded-lg text-xs font-medium bg-accent-90 text-accent-ink hover:bg-accent transition-colors disabled:opacity-40 disabled:cursor-not-allowed"
               >
                 {pwBusy ? "Changing…" : "Change password"}
               </button>

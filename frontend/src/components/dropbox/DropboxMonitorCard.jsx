@@ -168,7 +168,7 @@ export default function DropboxMonitorCard() {
   const spacePct = space && space.allocated > 0
     ? Math.min(100, Math.round((space.used / space.allocated) * 100))
     : 0;
-  const spaceBarColor = spacePct >= 90 ? "bg-danger" : spacePct >= 70 ? "bg-attn" : "bg-accent";
+  const spaceBarColor = spacePct >= 90 ? "bg-danger" : spacePct >= 70 ? "bg-warn" : "bg-accent";
 
   // Build subtitle text
   let subtitle = "";
@@ -195,7 +195,7 @@ export default function DropboxMonitorCard() {
       const pct = currentRun.files_total > 0
         ? Math.min(100, Math.round((currentRun.files_done / currentRun.files_total) * 100))
         : 0;
-      const progressBarColor = pct >= 90 ? "bg-danger" : pct >= 70 ? "bg-attn" : "bg-accent";
+      const progressBarColor = pct >= 90 ? "bg-danger" : pct >= 70 ? "bg-warn" : "bg-accent";
       return (
         <div className="pt-2 border-t border-divider space-y-1">
           <div className="flex items-center gap-2">
@@ -272,7 +272,7 @@ export default function DropboxMonitorCard() {
         );
       }
       // error/cancelled/interrupted
-      const dotColor = (lastRun.status === "cancelled" || lastRun.status === "interrupted") ? "bg-attn" : "bg-danger";
+      const dotColor = (lastRun.status === "cancelled" || lastRun.status === "interrupted") ? "bg-warn" : "bg-danger";
       return (
         <div className="pt-2 border-t border-divider">
           <div className="flex items-center gap-2">

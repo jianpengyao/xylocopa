@@ -149,15 +149,15 @@ export default function LoginPage() {
       <div className="absolute inset-0 overflow-hidden pointer-events-none">
         <div
           className="absolute top-[20%] left-[30%] w-[420px] h-[420px] rounded-full opacity-60"
-          style={{ background: "radial-gradient(circle, rgba(6,182,212,0.35) 0%, transparent 65%)" }}
+          style={{ background: "radial-gradient(circle, var(--login-glow-1) 0%, transparent 65%)" }}
         />
         <div
           className="absolute bottom-[15%] right-[25%] w-[380px] h-[380px] rounded-full opacity-50"
-          style={{ background: "radial-gradient(circle, rgba(127,119,221,0.30) 0%, transparent 65%)" }}
+          style={{ background: "radial-gradient(circle, var(--login-glow-2) 0%, transparent 65%)" }}
         />
         <div
           className="absolute top-[55%] left-[60%] w-[300px] h-[300px] rounded-full opacity-40"
-          style={{ background: "radial-gradient(circle, rgba(168,85,247,0.25) 0%, transparent 65%)" }}
+          style={{ background: "radial-gradient(circle, var(--login-glow-3) 0%, transparent 65%)" }}
         />
       </div>
 
@@ -231,7 +231,7 @@ export default function LoginPage() {
               <button
                 type="submit"
                 disabled={submitting || !password}
-                className="w-full py-2 rounded-lg text-sm font-medium transition-all bg-accent-90 text-white hover:bg-accent disabled:opacity-40 disabled:cursor-not-allowed active:scale-[0.98]"
+                className="w-full py-2 rounded-lg text-sm font-medium transition-all bg-accent-90 text-accent-ink hover:bg-accent disabled:opacity-40 disabled:cursor-not-allowed active:scale-[0.98]"
               >
                 {submitting
                   ? "..."

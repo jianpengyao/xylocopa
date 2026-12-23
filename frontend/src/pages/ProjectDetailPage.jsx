@@ -66,7 +66,7 @@ function TaskRing({ total, completed, pct: pctOverride, size = 22 }) {
   const pct = pctOverride != null ? pctOverride : Math.round(completed / total * 100);
   const r = (size - 4) / 2, c = 2 * Math.PI * r;
   const offset = c * (1 - pct / 100);
-  const color = pct >= 80 ? "#22c55e" : pct >= 50 ? "#eab308" : "#f87171";
+  const color = pct >= 80 ? "var(--chart-good)" : pct >= 50 ? "var(--chart-mid)" : "var(--chart-bad)";
   const half = size / 2;
   return (
     <svg width={size} height={size} viewBox={`0 0 ${size} ${size}`} className="shrink-0">
@@ -99,15 +99,15 @@ function ProjectStatsPopover({ stats, onClose, containerRef }) {
   const wRejected = stats?.weekly_rejected ?? 0;
   const wRetries = stats?.weekly_retries ?? 0;
   const wPct = stats?.weekly_success_pct ?? 0;
-  const ringColor = wTotal === 0 ? "#9ca3af" : wPct >= 80 ? "#22c55e" : wPct >= 50 ? "#eab308" : "#f87171";
+  const ringColor = wTotal === 0 ? "#9ca3af" : wPct >= 80 ? "var(--chart-good)" : wPct >= 50 ? "var(--chart-mid)" : "var(--chart-bad)";
 
   const rows = [
-    { label: "Completed", count: wCompleted, color: "#22c55e" },
-    { label: "Retries",   count: wRetries,   color: "#fb923c" },
-    { label: "Failed",    count: wFailed,    color: "#f87171" },
-    { label: "Timeout",   count: wTimeout,   color: "#f59e0b" },
+    { label: "Completed", count: wCompleted, color: "var(--chart-good)" },
+    { label: "Retries",   count: wRetries,   color: "var(--chart-retry)" },
+    { label: "Failed",    count: wFailed,    color: "var(--chart-bad)" },
+    { label: "Timeout",   count: wTimeout,   color: "var(--chart-timeout)" },
     { label: "Dropped",   count: wCancelled, color: "#9ca3af" },
-    { label: "Rejected",  count: wRejected,  color: "#a78bfa" },
+    { label: "Rejected",  count: wRejected,  color: "var(--chart-rejected)" },
   ].filter(r => r.count > 0);
 
   const daily = stats?.daily;
@@ -154,12 +154,12 @@ function ProjectStatsPopover({ stats, onClose, containerRef }) {
         return (
           <div className="px-4 pb-3">
             <div className="h-1.5 rounded-full overflow-hidden flex" style={{ backgroundColor: "var(--color-input)" }}>
-              {wCompleted > 0 && <div style={{ width: `${(wCompleted / adjTotal) * 100}%`, backgroundColor: "#22c55e" }} />}
-              {wRetries > 0 && <div style={{ width: `${(wRetries / adjTotal) * 100}%`, backgroundColor: "#fb923c" }} />}
-              {wFailed > 0 && <div style={{ width: `${(wFailed / adjTotal) * 100}%`, backgroundColor: "#f87171" }} />}
-              {wTimeout > 0 && <div style={{ width: `${(wTimeout / adjTotal) * 100}%`, backgroundColor: "#f59e0b" }} />}
+              {wCompleted > 0 && <div style={{ width: `${(wCompleted / adjTotal) * 100}%`, backgroundColor: "var(--chart-good)" }} />}
+              {wRetries > 0 && <div style={{ width: `${(wRetries / adjTotal) * 100}%`, backgroundColor: "var(--chart-retry)" }} />}
+              {wFailed > 0 && <div style={{ width: `${(wFailed / adjTotal) * 100}%`, backgroundColor: "var(--chart-bad)" }} />}
+              {wTimeout > 0 && <div style={{ width: `${(wTimeout / adjTotal) * 100}%`, backgroundColor: "var(--chart-timeout)" }} />}
               {wCancelled > 0 && <div style={{ width: `${(wCancelled / adjTotal) * 100}%`, backgroundColor: "#9ca3af" }} />}
-              {wRejected > 0 && <div style={{ width: `${(wRejected / adjTotal) * 100}%`, backgroundColor: "#a78bfa" }} />}
+              {wRejected > 0 && <div style={{ width: `${(wRejected / adjTotal) * 100}%`, backgroundColor: "var(--chart-rejected)" }} />}
             </div>
           </div>
         );
@@ -186,8 +186,8 @@ function ProjectStatsPopover({ stats, onClose, containerRef }) {
             <svg width={W} height={H + 14} viewBox={`0 0 ${W} ${H + 14}`} className="w-full" style={{ maxWidth: W }}>
               <defs>
                 <linearGradient id="projSparkFill" x1="0" y1="0" x2="0" y2="1">
-                  <stop offset="0%" stopColor="#22c55e" stopOpacity="0.25" />
-                  <stop offset="100%" stopColor="#22c55e" stopOpacity="0.02" />
+                  <stop offset="0%" stopColor="var(--chart-good)" stopOpacity="0.25" />
+                  <stop offset="100%" stopColor="var(--chart-good)" stopOpacity="0.02" />
                 </linearGradient>
               </defs>
               {[0, 50, 100].map(pct => (
@@ -195,9 +195,9 @@ function ProjectStatsPopover({ stats, onClose, containerRef }) {
                   stroke="var(--color-edge)" strokeWidth="0.5" strokeDasharray={pct === 50 ? "2,2" : "none"} opacity={0.5} />
               ))}
               {fillPath && <path d={fillPath} fill="url(#projSparkFill)" />}
-              {validPts.length >= 2 && <path d={linePath} fill="none" stroke="#22c55e" strokeWidth="1.5" strokeLinecap="round" strokeLinejoin="round" />}
+              {validPts.length >= 2 && <path d={linePath} fill="none" stroke="var(--chart-good)" strokeWidth="1.5" strokeLinecap="round" strokeLinejoin="round" />}
               {validPts.map((p, i) => (
-                <circle key={i} cx={p.x} cy={yOf(p.pct)} r="2.5" fill="#22c55e" stroke="var(--color-surface)" strokeWidth="1" />
+                <circle key={i} cx={p.x} cy={yOf(p.pct)} r="2.5" fill="var(--chart-good)" stroke="var(--color-surface)" strokeWidth="1" />
               ))}
               {validPts.map((p, i) => (
                 <text key={`lbl${i}`} x={p.x} y={yOf(p.pct) - 5} textAnchor="middle" fill="var(--color-heading)"
@@ -1130,7 +1130,7 @@ export default function ProjectDetailPage({ theme, onToggleTheme }) {
                           <text x="12" y="17" textAnchor="middle" fill="currentColor" stroke="none" fontSize="7" fontWeight="700" fontFamily="system-ui">{letter}</text>
                         </svg>
                         {fn === "CLAUDE.md" && claudeMdReady && (
-                          <span className="absolute -top-1 -right-1 flex h-3 w-3 items-center justify-center rounded-full bg-amber-500 text-[7px] font-bold text-white">1</span>
+                          <span className="absolute -top-1 -right-1 flex h-3 w-3 items-center justify-center rounded-full needs-you bg-amber-500 text-[7px] font-bold text-white">1</span>
                         )}
                       </button>
                     );
@@ -1337,7 +1337,7 @@ export default function ProjectDetailPage({ theme, onToggleTheme }) {
             type="button"
             disabled={activating}
             onClick={handleActivate}
-            className="shrink-0 px-4 py-2 rounded-lg bg-accent text-white text-sm font-semibold hover:bg-accent disabled:opacity-50 transition-colors"
+            className="shrink-0 px-4 py-2 rounded-lg bg-accent text-accent-ink text-sm font-semibold hover:bg-accent disabled:opacity-50 transition-colors"
           >
             {activating ? "Activating..." : "Activate"}
           </button>
@@ -1428,7 +1428,7 @@ export default function ProjectDetailPage({ theme, onToggleTheme }) {
             <button
               type="button"
               onClick={handleReviewUpdates}
-              className="shrink-0 px-3 py-1 rounded-full text-xs font-medium transition-colors flex items-center gap-1.5 bg-amber-500/15 text-amber-600 hover:bg-amber-500/25 active:bg-amber-500/30 dark:bg-amber-500/10 dark:text-amber-400 dark:hover:bg-amber-500/20 dark:active:bg-amber-500/25"
+              className="shrink-0 px-3 py-1 rounded-full text-xs font-medium transition-colors flex items-center gap-1.5 needs-you bg-amber-500/15 text-amber-600 hover:bg-amber-500/25 active:bg-amber-500/30 dark:bg-amber-500/10 dark:text-amber-400 dark:hover:bg-amber-500/20 dark:active:bg-amber-500/25"
             >
               <span className="relative flex h-2 w-2">
                 <span className="animate-ping absolute inline-flex h-full w-full rounded-full bg-amber-500 opacity-75 dark:bg-amber-400" />
@@ -1678,7 +1678,7 @@ export default function ProjectDetailPage({ theme, onToggleTheme }) {
                       showToast("Apply failed: " + (err.message || "unknown error"), "error");
                     }
                   }}
-                  className="px-3 py-1.5 rounded-lg bg-accent text-white text-xs font-medium hover:bg-accent transition-colors"
+                  className="px-3 py-1.5 rounded-lg bg-accent text-accent-ink text-xs font-medium hover:bg-accent transition-colors"
                 >
                   Apply
                 </button>
@@ -1705,7 +1705,7 @@ export default function ProjectDetailPage({ theme, onToggleTheme }) {
               type="button"
               onClick={handleBulkMarkRead}
               disabled={bulkBusy || unreadSelected.length === 0}
-              className="flex-1 flex items-center justify-center gap-2 min-h-[40px] rounded-lg bg-accent text-white text-sm font-medium hover:bg-accent disabled:opacity-50 disabled:cursor-not-allowed transition-colors"
+              className="flex-1 flex items-center justify-center gap-2 min-h-[40px] rounded-lg bg-accent text-accent-ink text-sm font-medium hover:bg-accent disabled:opacity-50 disabled:cursor-not-allowed transition-colors"
             >
               <svg className="w-4 h-4" fill="none" stroke="currentColor" strokeWidth={2} viewBox="0 0 24 24">
                 <path strokeLinecap="round" strokeLinejoin="round" d="M5 18h10a2 2 0 002-2V8H3v8a2 2 0 002 2zM17 8h2a2 2 0 010 4h-2M8 2v3M12 2v3" />

@@ -34,6 +34,10 @@ export const THEME_EVENT = named("theme-changed");
 // index.css — it seeds the custom editor when starting from that preset.
 // Grouped light-first, then dark, for the picker grid.
 export const PRESETS = [
+  // Cream and Pine are the default look, see getPaletteId.
+  { id: "cream", name: "Cream", base: "light",
+    preview: { page: "#f3efe6", surface: "#fdfbf6", text: "#1f3d36" },
+    core: { page: "#f3efe6", surface: "#fdfbf6", heading: "#16211e", body: "#33443e", edge: "#d2cbba", bubble: "#1f3d36" } },
   // "light" is the bare-:root palette (no theme-* class) — since the Light
   // preset was retired, :root carries the original vivid stock look.
   { id: "light", name: "Vivid", base: "light",
@@ -54,6 +58,9 @@ export const PRESETS = [
   { id: "nord-light", name: "Nord Light", base: "light",
     preview: { page: "#dfe5ee", surface: "#f4f6fa", text: "#282e39" },
     core: { page: "#dfe5ee", surface: "#f4f6fa", heading: "#282e39", body: "#3f4759", edge: "#c0cad8", bubble: "#527099" } },
+  { id: "pine", name: "Pine", base: "dark",
+    preview: { page: "#16211e", surface: "#22312c", text: "#f3efe6" },
+    core: { page: "#16211e", surface: "#22312c", heading: "#f3efe6", body: "#d6d5cb", edge: "#3c5049", bubble: "#2c5a4e" } },
   { id: "dark", name: "Dark", base: "dark",
     preview: { page: "#030712", surface: "#172030", text: "#f3f4f6" },
     core: { page: "#030712", surface: "#172030", heading: "#f3f4f6", body: "#d1d5db", edge: "#374151", bubble: "#155e75" } },
@@ -74,7 +81,10 @@ export const PRESETS = [
     core: { page: "#1e2326", surface: "#2d353b", heading: "#ded1b4", body: "#c4b79d", edge: "#4a555b", bubble: "#3a515d" } },
 ];
 
-// Seed values for the custom editor, per base (= the default palettes).
+// The palette of a base when nobody has picked one. index.html has the same.
+export const DEFAULT_PALETTES = { light: "cream", dark: "pine" };
+
+// Seed values for the custom editor, per base (= the stock palettes).
 export const CUSTOM_SEEDS = {
   light: { page: "#ffffff", surface: "#f6f7f8", heading: "#222222", body: "#374151", edge: "#d1d5db", bubble: "#0891b2" },
   dark:  { page: "#030712", surface: "#172030", heading: "#f3f4f6", body: "#d1d5db", edge: "#374151", bubble: "#155e75" },
@@ -298,6 +308,24 @@ const SOLARIZED_ANSI = {
 };
 
 const TERMINAL_THEMES = {
+  cream: {
+    background: "#fdfbf6", foreground: "#33443e", cursor: "#1f3d36",
+    cursorAccent: "#fdfbf6", selectionBackground: "#d6e2dc",
+    black: "#46554e", red: "#a81c48", green: "#456812", yellow: "#755506",
+    blue: "#2b5f86", magenta: "#7a4a7e", cyan: "#2b6455", white: "#626e67",
+    brightBlack: "#626e67", brightRed: "#a81c48", brightGreen: "#456812",
+    brightYellow: "#755506", brightBlue: "#2b5f86", brightMagenta: "#7a4a7e",
+    brightCyan: "#2b6455", brightWhite: "#16211e",
+  },
+  pine: {
+    background: "#16211e", foreground: "#d6d5cb", cursor: "#f3efe6",
+    cursorAccent: "#16211e", selectionBackground: "#35504a",
+    black: "#33463f", red: "#ff8fa0", green: "#b8d36a", yellow: "#e3b341",
+    blue: "#8fbbdd", magenta: "#cfa3d3", cyan: "#7cc4ae", white: "#d6d5cb",
+    brightBlack: "#909d96", brightRed: "#ff8fa0", brightGreen: "#b8d36a",
+    brightYellow: "#e3b341", brightBlue: "#8fbbdd", brightMagenta: "#cfa3d3",
+    brightCyan: "#7cc4ae", brightWhite: "#f3efe6",
+  },
   dark: {
     background: "#0d1117", foreground: "#c9d1d9", cursor: "#58a6ff",
     cursorAccent: "#0d1117", selectionBackground: "#264f78",
@@ -423,9 +451,9 @@ export function getBase() {
 export function getPaletteId(base) {
   let id;
   try { id = localStorage.getItem(PALETTE_KEY(base)); } catch { /* blocked */ }
-  if (id === "custom") return getCustomConfig().base === base ? "custom" : base;
+  if (id === "custom") return getCustomConfig().base === base ? "custom" : DEFAULT_PALETTES[base];
   const preset = PRESETS.find((p) => p.id === id);
-  return preset && preset.base === base ? id : base;
+  return preset && preset.base === base ? id : DEFAULT_PALETTES[base];
 }
 
 export function getActivePaletteId() {

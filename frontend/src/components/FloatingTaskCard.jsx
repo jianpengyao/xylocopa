@@ -176,7 +176,7 @@ export default function FloatingTaskCard({ taskId, onClose, onAction }) {
               )}
               {/* Auto */}
               {task.skip_permissions && (
-                <span className="text-[10px] font-medium px-1.5 py-px rounded-full bg-amber-500/15 text-amber-500 dark:text-amber-400">
+                <span className="text-[10px] font-medium px-1.5 py-px rounded-full tag-quiet bg-amber-500/15 text-amber-500 dark:text-amber-400">
                   Auto
                 </span>
               )}
@@ -271,7 +271,7 @@ export default function FloatingTaskCard({ taskId, onClose, onAction }) {
                         onClick={() => setSelectedPill(i)}
                         className={`px-2.5 py-1 rounded-full text-[11px] font-medium transition-colors ${
                           i === sel
-                            ? "bg-accent text-white"
+                            ? "bg-accent text-accent-ink"
                             : "bg-input text-dim hover:text-body"
                         }`}
                       >

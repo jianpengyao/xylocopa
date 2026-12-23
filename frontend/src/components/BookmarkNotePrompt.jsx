@@ -69,7 +69,7 @@ export default function BookmarkNotePrompt({ project, messageId, onClose }) {
           onClick={() => setExpanded(true)}
           className="bookmark-note-pill toast-enter pointer-events-auto inline-flex items-center gap-2 whitespace-nowrap"
         >
-          <svg className="w-[18px] h-[18px] text-amber-500 shrink-0" fill="currentColor" viewBox="0 0 24 24">
+          <svg className="w-[18px] h-[18px] icon-gold text-amber-500 shrink-0" fill="currentColor" viewBox="0 0 24 24">
             <path d="M5 5a2 2 0 012-2h10a2 2 0 012 2v16l-7-3.5L5 21V5z" />
           </svg>
           <span className="bookmark-note-text">Bookmarked · Add note</span>
@@ -87,7 +87,7 @@ export default function BookmarkNotePrompt({ project, messageId, onClose }) {
         <div className="bookmark-note-card toast-enter pointer-events-auto">
           <div className="flex items-center justify-between gap-2 mb-2">
             <p className="bookmark-note-text font-semibold flex items-center gap-1.5">
-              <svg className="w-[18px] h-[18px] text-amber-500" fill="currentColor" viewBox="0 0 24 24">
+              <svg className="w-[18px] h-[18px] icon-gold text-amber-500" fill="currentColor" viewBox="0 0 24 24">
                 <path d="M5 5a2 2 0 012-2h10a2 2 0 012 2v16l-7-3.5L5 21V5z" />
               </svg>
               Add a note

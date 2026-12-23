@@ -74,6 +74,20 @@ html { font-size: calc(var(--td-text-scale, 1) * 100%); }
   --chart-orange:  color-mix(in srgb, var(--color-page) var(--chart-mute), #f97316);
   --chart-rose:    color-mix(in srgb, var(--color-page) var(--chart-mute), #f43f5e);
 
+  /* Fixed colors of the small charts and of the glow behind the login card. */
+  --chart-line:     #06b6d4;
+  --chart-good:     #22c55e;
+  --chart-mid:      #eab308;
+  --chart-bad:      #f87171;
+  --chart-retry:    #fb923c;
+  --chart-timeout:  #f59e0b;
+  --chart-late:     #f97316;
+  --chart-review:   #f59e0b;
+  --chart-rejected: #a78bfa;
+  --login-glow-1:   rgba(6,182,212,0.35);
+  --login-glow-2:   rgba(127,119,221,0.30);
+  --login-glow-3:   rgba(168,85,247,0.25);
+
   /* Attention assistant identity. Still its own token (so it stays
      tunable in one place), but the values sit in the app's amber family —
      the Auto chip / deferred-clock tone — by explicit request: the earlier
@@ -652,6 +666,208 @@ html { font-size: calc(var(--td-text-scale, 1) * 100%); }
   --chart-mute:           22%;
 }
 
+/* Cream and Pine: Tidier's own look, used when nobody has picked a palette
+   (lib/themes.js). Green is the app's color, orange only marks what needs the
+   user now (.needs-you below). So Tailwind's amber and orange are gold here,
+   and the light 300/400 grades become dark enough to read on cream.
+   themes.contrast.test.js checks the pairs. */
+.theme-cream {
+  --color-page:       #f3efe6;
+  --color-surface:    #fdfbf6;
+  --color-input:      #ede8dc;
+  --color-elevated:   #e9e3d5;
+  --color-hover:      #d6cfbe;
+  --color-inset:      #f3efe6;
+
+  --color-heading:    #16211e;
+  --color-body:       #33443e;
+  --color-label:      #46554e;
+  --color-dim:        #546259;
+  --color-faint:      #626e67;
+  --color-ghost:      #a8afa6;
+
+  --color-divider:    #e3ddce;
+  --color-edge:       #d2cbba;
+  --color-ring-hover: #928a76;
+
+  --color-hint:       #626e67;
+  --color-shadow:     rgba(60,48,20,0.07);
+  --color-skel:       #ede8dc;
+  --color-glass:      #fdfbf6;
+  --color-glass-nav:  #fdfbf6;
+  --color-glass-edge: rgba(255,255,255,0.5);
+
+  --color-bubble:         #1f3d36;
+  --color-bubble-rgb:     31 61 54;
+  --color-bubble-ink:     #ffffff;
+  --color-bubble-ink-rgb: 255 255 255;
+  --color-bubble-dim:     #b7ccc4;
+  --color-accent:         #2b6455;   /* a lighter step of the same green: as a link
+                                        #1f3d36 looks like normal text */
+  --color-accent-rgb:     43 100 85;
+  --color-accent-ink:     #ffffff;
+  --color-ok:             #456812;   /* yellow-green, so it is not the accent */
+  --color-ok-rgb:         69 104 18;
+  --color-ok-fill:        #5e8c14;
+  --color-danger:         #a81c48;   /* pinker than the orange */
+  --color-danger-rgb:     168 28 72;
+  --color-warn:           #a77c10;
+
+  --color-attn:       #ff7a45;
+  --color-attn-rgb:   255 122 69;
+  --color-attn-hi:    #ffb08f;
+  --color-attn-ink:   #16211e;
+  --color-attn-text:  #9c390e;
+
+  --chart-line:     var(--color-accent);
+  --chart-good:     #5e8c14;
+  --chart-mid:      #b98a17;
+  --chart-bad:      #c43a63;
+  --chart-retry:    #d2a63c;
+  --chart-timeout:  #8f6a0c;
+  --chart-late:     #8f6a0c;
+  --chart-review:   var(--color-attn);
+  --chart-rejected: #8a6a9c;
+  --chart-violet:   #8a6a9c;
+  --chart-amber:    #d2a63c;
+  --chart-emerald:  #7fa33a;
+  --chart-orange:   #a9713a;
+  --chart-rose:     #c43a63;
+  --login-glow-1:   rgba(43,100,85,0.28);
+  --login-glow-2:   rgba(210,166,60,0.22);
+  --login-glow-3:   rgba(124,196,174,0.25);
+
+  --color-amber-200: #fbe9b7;   /* on the filled bubble of a planned message */
+  --color-amber-300: #755506;
+  --color-amber-400: #755506;
+  --color-amber-500: #755506;
+  --color-amber-600: #755506;
+  --color-orange-400: #755506;
+  --color-orange-500: #755506;
+  --color-orange-600: #755506;
+  --color-green-500: #5e8c14;
+  --color-green-600: #456812;
+  --color-emerald-400: #456812;
+  --color-emerald-500: #456812;
+  --color-red-400: #a81c48;
+  --color-blue-300: #2b5f86;
+  --color-blue-400: #2b5f86;
+  --color-indigo-400: #4b4f9e;
+  --color-indigo-500: #4b4f9e;
+  --color-violet-400: #6d4a94;
+  --color-purple-400: #7a4a7e;
+  --color-purple-500: #7a4a7e;
+}
+
+.theme-pine {
+  --color-page:       #16211e;
+  --color-surface:    #22312c;
+  --color-input:      #2a3b35;
+  --color-elevated:   #30433c;
+  --color-hover:      #435a52;
+  --color-inset:      #16211e;
+
+  --color-heading:    #f3efe6;
+  --color-body:       #d6d5cb;
+  --color-label:      #b3beb6;
+  --color-dim:        #a5b1aa;
+  --color-faint:      #909d96;
+  --color-ghost:      #53615a;
+
+  --color-divider:    #2a3b35;
+  --color-edge:       #3c5049;
+  --color-ring-hover: #6f8980;
+
+  --color-hint:       #98a59e;
+  --color-shadow:     rgba(0,0,0,0.35);
+  --color-skel:       #2a3b35;
+  --color-glass:      #22312c;
+  --color-glass-nav:  #2a3b35;
+  --color-glass-edge: rgba(255,255,255,0.12);
+
+  --color-bubble:         #2c5a4e;
+  --color-bubble-rgb:     44 90 78;
+  --color-bubble-ink:     #edeae1;
+  --color-bubble-ink-rgb: 237 234 225;
+  --color-bubble-dim:     #b3ccc3;
+  --color-accent:         #7cc4ae;
+  --color-accent-rgb:     124 196 174;
+  --color-accent-ink:     #16211e;
+  --color-ok:             #b8d36a;
+  --color-ok-rgb:         184 211 106;
+  --color-danger:         #ff8fa0;
+  --color-danger-rgb:     255 143 160;
+  --color-warn:           #e3b341;
+
+  --color-attn:       #ff7a45;
+  --color-attn-rgb:   255 122 69;
+  --color-attn-hi:    #ffb08f;
+  --color-attn-ink:   #16211e;
+  --color-attn-text:  #ff9468;
+
+  --chart-line:     var(--color-accent);
+  --chart-good:     #b8d36a;
+  --chart-mid:      #e3b341;
+  --chart-bad:      #ff8fa0;
+  --chart-retry:    #e3b341;
+  --chart-timeout:  #b98a3e;
+  --chart-late:     #b98a3e;
+  --chart-review:   var(--color-attn);
+  --chart-rejected: #cfa3d3;
+  --chart-violet:   #b48fc4;
+  --chart-amber:    #e3b341;
+  --chart-emerald:  #a3bd55;
+  --chart-orange:   #c08a52;
+  --chart-rose:     #e8788c;
+  --login-glow-1:   rgba(124,196,174,0.26);
+  --login-glow-2:   rgba(227,179,65,0.14);
+  --login-glow-3:   rgba(184,211,106,0.16);
+
+  --color-amber-300: #e3b341;
+  --color-amber-400: #e3b341;
+  --color-amber-500: #e3b341;
+  --color-amber-600: #8f6a0c;   /* only filled, under white */
+  --color-orange-400: #e3b341;
+  --color-orange-500: #e3b341;
+  --color-green-500: #b8d36a;
+  --color-green-600: #456812;
+  --color-emerald-300: #b8d36a;
+  --color-emerald-400: #b8d36a;
+  --color-emerald-500: #b8d36a;
+  --color-red-400: #ff8fa0;
+  --color-blue-300: #8fbbdd;
+  --color-blue-400: #8fbbdd;
+  --color-indigo-400: #a9b0f0;
+  --color-violet-400: #bfa6ea;
+  --color-purple-400: #cfa3d3;
+}
+
+/* What needs the user now. The other palettes keep the colors of the classes
+   beside it. E-ink has its own rules below. */
+html:is(.theme-cream, .theme-pine):not(.eink) .needs-you {
+  --color-accent:     var(--color-attn);
+  --color-accent-rgb: var(--color-attn-rgb);
+  --color-amber-300:  var(--color-attn-text);
+  --color-amber-400:  var(--color-attn-text);
+  --color-amber-500:  var(--color-attn);
+  --color-amber-600:  var(--color-attn-text);
+}
+html:is(.theme-cream, .theme-pine):not(.eink) .needs-you:is(.text-accent, .text-amber-500) { color: var(--color-attn-text); }
+html:is(.theme-cream, .theme-pine):not(.eink) .needs-you:is(.bg-accent, .bg-attn, .bg-amber-500, .bg-red-500),
+html:is(.theme-cream, .theme-pine):not(.eink) .needs-you .bg-amber-600 {
+  background-color: var(--color-attn);
+  color: var(--color-attn-ink);
+}
+html:is(.theme-cream, .theme-pine):not(.eink) .needs-you .bg-amber-400 { background-color: var(--color-attn); }
+html:is(.theme-cream, .theme-pine):not(.eink) .ring-amber-400 { --tw-ring-color: var(--color-attn); }
+/* "Auto" and "Task" are on nearly every row and need nobody. */
+html:is(.theme-cream, .theme-pine):not(.eink) .tag-quiet { background-color: var(--color-elevated); color: var(--color-label); }
+html.theme-cream:not(.eink) .icon-gold { color: #a77c10; }
+html.theme-cream:not(.eink) .bg-amber-500:not(.needs-you, .needs-you *) { background-color: #8f6a0c; }
+html.theme-pine:not(.eink) :is(.bg-amber-500, .bg-orange-500).text-white { color: var(--color-attn-ink); }
+.theme-cream ::selection { background-color: rgba(43,100,85,0.22); }
+.theme-pine ::selection { background-color: rgba(124,196,174,0.30); }
+
 /* Translucent glass surfaces (opt-in via @supports below):
    .glass-bar     — login card, bot icon, small FABs (light frost, alpha ~.7)
    .glass-bar-nav — bottom nav + text input bars (frost, alpha ≥.65).
@@ -721,6 +937,14 @@ html { font-size: calc(var(--td-text-scale, 1) * 100%); }
     --color-glass: rgba(237,241,246,0.68);
     --color-glass-nav: rgba(240,243,248,0.65);
   }
+  .theme-cream {
+    --color-glass: rgba(253,251,246,0.78);
+    --color-glass-nav: rgba(253,251,246,0.80);
+  }
+  .theme-pine {
+    --color-glass: rgba(34,49,44,0.78);
+    --color-glass-nav: rgba(42,59,53,0.78);
+  }
 }
 
 html.no-glass {
@@ -742,6 +966,8 @@ html.no-glass.theme-silver          { --color-glass: #d5d7da; --color-glass-nav:
 html.no-glass.theme-clay            { --color-glass: #dcd8d1; --color-glass-nav: #e0dcd5; }
 html.no-glass.theme-graphite        { --color-glass: #2d333b; --color-glass-nav: #313842; }
 html.no-glass.theme-nord-light      { --color-glass: #edf1f6; --color-glass-nav: #f0f3f8; }
+html.no-glass.theme-cream           { --color-glass: #fdfbf6; --color-glass-nav: #fdfbf6; }
+html.no-glass.theme-pine            { --color-glass: #22312c; --color-glass-nav: #2a3b35; }
 html.no-glass .glass-bar,
 html.no-glass .glass-bar-nav {
   backdrop-filter: none;
@@ -756,6 +982,8 @@ html.no-glass .glass-bar-nav {
     --color-glass: #1e293b;
     --color-glass-nav: #283246;
   }
+  .theme-cream { --color-glass: #fdfbf6; --color-glass-nav: #fdfbf6; }
+  .theme-pine  { --color-glass: #22312c; --color-glass-nav: #2a3b35; }
   /* !important: these sit before the .glass-bar/.glass-bar-nav declarations
      below, and specificity ties would otherwise let the blur win. */
   .glass-bar,
@@ -773,6 +1001,8 @@ html.no-glass .glass-bar-nav {
     --color-glass: #1e293b;
     --color-glass-nav: #283246;
   }
+  .theme-cream { --color-glass: #fdfbf6; --color-glass-nav: #fdfbf6; }
+  .theme-pine  { --color-glass: #22312c; --color-glass-nav: #2a3b35; }
   .glass-bar,
   .glass-bar-nav {
     backdrop-filter: none !important;
@@ -846,6 +1076,9 @@ html.eink {
   --color-danger:         #000000;
   --color-danger-rgb:     0 0 0;
 
+  --color-ok-fill:    #000000;
+  --color-warn:       #000000;
+  --color-attn-text:  #000000;
   --color-attn:       #000000;
   --color-attn-rgb:   0 0 0;
   --color-attn-hi:    #000000;
@@ -896,6 +1129,9 @@ html.eink.dark {
   --color-danger:         #ffffff;
   --color-danger-rgb:     255 255 255;
 
+  --color-ok-fill:    #ffffff;
+  --color-warn:       #ffffff;
+  --color-attn-text:  #ffffff;
   --color-attn:       #ffffff;
   --color-attn-rgb:   255 255 255;
   --color-attn-hi:    #ffffff;
@@ -1800,7 +2036,8 @@ svg text { font-family: inherit; }
      e-ink browsers, see html.no-glass). Add a step here if a new one is
      needed; arbitrary opacities are not available. */
   .bg-attn      { background-color: var(--color-attn); }
-  .text-attn    { color: var(--color-attn); }
+  .text-attn    { color: var(--color-attn-text, var(--color-attn)); }
+  .bg-warn      { background-color: var(--color-warn, var(--color-attn)); }
   .text-attn-ink { color: var(--color-attn-ink); }
   .border-attn  { border-color: var(--color-attn); }
   .focus\:border-attn:focus { border-color: var(--color-attn); }
@@ -1855,7 +2092,7 @@ svg text { font-family: inherit; }
      hues. Same hand-written rules as accent above. Filled destructive
      buttons intentionally keep Tailwind red-600 + white (universal alarm). */
   .text-ok        { color: var(--color-ok); }
-  .bg-ok          { background-color: var(--color-ok); }
+  .bg-ok          { background-color: var(--color-ok-fill, var(--color-ok)); }
   .ok-tint-10     { background-color: rgb(var(--color-ok-rgb) / 0.10); }
   .ok-tint-15     { background-color: rgb(var(--color-ok-rgb) / 0.15); }
   .ok-tint-20     { background-color: rgb(var(--color-ok-rgb) / 0.20); }

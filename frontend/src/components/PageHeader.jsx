@@ -54,15 +54,15 @@ function TaskStatsPopover({ taskStats, onClose, containerRef }) {
   const wFirstAttemptPct = taskStats?.weekly_first_attempt_pct ?? 0;
   const wPct = taskStats?.weekly_success_pct ?? 0;
 
-  const ringColor = wTotal === 0 ? "#9ca3af" : wPct >= 80 ? "#22c55e" : wPct >= 50 ? "#eab308" : "#f87171";
+  const ringColor = wTotal === 0 ? "#9ca3af" : wPct >= 80 ? "var(--chart-good)" : wPct >= 50 ? "var(--chart-mid)" : "var(--chart-bad)";
 
   const rows = [
-    { label: "Completed", count: wCompleted, color: "#22c55e" },
-    { label: "Retries",   count: wRetries,   color: "#fb923c" },
-    { label: "Failed",    count: wFailed,    color: "#f87171" },
-    { label: "Timeout",   count: wTimeout,   color: "#f59e0b" },
+    { label: "Completed", count: wCompleted, color: "var(--chart-good)" },
+    { label: "Retries",   count: wRetries,   color: "var(--chart-retry)" },
+    { label: "Failed",    count: wFailed,    color: "var(--chart-bad)" },
+    { label: "Timeout",   count: wTimeout,   color: "var(--chart-timeout)" },
     { label: "Dropped",   count: wCancelled, color: "#9ca3af" },
-    { label: "Rejected",  count: wRejected,  color: "#a78bfa" },
+    { label: "Rejected",  count: wRejected,  color: "var(--chart-rejected)" },
   ].filter(r => r.count > 0);
 
   return (
@@ -112,12 +112,12 @@ function TaskStatsPopover({ taskStats, onClose, containerRef }) {
         return (
           <div className="px-4 pb-3">
             <div className="h-1.5 rounded-full overflow-hidden flex" style={{ backgroundColor: "var(--color-input)" }}>
-              {wCompleted > 0 && <div style={{ width: `${(wCompleted / adjTotal) * 100}%`, backgroundColor: "#22c55e" }} />}
-              {wRetries > 0 && <div style={{ width: `${(wRetries / adjTotal) * 100}%`, backgroundColor: "#fb923c" }} />}
-              {wFailed > 0 && <div style={{ width: `${(wFailed / adjTotal) * 100}%`, backgroundColor: "#f87171" }} />}
-              {wTimeout > 0 && <div style={{ width: `${(wTimeout / adjTotal) * 100}%`, backgroundColor: "#f59e0b" }} />}
+              {wCompleted > 0 && <div style={{ width: `${(wCompleted / adjTotal) * 100}%`, backgroundColor: "var(--chart-good)" }} />}
+              {wRetries > 0 && <div style={{ width: `${(wRetries / adjTotal) * 100}%`, backgroundColor: "var(--chart-retry)" }} />}
+              {wFailed > 0 && <div style={{ width: `${(wFailed / adjTotal) * 100}%`, backgroundColor: "var(--chart-bad)" }} />}
+              {wTimeout > 0 && <div style={{ width: `${(wTimeout / adjTotal) * 100}%`, backgroundColor: "var(--chart-timeout)" }} />}
               {wCancelled > 0 && <div style={{ width: `${(wCancelled / adjTotal) * 100}%`, backgroundColor: "#9ca3af" }} />}
-              {wRejected > 0 && <div style={{ width: `${(wRejected / adjTotal) * 100}%`, backgroundColor: "#a78bfa" }} />}
+              {wRejected > 0 && <div style={{ width: `${(wRejected / adjTotal) * 100}%`, backgroundColor: "var(--chart-rejected)" }} />}
             </div>
           </div>
         );
@@ -127,7 +127,7 @@ function TaskStatsPopover({ taskStats, onClose, containerRef }) {
       {wCompleted > 0 && (
         <div className="border-t border-divider px-4 py-2.5 flex items-center justify-between">
           <div className="text-xs text-dim">First-attempt success</div>
-          <div className="text-xs font-medium tabular-nums" style={{ color: wFirstAttemptPct >= 80 ? "#22c55e" : wFirstAttemptPct >= 50 ? "#eab308" : "#f87171" }}>
+          <div className="text-xs font-medium tabular-nums" style={{ color: wFirstAttemptPct >= 80 ? "var(--chart-good)" : wFirstAttemptPct >= 50 ? "var(--chart-mid)" : "var(--chart-bad)" }}>
             {wFirstAttempt}/{wCompleted} ({wFirstAttemptPct}%)
           </div>
         </div>
@@ -172,8 +172,8 @@ function TaskStatsPopover({ taskStats, onClose, containerRef }) {
             <svg width={W} height={H + 14} viewBox={`0 0 ${W} ${H + 14}`} className="w-full" style={{ maxWidth: W }}>
               <defs>
                 <linearGradient id="sparkFill" x1="0" y1="0" x2="0" y2="1">
-                  <stop offset="0%" stopColor="#22c55e" stopOpacity="0.25" />
-                  <stop offset="100%" stopColor="#22c55e" stopOpacity="0.02" />
+                  <stop offset="0%" stopColor="var(--chart-good)" stopOpacity="0.25" />
+                  <stop offset="100%" stopColor="var(--chart-good)" stopOpacity="0.02" />
                 </linearGradient>
               </defs>
               {/* Grid lines at 0%, 50%, 100% */}
@@ -184,10 +184,10 @@ function TaskStatsPopover({ taskStats, onClose, containerRef }) {
               {/* Fill area */}
               {fillPath && <path d={fillPath} fill="url(#sparkFill)" />}
               {/* Line */}
-              {validPts.length >= 2 && <path d={linePath} fill="none" stroke="#22c55e" strokeWidth="1.5" strokeLinecap="round" strokeLinejoin="round" />}
+              {validPts.length >= 2 && <path d={linePath} fill="none" stroke="var(--chart-good)" strokeWidth="1.5" strokeLinecap="round" strokeLinejoin="round" />}
               {/* Dots */}
               {validPts.map((p, i) => (
-                <circle key={i} cx={p.x} cy={yOf(p.pct)} r="2.5" fill="#22c55e" stroke="var(--color-surface)" strokeWidth="1" />
+                <circle key={i} cx={p.x} cy={yOf(p.pct)} r="2.5" fill="var(--chart-good)" stroke="var(--color-surface)" strokeWidth="1" />
               ))}
               {/* Percentage labels on dots */}
               {validPts.map((p, i) => (
@@ -277,7 +277,7 @@ function WeekView({ week, mode, onModeChange }) {
   const total = isDay ? todayTotal : weekTotal;
   const title = isDay ? "Today" : "This Week";
 
-  const accent = "#06b6d4";
+  const accent = "var(--chart-line)";
 
   // Bar chart dims (match SR sparkline: 228 wide).
   // BPT reserves room above the tallest bar for its duration label so the
@@ -350,7 +350,7 @@ function WeekView({ week, mode, onModeChange }) {
 }
 
 function ProjectList({ projects, totalSecs }) {
-  const accent = "#06b6d4";
+  const accent = "var(--chart-line)";
   return (
     <div className="space-y-2">
       {projects.map((p, i) => {
@@ -482,7 +482,7 @@ export default function PageHeader({ title, theme, onToggleTheme, actions, selec
   const wPct = taskStats?.weekly_success_pct ?? 0;
   const ringR = 10, ringStroke = 2.5, ringC = 2 * Math.PI * ringR;
   const ringOffset = ringC * (1 - wPct / 100);
-  const ringColor = wTotal === 0 ? "#9ca3af" : wPct >= 80 ? "#22c55e" : wPct >= 50 ? "#eab308" : "#f87171";
+  const ringColor = wTotal === 0 ? "#9ca3af" : wPct >= 80 ? "var(--chart-good)" : wPct >= 50 ? "var(--chart-mid)" : "var(--chart-bad)";
 
   return (
     <div className="shrink-0 bg-page border-b border-divider z-10">

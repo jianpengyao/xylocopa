@@ -456,7 +456,7 @@ export default function TaskDetailPage({ theme, onToggleTheme }) {
           {/* REVIEW: agent summary + verification */}
           {task.status === "REVIEW" && (
             <div className="rounded-xl bg-surface shadow-card p-3 space-y-3">
-              <h3 className="text-sm font-medium text-amber-400">Ready for Review</h3>
+              <h3 className="text-sm font-medium needs-you text-amber-400">Ready for Review</h3>
               {task.agent_summary ? (
                 <div className="text-sm text-body bg-inset rounded-lg p-3 max-h-[400px] overflow-y-auto">
                   {renderMarkdown(task.agent_summary, task.project_name)}

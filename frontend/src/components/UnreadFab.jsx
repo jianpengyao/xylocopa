@@ -54,7 +54,7 @@ export default function UnreadFab() {
         defaultPosition={defaultPos}
         onClick={handleTap}
         onLongPress={handleLongPress}
-        className="w-11 h-11 flex items-center justify-center rounded-full bg-accent hover:opacity-90 shadow-lg text-white font-semibold text-base transition-colors"
+        className="w-11 h-11 flex items-center justify-center rounded-full needs-you bg-accent hover:opacity-90 shadow-lg text-accent-ink font-semibold text-base transition-colors"
       >
         {label}
       </DraggableFab>

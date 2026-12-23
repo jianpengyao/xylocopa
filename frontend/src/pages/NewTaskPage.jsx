@@ -633,7 +633,7 @@ export default function NewTaskPage({ embedded = false, onClose, contextPath }) 
                   try { localStorage.setItem("pref:skipPermissions", String(v)); } catch {}
                 }}
                   className={`text-[11px] font-medium px-1.5 py-0.5 rounded-full cursor-pointer active:scale-90 transition-all ${
-                    skipPermissions ? "bg-amber-500/15 text-amber-500 dark:text-amber-400" : "bg-elevated text-faint"
+                    skipPermissions ? "tag-quiet bg-amber-500/15 text-amber-500 dark:text-amber-400" : "bg-elevated text-faint"
                   }`}>
                   Auto
                 </TagPicker>

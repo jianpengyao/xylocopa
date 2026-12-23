@@ -416,7 +416,7 @@ function QuestionBubble({ item, agentId, onAnswered }) {
           <div key={qi} className={`rounded-xl bg-surface p-3 ${isLocked ? "opacity-50" : ""}`}>
             <div className="flex items-center gap-2 mb-1.5">
               {q.header && (
-                <span className="inline-block px-2 py-0.5 rounded-full accent-tint-15 text-accent text-[10px] font-semibold uppercase tracking-wider">
+                <span className={`${isAnswered ? "" : "needs-you "}inline-block px-2 py-0.5 rounded-full accent-tint-15 text-accent text-[10px] font-semibold uppercase tracking-wider`}>
                   {q.header}
                 </span>
               )}
@@ -459,7 +459,7 @@ function QuestionBubble({ item, agentId, onAnswered }) {
                         isChosen ? "border-accent bg-accent" : "border-ring-hover"
                       }`}>
                         {isChosen && (
-                          <svg className="w-2.5 h-2.5 text-white" fill="currentColor" viewBox="0 0 20 20">
+                          <svg className="w-2.5 h-2.5 text-accent-ink" fill="currentColor" viewBox="0 0 20 20">
                             <path fillRule="evenodd" d="M16.707 5.293a1 1 0 010 1.414l-8 8a1 1 0 01-1.414 0l-4-4a1 1 0 011.414-1.414L8 12.586l7.293-7.293a1 1 0 011.414 0z" clipRule="evenodd" />
                           </svg>
                         )}
@@ -580,7 +580,7 @@ function PermissionPromptBubble({ item, agentId, onAnswered }) {
   return (
     <div className="mt-3 rounded-xl bg-surface p-3">
       <div className="flex items-center gap-2 mb-1.5">
-        <span className="inline-block px-2 py-0.5 rounded-full accent-tint-15 text-accent text-[10px] font-semibold uppercase tracking-wider">
+        <span className={`${isAnswered ? "" : "needs-you "}inline-block px-2 py-0.5 rounded-full accent-tint-15 text-accent text-[10px] font-semibold uppercase tracking-wider`}>
           {item.review ? q.header : "Permission"}
         </span>
         {item.tool_name && !item.review && (
@@ -622,7 +622,7 @@ function PermissionPromptBubble({ item, agentId, onAnswered }) {
                   isChosen ? "border-accent bg-accent" : "border-ring-hover"
                 }`}>
                   {isChosen && (
-                    <svg className="w-2.5 h-2.5 text-white" fill="currentColor" viewBox="0 0 20 20">
+                    <svg className="w-2.5 h-2.5 text-accent-ink" fill="currentColor" viewBox="0 0 20 20">
                       <path fillRule="evenodd" d="M16.707 5.293a1 1 0 010 1.414l-8 8a1 1 0 01-1.414 0l-4-4a1 1 0 011.414-1.414L8 12.586l7.293-7.293a1 1 0 011.414 0z" clipRule="evenodd" />
                     </svg>
                   )}
@@ -762,7 +762,7 @@ function ProgressSuggestionsCard({ agentId, onApplied, onDiscarded }) {
   if (!suggestions.length) return null;
 
   return (
-    <div className="mt-4 rounded-xl bg-amber-500/10 border border-amber-500/20 p-4">
+    <div className="mt-4 rounded-xl needs-you bg-amber-500/10 border border-amber-500/20 p-4">
       <div className="flex items-center gap-2 mb-3">
         <svg className="w-4 h-4 text-amber-400" fill="none" stroke="currentColor" strokeWidth={2} viewBox="0 0 24 24">
           <path strokeLinecap="round" strokeLinejoin="round" d="M9.663 17h4.673M12 3v1m6.364 1.636l-.707.707M21 12h-1M4 12H3m3.343-5.657l-.707-.707m2.828 9.9a5 5 0 117.072 0l-.548.547A3.374 3.374 0 0014 18.469V19a2 2 0 11-4 0v-.531c0-.895-.356-1.754-.988-2.386l-.548-.547z" />
@@ -1036,7 +1036,7 @@ function PlanBubble({ item, agentId, onAnswered }) {
   return (
     <div className="mt-3 rounded-xl bg-surface p-3">
       <div className="flex items-center gap-2 mb-2">
-        <span className="inline-block px-2 py-0.5 rounded-full accent-tint-15 text-accent text-[10px] font-semibold uppercase tracking-wider">
+        <span className={`${isAnswered ? "" : "needs-you "}inline-block px-2 py-0.5 rounded-full accent-tint-15 text-accent text-[10px] font-semibold uppercase tracking-wider`}>
           Plan Approval
         </span>
         {planContent && (
@@ -1090,7 +1090,7 @@ function PlanBubble({ item, agentId, onAnswered }) {
                   isChosen ? "border-accent bg-accent" : "border-ring-hover"
                 }`}>
                   {isChosen && (
-                    <svg className="w-2.5 h-2.5 text-white" fill="currentColor" viewBox="0 0 20 20">
+                    <svg className="w-2.5 h-2.5 text-accent-ink" fill="currentColor" viewBox="0 0 20 20">
                       <path fillRule="evenodd" d="M16.707 5.293a1 1 0 010 1.414l-8 8a1 1 0 01-1.414 0l-4-4a1 1 0 011.414-1.414L8 12.586l7.293-7.293a1 1 0 011.414 0z" clipRule="evenodd" />
                     </svg>
                   )}
@@ -1815,13 +1815,13 @@ function ActiveToolEntry({ entry, nameColor }) {
   return (
     <div className="flex items-center gap-1.5 text-dim">
       {entry.kind === "permission" ? (
-        <span className="text-amber-400 shrink-0">&#x23F3;</span>
+        <span className="needs-you text-amber-400 shrink-0">&#x23F3;</span>
       ) : (
         <span className="inline-block w-1.5 h-1.5 rounded-full bg-accent animate-pulse shrink-0" />
       )}
       <span className={nameColor(entry)}>{entry.name}</span>
       {entry.summary && <span className="text-faint truncate max-w-[160px]">{entry.summary}</span>}
-      {entry.kind === "permission" && <span className="text-amber-400/70">awaiting permission</span>}
+      {entry.kind === "permission" && <span className="needs-you text-amber-400/70">awaiting permission</span>}
       {entry.kind !== "permission" && elapsed > 2 && <span className="text-faint">({elapsed}s)</span>}
     </div>
   );
@@ -1844,7 +1844,7 @@ function ToolActivityBubble({ message }) {
     return "\u2713";
   };
   const nameColor = () => {
-    if (toolKind === "permission") return "text-amber-400";
+    if (toolKind === "permission") return "needs-you text-amber-400";
     if (toolKind === "subagent") return "text-violet-400";
     if (toolKind === "compact") return "text-orange-600 dark:text-orange-400";
     return "text-accent";
@@ -4445,7 +4445,7 @@ function AgentChat({ id, embedded, onClose, onNavigateAgent }) {
               )}
               {agent.worktree && <WorktreePill name={agent.worktree} padY="py-0.5" />}
               {agent.skip_permissions && (
-                <span className="shrink-0 text-[10px] font-medium px-1.5 py-0.5 rounded-full bg-amber-500/15 text-amber-500 dark:text-amber-400">
+                <span className="shrink-0 text-[10px] font-medium px-1.5 py-0.5 rounded-full tag-quiet bg-amber-500/15 text-amber-500 dark:text-amber-400">
                   Auto
                 </span>
               )}
@@ -4454,7 +4454,7 @@ function AgentChat({ id, embedded, onClose, onNavigateAgent }) {
                   type="button"
                   onClick={() => setShowTaskCard(true)}
                   title="View task"
-                  className="shrink-0 text-[10px] font-medium px-1.5 py-0.5 rounded-full bg-orange-500/15 text-orange-600 dark:text-orange-400 hover:bg-orange-500/25 transition-colors"
+                  className="shrink-0 text-[10px] font-medium px-1.5 py-0.5 rounded-full tag-quiet bg-orange-500/15 text-orange-600 dark:text-orange-400 hover:bg-orange-500/25 transition-colors"
                 >
                   Task
                 </button>

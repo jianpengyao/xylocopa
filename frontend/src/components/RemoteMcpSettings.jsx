@@ -179,12 +179,12 @@ export default function RemoteMcpSettings() {
     subline = `Claude last used it ${ago(status.last_used_at)}. It may: ${labelOf(status.tier)}.`;
     action = "Settings";
   } else if (working && connected) {
-    dot = "bg-attn";
+    dot = "bg-warn";
     headline = "Not reachable";
     subline = `Claude last used it ${ago(status.last_used_at)}, but its public address doesn't lead here now.`;
     action = "Open";
   } else if (working) {
-    dot = "bg-attn";
+    dot = "bg-warn";
     headline = "Almost there";
     subline = reachable && hasToken ? "Now add it in Claude." : "Some steps are left.";
     action = "Continue";

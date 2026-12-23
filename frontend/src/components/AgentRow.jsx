@@ -132,12 +132,12 @@ const AgentRow = memo(function AgentRow({
                 </span>
               )}
               {agent.has_pending_suggestions && (
-                <span className="inline-flex items-center text-[10px] font-semibold px-1.5 py-px rounded-full bg-amber-500/15 text-amber-600 dark:text-amber-400">
+                <span className="inline-flex items-center text-[10px] font-semibold px-1.5 py-px rounded-full needs-you bg-amber-500/15 text-amber-600 dark:text-amber-400">
                   insights
                 </span>
               )}
               {agent.unread_count > 0 && (
-                <span className="inline-flex items-center justify-center min-w-[20px] h-5 px-1.5 rounded-full bg-accent text-white text-xs font-bold">
+                <span className="inline-flex items-center justify-center min-w-[20px] h-5 px-1.5 rounded-full needs-you bg-accent text-accent-ink text-xs font-bold">
                   {agent.unread_count}
                 </span>
               )}
@@ -154,7 +154,7 @@ const AgentRow = memo(function AgentRow({
                   className={`inline-flex items-center p-0.5 rounded transition-colors cursor-pointer ${
                     isPendingUnstar
                       ? "text-faint hover:text-amber-500 hover:bg-amber-500/10"
-                      : "text-amber-500 hover:bg-amber-500/15"
+                      : "icon-gold text-amber-500 hover:bg-amber-500/15"
                   }`}
                 >
                   <svg
@@ -182,7 +182,7 @@ const AgentRow = memo(function AgentRow({
             )}
             {agent.worktree && <WorktreePill name={agent.worktree} />}
             {agent.skip_permissions && (
-              <span className="text-[10px] font-medium px-1.5 py-px rounded-full bg-amber-500/15 text-amber-600 dark:text-amber-400">
+              <span className="text-[10px] font-medium px-1.5 py-px rounded-full tag-quiet bg-amber-500/15 text-amber-600 dark:text-amber-400">
                 Auto
               </span>
             )}

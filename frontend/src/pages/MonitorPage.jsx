@@ -17,7 +17,7 @@ import { APP_NAME, APP_SLUG, APP_ENV, APP_REPO } from "../lib/brand";
 const HEALTH_COLORS = {
   ok: "bg-ok",
   error: "bg-danger",
-  degraded: "bg-attn",
+  degraded: "bg-warn",
   unavailable: "bg-danger",
   unknown: "bg-gray-500",
 };
@@ -42,7 +42,7 @@ function formatResetTime(isoStr) {
 
 function UsageBar({ label, pct, detail }) {
   const barColor =
-    pct >= 90 ? "bg-danger" : pct >= 70 ? "bg-attn" : "bg-accent";
+    pct >= 90 ? "bg-danger" : pct >= 70 ? "bg-warn" : "bg-accent";
   return (
     <div>
       <div className="flex items-center justify-between mb-1">
