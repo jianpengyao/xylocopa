@@ -1990,7 +1990,7 @@ class AgentDispatcher:
                     self._recover_agents()
                     recovered = True
 
-                if not self.worker_mgr.ping():
+                if not await self.worker_mgr.claude_answers():
                     await asyncio.sleep(5)
                     continue
 

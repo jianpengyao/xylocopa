@@ -368,7 +368,7 @@ async def health(request: Request):
 
     # Check Claude CLI
     wm = getattr(request.app.state, "worker_manager", None)
-    if wm and wm.ping():
+    if wm and await wm.claude_answers():
         result.claude_cli = "ok"
     else:
         result.claude_cli = "unavailable"
