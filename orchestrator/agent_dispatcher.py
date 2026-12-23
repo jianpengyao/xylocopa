@@ -48,6 +48,11 @@ TERMINAL_STATUSES = [AgentStatus.STOPPED, AgentStatus.ERROR]
 # startup recovery to decide whether a session is still active.
 _STALE_SESSION_THRESHOLD = 1800
 
+# After a message was typed, Claude Code confirms it with a UserPromptSubmit
+# hook. Until then the agent still reads IDLE, so the next message waits this
+# long (seconds). Not longer, because /compact and the like have no such hook.
+CONFIRM_SECONDS = 5.0
+
 
 from jsonl_parser import (  # noqa: E402 — extracted module
     parse_session_turns as _parse_session_turns,
@@ -1662,6 +1667,8 @@ class AgentDispatcher:
         # When the next user-prompt hook for an agent arrives, we close
         # out the most recent un-acked promote for that agent.
         self._promote_ack_by_agent: dict[str, list[str]] = {}
+        # Nothing is typed for an agent before this (monotonic) time.
+        self._hold_until: dict[str, float] = {}
 
         # Tmux launch background tasks: agent_id -> asyncio.Task
         self._launch_tasks: dict[str, asyncio.Task] = {}
@@ -2419,6 +2426,7 @@ Here are the day's conversations (with timestamps):
             # for this agent so they don't accumulate forever after stop.
             for _short in self._promote_ack_by_agent.pop(agent.id, []):
                 self._promote_ack_pending.pop(_short, None)
+            self._hold_until.pop(agent.id, None)
             # Clean up hook signal files (both new and legacy paths)
             from route_helpers import unlink_session_signals
             unlink_session_signals(agent.id)
@@ -2524,6 +2532,7 @@ Here are the day's conversations (with timestamps):
             self._generation_ids.pop(agent.id, None)
             for _short in self._promote_ack_by_agent.pop(agent.id, []):
                 self._promote_ack_pending.pop(_short, None)
+            self._hold_until.pop(agent.id, None)
 
         if emit:
             from websocket import emit_agent_update
@@ -2671,7 +2680,7 @@ Here are the day's conversations (with timestamps):
 
     def _ack_promote_on_user_prompt(self, agent_id: str) -> None:
         """Mark the oldest pending promote for this agent as ack'd."""
-        import time as _t
+        self._hold_until.pop(agent_id, None)
         queue = self._promote_ack_by_agent.get(agent_id, [])
         while queue:
             short = queue[0]
@@ -2838,6 +2847,11 @@ Here are the day's conversations (with timestamps):
                 )
                 return
 
+            wait = self._hold_until.get(agent_id, 0) - _time.monotonic()
+            if wait > 0:
+                asyncio.ensure_future(self.dispatch_pending_message(agent_id, delay=wait))
+                return
+
             if not verify_tmux_pane(agent.tmux_pane):
                 logger.warning(
                     "dispatch_pending: tmux pane gone for agent %s, skipping",
@@ -2938,6 +2952,7 @@ Here are the day's conversations (with timestamps):
                 db.delete(msg)
                 db.commit()
                 return
+            self._hold_until[agent.id] = _time.monotonic() + CONFIRM_SECONDS
             self._record_promote_for_ack(
                 msg_id=msg_id, agent_id=agent.id,
                 agent_status=_status_at_promote, generating=_gen_at_promote,
@@ -3378,7 +3393,7 @@ Here are the day's conversations (with timestamps):
             db.refresh(agent)
             if agent.status not in (AgentStatus.IDLE, AgentStatus.STARTING) or not agent.tmux_pane:
                 continue
-            if agent.generating_msg_id:
+            if agent.generating_msg_id or self._hold_until.get(agent.id, 0) > _time.monotonic():
                 continue
 
             # Collect due scheduled entries for this agent, oldest first.

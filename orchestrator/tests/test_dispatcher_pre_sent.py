@@ -501,3 +501,58 @@ async def test_enter_without_an_answer_from_tmux_is_not_repeated(ad_env, monkeyp
     pre_sent_create(agent_id, _mk_entry("m1", content="deploy it"))
     await _try_to_send(ad_env, agent_id)
     assert typed == ["deploy it"]
+
+
+# ---------------------------------------------------------------------------
+# One message at a time
+# ---------------------------------------------------------------------------
+
+@pytest.mark.anyio
+async def test_second_message_waits_until_the_first_has_arrived(ad_env, monkeypatch):
+    """The agent reads IDLE until the hook of the first message comes. A second
+    one typed before that would land in the running turn."""
+    from display_writer import pre_sent_create, pre_sent_get
+    agent_id = ad_env["mk_agent"]()
+    d = _make_dispatcher()
+    for msg_id, text in (("m1", "first"), ("m2", "second")):  # like two POSTs
+        pre_sent_create(agent_id, _mk_entry(msg_id, content=text))
+        await d.dispatch_pending_message(agent_id)
+    assert ad_env["sent"] == [("%42", "first")]
+
+    with ad_env["Session"]() as db:  # what UserPromptSubmit does
+        d._ack_promote_on_user_prompt(agent_id)
+        db.get(Agent, agent_id).status = AgentStatus.EXECUTING
+        db.commit()
+    await d.dispatch_pending_message(agent_id)
+    assert pre_sent_get(agent_id, "m2")["status"] == "queued"
+
+    with ad_env["Session"]() as db:  # the end of the turn
+        db.get(Agent, agent_id).status = AgentStatus.IDLE
+        db.commit()
+    await d.dispatch_pending_message(agent_id)
+    assert [text for _pane, text in ad_env["sent"]] == ["first", "second"]
+
+
+@pytest.mark.anyio
+async def test_second_message_goes_out_if_the_first_is_never_confirmed(ad_env, monkeypatch):
+    """/clear and the like have no UserPromptSubmit, and a text can get lost."""
+    from display_writer import pre_sent_create
+    from tests.background import until
+    monkeypatch.setattr("agent_dispatcher.CONFIRM_SECONDS", 0.05)
+    agent_id = ad_env["mk_agent"]()
+    d = _make_dispatcher()
+    for msg_id, text in (("m1", "/clear"), ("m2", "second"), ("m3", "third")):
+        pre_sent_create(agent_id, _mk_entry(msg_id, content=text))
+        await d.dispatch_pending_message(agent_id)
+    await until(lambda: len(ad_env["sent"]) == 3)
+    assert [text for _pane, text in ad_env["sent"]] == ["/clear", "second", "third"]
+
+
+@pytest.mark.anyio
+async def test_scheduled_messages_go_out_one_by_one(ad_env):
+    from display_writer import pre_sent_create
+    agent_id = ad_env["mk_agent"]()
+    pre_sent_create(agent_id, _due("m1"))
+    pre_sent_create(agent_id, _due("m2"))
+    await _try_to_send(ad_env, agent_id)
+    assert len(ad_env["sent"]) == 1
