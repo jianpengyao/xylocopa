@@ -101,6 +101,18 @@ describe("launching an agent from the New Task sheet", () => {
     expect(text()).toHaveValue("");
   });
 
+  it("brings the project back, too, if another one was chosen since", async () => {
+    createTaskV2.mockRejectedValueOnce(new Error("Failed to fetch"));
+    await type("fix the login");
+    await launch();
+    await wait();
+    localStorage.setItem("draft:new-task:project", "other");
+    await openSheet();
+    expect(text()).toHaveValue("fix the login");
+    await launch();
+    expect(createTaskV2).toHaveBeenLastCalledWith(expect.objectContaining({ description: "fix the login", project_name: "demo" }));
+  });
+
   it("brings them back also if the app was closed before the server answered", async () => {
     createTaskV2.mockReturnValue(new Promise(() => {}));
     await type("fix the login");
