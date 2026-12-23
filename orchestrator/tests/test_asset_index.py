@@ -788,7 +788,7 @@ async def test_thumbnail_sizes_and_exif(client, env):
     assert Image.open(BytesIO(r.content)).size == (100, 100)
     r = await client.get("/api/thumbs/demo/out/rot.jpg")
     assert Image.open(BytesIO(r.content)).size == (100, 200)
-    leftovers = [f for f in os.listdir(root / "out" / ".thumbcache") if f.endswith(".tmp")]
+    leftovers = [f for f in os.listdir(root / "out" / ".thumbcache") if not f.endswith(".thumb.jpg")]
     assert leftovers == []
 
 

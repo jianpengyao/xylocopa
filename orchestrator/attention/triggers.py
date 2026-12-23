@@ -32,10 +32,10 @@ MIN_INTERVAL_SECONDS = 60
 
 
 def _naive(dt: datetime | None) -> datetime | None:
-    """Drop tzinfo — everything persisted to SQLite is naive UTC."""
-    if dt is None:
-        return None
-    return dt.replace(tzinfo=None) if dt.tzinfo is not None else dt
+    """Everything persisted to SQLite is naive UTC."""
+    if dt is None or dt.tzinfo is None:
+        return dt
+    return dt.astimezone(timezone.utc).replace(tzinfo=None)
 
 
 def _parse_dt(raw) -> datetime | None:
@@ -108,23 +108,13 @@ def _weekdays(config: dict) -> set[int] | None:
     return days or None
 
 
-def _local_offset() -> timedelta:
-    """local wall clock − UTC, rounded to the minute.
-
-    Recomputed on every call rather than cached so a DST boundary shifts
-    subsequent runs instead of leaving a job an hour off for six months.
-    Rounded because the two `now()` reads happen microseconds apart, and
-    that jitter would otherwise show up in every stored run time.
-    """
-    delta = datetime.now() - datetime.now(timezone.utc).replace(tzinfo=None)
-    return timedelta(minutes=round(delta.total_seconds() / 60))
-
-
-def _next_daily(daily: str, config: dict, after_local: datetime) -> datetime | None:
-    """Next local datetime matching HH:MM (and `weekdays`) strictly after `after_local`."""
+def _next_daily(config: dict, now: datetime) -> datetime | None:
+    """Next time after `now` when the local clock shows `daily_at`, on one of
+    `weekdays`. Both times are naive UTC. None if `daily_at` isn't a time."""
+    daily = config["daily_at"]
     try:
         hh, mm = (int(x) for x in daily.split(":")[:2])
-    except (TypeError, ValueError):
+    except (AttributeError, ValueError):
         logger.warning("attention: bad daily_at %r", daily)
         return None
     if not (0 <= hh <= 23 and 0 <= mm <= 59):
@@ -132,13 +122,15 @@ def _next_daily(daily: str, config: dict, after_local: datetime) -> datetime | N
         return None
 
     allowed = _weekdays(config)
-    candidate = after_local.replace(hour=hh, minute=mm, second=0, microsecond=0)
-    if candidate <= after_local:
+    local_now = datetime.fromtimestamp(now.replace(tzinfo=timezone.utc).timestamp())
+    candidate = local_now.replace(hour=hh, minute=mm, second=0, microsecond=0)
+    if candidate <= local_now:
         candidate += timedelta(days=1)
     # At most 7 hops to land on an allowed weekday.
     for _ in range(7):
         if allowed is None or candidate.weekday() in allowed:
-            return candidate
+            # With the UTC offset of that day, which isn't always the one of today.
+            return _naive(candidate.astimezone())
         candidate += timedelta(days=1)
     return None
 
@@ -150,21 +142,13 @@ def _every_initial(config: dict, now: datetime) -> datetime | None:
         return start
 
     # `daily_at` is LOCAL wall-clock: users say "9am" meaning their own
-    # clock, not UTC. Resolve against the local clock, then convert back to
-    # the naive-UTC the column stores.
+    # clock, not UTC.
     if config.get("daily_at") is not None:
-        daily = config["daily_at"]
-        if not isinstance(daily, str) or ":" not in daily:
-            logger.warning("attention: bad daily_at %r", daily)
-            return None
-        local_next = _next_daily(daily, config, datetime.now())
-        # Return None rather than falling through to the interval branch: a
+        # None rather than falling through to the interval branch: a
         # malformed daily_at silently becoming "24 hours from now" is a
         # wrong schedule the user has no way to notice. None makes the API
         # reject the job at creation time instead.
-        if local_next is None:
-            return None
-        return _naive(local_next - _local_offset())
+        return _next_daily(config, now)
 
     return (now + _every_step(config)).replace(microsecond=0)
 
@@ -181,12 +165,7 @@ def _every_advance(job, now: datetime, db) -> datetime | None:
     if cfg.get("daily_at") is not None:
         # Re-derive from the local clock each time so DST transitions and
         # `weekdays` filtering both stay correct across a long-lived job.
-        daily = cfg["daily_at"]
-        local_next = (
-            _next_daily(daily, cfg, datetime.now())
-            if isinstance(daily, str) and ":" in daily else None
-        )
-        nxt = _naive(local_next - _local_offset()) if local_next else None
+        nxt = _next_daily(cfg, now)
     else:
         step = _every_step(cfg)
         base = _naive(job.next_run_at) or now

@@ -57,6 +57,7 @@ PUBLIC_ROUTES = {
     # diagnostics the login/locked screen still sends
     ("POST", "/api/debug/auth-diag"),
     ("GET", "/api/debug/clear-cache"),
+    # memory report, only for a shell on this machine: test_memory_report below
     ("GET", "/api/debug/mem-introspect"),
     # service-worker push receipt
     ("POST", "/api/push/ack"),
@@ -201,6 +202,30 @@ def test_websocket_routes_are_known():
 async def test_exempt_matching_edge_cases(auth_on, method, raw_path, expected):
     status, _, _ = await asgi_request(main.app, method, raw_path, HOST + JSON)
     assert status == expected
+
+
+@pytest.mark.anyio
+@pytest.mark.parametrize("client,headers,expected", [
+    ("127.0.0.1", [], 200),                                   # curl on this machine
+    ("::1", [], 200),
+    ("192.168.1.5", [], 401),                                 # a device in the network
+    ("127.0.0.1", [("sec-fetch-site", "cross-site")], 401),   # any page in the user's browser
+    ("127.0.0.1", [("sec-fetch-site", "none")], 401),         # opened in a tab
+])
+async def test_memory_report(auth_on, _password_db, client, headers, expected):
+    """It stops everything else for seconds, so not everybody may ask for it."""
+    async def ask(more=()):
+        status, _, _ = await asgi_request(main.app, "GET", "/api/debug/mem-introspect?collect=1",
+                                          [*HOST, *headers, *more], client=(client, 50000))
+        return status
+
+    assert await ask() == expected
+    db = _password_db[0]()
+    try:
+        token, _ = auth_store.create_session(db, user_agent="pytest")
+    finally:
+        db.close()
+    assert await ask([("authorization", f"Bearer {token}")]) == 200
 
 
 # Host values Starlette can't turn back into the routed path: request.url is

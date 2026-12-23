@@ -7,7 +7,7 @@ import os
 import re
 import shutil
 import subprocess
-import threading
+from contextlib import contextmanager
 
 from fastapi import APIRouter, Depends, HTTPException, Request
 from fastapi.responses import FileResponse
@@ -17,12 +17,16 @@ from config import UPLOADS_DIR
 from database import get_db
 from route_helpers import get_project_or_404
 from models import Project
+from thumbnails import new_file_for
 
 logger = logging.getLogger("orchestrator")
 
 router = APIRouter(tags=["files"])
 
 _THUMB_IMAGE_EXTS = {".png", ".jpg", ".jpeg", ".gif", ".webp"}
+# The same for Pillow, which goes by the content: it would give an EPS file named
+# logo.png to Ghostscript.
+_THUMB_IMAGE_FORMATS = ("PNG", "JPEG", "GIF", "WEBP")
 _THUMB_VIDEO_EXTS = {".mp4", ".mov", ".webm", ".m4v"}
 _MP4_COMPAT_LOCKS: dict[str, asyncio.Lock] = {}
 _VIDEO_THUMB_LOCKS: dict[str, asyncio.Lock] = {}
@@ -103,6 +107,18 @@ def _ios_can_decode(probe: dict | None) -> bool:
     return True
 
 
+@contextmanager
+def _new_cache_file(dest: str):
+    """new_file_for a file in .thumbcache, which is created if needed. If it is a
+    link it could lead out of the project, and nothing is written."""
+    folder = os.path.dirname(dest)
+    os.makedirs(folder, exist_ok=True)
+    if os.path.islink(folder):
+        raise NotADirectoryError(f"{folder} is a link")
+    with new_file_for(dest) as path:
+        yield path
+
+
 async def _ensure_ios_compat_mp4(full_path: str) -> str:
     """If `full_path` is an mp4 iOS Safari can't stream/decode, return a
     cached compatible copy. Falls back to `full_path` on errors.
@@ -122,8 +138,8 @@ async def _ensure_ios_compat_mp4(full_path: str) -> str:
     if not shutil.which("ffmpeg"):
         return full_path
 
-    cache_dir = os.path.join(os.path.dirname(full_path), ".thumbcache")
-    cached = os.path.join(cache_dir, os.path.basename(full_path) + ".ios.mp4")
+    cached = os.path.join(os.path.dirname(full_path), ".thumbcache",
+                          os.path.basename(full_path) + ".ios.mp4")
     try:
         if os.path.isfile(cached) and os.path.getmtime(cached) >= os.path.getmtime(full_path):
             return cached
@@ -140,34 +156,29 @@ async def _ensure_ios_compat_mp4(full_path: str) -> str:
             pass
 
         try:
-            os.makedirs(cache_dir, exist_ok=True)
-            tmp = cached + ".tmp"
-            if is_compat:
-                cmd = ["ffmpeg", "-y", "-loglevel", "error", "-i", full_path,
-                       "-c", "copy", "-movflags", "+faststart", "-f", "mp4", tmp]
-            else:
-                # libx264 main@4.0 + yuv420p covers every iOS device since
-                # iPhone 5s. Even-pixel scale guards against odd dimensions.
-                cmd = ["ffmpeg", "-y", "-loglevel", "error", "-i", full_path,
-                       "-c:v", "libx264", "-profile:v", "main", "-level:v", "4.0",
-                       "-pix_fmt", "yuv420p", "-preset", "veryfast",
-                       "-vf", "scale=trunc(iw/2)*2:trunc(ih/2)*2",
-                       "-c:a", "aac", "-b:a", "128k",
-                       "-movflags", "+faststart", "-f", "mp4", tmp]
-            proc = await asyncio.create_subprocess_exec(
-                *cmd, stdout=subprocess.DEVNULL, stderr=subprocess.PIPE)
-            _, stderr = await proc.communicate()
-            if proc.returncode != 0 or not os.path.isfile(tmp):
-                logger.warning("ios-compat conversion failed for %s (transcode=%s): %s",
-                               full_path, not is_compat,
-                               stderr.decode("utf-8", "replace")[:300])
-                try:
-                    os.unlink(tmp)
-                except OSError:
-                    pass
-                return full_path
-            os.replace(tmp, cached)
-            return cached
+            with _new_cache_file(cached) as tmp:
+                if is_compat:
+                    cmd = ["ffmpeg", "-y", "-loglevel", "error", "-i", full_path,
+                           "-c", "copy", "-movflags", "+faststart", "-f", "mp4", tmp]
+                else:
+                    # libx264 main@4.0 + yuv420p covers every iOS device since
+                    # iPhone 5s. Even-pixel scale guards against odd dimensions.
+                    cmd = ["ffmpeg", "-y", "-loglevel", "error", "-i", full_path,
+                           "-c:v", "libx264", "-profile:v", "main", "-level:v", "4.0",
+                           "-pix_fmt", "yuv420p", "-preset", "veryfast",
+                           "-vf", "scale=trunc(iw/2)*2:trunc(ih/2)*2",
+                           "-c:a", "aac", "-b:a", "128k",
+                           "-movflags", "+faststart", "-f", "mp4", tmp]
+                proc = await asyncio.create_subprocess_exec(
+                    *cmd, stdout=subprocess.DEVNULL, stderr=subprocess.PIPE)
+                _, stderr = await proc.communicate()
+                if proc.returncode != 0 or not os.path.isfile(tmp):
+                    logger.warning("ios-compat conversion failed for %s (transcode=%s): %s",
+                                   full_path, not is_compat,
+                                   stderr.decode("utf-8", "replace")[:300])
+                    return full_path
+                os.replace(tmp, cached)
+                return cached
         except (OSError, asyncio.CancelledError) as e:
             logger.warning("ios-compat conversion error for %s: %s", full_path, e)
             return full_path
@@ -175,14 +186,13 @@ async def _ensure_ios_compat_mp4(full_path: str) -> str:
 
 def _video_thumb_cmd(src: str, out: str, width: int, square: bool) -> list[str]:
     # -ss 0.5 picks an early non-black frame; scale caps the width (or fills
-    # a width² square, center-cropped, for tiles). -f image2 forces JPEG
-    # since a .tmp output suffix defeats ffmpeg's extension detection.
+    # a width² square, center-cropped, for tiles).
     w = int(width)
     vf = (f"scale={w}:{w}:force_original_aspect_ratio=increase,crop={w}:{w}"
           if square else f"scale='min({w},iw)':-2")
     return ["ffmpeg", "-y", "-loglevel", "error", "-ss", "0.5",
             "-i", src, "-frames:v", "1", "-vf", vf,
-            "-q:v", "4", "-f", "image2", out]
+            "-q:v", "4", out]
 
 
 async def _extract_video_thumb(src: str, dest: str, width: int = _THUMB_DEFAULT_W,
@@ -199,20 +209,17 @@ async def _extract_video_thumb(src: str, dest: str, width: int = _THUMB_DEFAULT_
         except OSError:
             pass
         try:
-            os.makedirs(os.path.dirname(dest), exist_ok=True)
-            tmp = dest + ".tmp"
-            cmd = _video_thumb_cmd(src, tmp, width, square)
-            proc = await asyncio.create_subprocess_exec(
-                *cmd, stdout=subprocess.DEVNULL, stderr=subprocess.PIPE)
-            _, stderr = await proc.communicate()
-            if proc.returncode != 0 or not os.path.isfile(tmp):
-                logger.debug("video thumb failed for %s: %s",
-                             src, stderr.decode("utf-8", "replace")[:200])
-                try: os.unlink(tmp)
-                except OSError: pass
-                return None
-            os.replace(tmp, dest)
-            return dest
+            with _new_cache_file(dest) as tmp:
+                cmd = _video_thumb_cmd(src, tmp, width, square)
+                proc = await asyncio.create_subprocess_exec(
+                    *cmd, stdout=subprocess.DEVNULL, stderr=subprocess.PIPE)
+                _, stderr = await proc.communicate()
+                if proc.returncode != 0 or not os.path.isfile(tmp):
+                    logger.debug("video thumb failed for %s: %s",
+                                 src, stderr.decode("utf-8", "replace")[:200])
+                    return None
+                os.replace(tmp, dest)
+                return dest
         except (OSError, asyncio.CancelledError) as e:
             logger.debug("video thumb error for %s: %s", src, e)
             return None
@@ -436,10 +443,8 @@ def _render_image_thumb(src: str, dest: str, width: int, square: bool = False) -
     a concurrent reader never sees a partial file. Runs in a worker thread.
     ``square`` center-crops to a width² square (never upscaled)."""
     from PIL import Image, ImageOps
-    os.makedirs(os.path.dirname(dest), exist_ok=True)
-    tmp = f"{dest}.{os.getpid()}.{threading.get_ident()}.tmp"
-    try:
-        with Image.open(src) as img:
+    with _new_cache_file(dest) as tmp:
+        with Image.open(src, formats=_THUMB_IMAGE_FORMATS) as img:
             img = ImageOps.exif_transpose(img)
             if square:
                 side = min(width, img.width, img.height)
@@ -450,11 +455,6 @@ def _render_image_thumb(src: str, dest: str, width: int, square: bool = False) -
                 img = img.convert("RGB")
             img.save(tmp, "JPEG", quality=80)
         os.replace(tmp, dest)
-    finally:
-        try:
-            os.unlink(tmp)
-        except OSError:
-            pass
 
 
 async def _image_thumb(src: str, dest: str, width: int, square: bool = False) -> str | None:
@@ -500,21 +500,13 @@ def warm_tile_thumb(full_path: str) -> bool:
         return True
     if not shutil.which("ffmpeg"):
         return False
-    os.makedirs(os.path.dirname(dest), exist_ok=True)
-    # Unique tmp: the request path's video lock is an asyncio one.
-    tmp = f"{dest}.{os.getpid()}.{threading.get_ident()}.tmp"
-    try:
+    with _new_cache_file(dest) as tmp:
         r = subprocess.run(_video_thumb_cmd(full_path, tmp, _THUMB_TILE, True),
                            stdout=subprocess.DEVNULL, stderr=subprocess.PIPE, timeout=60)
         if r.returncode != 0 or not os.path.isfile(tmp):
             return False
         os.replace(tmp, dest)
         return True
-    finally:
-        try:
-            os.unlink(tmp)
-        except OSError:
-            pass
 
 
 @router.get("/api/thumbs/{project}/{path:path}")

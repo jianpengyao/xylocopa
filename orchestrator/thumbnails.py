@@ -4,6 +4,8 @@ import logging
 import os
 import re
 import subprocess
+import tempfile
+from contextlib import contextmanager
 
 logger = logging.getLogger(__name__)
 
@@ -51,6 +53,17 @@ def thumb_path_for(video_path: str) -> str:
     return video_path + ".thumb.jpg"
 
 
+@contextmanager
+def new_file_for(dest: str):
+    """Yield a path to write to, for the caller to put in place with os.replace(path, dest).
+
+    Writing to `dest` or another name known beforehand would follow a link there.
+    A cloned repository can contain one to any file of the user.
+    """
+    with tempfile.TemporaryDirectory(prefix=".new-", dir=os.path.dirname(dest)) as folder:
+        yield os.path.join(folder, "new" + os.path.splitext(dest)[1])
+
+
 def generate_thumbnail(video_path: str) -> bool:
     """Generate a thumbnail for a video file using ffmpeg.
 
@@ -67,32 +80,27 @@ def generate_thumbnail(video_path: str) -> bool:
             return True
 
     try:
-        subprocess.run(
-            [
-                "ffmpeg", "-y",
-                "-ss", "0.5",
-                "-i", video_path,
-                "-vframes", "1",
-                "-vf", "scale=320:-1",
-                "-q:v", "5",
-                output,
-            ],
-            timeout=30,
-            capture_output=True,
-        )
-    except subprocess.TimeoutExpired:
-        logger.warning("ffmpeg timed out for %s", video_path)
-        return False
-    except FileNotFoundError:
-        logger.warning("ffmpeg not found — cannot generate video thumbnails")
+        with new_file_for(output) as new:
+            subprocess.run(
+                [
+                    "ffmpeg", "-y",
+                    "-ss", "0.5",
+                    "-i", video_path,
+                    "-vframes", "1",
+                    "-vf", "scale=320:-1",
+                    "-q:v", "5",
+                    new,
+                ],
+                timeout=30,
+                capture_output=True,
+            )
+            os.replace(new, output)
+    except (OSError, subprocess.TimeoutExpired) as e:
+        logger.warning("No thumbnail for %s: %s", video_path, e)
         return False
 
-    if os.path.isfile(output) and os.path.getsize(output) > 0:
-        logger.debug("Generated thumbnail: %s", output)
-        return True
-    else:
-        logger.warning("ffmpeg produced no output for %s", video_path)
-        return False
+    logger.debug("Generated thumbnail: %s", output)
+    return True
 
 
 def generate_thumbnails_for_message(content: str, project_path: str) -> None:

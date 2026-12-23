@@ -146,7 +146,7 @@ register_signal(Signal(
 # ---------------------------------------------------------------------------
 
 def _count_agents_by_status(db, params):
-    status = params.get("value") or params.get("status")
+    status = params.get("status")  # not "value": that is the number to compare with
     q = db.query(Agent.id)
     if params.get("project"):
         q = q.filter(Agent.project == params["project"])
@@ -184,7 +184,7 @@ register_signal(Signal(
 
 
 def _count_tasks_by_status(db, params):
-    status = params.get("value") or params.get("status")
+    status = params.get("status")  # not "value": that is the number to compare with
     q = db.query(Task.id)
     if params.get("project"):
         q = q.filter(Task.project_name == params["project"])
