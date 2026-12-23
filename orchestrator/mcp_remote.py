@@ -573,9 +573,9 @@ def attention_summary(project: str = "") -> str:
     Lists agents waiting for an answer (each question with its numbered
     options, each approval card with what would be deleted and why), live
     agents (finished with unread replies first, then running), agents that
-    errored in the last 24h, and tasks waiting on the user (REVIEW,
-    CONFLICT, FAILED, TIMEOUT in the last 7 days, and INBOX tasks that could
-    not start, with the reason), plus INBOX / queued counts. Start here, then
+    errored in the last 24h, and tasks waiting on the user (FAILED or
+    TIMEOUT in the last 7 days, and INBOX tasks that could not start, with
+    the reason), plus INBOX / queued counts. Start here, then
     use session_tail on an agent to read what it said. Approval cards can only
     be answered by the user, in Xylocopa.
 
@@ -683,10 +683,12 @@ def task_create(
         project: Project name (required).
         description: Task body, markdown (optional). Put the full request
             here — the agent that eventually runs it sees only this task.
-        model: Claude model id, e.g. claude-opus-5-5 or claude-sonnet-5.
-            Empty = the project's default.
-        effort: low | medium | high | xhigh | max. Empty = default.
-        priority: 0 normal, 1 high.
+        model: Claude model id, if the user names a model, e.g.
+            claude-opus-5-6 or claude-sonnet-5-6. Empty = the project's default.
+        effort: low | medium | high | xhigh | max | ultracode, if the user
+            asks for one. Empty = Claude Code's default for the model.
+        priority: 0 normal, 1 high. Only a note: it doesn't change when the
+            task starts.
     """
     if not project.strip():
         return "`project` is required. Use project_list to see project names."
@@ -902,9 +904,11 @@ def _instructions(tier: str) -> str:
                   "nothing runs until the user queues it in the Xylocopa web UI."),
         "dispatch": ("task_create / task_update put work in a project's INBOX; "
                      "task_dispatch queues a task and Xylocopa starts a Claude Code "
-                     "agent for it within seconds — dispatch only when the user asked."),
+                     "agent for it within seconds — dispatch only when the user asked "
+                     "for the task to run."),
         "act": ("task_create / task_update put work in a project's INBOX; "
-                "task_dispatch queues a task and Xylocopa starts an agent for it. "
+                "task_dispatch queues a task and Xylocopa starts an agent for it "
+                "within seconds — dispatch only when the user asked for the task to run. "
                 "agent_send relays the user's words to a running agent and "
                 "agent_answer picks options on an agent's question card. Agents run "
                 "with full permissions on the user's workstation: send or answer only "
@@ -915,7 +919,7 @@ def _instructions(tier: str) -> str:
         "on their workstation: each agent is a Claude Code session in a project, and "
         "tasks are queued work that Xylocopa turns into agents. Start with "
         "attention_summary to see what needs the user (finished agents with unread "
-        "replies, failed or review tasks); use agent_get or session_tail to read what "
+        "replies, questions and failed tasks); use agent_get or session_tail to read what "
         "an agent said. " + write_note + " An approval card asks whether an agent may "
         "delete something: tell the user what it lists and why, and that only they can "
         "answer it, in the Xylocopa web UI. No tool here can delete, stop or archive "
