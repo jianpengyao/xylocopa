@@ -508,6 +508,21 @@ def test_two_moves_at_the_same_time(world, capsys):
     assert "still at work" in capsys.readouterr().err
 
 
+def test_there_is_no_way_back_without_the_old_folder(world, capsys):
+    """After remove-old. It must say so before it stops Tidier, not half way."""
+    before = world.state()
+    assert move(world, "run", "--yes") == 0
+    os.rename(world.old, f"{world.home}/trash")
+    moved = world.state()
+    assert move(world, "back", "--yes") == 1
+    assert "put it back" in capsys.readouterr().err
+    assert world.state() == moved
+    assert move(world, "check") == 0 and "nothing left to do" in capsys.readouterr().out
+    os.rename(f"{world.home}/trash", world.old)
+    assert move(world, "back", "--yes") == 0
+    as_before(world, before, "from the trash")
+
+
 def test_back_refuses_what_the_old_app_cannot_read(world, capsys):
     assert move(world, "run", "--yes") == 0
     world.sessions.append("td-0a1b2c3d")

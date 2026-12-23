@@ -664,6 +664,12 @@ def first_look(ctx) -> dict:
     }
 
 
+def old_is_there(ctx) -> bool:
+    """Whether the old folder still holds the old app. Without it there is no way back."""
+    path = os.path.join(ctx.old, convert.START_FILE)
+    return os.path.exists(path) or os.path.exists(f"{path}.moved")
+
+
 def obstacles(ctx) -> list:
     """What stands in the way, beside what look.report() finds."""
     found = []

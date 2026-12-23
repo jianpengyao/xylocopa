@@ -71,7 +71,8 @@ class Log:
 def check(ctx) -> int:
     state = ctx.journal.load().get("state")
     if state == journal.MOVED:
-        print(f"Your data has moved to {ctx.new}. ./tidier move back undoes that.")
+        print(f"Your data has moved to {ctx.new}.", "./tidier move back undoes that." if steps.old_is_there(ctx)
+              else f"{ctx.old} is gone, so there is nothing left to do.")
         return 0
     if state:
         return refuse(half_done(state))
@@ -152,6 +153,9 @@ def back(ctx, options) -> int:
     state = ctx.journal.load().get("state")
     if not state:
         return refuse("Nothing has moved, so there is no way back to go.")
+    if not steps.old_is_there(ctx):
+        return refuse(f"There is no way back without {ctx.old}, and that folder is gone. "
+                      "If it is still in the trash, put it back where it was first. Nothing was changed.")
     if state == journal.MOVED:
         if agents := ctx.trial_agents():
             return refuse(f"Agents that {NOW.name} started are still running, and {OLD.name} doesn't know them: "
