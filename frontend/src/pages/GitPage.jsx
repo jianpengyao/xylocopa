@@ -273,8 +273,8 @@ export default function GitPage({ theme, onToggleTheme, isActive = true }) {
           (direction === "into-current"
             ? `Merge the branch "${branchName}" into the current branch (${currentBranch}), after a git fetch. `
             : `Merge the current branch (${currentBranch}) into "${branchName}", after a git fetch. ` +
-              (branchName.startsWith("origin/")
-                ? `That is a branch on the remote: merge into the local branch that follows it, create that one if it is missing, and leave the push to me. `
+              (branchName.includes("/")
+                ? `If that is a branch on a remote, such as origin/…, merge into the local branch that follows it, create that one if it is missing, and leave the push to me. `
                 : "")) +
           `${CONFLICTS} ${SHARED_FOLDERS} Report the result.`;
         const agent = await launchTmuxAgent({
@@ -386,7 +386,7 @@ export default function GitPage({ theme, onToggleTheme, isActive = true }) {
           `\n\nAfter that, remove each worktree whose branch is merged (git worktree remove) and delete its branch (git branch -d). ` +
           `Keep the worktree and its branch, and tell me what is in it, if` +
           `\n- it has uncommitted or untracked files,` +
-          `\n- an agent is still working in it (the xylocopa MCP tools agent_list and agent_get show that), or` +
+          `\n- an agent that isn't stopped uses it, also an idle one (the xylocopa MCP tool agent_list shows the status, agent_get the worktree), or` +
           `\n- its git-ignored files (git status --ignored) are results that can't simply be made again. git worktree remove deletes those without a warning.` +
           `\n\nDon't use --force. A worktree can still be locked after its Claude session has ended: unlock it if the process named in the lock is gone.`,
       });
@@ -428,8 +428,8 @@ export default function GitPage({ theme, onToggleTheme, isActive = true }) {
           `\n\n- Merge every branch that has commits which aren't in ${currentBranch} yet (git log ${currentBranch}..<branch> --oneline), also one that is checked out in a worktree. ` +
           `On a conflict, abort the merge and skip the branch.` +
           `\n- Then delete the branches whose commits are all in ${currentBranch}. Keep the skipped ones, and those that are checked out in a worktree.` +
-          (branchList.includes("origin/")
-            ? `\n- The names with origin/ are branches on the remote. Ask me before you delete one there.`
+          (branchList.includes("/")
+            ? `\n- A name that starts with that of a remote, such as origin/…, is a branch on the remote. Ask me before you delete one there.`
             : "") +
           `\n\n${SHARED_FOLDERS} ` +
           `Report what was merged, deleted and skipped, and what the skipped branches contain.`,

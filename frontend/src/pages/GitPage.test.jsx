@@ -82,10 +82,10 @@ const MOCK_WORKTREES_MULTI = [
   { path: "/home/user/.claude/worktrees/feat-b", branch: "feat-b", commit: "ghi9012", detached: false },
 ];
 
-function setupMocks({ worktrees = MOCK_WORKTREES_SINGLE } = {}) {
+function setupMocks({ worktrees = MOCK_WORKTREES_SINGLE, branches = MOCK_BRANCHES } = {}) {
   fetchProjects.mockResolvedValue(MOCK_PROJECTS);
   fetchGitLog.mockResolvedValue(MOCK_COMMITS);
-  fetchGitBranches.mockResolvedValue(MOCK_BRANCHES);
+  fetchGitBranches.mockResolvedValue(branches);
   fetchGitStatus.mockResolvedValue(MOCK_STATUS_CLEAN);
   fetchGitWorktrees.mockResolvedValue(worktrees);
   createAgent.mockResolvedValue({ id: "agent-123" });
@@ -392,6 +392,23 @@ describe("Prompts that merge and delete", () => {
     const prompt = await promptAfter(clean);
     expect(prompt).toContain("Branches to process: feature-x");
     expect(prompt).toContain("delete the branches whose commits are all in main. Keep the skipped ones");
+  });
+
+  // Not every remote is called origin
+  const REMOTE = { branches: [MOCK_BRANCHES[0], { name: "lab/feature-x", current: false }, MOCK_BRANCHES[1]] };
+
+  it("Clean asks before it deletes a branch on a remote", async () => {
+    const prompt = await promptAfter(() => {
+      fireEvent.click(screen.getByText("Clean"));
+      fireEvent.click(screen.getByText("lab/feature-x"));
+      fireEvent.click(screen.getByText("Confirm (1)"));
+    }, REMOTE);
+    expect(prompt).toContain("Branches to process: lab/feature-x");
+    expect(prompt).toContain("Ask me before you delete one there.");
+  });
+
+  it("a merge into a branch on a remote is not pushed", async () => {
+    expect(await promptAfter(merge(1), REMOTE)).toContain("leave the push to me");
   });
 
   it("Merge All doesn't expect a branch called main, and keeps worktrees with unsaved work", async () => {
