@@ -828,7 +828,7 @@ function ProgressSuggestionsCard({ agentId, onApplied, onDiscarded }) {
           onClick={handleApply}
           className="px-3 py-1.5 rounded-lg bg-amber-600 hover:bg-amber-500 text-white text-sm font-semibold transition-colors disabled:opacity-50"
         >
-          {submitting ? "Applying…" : `Keep ${selected.size})`}
+          {submitting ? "Applying…" : `Keep ${selected.size}`}
         </button>
         <button
           type="button"
