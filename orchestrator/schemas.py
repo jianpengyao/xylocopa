@@ -97,6 +97,10 @@ class TaskOut(BaseModel):
         return v
 
 
+class TaskCancelOut(TaskOut):
+    worktree_kept: str | None = None  # why the worktree is still there
+
+
 class AttemptAgentOut(BaseModel):
     agent_id: str
     created_at: datetime
