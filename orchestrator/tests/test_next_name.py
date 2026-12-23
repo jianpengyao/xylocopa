@@ -6,12 +6,15 @@ import shutil
 import subprocess
 import sys
 
+import pytest
+
 import brand
 
 NEXT = {"name": "Tidier", "slug": "tidier", "env": ["TIDIER"], "short": "td",
         "ports": {"page": 8439, "backend": 8440, "remote": 8441}}
 
 
+@pytest.mark.skipif(brand.NOW.slug == NEXT["slug"], reason="it has that name now")
 def test_what_has_the_old_names(tmp_path):
     with open(os.path.join(brand.ROOT, "brand.json"), encoding="utf-8") as f:
         now = json.load(f)

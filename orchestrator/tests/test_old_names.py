@@ -316,6 +316,7 @@ def test_what_says_that_the_data_was_moved(tmp_path, after_a_move):
     if after_a_move:
         (tmp_path / "data" / "moved-from.json").write_text('{"root": "/srv/xylocopa"}')
     done = subprocess.run([sys.executable, "-c", "import brand; print(*brand.OWN_ROOTS, *(b.slug for b in brand.OWN))"],
-                          env={**os.environ, "PYTHONPATH": str(tmp_path / "orchestrator")}, capture_output=True, text=True, check=True)
+                          cwd=tmp_path, env={**os.environ, "PYTHONPATH": str(tmp_path / "orchestrator")},
+                          capture_output=True, text=True, check=True)
     assert done.stdout.split() == (
         [str(tmp_path), "/srv/xylocopa", "tidier", "xylocopa"] if after_a_move else [str(tmp_path), "tidier"])
