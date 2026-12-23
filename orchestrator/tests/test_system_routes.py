@@ -196,6 +196,22 @@ async def test_delete_backups_and_nothing_else(client, folders):
     assert sorted(os.listdir(folders / "backups")) == ["session-cache", "unlinked-sessions"]
 
 
+@pytest.mark.anyio
+async def test_backup_settings(client, tmp_path, monkeypatch):
+    env = tmp_path / ".env"
+    env.write_text("SECRET=s3cret\nMAX_BACKUPS=30\n")
+    monkeypatch.setattr("config._PROJECT_ROOT", str(tmp_path))
+    for name in ("_rt_enabled", "_rt_interval_hours", "_rt_max_backups", "_wake_event"):
+        monkeypatch.setattr(backup, name, asyncio.Event() if name == "_wake_event" else getattr(backup, name))
+    url = "/api/system/backup/config"
+    for wrong in ({"interval_hours": 0}, {"interval_hours": "6"}, {"max_backups": 0}, {"max_backups": 1.5}):
+        assert (await client.put(url, json=wrong)).status_code == 400
+    assert "MAX_BACKUPS=30" in env.read_text()
+    changed = (await client.put(url, json={"enabled": True, "interval_hours": 6, "max_backups": 5})).json()
+    assert (changed["enabled"], changed["interval_hours"], changed["max_backups"]) == (True, 6, 5)
+    assert sorted(env.read_text().split()) == ["BACKUP_ENABLED=1", "BACKUP_INTERVAL_HOURS=6", "MAX_BACKUPS=5", "SECRET=s3cret"]
+
+
 # ---- Certificate ----
 
 @pytest.fixture()
