@@ -17,6 +17,9 @@
 PAYLOAD=$(cat)
 export SESSION_ID=$(echo "$PAYLOAD" | python3 -c "import sys,json; print(json.load(sys.stdin).get('session_id',''))" 2>/dev/null)
 [ -z "$SESSION_ID" ] && exit 0
+# When a subagent compacts its context, the session goes on as it is.
+SUBAGENT=$(echo "$PAYLOAD" | python3 -c "import sys,json; print(json.load(sys.stdin).get('agent_id') or '')" 2>/dev/null)
+[ -n "$SUBAGENT" ] && exit 0
 export SESSION_SOURCE=$(echo "$PAYLOAD" | python3 -c "import sys,json; print(json.load(sys.stdin).get('source',''))" 2>/dev/null)
 
 PORT="${XY_PORT:-${AHIVE_PORT:-}}"

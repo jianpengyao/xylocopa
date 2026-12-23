@@ -191,7 +191,7 @@ Most hooks are HTTP calls into `routers/hooks.py`; one is a local script.
 | `PostToolUse` / `PostToolUseFailure` | http | `/api/hooks/agent-tool-activity` | Tool completion / failure |
 | `SubagentStart` / `SubagentStop` | http | `/api/hooks/agent-tool-activity` | Subagent lifecycle |
 | `Notification` (`permission_prompt`) | http | `/api/hooks/agent-tool-activity` | Native CC permission prompts |
-| `PreCompact` / `PostCompact` | http | `/api/hooks/agent-tool-activity`, `/agent-post-compact` | Compact lifecycle |
+| `PreCompact` / `PostCompact` | http | `/api/hooks/agent-tool-activity`, `/agent-post-compact` | Compact lifecycle, not of subagents (`agent_id` in the body) |
 | `PermissionRequest` | http | `/api/hooks/agent-permission-request` | Auto-allow native CC prompts (24h timeout) |
 | `Stop` | http | `/api/hooks/agent-stop` | Wake sync loop at turn end |
 | `SessionEnd` | http | `/api/hooks/agent-session-end` | Mark loop completed, wake sync |

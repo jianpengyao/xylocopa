@@ -96,6 +96,15 @@ def _is_subprocess_session(agent_id: str, hook_session_id: str, request: Request
     return ctx.session_id != hook_session_id
 
 
+def _from_subagent(body: dict) -> bool:
+    """Whether a hook comes from a subagent inside the agent's own process.
+
+    It has the session_id and transcript_path of the main agent; only
+    `agent_id` (Claude Code's, not ours) tells them apart.
+    """
+    return bool(body.get("agent_id"))
+
+
 def _reset_compact_abandoned(ad, agent_id: str, reason: str):
     """Reset compact_notified and clean up stale UI artifacts.
 
@@ -743,6 +752,8 @@ async def hook_agent_post_compact(request: Request):
         logger.info("hook_agent_post_compact: ignoring subprocess session %s for agent %s",
                     hook_sid[:12], agent_id[:8])
         return {}
+    if _from_subagent(body):
+        return {}  # see PreCompact in hook_agent_tool_activity
 
     ad = getattr(request.app.state, "agent_dispatcher", None)
     if not ad:
@@ -887,7 +898,8 @@ async def hook_agent_tool_activity(request: Request):
     # Compact-abandoned detection: if CC sends a non-PreCompact hook while
     # compact_notified is True, the compact operation failed (e.g. API error)
     # and CC resumed work.  Reset the flag so sync resumes immediately.
-    if ad and hook_event != "PreCompact":
+    # A tool call of a background subagent says nothing about that.
+    if ad and hook_event != "PreCompact" and (hook_event == "SubagentStop" or not _from_subagent(body)):
         ctx = ad._sync_contexts.get(agent_id)
         if ctx and ctx.compact_notified:
             _reset_compact_abandoned(ad, agent_id, f"sent {hook_event}")
@@ -1151,7 +1163,10 @@ async def hook_agent_tool_activity(request: Request):
                 finally:
                     _db.close()
     # --- Context compaction ---
-    elif hook_event == "PreCompact":
+    # Not of a subagent: that has its own context and transcript. The main
+    # agent goes on as it is, and may be waiting for the user while a workflow
+    # runs in the background. No Stop would set it back to IDLE.
+    elif hook_event == "PreCompact" and not _from_subagent(body):
         tool_name = "Compact"
         phase = "start"
         kind = "compact"
