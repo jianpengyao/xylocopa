@@ -122,11 +122,10 @@ async def test_an_agent_of_last_month_that_was_used_today_stays(client, db_sessi
 
 
 @pytest.mark.anyio
-@pytest.mark.parametrize("prefix", ["xy", "ah"])
-async def test_an_agent_whose_tmux_session_runs_stays(client, db_session, add, launches, disk, prefix):
+async def test_an_agent_whose_tmux_session_runs_stays(client, db_session, add, launches, disk):
     """Its sync broke, so it counts as failed, but Claude goes on."""
     files = add("aaaa00000001", status=AgentStatus.ERROR)
-    launches._create(f"{prefix}-aaaa0000", str(disk), "claude")
+    launches._create("xy-aaaa0000", str(disk), "claude")
     assert (await client.get("/api/system/stale-agents/scan")).json()["skipped_tmux"] == 1
     await client.post("/api/system/stale-agents/clean")
     assert ids(db_session) == ["aaaa00000001"] and left(files) == files

@@ -14,6 +14,7 @@ from sqlalchemy.orm import Session
 
 import re
 
+import brand
 import env_file
 import hook_auth
 from agent_dispatcher import ACTIVE_STATUSES
@@ -57,10 +58,10 @@ IMPORT_CHECK_TIMEOUT = 15
 API_REQUEST_TIMEOUT = 10
 
 # Env vars stripped from claude -p subprocesses to prevent false session
-# rotation signals. Includes both the new XY_AGENT_ID and the legacy
-# AHIVE_AGENT_ID (kept for back-compat with in-flight panes), and the
-# per-agent hook nonce (hook_auth.py), which must not leak to other processes.
-SUBPROCESS_STRIP_VARS = {"XY_AGENT_ID", "AHIVE_AGENT_ID", "TMUX", "TMUX_PANE", "XY_HOOK_NONCE"}
+# rotation signals: the agent id, and the per-agent hook nonce (hook_auth.py),
+# which must not leak to other processes. Under all names of the app, because an
+# agent of an older installation may have started this one.
+SUBPROCESS_STRIP_VARS = {"TMUX", "TMUX_PANE", *(b.var(name) for b in brand.ALL for name in ("AGENT_ID", "HOOK_NONCE"))}
 
 # Claude Code sets these for its child processes. The backend has them when an
 # agent restarted it; to a new session they'd describe (and give a messaging
@@ -101,48 +102,28 @@ def clean_tmux_server_env() -> None:
     _sp.run(["tmux", *drop[:-1]], capture_output=True, timeout=TMUX_CMD_TIMEOUT)
 
 
-# SessionStart signal files written by the SessionStart hook and consumed
-# by the dispatcher.  New writes use the xy- prefix; reads check both
-# prefixes so in-flight signals from pre-rename agents survive an upgrade.
-_SESSION_SIGNAL_PREFIX = "xy-"
-_SESSION_SIGNAL_LEGACY_PREFIX = "ahive-"
-
-
 def session_signal_path(agent_id: str) -> str:
-    """Path for *writing* a SessionStart signal file (always new prefix)."""
-    return os.path.join(tempfile.gettempdir(), f"{_SESSION_SIGNAL_PREFIX}{agent_id}.newsession")
+    """The SessionStart signal file of an agent, written by the SessionStart
+    hook (hooks/session-start.sh names it, too) and consumed by the dispatcher."""
+    return os.path.join(tempfile.gettempdir(), f"{brand.NOW.prefix}{agent_id}.newsession")
 
 
 def find_session_signal(agent_id: str) -> str | None:
-    """Return existing signal file path (new prefix preferred), or None."""
-    new = os.path.join(tempfile.gettempdir(), f"{_SESSION_SIGNAL_PREFIX}{agent_id}.newsession")
-    if os.path.exists(new):
-        return new
-    legacy = os.path.join(tempfile.gettempdir(), f"{_SESSION_SIGNAL_LEGACY_PREFIX}{agent_id}.newsession")
-    if os.path.exists(legacy):
-        return legacy
-    return None
+    """Return the path of an existing signal file, or None."""
+    path = session_signal_path(agent_id)
+    return path if os.path.exists(path) else None
 
 
 def unlink_session_signals(agent_id: str) -> None:
-    """Remove signal files at both new and legacy paths (no-op if missing)."""
-    for prefix in (_SESSION_SIGNAL_PREFIX, _SESSION_SIGNAL_LEGACY_PREFIX):
-        try:
-            os.unlink(os.path.join(tempfile.gettempdir(), f"{prefix}{agent_id}.newsession"))
-        except FileNotFoundError:
-            pass
+    """Remove the signal file (no-op if missing)."""
+    try:
+        os.unlink(session_signal_path(agent_id))
+    except FileNotFoundError:
+        pass
 
 
-# Pending-session entries written by the SessionStart hook for unmanaged
-# CLI sessions awaiting user adoption.  New writes use xy-pending-sessions;
-# reads scan both directories.
-PENDING_SESSIONS_DIR = "/tmp/xy-pending-sessions"
-PENDING_SESSIONS_LEGACY_DIR = "/tmp/ahive-pending-sessions"
-
-
-def pending_sessions_dirs() -> list[str]:
-    """Return both possible pending-sessions dirs (new first, legacy second)."""
-    return [PENDING_SESSIONS_DIR, PENDING_SESSIONS_LEGACY_DIR]
+# Pending-session entries for unmanaged CLI sessions awaiting user adoption.
+PENDING_SESSIONS_DIR = f"/tmp/{brand.NOW.prefix}pending-sessions"
 
 
 def check_project_capacity(db, project_name: str) -> tuple[int, int]:
@@ -271,11 +252,10 @@ def create_tmux_claude_session(
             detail=f"tmux session {session_name} disappeared after create "
                    f"(rc={pane_result.returncode}, stderr={pane_result.stderr.strip()!r})",
         )
-    # Unset problematic env vars, export XY_AGENT_ID (and legacy
-    # AHIVE_AGENT_ID alias) for hooks, and disable prompt suggestions so
-    # tmux send-keys Enter always reaches onSubmit (avoids autocomplete
-    # intercepting Enter).
-    env_setup = "unset CLAUDECODE CLAUDE_CODE_ENTRYPOINT XYLOCOPA_MANAGED AGENTHIVE_MANAGED CLAUDE_CODE_OAUTH_TOKEN"
+    # Unset problematic env vars, export the agent id for hooks, and disable
+    # prompt suggestions so tmux send-keys Enter always reaches onSubmit
+    # (avoids autocomplete intercepting Enter).
+    env_setup = "unset CLAUDECODE CLAUDE_CODE_ENTRYPOINT CLAUDE_CODE_OAUTH_TOKEN"
     env_setup += " && export CLAUDE_CODE_ENABLE_PROMPT_SUGGESTION=false"
     # Suppress CC's "Resume from summary?" interactive menu on resume of old/large
     # sessions. The menu's default ("1. Resume from summary") triggers /compact, and
@@ -303,7 +283,9 @@ def create_tmux_claude_session(
     if "--model sonnet" in claude_cmd:
         env_setup += ' && export ANTHROPIC_DEFAULT_SONNET_MODEL="claude-sonnet-5"'
     if agent_id:
-        env_setup += f" && export XY_AGENT_ID={agent_id} && export AHIVE_AGENT_ID={agent_id}"
+        # Also under the last name if its projects were moved here: their
+        # CLAUDE.md files name that variable.
+        env_setup += "".join(f" && export {b.var('AGENT_ID')}={agent_id}" for b in brand.OWN)
         # Per-launch hook nonce (hook_auth.py): the shell reads it from a
         # 0600 file and deletes the file, so the value never appears in the
         # tmux command line, scrollback or history. None = fail-open (legacy).
@@ -334,47 +316,43 @@ def graceful_kill_tmux(pane_id: str, session_name: str):
 
 
 # ---- Tmux session naming -----------------------------------------------------
-# New agents launch with `xy-{id[:8]}`; legacy agents used `ah-{id[:8]}`.
-# Detection / cleanup must accept both prefixes so running pre-rename agents
-# keep working after upgrade.
-
-TMUX_SESSION_PREFIX = "xy-"
-TMUX_SESSION_LEGACY_PREFIX = "ah-"
-
+# The prefix and the first 8 characters of the agent's id. An installation under
+# a former name can use the same tmux server: its agents are not the user's own
+# sessions, but ours only after it was moved here (brand.OWN).
 
 def tmux_session_name(agent_id: str) -> str:
-    """Canonical tmux session name for new agents (`xy-{id[:8]}`)."""
-    return f"{TMUX_SESSION_PREFIX}{agent_id[:8]}"
+    """Canonical tmux session name for new agents."""
+    return f"{brand.NOW.prefix}{agent_id[:8]}"
 
 
 def tmux_session_candidates(agent_id: str) -> list[str]:
-    """All tmux session names that could belong to this agent (new + legacy)."""
-    return [
-        f"{TMUX_SESSION_PREFIX}{agent_id[:8]}",
-        f"{TMUX_SESSION_LEGACY_PREFIX}{agent_id[:8]}",
-    ]
+    """All tmux session names that could belong to this agent, the present one first."""
+    return [f"{b.prefix}{agent_id[:8]}" for b in brand.OWN]
 
 
 def is_managed_tmux_session(name: str) -> bool:
-    """True if this tmux session was launched by the orchestrator."""
-    return name.startswith(TMUX_SESSION_PREFIX) or name.startswith(TMUX_SESSION_LEGACY_PREFIX)
+    """True if this tmux session was launched for an agent, ours or not."""
+    return name.startswith(tuple(b.prefix for b in brand.ALL))
 
 
 def tmux_session_to_agent_prefix(name: str) -> str | None:
-    """Extract agent_id prefix from a managed tmux session name, or None."""
-    if name.startswith(TMUX_SESSION_PREFIX):
-        return name[len(TMUX_SESSION_PREFIX):]
-    if name.startswith(TMUX_SESSION_LEGACY_PREFIX):
-        return name[len(TMUX_SESSION_LEGACY_PREFIX):]
+    """Extract agent_id prefix from the tmux session name of an agent of ours, or None."""
+    return next((name[len(b.prefix):] for b in brand.OWN if name.startswith(b.prefix)), None)
+
+
+def agent_id_in_environ(environ: bytes) -> str | None:
+    """The agent that started a process, from the /proc/<pid>/environ of it:
+    all that an agent starts inherits its id. None: no agent did. It can be one
+    of an installation under a former name, too."""
+    names = tuple(f"{b.var('AGENT_ID')}=".encode() for b in brand.ALL)
+    for entry in environ.split(b"\0"):
+        if entry.startswith(names):
+            return entry.partition(b"=")[2].decode("utf-8", "ignore").strip()
     return None
 
 
 def graceful_kill_tmux_agent(pane_id: str | None, agent_id: str):
-    """Kill the agent's tmux pane (if given) and ALL session candidates.
-
-    Tries both the new `xy-` and legacy `ah-` session names so pre-rename
-    agents are properly cleaned up.
-    """
+    """Kill the agent's tmux pane (if given) and ALL session candidates."""
     if pane_id:
         try:
             _sp.run(["tmux", "send-keys", "-t", pane_id, "C-c"], capture_output=True, timeout=TMUX_CMD_TIMEOUT)

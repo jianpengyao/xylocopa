@@ -111,21 +111,6 @@ async def test_liveness_check_skips_stopped_agents(db_engine, monkeypatch):
 
 
 
-
-# ===========================================================================
-# Pane matching
-# ===========================================================================
-
-
-def test_agent_session_name_format():
-    """Session name should be ah-{agent_id[:8]}."""
-    agent_id = "abcdef123456"
-    session_name = f"ah-{agent_id[:8]}"
-    assert session_name == "ah-abcdef12"
-    assert session_name.startswith("ah-")
-    assert len(session_name) == 11  # "ah-" (3) + 8 chars
-
-
 # ===========================================================================
 # Model-level tests
 # ===========================================================================

@@ -308,12 +308,13 @@ def _find_claude_pid_for_session(
     # Not the agents of Xylocopa, which can work in the same folder: they always
     # have XY_AGENT_ID in their environment (set via send-keys before claude
     # launches), user terminal sessions don't.
+    from route_helpers import agent_id_in_environ
     unmanaged = []
     for cpid in candidates:
         try:
             with open(f"/proc/{cpid}/environ", "rb") as ef:
                 env_bytes = ef.read()
-            if b"XY_AGENT_ID=" not in env_bytes:
+            if agent_id_in_environ(env_bytes) is None:
                 unmanaged.append(cpid)
         except OSError:
             unmanaged.append(cpid)
@@ -1044,10 +1045,9 @@ def _is_orchestrator_process(pid: int) -> bool:
     (tmux-launched from the web UI or started by the user on the CLI)
     never use ``-p``, even though they may use ``--output-format``.
 
-    We check the process cmdline rather than the environment because the
-    service sets XYLOCOPA_MANAGED=1 on the uvicorn server, and that env
-    var propagates to the tmux server and all panes, making
-    environment-based detection unreliable.
+    We check the process cmdline rather than the environment because what
+    the uvicorn server has in its environment can propagate to the tmux
+    server and all panes, making environment-based detection unreliable.
     """
     args = _platform.get_process_cmdline(pid)
     return "-p" in args
@@ -1614,12 +1614,15 @@ class AgentDispatcher:
         A new tmux server counts its panes from %0 again: by now the number of
         an agent that has ended can be that of another agent.
         """
-        from route_helpers import tmux_session_to_agent_prefix
+        from route_helpers import is_managed_tmux_session, tmux_session_to_agent_prefix
         info = pane_map.get(agent.tmux_pane)
         if not info:
             return False
-        prefix = tmux_session_to_agent_prefix(info.get("session_name", ""))
-        if prefix is None or agent.id.startswith(prefix):
+        session_name = info.get("session_name", "")
+        prefix = tmux_session_to_agent_prefix(session_name)
+        if prefix is None:
+            return not is_managed_tmux_session(session_name)  # an agent of another installation
+        if agent.id.startswith(prefix):
             return True
         # Not its own session. That may be a second pane there, which it took over.
         return db.query(Agent.id).filter(
@@ -1638,9 +1641,8 @@ class AgentDispatcher:
         """Clear agent's tmux pane reference with optional session kill.
 
         When *kill_tmux* is True (default), kills the agent's tmux session
-        (both new ``xy-`` and legacy ``ah-`` candidates) before clearing the
-        reference.  Pass False when the pane is already dead or is being
-        transferred to a new agent.
+        before clearing the reference.  Pass False when the pane is already
+        dead or is being transferred to a new agent.
         """
         if not agent.tmux_pane:
             return
@@ -4521,9 +4523,8 @@ class AgentDispatcher:
             agents_to_sync: list[tuple[str, str, str]] = []  # (id, session_id, project_path)
 
             # Build pane map ONCE for definitive tmux session name matching.
-            # Each agent launched via tmux has session name `xy-{id[:8]}` (or
-            # legacy `ah-{id[:8]}`), so we can resolve pane→agent without
-            # fragile CWD heuristics.
+            # Each agent launched via tmux has a session named after it, so we
+            # can resolve pane→agent without fragile CWD heuristics.
             from route_helpers import graceful_kill_tmux_agent, tmux_session_candidates
             pane_map = _build_tmux_claude_map()
             # session_name → pane_id for quick lookup. The first pane: in a

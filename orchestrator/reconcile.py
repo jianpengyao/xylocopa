@@ -21,7 +21,7 @@ Scopes (all dry-run by default; destructive actions gated on ``--apply``):
     - ``starred_sessions.session_id`` → missing JSONL under ``~/.claude/projects/``
 
   Residue (report only, never modified by --apply)
-    - Stale managed tmux sessions (``xy-*``/``ah-*``) with no matching agent prefix
+    - Stale tmux sessions of agents (``xy-*``) with no matching agent prefix
     - ``.trash/`` entries older than N days (default 30)
 
 This script DELEGATES to ``orphan_cleanup.scan_orphans`` / ``scan_stale_agents``
@@ -58,7 +58,7 @@ from config import CLAUDE_HOME, PROJECT_CONFIGS_PATH, PROJECTS_DIR
 from database import SessionLocal
 from models import Agent, AssetMark, AssetRef, Message, Project, StarredSession, Task
 from orphan_cleanup import _folder_is_gone, scan_orphans, scan_stale_agents
-from route_helpers import is_managed_tmux_session, tmux_session_to_agent_prefix
+from route_helpers import tmux_session_to_agent_prefix
 
 logger = logging.getLogger("orchestrator.reconcile")
 
@@ -313,8 +313,6 @@ def _scan_residue(db: SASession, trash_days: int = TRASH_STALE_DAYS) -> dict[str
     live_prefixes = {row[0][:8] for row in db.query(Agent.id).all()}
     stale_tmux: list[str] = []
     for name in _active_tmux():
-        if not is_managed_tmux_session(name):
-            continue
         prefix = tmux_session_to_agent_prefix(name)
         if prefix and prefix not in live_prefixes:
             stale_tmux.append(name)

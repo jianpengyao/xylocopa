@@ -18,13 +18,14 @@ import threading
 
 import psutil
 
+import brand
 from config import PORT
 
 logger = logging.getLogger("orchestrator")
 
 # Never kill listeners on infrastructure ports, no matter what the
 # registry says: the orchestrator itself and the frontend server.
-_PROTECTED_PORTS = {PORT, 3000}
+_PROTECTED_PORTS = {PORT, brand.PORTS["page"]}
 
 _TERM_GRACE_SECONDS = 3
 
@@ -62,7 +63,8 @@ def _kill_port(port: int, agent_id: str) -> list[str]:
         try:
             if proc.pid == me:
                 continue
-            if not agent_id or proc.environ().get("XY_AGENT_ID") != agent_id:
+            env = proc.environ()
+            if not agent_id or agent_id not in (env.get(b.var("AGENT_ID")) for b in brand.OWN):
                 logger.info(
                     "webapp reaper: port %d pid %d was not started by agent %s — skipping",
                     port, proc.pid, agent_id)

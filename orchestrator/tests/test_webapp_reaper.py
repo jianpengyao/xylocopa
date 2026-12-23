@@ -25,7 +25,7 @@ def serve(db_session, sample_project):
         with socket.socket() as s:
             s.bind(("127.0.0.1", 0))
             port = s.getsockname()[1]
-        env = {k: v for k, v in os.environ.items() if k not in ("XY_AGENT_ID", "AHIVE_AGENT_ID")}
+        env = {k: v for k, v in os.environ.items() if k != "XY_AGENT_ID"}
         server = subprocess.Popen([sys.executable, "-m", "http.server", str(port), "--bind", "127.0.0.1"],
                                   env=env | variables, stderr=subprocess.DEVNULL)
         started.append(server)

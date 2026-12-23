@@ -37,8 +37,9 @@ import termios
 from fastapi import APIRouter
 from starlette.websockets import WebSocket, WebSocketDisconnect
 
+import brand
 import ws_auth
-from route_helpers import subprocess_clean_env
+from route_helpers import subprocess_clean_env, tmux_session_candidates
 
 logger = logging.getLogger(__name__)
 
@@ -47,19 +48,19 @@ router = APIRouter()
 _MAX_COLS = 500
 _MAX_ROWS = 300
 
-# Not "xy-…": that prefix marks agent sessions for cleanup and reconcile
+# Not with the prefix of agent sessions, which cleanup and reconcile look for
 # (route_helpers.is_managed_tmux_session).
-SHELL_SESSION = "xylocopa-shell"
+SHELL_SESSION = f"{brand.NOW.slug}-shell"
 
 
 def _resolve_tmux_session(agent) -> str | None:
     """Find the live tmux session for an agent.
 
-    Managed agents live in ``xy-{id[:8]}`` (legacy ``ah-``). CLI-attached
-    agents only have a recorded pane — resolve its owning session. ``=``
-    forces exact-match targets (no prefix matching).
+    Managed agents live in a session named after them. CLI-attached agents
+    only have a recorded pane — resolve its owning session. ``=`` forces
+    exact-match targets (no prefix matching).
     """
-    for name in (f"xy-{agent.id[:8]}", f"ah-{agent.id[:8]}"):
+    for name in tmux_session_candidates(agent.id):
         r = subprocess.run(
             ["tmux", "has-session", "-t", f"={name}"],
             capture_output=True, timeout=5,
