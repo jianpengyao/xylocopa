@@ -1946,27 +1946,14 @@ async def delete_project(name: str, request: Request, db: Session = Depends(get_
                 except (OSError, _sp_del.TimeoutExpired):
                     pass
 
-        # Clean up session files for all agents being deleted
-        from session_cache import cleanup_source_session, evict_session
-        import glob as globmod
-        for agent in agents_to_delete:
-            if agent.session_id:
-                cleanup_source_session(agent.session_id, proj.path, agent.worktree)
-                evict_session(agent.session_id, proj.path, agent.worktree)
-
-        # Clean up output logs for all messages of these agents
+        # Read before the rows go; the files follow once the database has changed.
+        project_path = proj.path
+        sessions = [(a.session_id, a.worktree) for a in agents_to_delete if a.session_id]
         agent_ids = [a.id for a in agents_to_delete]
-        if agent_ids:
-            msg_ids = [m.id for m in db.query(Message.id).filter(Message.agent_id.in_(agent_ids)).all()]
-            for mid in msg_ids:
-                for f in globmod.glob(os.path.join(tempfile.gettempdir(), f"claude-output-*-{mid}.log")):
-                    try:
-                        os.remove(f)
-                    except OSError:
-                        pass
-            db.query(Message).filter(Message.agent_id.in_(agent_ids)).delete(synchronize_session=False)
-        # Delete Tasks before Agents (Task.agent_id FK references agents.id)
-        db.query(Task).filter(Task.project == name).delete(synchronize_session=False)
+        msg_ids = [m.id for m in db.query(Message.id).filter(Message.agent_id.in_(agent_ids))]
+        db.query(Message).filter(Message.agent_id.in_(agent_ids)).delete(synchronize_session=False)
+        # Tasks before agents: in databases of older versions, tasks.agent_id has no ON DELETE.
+        db.query(Task).filter(Task.project_name == name).delete(synchronize_session=False)
         db.query(Agent).filter(Agent.project == name).delete(synchronize_session=False)
         db.query(StarredSession).filter(StarredSession.project == name).delete(synchronize_session=False)
         from models import AssetRef, AssetMark
@@ -1977,17 +1964,33 @@ async def delete_project(name: str, request: Request, db: Session = Depends(get_
         db.commit()
         _remove_from_registry(name)
 
+        # Clean up session files and output logs of the deleted agents
+        from session_cache import cleanup_source_session, evict_session
+        import glob as globmod
+        for session_id, worktree in sessions:
+            cleanup_source_session(session_id, project_path, worktree)
+            evict_session(session_id, project_path, worktree)
+        for mid in msg_ids:
+            for f in globmod.glob(os.path.join(tempfile.gettempdir(), f"claude-output-*-{mid}.log")):
+                try:
+                    os.remove(f)
+                except OSError:
+                    pass
+
     # Move files to .trash regardless of DB registration
     from config import PROJECTS_DIR
     projects_dir = PROJECTS_DIR or "/projects"
     src = os.path.join(projects_dir, name)
+    trashed = name
     if os.path.isdir(src):
         trash_dir = os.path.join(projects_dir, ".trash")
         os.makedirs(trash_dir, exist_ok=True)
-        dst = os.path.join(trash_dir, name)
+        # The trash may hold an earlier project of this name: "name-2", "name-3", ...
+        number = 1
+        while os.path.lexists(dst := os.path.join(trash_dir, trashed)):
+            number += 1
+            trashed = f"{name}-{number}"
         try:
-            if os.path.exists(dst):
-                shutil.rmtree(dst)
             shutil.move(src, dst)
             logger.info("Moved %s to %s", src, dst)
         except OSError as e:
@@ -2002,8 +2005,8 @@ async def delete_project(name: str, request: Request, db: Session = Depends(get_
     except Exception:
         logger.debug("dropbox engine delete notify failed", exc_info=True)
 
-    logger.info("Project '%s' deleted (moved to .trash)", name)
-    return {"detail": f"Project '{name}' deleted — files moved to .trash"}
+    logger.info("Project '%s' deleted (moved to .trash/%s)", name, trashed)
+    return {"detail": f"Project '{name}' deleted — files moved to .trash/{trashed}"}
 
 
 @router.get("/api/projects/{name}/agents", response_model=list[AgentBrief])

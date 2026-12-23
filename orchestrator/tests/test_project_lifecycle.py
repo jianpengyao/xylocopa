@@ -1,13 +1,12 @@
 """Adding, renaming, scanning and deleting projects, with real folders and repositories."""
 
-import os
 import subprocess
 
 import pytest
-import yaml
+from sqlalchemy.exc import OperationalError
 
 import session_cache
-from models import Project
+from models import Agent, AgentStatus, Message, MessageRole, Project, Task, TaskStatus
 from worker_manager import WorkerManager
 
 
@@ -125,3 +124,72 @@ async def test_proposals_are_not_written_through_a_link_out_of_the_project(clien
         rp._claudemd_job_clear("app")
         rp._progress_job_clear("app")
     assert (home / "secret").read_text() == "mine"
+
+
+# ---- Deleting ----
+
+@pytest.fixture()
+def old_tasks_table(db_engine):
+    """Databases of older versions have a tasks table without ON DELETE."""
+    with db_engine.connect() as conn:
+        create = conn.exec_driver_sql("SELECT sql FROM sqlite_master WHERE name = 'tasks'").scalar()
+        assert "ON DELETE" in create
+        conn.exec_driver_sql("DROP TABLE tasks")
+        conn.exec_driver_sql(create.replace(" ON DELETE SET NULL", "").replace(" ON DELETE CASCADE", ""))
+        conn.commit()
+
+
+@pytest.fixture()
+def finished(home, register, db_session):
+    """A project with a finished task and the transcript of its agent."""
+    folder = register("app", **{"code.py": "x = 1\n"})
+    transcript = home / ".claude" / "projects" / session_cache.encode_project_path(str(folder)) / "s1.jsonl"
+    transcript.parent.mkdir(parents=True)
+    transcript.write_text("{}\n")
+    db_session.add(Agent(id="a1", project="app", name="a", status=AgentStatus.STOPPED, session_id="s1"))
+    db_session.flush()
+    db_session.add(Message(agent_id="a1", role=MessageRole.USER, content="hi"))
+    db_session.add(Task(id="t1", title="t", project_name="app", status=TaskStatus.COMPLETE, agent_id="a1"))
+    db_session.commit()
+    return transcript
+
+
+@pytest.mark.anyio
+async def test_delete_with_a_task_in_an_older_database(client, home, old_tasks_table, finished, db_session):
+    db_session.add_all([Project(name="other", display_name="other", path="/nowhere"),
+                        Task(id="t2", title="moved there", project="app", project_name="other")])
+    db_session.commit()
+    r = await client.delete("/api/projects/app")
+    assert r.status_code == 200, r.text
+    db_session.expire_all()
+    assert [p.name for p in db_session.query(Project)] == ["other"]
+    assert [t.id for t in db_session.query(Task)] == ["t2"]
+    assert db_session.query(Agent).count() == db_session.query(Message).count() == 0
+    assert not finished.exists()
+    assert (home / "projects" / ".trash" / "app" / "code.py").exists()
+
+
+@pytest.mark.anyio
+async def test_transcripts_stay_if_the_project_stays(client, home, finished, db_session, monkeypatch):
+    def fail(self):
+        raise OperationalError("COMMIT", {}, Exception("database is locked"))
+
+    with monkeypatch.context() as patch, pytest.raises(OperationalError):
+        patch.setattr("sqlalchemy.orm.Session.commit", fail)
+        await client.delete("/api/projects/app")
+    db_session.expire_all()
+    assert db_session.query(Project).count() == db_session.query(Agent).count() == 1
+    assert finished.exists()
+
+
+@pytest.mark.anyio
+async def test_older_folder_in_the_trash_is_kept(client, home, register):
+    for text in ("first", "second", "third"):
+        register("app", **{"notes.txt": text})
+        r = await client.delete("/api/projects/app")
+        assert r.status_code == 200, r.text
+    listed = [f["name"] for f in (await client.get("/api/projects/trash")).json()]
+    assert listed == ["app", "app-2", "app-3"]
+    trash = home / "projects" / ".trash"
+    assert [(trash / name / "notes.txt").read_text() for name in listed] == ["first", "second", "third"]
+    assert "app-3" in r.json()["detail"]
