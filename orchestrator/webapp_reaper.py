@@ -4,11 +4,12 @@ Design assumption (June 2026): each presented port app belongs to exactly
 one agent — the one that launched the server and called webapp_present.
 Live ports are NOT shared across chats; a new agent launches its own
 instance of the viewer code. So when an agent reaches STOPPED/ERROR,
-every process listening on a port that agent registered is terminated.
+every process of its own that listens on a port it registered is terminated.
 
 Registry rows are kept — the webapps table is an append-only catalog and
-proxy allowlist; only the OS processes die. Safety guards: never touch
-infrastructure ports, never signal processes owned by another uid.
+proxy allowlist; only the OS processes die. So a port can long be in use by
+something else: only a process with the agent's XY_AGENT_ID, which all that
+an agent starts inherits, is signalled. Infrastructure ports are never touched.
 """
 
 import logging
@@ -47,25 +48,24 @@ def _listener_procs(port: int) -> list[psutil.Process]:
     return procs
 
 
-def _kill_port(port: int) -> list[str]:
-    """SIGTERM same-uid listeners on `port` (and their children); SIGKILL
+def _kill_port(port: int, agent_id: str) -> list[str]:
+    """SIGTERM the agent's listeners on `port` (and their children); SIGKILL
     stragglers after a grace period from a daemon thread so callers never
     block. Returns a description per signalled listener."""
     if port in _PROTECTED_PORTS:
         logger.warning("webapp reaper: refusing to touch protected port %d", port)
         return []
     me = os.getpid()
-    my_uid = os.getuid()
     killed: list[str] = []
     victims: list[psutil.Process] = []
     for proc in _listener_procs(port):
         try:
             if proc.pid == me:
                 continue
-            if proc.uids().real != my_uid:
+            if not agent_id or proc.environ().get("XY_AGENT_ID") != agent_id:
                 logger.info(
-                    "webapp reaper: port %d pid %d owned by uid %d — skipping",
-                    port, proc.pid, proc.uids().real)
+                    "webapp reaper: port %d pid %d was not started by agent %s — skipping",
+                    port, proc.pid, agent_id)
                 continue
             group = [proc] + proc.children(recursive=True)
             desc = f"pid={proc.pid} {' '.join(proc.cmdline()[:4])[:120]}"
@@ -102,7 +102,7 @@ def _reap_rows(rows) -> list[int]:
             port = int(row.target)
         except (TypeError, ValueError):
             continue
-        if _kill_port(port):
+        if _kill_port(port, row.created_by_agent):
             reaped.append(port)
     return reaped
 
