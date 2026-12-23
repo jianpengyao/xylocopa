@@ -123,7 +123,10 @@ def test_only_config_names_an_openai_model():
 def test_the_successors_get_the_parameters_they_accept():
     from openai_quick import quick_params
 
-    assert quick_params(60, 0.3, "gpt-4o-mini") == {"model": "gpt-4o-mini", "max_tokens": 60, "temperature": 0.3}
+    for old in ("gpt-4o-mini", "gpt-3.5-turbo", "llama-3.3-70b"):  # the last one through OPENAI_BASE_URL
+        assert quick_params(60, 0.3, old) == {"model": old, "max_tokens": 60, "temperature": 0.3}
+    for thinks in ("gpt-5-mini", "o4-mini", "gpt-6.2-sol"):  # refuse "none"
+        assert quick_params(60, 0.3, thinks)["reasoning_effort"] == "low"
     new = quick_params(60, 0.3, "gpt-6-luna")
     assert new["reasoning_effort"] == "none" and new["max_completion_tokens"] > 60
     assert "temperature" not in new and "max_tokens" not in new
