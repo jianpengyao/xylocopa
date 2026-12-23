@@ -10,6 +10,7 @@ import { getCharacter, subscribeCharacter } from "./attention/characterStore";
 import { forwardState } from "../lib/nav";
 import { getOrbEnabled, ORB_EVENT } from "../lib/orbMode";
 import UnreadFab from "./UnreadFab";
+import { named } from "../lib/brand";
 
 // The bubble pulls in the whole chat UI; keep it out of the initial bundle
 // since this button is mounted on every route.
@@ -267,7 +268,7 @@ function OrbAttentionButton() {
   return (
     <>
       <DraggableFab
-        storageKey="ah:fab-pos-split-v3"
+        storageKey={named("fab-pos-split-v3")}
         defaultPosition={defaultPos}
         onClick={handleTap}
         onLongPress={handleLongPress}

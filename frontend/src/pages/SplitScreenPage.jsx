@@ -8,6 +8,7 @@ import {
 import useTheme from "../hooks/useTheme";
 import DraggableFab from "../components/DraggableFab";
 import BottomNavBar from "../components/BottomNavBar";
+import { named } from "../lib/brand";
 
 // Reset parent router context so MemoryRouter can be nested inside BrowserRouter.
 const ROUTE_CTX_DEFAULT = { outlet: null, matches: [], isDataRoute: false };
@@ -216,7 +217,7 @@ export default function SplitScreenPage() {
   const availableLayouts = isWide ? LAYOUTS : LAYOUTS.filter((l) => l.key === "2row");
 
   const [layout, setLayout] = useState(() => {
-    const saved = localStorage.getItem("ah:split-layout");
+    const saved = localStorage.getItem(named("split-layout"));
     if (!isWide) return "2row";
     return saved || "2col";
   });
@@ -228,7 +229,7 @@ export default function SplitScreenPage() {
   const [panes, setPanes] = useState(() => {
     // Restore saved pane paths from localStorage
     try {
-      const saved = JSON.parse(localStorage.getItem("ah:split-panes") || "null");
+      const saved = JSON.parse(localStorage.getItem(named("split-panes")) || "null");
       if (saved && Array.isArray(saved) && saved.length === layoutDef.count) {
         return saved.map((path) => ({ id: makePaneId(), path: path || initialPath }));
       }
@@ -254,7 +255,7 @@ export default function SplitScreenPage() {
   const handlePanePathChange = useCallback((index, newPath) => {
     panePathsRef.current = [...panePathsRef.current];
     panePathsRef.current[index] = newPath;
-    localStorage.setItem("ah:split-panes", JSON.stringify(panePathsRef.current));
+    localStorage.setItem(named("split-panes"), JSON.stringify(panePathsRef.current));
   }, []);
 
   // Listen for notification navigation while in split-screen mode
@@ -309,7 +310,7 @@ export default function SplitScreenPage() {
         next = prev.slice(0, layoutDef.count);
       }
       panePathsRef.current = next.map((p) => p.path);
-      localStorage.setItem("ah:split-panes", JSON.stringify(panePathsRef.current));
+      localStorage.setItem(named("split-panes"), JSON.stringify(panePathsRef.current));
       return next;
     });
   }, [layoutDef.count, initialPath]);
@@ -318,7 +319,7 @@ export default function SplitScreenPage() {
     (newKey) => {
       const newDef = LAYOUTS.find((l) => l.key === newKey) || LAYOUTS[0];
       setLayout(newKey);
-      localStorage.setItem("ah:split-layout", newKey);
+      localStorage.setItem(named("split-layout"), newKey);
       setPanes((prev) => {
         if (prev.length === newDef.count) return prev;
         let next;
@@ -334,7 +335,7 @@ export default function SplitScreenPage() {
           next = prev.slice(0, newDef.count);
         }
         panePathsRef.current = next.map((p) => p.path);
-        localStorage.setItem("ah:split-panes", JSON.stringify(panePathsRef.current));
+        localStorage.setItem(named("split-panes"), JSON.stringify(panePathsRef.current));
         return next;
       });
     },
@@ -343,7 +344,7 @@ export default function SplitScreenPage() {
 
   const handleExit = useCallback(() => {
     // Try going back; if no history (fresh app load), navigate to a real page
-    const saved = localStorage.getItem("ah:last-route");
+    const saved = localStorage.getItem(named("last-route"));
     if (window.history.length > 1) {
       navigate(-1);
     } else {
@@ -352,7 +353,7 @@ export default function SplitScreenPage() {
   }, [navigate]);
   const handleForceExit = useCallback(() => {
     // Long-press: always go to /projects regardless of history
-    localStorage.removeItem("ah:split-panes");
+    localStorage.removeItem(named("split-panes"));
     navigate("/projects", { replace: true });
   }, [navigate]);
   const exitBtnDefault = useMemo(() => () => ({
@@ -417,7 +418,7 @@ export default function SplitScreenPage() {
       {/* Mobile floating exit button — draggable */}
       {!isWide && (
         <DraggableFab
-          storageKey="ah:fab-pos-split-v4"
+          storageKey={named("fab-pos-split-v4")}
           defaultPosition={exitBtnDefault}
           onClick={handleExit}
           onLongPress={handleForceExit}

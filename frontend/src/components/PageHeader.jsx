@@ -5,6 +5,7 @@ import { useMonitor } from "../contexts/MonitorContext";
 import { restartServer, fetchHealth, fetchViewingStatsWeek } from "../lib/api";
 import { isSystemHealthy } from "../lib/constants";
 import HeaderPopover from "./HeaderPopover";
+import { APP_NAME, APP_SLUG } from "../lib/brand";
 
 // Project bars/dots in the viewing-time popover use the theme accent token
 // with decreasing opacity by rank, so the top project reads as primary and
@@ -440,7 +441,7 @@ export default function PageHeader({ title, theme, onToggleTheme, actions, selec
   // ~200MB; thresholds below trip the pill amber/red so the OOM cascade
   // we saw in early May (47GB before kernel kill) leaves a UI signal long
   // before pm2's 8GB max_memory_restart fires.
-  const memMb = sysStats?.xylocopa?.mem_mb;
+  const memMb = sysStats?.[APP_SLUG]?.mem_mb;
   const memHigh = typeof memMb === "number" && memMb > 5000;   // 5 GB — almost certainly leaking
   const memWarn = typeof memMb === "number" && memMb > 1000;   // 1 GB — suspicious
   const memLabel = typeof memMb === "number"
@@ -558,10 +559,10 @@ export default function PageHeader({ title, theme, onToggleTheme, actions, selec
         {/* Agent Queue button removed — no concurrency cap */}
         <button
           type="button"
-          title="Restart Xylocopa"
+          title={`Restart ${APP_NAME}`}
           disabled={restarting}
           onClick={async () => {
-            if (!confirm("Restart Xylocopa server?")) return;
+            if (!confirm(`Restart ${APP_NAME} server?`)) return;
             setRestarting(true);
             if (pollRef.current) clearInterval(pollRef.current);
             if (abortRef.current) abortRef.current.abort();

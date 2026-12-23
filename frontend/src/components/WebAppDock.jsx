@@ -1,6 +1,7 @@
 import { useState, useRef, useEffect, useCallback } from "react";
 import { createPortal } from "react-dom";
 import { designPx } from "../lib/textScale";
+import { named } from "../lib/brand";
 
 // Draggable vertical stack of minimized web-app chips. Drag behavior adapted
 // from DraggableFab, but for a container with interactive children: taps fall
@@ -26,7 +27,7 @@ function clampRB(rb, w, h) {
   };
 }
 
-const STORAGE_KEY = "ah:webapp-dock-pos-v1";
+const STORAGE_KEY = named("webapp-dock-pos-v1");
 
 // Default: left edge, above the prompt input bar (matches the old fixed row).
 const defaultRB = (w) => ({

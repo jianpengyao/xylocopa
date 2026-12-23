@@ -1,5 +1,9 @@
 import { useState, useEffect } from "react";
 import { authedFetch } from "../lib/api";
+import { APP_NAME, NAMES, named } from "../lib/brand";
+
+// The certificate has one of these names in the iPhone settings.
+const CERT_NAMES = ["mkcert", ...NAMES.map(({ slug }) => slug)].map((name) => `"${name}"`).join(" or ");
 
 const detectPlatform = () => {
   if (typeof navigator === "undefined") return "ios";
@@ -24,7 +28,7 @@ const iosCertSteps = [
   {
     num: 3,
     title: "Enable full trust (required)",
-    desc: "Settings → General → About → Certificate Trust Settings → under \"Enable full trust for root certificates\", turn on \"mkcert\" or \"xylocopa\" and tap Continue.",
+    desc: `Settings → General → About → Certificate Trust Settings → under "Enable full trust for root certificates", turn on ${CERT_NAMES} and tap Continue.`,
     // Installing the profile does not make iOS trust it for HTTPS. Without
     // this switch the app only loads on Safari's per-site "visit this
     // website" exception, which iOS can drop without notice; every load is
@@ -48,7 +52,7 @@ const iosPwaSteps = [
   {
     num: 3,
     title: "Done!",
-    desc: "The Xylocopa icon appears on your Home Screen. Tap it and set your password.",
+    desc: `The ${APP_NAME} icon appears on your Home Screen. Tap it and set your password.`,
   },
 ];
 
@@ -90,7 +94,7 @@ const androidPwaSteps = [
   {
     num: 3,
     title: "Done!",
-    desc: "The Xylocopa icon appears on your Home Screen. The bee icon loads from a public CDN, so it shows up correctly even though the server uses a private certificate.",
+    desc: `The ${APP_NAME} icon appears on your Home Screen. The bee icon loads from a public CDN, so it shows up correctly even though the server uses a private certificate.`,
   },
 ];
 
@@ -98,7 +102,7 @@ const androidPwaSteps = [
 // the user back to /cert-guide instead of /login if the cert download
 // causes a same-tab navigation away (PWA WebViews especially).
 // Consumed once and TTL'd to 60s so it can't pollute normal navigation.
-export const CERT_FLOW_KEY = "xy:cert-flow-pending";
+export const CERT_FLOW_KEY = named("cert-flow-pending");
 export const CERT_FLOW_TTL_MS = 60_000;
 
 // Pre-fills with the host the browser is currently using (window.location.hostname)
@@ -139,7 +143,7 @@ function CertRegenSection() {
       const r = await authedFetch("/api/cert/regenerate", {
         method: "POST",
         headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({ ips: [cleaned], dns: ["xylocopa", "localhost"] }),
+        body: JSON.stringify({ ips: [cleaned], dns: [...NAMES.map(({ slug }) => slug), "localhost"] }),
       });
       if (r.status === 401) {
         setMsg({ kind: "signin" });
@@ -379,7 +383,7 @@ export default function CertGuidePage() {
                   onClick={handleAndroidInstall}
                   className="mt-4 w-full py-3 rounded-xl font-medium bg-accent hover:opacity-90 active:scale-[0.98] text-white transition-all"
                 >
-                  Install Xylocopa App
+                  Install {APP_NAME} App
                 </button>
               )}
             </>

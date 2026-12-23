@@ -12,7 +12,9 @@
 // doesn't expose a fullscreen toggle in its UI; PWA standalone install
 // already has no chrome so we skip the API there).
 
-const STORAGE_KEY = "xy:eink-mode";
+import { named } from "./brand";
+
+const STORAGE_KEY = named("eink-mode");
 
 function isStandalone() {
   if (typeof window === "undefined") return false;

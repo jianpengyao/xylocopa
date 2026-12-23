@@ -1,18 +1,6 @@
-const MUTED_KEY = "xylocopa-muted-agents";
+import { APP_SLUG } from "./brand";
 
-// One-time migration of legacy "agenthive-*" localStorage keys
-try {
-  const pairs = [
-    ["agenthive-muted-agents", MUTED_KEY],
-  ];
-  for (const [oldK, newK] of pairs) {
-    const legacy = localStorage.getItem(oldK);
-    if (legacy !== null) {
-      if (localStorage.getItem(newK) === null) localStorage.setItem(newK, legacy);
-      localStorage.removeItem(oldK);
-    }
-  }
-} catch {}
+const MUTED_KEY = `${APP_SLUG}-muted-agents`;
 
 /** Get the set of muted agent IDs from localStorage. */
 function getMutedAgents() {

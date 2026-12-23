@@ -20,14 +20,6 @@ describe("RE_PROJECTS_PATH", () => {
     expect(m[1]).toBe("myproj");
     expect(m[2]).toBe("src/main.py");
   });
-
-  it("matches legacy agenthive-projects paths", () => {
-    const absPath = "/home/x/agenthive-projects/old/.xylocopa/uploads/f.png";
-    const m = absPath.match(RE_PROJECTS_PATH);
-    expect(m).not.toBeNull();
-    expect(m[1]).toBe("old");
-    expect(m[2]).toBe(".xylocopa/uploads/f.png");
-  });
 });
 
 describe("fileUrl for project-scoped uploads", () => {

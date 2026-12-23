@@ -1935,6 +1935,7 @@ function SyncPrompt({ agentId, onSync }) {
 
 import SendLaterPicker from "../components/SendLaterPicker";
 import SkillPickerPanel from "../components/SkillPickerPanel";
+import { named, APP_NAME, APP_SLUG } from "../lib/brand";
 
 // --- Chat Input ---
 
@@ -3434,10 +3435,10 @@ function AgentChat({ id, embedded, onClose, onNavigateAgent }) {
     };
 
     // --- KB debug logging: batch samples and flush to backend ---
-    // Off by default (localStorage "ah:kb-log" = "1" to enable): it POSTed
+    // Off by default (localStorage "xy:kb-log" = "1" to enable): it POSTed
     // one sample per animation frame while the composer had focus, i.e.
     // continuously on a Mac (logs/kb-debug.log reached 13 MB).
-    const kbDebug = (() => { try { return localStorage.getItem("ah:kb-log") === "1"; } catch { return false; } })();
+    const kbDebug = (() => { try { return localStorage.getItem(named("kb-log")) === "1"; } catch { return false; } })();
     let kbIsOpen = false;
     const kbSamples = [];
     let kbFlushTimer = null;
@@ -3981,10 +3982,10 @@ function AgentChat({ id, embedded, onClose, onNavigateAgent }) {
   }, [id, agent?.project, agent?.session_id, agent?.id]);
 
   // Debug: POST rendered message state + DOM elements to backend every 1s
-  // Enable via localStorage: localStorage.setItem("ah:debug-frontend-state", "1")
+  // Enable via localStorage: localStorage.setItem("xy:debug-frontend-state", "1")
   useEffect(() => {
     if (!id || !messages?.length) return;
-    if (localStorage.getItem("ah:debug-frontend-state") !== "1") return;
+    if (localStorage.getItem(named("debug-frontend-state")) !== "1") return;
     const timer = setInterval(() => {
       // Scan DOM for actual rendered message elements
       const domElements = [];
@@ -4234,7 +4235,7 @@ function AgentChat({ id, embedded, onClose, onNavigateAgent }) {
   const isHealthy = isSystemHealthy(health);
   // Memory pressure flag — orchestrator + children RSS. Same thresholds as
   // PageHeader so the pill behaviour is consistent across the app.
-  const _memMb = sysStats?.xylocopa?.mem_mb;
+  const _memMb = sysStats?.[APP_SLUG]?.mem_mb;
   const _memHigh = typeof _memMb === "number" && _memMb > 5000;
   const _memWarn = typeof _memMb === "number" && _memMb > 1000;
   const _memLabel = typeof _memMb === "number"
@@ -4527,7 +4528,7 @@ function AgentChat({ id, embedded, onClose, onNavigateAgent }) {
                   >
                     <div className="relative">
                       <div className="px-2 py-1.5 rounded-lg bg-surface border border-divider shadow-popover flex items-center gap-2 whitespace-nowrap">
-                        <span className="text-[11px] text-dim">xylo id:</span>
+                        <span className="text-[11px] text-dim">{APP_NAME} id:</span>
                         <span className="text-[11px] font-mono text-body select-all">{agent.id}</span>
                         <button
                           type="button"

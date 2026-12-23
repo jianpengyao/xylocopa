@@ -1,6 +1,7 @@
 import { describe, it, expect, vi, beforeEach, afterEach } from "vitest";
 import { render, screen, fireEvent, waitFor } from "@testing-library/react";
 import CertGuidePage from "./CertGuidePage";
+import { NAMES } from "../lib/brand";
 
 const res = (status, body = {}, headers = {}) => ({
   status,
@@ -45,7 +46,7 @@ describe("CertGuidePage regenerate", () => {
     expect(call.opts.method).toBe("POST");
     expect(call.opts.headers.Authorization).toBe("Bearer xys_me");
     expect(call.opts.headers["Content-Type"]).toBe("application/json");
-    expect(JSON.parse(call.opts.body)).toEqual({ ips: ["100.64.0.10"], dns: ["xylocopa", "localhost"] });
+    expect(JSON.parse(call.opts.body)).toEqual({ ips: ["100.64.0.10"], dns: [...NAMES.map(({ slug }) => slug), "localhost"] });
   });
 
   it("a 401 is shown inline with a sign-in link; nothing is cleared or dispatched", async () => {

@@ -1,4 +1,4 @@
-/* Xylocopa Service Worker — navigation handling.
+/* Service worker, navigation handling. vite.config.js puts the app's name in.
  *
  * Imported into the generated sw.js (vite.config.js `importScripts`), so this
  * fetch listener is registered before Workbox's and sees every top-level
@@ -45,7 +45,7 @@
  *     probe counts as a bounce; two bounces in a row unregister the worker
  *     and clear caches, then reload natively — the manual "clear website
  *     data" fix, automated. index.html clears the counters on a good load;
- *   - records its failed probes in localStorage (xy-offline-diag);
+ *   - records its failed probes in localStorage (<short>-offline-diag);
  *     index.html reports them to /api/debug/auth-diag once the app loads.
  */
 (function () {
@@ -61,7 +61,7 @@
     '<meta name="apple-mobile-web-app-capable" content="yes">',
     '<meta name="apple-mobile-web-app-status-bar-style" content="black-translucent">',
     '<meta name="theme-color" content="#0a0a0a">',
-    '<title>Xylocopa</title>',
+    '<title>__APP_NAME__</title>',
     '<style>',
     ':root{color-scheme:light dark}',
     'html,body{height:100%;margin:0}',
@@ -88,7 +88,7 @@
     '</div>',
     '<script>',
     '(function(){',
-    'var FLAG="xy-offline-probe-ok",BOUNCES="xy-offline-bounces",DIAG="xy-offline-diag",MAX_BOUNCES=2;',
+    'var FLAG="__APP_SHORT__-offline-probe-ok",BOUNCES="__APP_SHORT__-offline-bounces",DIAG="__APP_SHORT__-offline-diag",MAX_BOUNCES=2;',
     'var PROBE_MS=8000,HINT_MS=15000,STUCK_MS=20000,FAST_MS=2000;',
     'function store(get){return{get:function(k){try{return get().getItem(k)}catch(_){return null}},set:function(k,v){try{get().setItem(k,v)}catch(_){}},del:function(k){try{get().removeItem(k)}catch(_){}}}}',
     'var ss=store(function(){return sessionStorage}),ls=store(function(){return localStorage});',
@@ -96,7 +96,7 @@
     'var OFFLINE_HINT="This device is offline. Turn on Wi-Fi or cellular data \\u2014 this page reconnects by itself.";',
     '/* Probes refused within FAST_MS, twice in a row while online: the host is reachable but the connection is rejected, most often because this device does not trust the server certificate (a stopped server fails just as fast, hence "most likely"). An iPhone in desktop mode reports "Macintosh". */',
     'var ua=navigator.userAgent||"",IOS=/iPhone|iPad|iPod/.test(ua)||(/Macintosh/.test(ua)&&navigator.maxTouchPoints>1);',
-    'var CERT_HINT="The connection is refused right away. If Tailscale or another VPN is off, turn it on. If it is on and the server is running, this device most likely does not trust the server\\u2019s certificate: "+(IOS?"Settings \\u2192 General \\u2192 About \\u2192 Certificate Trust Settings \\u2192 turn on full trust for \\u201cmkcert\\u201d (or \\u201cxylocopa\\u201d). Then reopen this app, or restart the device if it still fails.":"install the server\\u2019s CA certificate as a trusted root, then reopen this app.");',
+    'var CERT_HINT="The connection is refused right away. If Tailscale or another VPN is off, turn it on. If it is on and the server is running, this device most likely does not trust the server\\u2019s certificate: "+(IOS?"Settings \\u2192 General \\u2192 About \\u2192 Certificate Trust Settings \\u2192 turn on full trust for \\u201cmkcert\\u201d (or "+__APP_NAMES__.map(function(n){return"\\u201c"+n.slug+"\\u201d"}).join(" or ")+"). Then reopen this app, or restart the device if it still fails.":"install the server\\u2019s CA certificate as a trusted root, then reopen this app.");',
     '/* state: "" = probing, "leaving" = reload in flight, "resetting" = wiping the worker. */',
     'var delay=1000,timer=null,current=null,currentOk=null,seq=0,wd=0,state="",started=Date.now(),fastStreak=0;',
     'function say(t){msg.textContent=t}',

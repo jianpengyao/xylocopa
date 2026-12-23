@@ -8,6 +8,7 @@ import { runtimeCaching } from './sw-runtime-caching.js'
 import { backendPort } from './backend-port.js'
 import { proxyBypass, redactUrl } from './proxy-bypass.js'
 import scalablePx from './postcss-scalable-px.js'
+import { APP_NAME, APP_PORTS, APP_REPO, fillBrand } from './src/lib/brand.js'
 
 // Load self-signed certs for HTTPS (needed for microphone access over LAN)
 const certsDir = path.resolve(__dirname, '../certs')
@@ -21,14 +22,18 @@ const httpsConfig = fs.existsSync(path.join(certsDir, 'selfsigned.key'))
 // tagged releases on a public CDN; pin to the current version so each
 // release immutably points at its own icons.
 const pkg = JSON.parse(fs.readFileSync(path.join(__dirname, 'package.json'), 'utf8'))
-const ICON_BASE = `https://cdn.jsdelivr.net/gh/jianpengyao/xylocopa@v${pkg.version}/frontend/public`
+const ICON_BASE = `https://cdn.jsdelivr.net/gh/${APP_REPO}@v${pkg.version}/frontend/public`
 
 const BACKEND = `127.0.0.1:${backendPort(path.resolve(__dirname, '../.env'))}`
+
+// Service-worker files in public/. They can't import the name, so it is filled in here.
+const SW_FILES = ['push-handler.js', 'sw-navigation.js']
+const swFile = (name) => fillBrand(fs.readFileSync(path.join(__dirname, 'public', name), 'utf8'))
 
 // https://vite.dev/config/
 export default defineConfig({
   plugins: [
-    // Inject __APP_VERSION__ and __BUILD_HASH__ placeholders in index.html.
+    // Inject __APP_VERSION__, __BUILD_HASH__ and the name (fillBrand) in index.html.
     // APP_VERSION: apple-touch-icon CDN URL.
     // BUILD_HASH: auto cache-bust — every build produces a new hash so
     // clients clear their stale SW without a manual version bump.
@@ -40,9 +45,24 @@ export default defineConfig({
           const entry = Object.keys(ctx.bundle).find(k => k.startsWith('assets/index-') && k.endsWith('.js'));
           if (entry) buildHash = entry.replace(/^assets\/index-|\.js$/g, '');
         }
-        return html
+        return fillBrand(html)
           .replace(/__APP_VERSION__/g, pkg.version)
           .replace(/__BUILD_HASH__/g, buildHash)
+      },
+    },
+    // A file emitted into the bundle replaces the copy of the one in public/.
+    {
+      name: 'brand-in-sw-files',
+      generateBundle() {
+        for (const fileName of SW_FILES) this.emitFile({ type: 'asset', fileName, source: swFile(fileName) })
+      },
+      configureServer(server) {
+        for (const name of SW_FILES) {
+          server.middlewares.use(`/${name}`, (req, res) => {
+            res.writeHead(200, { 'Content-Type': 'text/javascript' })
+            res.end(swFile(name))
+          })
+        }
       },
     },
     // Vite's built-in htmlFallbackMiddleware rewrites ALL 404s to
@@ -93,7 +113,7 @@ export default defineConfig({
         const distDir = path.resolve(server.config.root, server.config.build.outDir)
         const REBUILDING_HTML = '<!doctype html><meta charset="utf-8">' +
           '<meta name="viewport" content="width=device-width, initial-scale=1">' +
-          '<title>Xylocopa</title><style>:root{color-scheme:light dark}' +
+          `<title>${APP_NAME}</title><style>:root{color-scheme:light dark}` +
           'body{font:15px -apple-system,BlinkMacSystemFont,sans-serif;text-align:center;margin-top:40vh}</style>' +
           '<p>Updating\u2026 reloading in a moment.</p>' +
           '<script>setTimeout(function(){location.reload()},2000)</script>'
@@ -226,8 +246,8 @@ export default defineConfig({
         runtimeCaching,
       },
       manifest: {
-        name: 'Xylocopa',
-        short_name: 'Xylocopa',
+        name: APP_NAME,
+        short_name: APP_NAME,
         description: 'Multi-agent Claude Code dashboard',
         theme_color: '#06b6d4',
         background_color: '#0a0a0a',
@@ -254,7 +274,7 @@ export default defineConfig({
     },
     https: httpsConfig,
     host: '0.0.0.0',
-    port: 3000,
+    port: APP_PORTS.page,
     // Vite's built-in CORS middleware answers /api OPTIONS preflights itself
     // (and its default origin allowlist rejects the "null" origin sandboxed
     // preview iframes send), so requests never reach the backend's CORS
@@ -263,7 +283,7 @@ export default defineConfig({
     hmr: {
       // Explicit HMR config stabilises the WebSocket on mobile with self-signed certs
       protocol: httpsConfig ? 'wss' : 'ws',
-      port: 3000,
+      port: APP_PORTS.page,
     },
     proxy: {
       // ws:true — port-preview web apps (webapp_present) open WebSockets at
@@ -285,7 +305,7 @@ export default defineConfig({
     // Mirrors `server` but without the HMR block.
     https: httpsConfig,
     host: '0.0.0.0',
-    port: 3000,
+    port: APP_PORTS.page,
     strictPort: true,  // on another port no phone would find it, so rather fail and try again
     cors: false,  // same rationale as `server.cors` above
     proxy: {

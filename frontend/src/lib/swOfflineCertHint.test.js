@@ -2,6 +2,7 @@ import { describe, it, expect, vi, beforeAll, beforeEach, afterEach } from "vite
 /* global process */
 import fs from "node:fs";
 import path from "node:path";
+import { fillBrand } from "./brand";
 
 // The offline page's certificate-trust hint (public/sw-navigation.js).
 // Probes refused within FAST_MS twice in a row — a device that does not
@@ -10,7 +11,7 @@ import path from "node:path";
 // certificate trust. Hanging probes and slow errors keep the VPN text.
 // Same harness as swOfflinePage.test.js: read the page out of the worker,
 // mount its markup into jsdom and run its inline script with fakes.
-const WORKER = fs.readFileSync(path.resolve(process.cwd(), "public/sw-navigation.js"), "utf8");
+const WORKER = fillBrand(fs.readFileSync(path.resolve(process.cwd(), "public/sw-navigation.js"), "utf8"));
 const DIAG = "xy-offline-diag";
 const IPHONE_UA = "Mozilla/5.0 (iPhone; CPU iPhone OS 27_0_1 like Mac OS X) AppleWebKit/605.1.15 (KHTML, like Gecko) Version/27.0.1 Mobile/15E148 Safari/604.1";
 const DESKTOP_MODE_UA = "Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) AppleWebKit/605.1.15 (KHTML, like Gecko) Version/27.0.1 Safari/605.1.15";

@@ -6,7 +6,9 @@
 // only be confusing today). Jobs themselves are the durable record and
 // live in the backend.
 
-const KEY = "xy:attn-chat:v1";
+import { named } from "../../lib/brand";
+
+const KEY = named("attn-chat:v1");
 const CAP = 40;
 
 let counter = 0;

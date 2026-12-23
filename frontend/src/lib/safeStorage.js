@@ -7,9 +7,12 @@
 // transcripts, diverge prefills) were silently dropped.
 //
 // safeSetItem retries after evicting advisory data, largest key first:
-//   - xy:*-cache* persisted detail caches (rebuilt from the backend on use)
+//   - xy:*-cache* persisted detail caches (rebuilt from the backend on use),
+//     also those left from a previous name of the app
 //   - draft:*:attachments chips (files are already uploaded server-side)
 // Real drafts (draft:*) and auth/settings keys are never evicted.
+
+import { NAMES } from "./brand";
 
 function isQuotaError(err) {
   return !!err && (
@@ -21,7 +24,7 @@ function isQuotaError(err) {
 }
 
 const EVICTABLE = [
-  (k) => k.startsWith("xy:") && k.includes("-cache"),
+  (k) => k.includes("-cache") && NAMES.some(({ short }) => k.startsWith(`${short}:`)),
   (k) => k.startsWith("draft:") && k.endsWith(":attachments"),
 ];
 

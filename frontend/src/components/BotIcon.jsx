@@ -1,4 +1,5 @@
 import beeLogo from "../assets/xylocopa-bee.svg";
+import { APP_NAME } from "../lib/brand";
 
 /**
  * Xylocopa bee logo inside a liquid-glass badge (reuses .glass-bar).
@@ -27,7 +28,7 @@ export default function BotIcon({ state = "idle", className = "w-9 h-9" }) {
     >
       <img
         src={beeLogo}
-        alt="Xylocopa"
+        alt={APP_NAME}
         className="relative z-10 w-[78%] h-[78%] object-contain select-none"
         draggable={false}
       />

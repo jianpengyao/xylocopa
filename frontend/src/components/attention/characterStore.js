@@ -6,9 +6,10 @@
 
 import { safeSetItem } from "../../lib/safeStorage";
 import { DEFAULT_CHARACTER, PRESET_CHARACTERS } from "./characters";
+import { named } from "../../lib/brand";
 
-const ACTIVE_KEY = "xy:attn-character:v1";
-const SAVED_KEY = "xy:attn-characters:v1";
+const ACTIVE_KEY = named("attn-character:v1");
+const SAVED_KEY = named("attn-characters:v1");
 const MAX_SAVED = 8;
 
 const subscribers = new Set();

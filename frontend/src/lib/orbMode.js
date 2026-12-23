@@ -8,8 +8,10 @@
 //
 // Default is OFF. Toggled in Monitor > Display.
 
-const STORAGE_KEY = "xy:orb-mode";
-export const ORB_EVENT = "xy:orb-mode-changed";
+import { named } from "./brand";
+
+const STORAGE_KEY = named("orb-mode");
+export const ORB_EVENT = named("orb-mode-changed");
 
 export function getOrbEnabled() {
   try {

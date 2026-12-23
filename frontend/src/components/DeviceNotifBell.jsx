@@ -9,6 +9,7 @@ import {
   setThisDeviceAgentsEnabled,
   syncPushDevice,
 } from "../lib/pushNotifications";
+import { APP_NAME } from "../lib/brand";
 
 function isIOS() {
   const ua = navigator.userAgent || "";
@@ -43,16 +44,16 @@ const TITLES = {
 
 function unsupportedHint() {
   return isIOS()
-    ? "Add Xylocopa to your Home Screen to get notifications"
+    ? `Add ${APP_NAME} to your Home Screen to get notifications`
     : "This browser can't show notifications";
 }
 
 function deniedHint() {
   const blocked = "Notifications are blocked on this device.";
-  if (isIOS()) return `${blocked} Allow them in Settings › Notifications › Xylocopa`;
+  if (isIOS()) return `${blocked} Allow them in Settings › Notifications › ${APP_NAME}`;
   if (isMacSafari()) {
     return isStandalone()
-      ? `${blocked} Allow them in System Settings › Notifications › Xylocopa`
+      ? `${blocked} Allow them in System Settings › Notifications › ${APP_NAME}`
       : `${blocked} Allow them in Safari › Settings › Websites › Notifications`;
   }
   return `${blocked} Allow notifications for this site in your browser's site settings`;
