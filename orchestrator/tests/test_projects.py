@@ -14,7 +14,7 @@ async def test_list_projects_empty(client):
 
 
 @pytest.mark.anyio
-async def test_list_projects_with_data(client, db_engine):
+async def test_list_projects_with_data(client, db_engine, tmp_path):
     """List projects should return projects with stats."""
     from sqlalchemy.orm import sessionmaker
     Session = sessionmaker(bind=db_engine, autoflush=False, expire_on_commit=False)
@@ -22,7 +22,7 @@ async def test_list_projects_with_data(client, db_engine):
     db.add(Project(
         name="proj-alpha",
         display_name="Alpha",
-        path="/tmp/alpha",
+        path=str(tmp_path),
     ))
     db.commit()
     db.close()
@@ -38,31 +38,30 @@ async def test_list_projects_with_data(client, db_engine):
 
 
 @pytest.mark.anyio
-async def test_list_projects_excludes_archived(client, db_engine):
-    """Archived projects should not appear in the list."""
+async def test_list_projects_excludes_archived(client, db_engine, tmp_path):
+    """Archived projects, and those whose folder is gone, should not appear in the list."""
     from sqlalchemy.orm import sessionmaker
     Session = sessionmaker(bind=db_engine, autoflush=False, expire_on_commit=False)
     db = Session()
     db.add(Project(
         name="active-proj",
         display_name="Active",
-        path="/tmp/active",
+        path=str(tmp_path),
         archived=False,
     ))
     db.add(Project(
         name="archived-proj",
         display_name="Archived",
-        path="/tmp/archived",
+        path=str(tmp_path),
         archived=True,
     ))
+    db.add(Project(name="gone-proj", display_name="Gone", path=str(tmp_path / "gone")))
     db.commit()
     db.close()
 
     resp = await client.get("/api/projects")
     assert resp.status_code == 200
-    names = [p["name"] for p in resp.json()]
-    assert "active-proj" in names
-    assert "archived-proj" not in names
+    assert [p["name"] for p in resp.json()] == ["active-proj"]
 
 
 # ---- Model-level project tests ----

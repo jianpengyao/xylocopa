@@ -90,93 +90,19 @@ def test_message_metadata_invalid_json():
 # ---- Endpoint tests ----
 
 @pytest.mark.anyio
-async def test_get_messages_agent_not_found(client):
-    """Getting messages for a non-existent agent should return 404."""
-    resp = await client.get("/api/agents/nonexistent1/messages")
+@pytest.mark.parametrize("part", ["sent", "pre-sent"])
+async def test_display_of_an_unknown_agent(client, part):
+    resp = await client.get(f"/api/agents/nonexistent1/display/{part}")
     assert resp.status_code == 404
 
 
 @pytest.mark.anyio
-async def test_get_messages_empty(client, db_engine):
-    """Agent with no messages should return empty list."""
-    from sqlalchemy.orm import sessionmaker
-    Session = sessionmaker(bind=db_engine, autoflush=False, expire_on_commit=False)
-    db = Session()
-    db.add(Project(name="msg-proj", display_name="MP", path="/tmp/mp"))
-    db.flush()
-    db.add(Agent(id="mmmm11112222", project="msg-proj", name="Msg Agent", status=AgentStatus.IDLE))
-    db.commit()
-    db.close()
-
-    resp = await client.get("/api/agents/mmmm11112222/messages")
+async def test_display_of_an_agent_without_messages(client, sample_agent):
+    resp = await client.get(f"/api/agents/{sample_agent.id}/display/sent")
     assert resp.status_code == 200
-    data = resp.json()
-    assert data["messages"] == []
-    assert data["has_more"] is False
-
-
-@pytest.mark.anyio
-async def test_get_messages_with_data(client, db_engine):
-    """Should return messages for an agent."""
-    from sqlalchemy.orm import sessionmaker
-    from datetime import datetime, timezone, timedelta
-    Session = sessionmaker(bind=db_engine, autoflush=False, expire_on_commit=False)
-    db = Session()
-    db.add(Project(name="msg-proj2", display_name="MP2", path="/tmp/mp2"))
-    db.flush()
-    db.add(Agent(id="msg2agent1111", project="msg-proj2", name="Agent M", status=AgentStatus.IDLE))
-    db.flush()
-    now = datetime.now(timezone.utc)
-    for i in range(3):
-        ts = now + timedelta(seconds=i)
-        db.add(Message(
-            agent_id="msg2agent1111",
-            role=MessageRole.USER if i % 2 == 0 else MessageRole.AGENT,
-            content=f"Message {i}",
-            status=MessageStatus.COMPLETED,
-            created_at=ts,
-            delivered_at=ts,
-        ))
-    db.commit()
-    db.close()
-
-    resp = await client.get("/api/agents/msg2agent1111/messages")
-    assert resp.status_code == 200
-    data = resp.json()
-    assert len(data["messages"]) == 3
-    # Messages should be ordered oldest-first
-    assert data["messages"][0]["content"] == "Message 0"
-    assert data["messages"][2]["content"] == "Message 2"
-
-
-@pytest.mark.anyio
-async def test_get_messages_pagination_limit(client, db_engine):
-    """Requesting with a small limit should paginate."""
-    from sqlalchemy.orm import sessionmaker
-    from datetime import datetime, timezone, timedelta
-    Session = sessionmaker(bind=db_engine, autoflush=False, expire_on_commit=False)
-    db = Session()
-    db.add(Project(name="pag-proj", display_name="PP", path="/tmp/pp"))
-    db.flush()
-    db.add(Agent(id="pagagent1111", project="pag-proj", name="Pag Agent", status=AgentStatus.IDLE))
-    db.flush()
-    now = datetime.now(timezone.utc)
-    for i in range(10):
-        db.add(Message(
-            agent_id="pagagent1111",
-            role=MessageRole.USER,
-            content=f"Msg {i}",
-            status=MessageStatus.COMPLETED,
-            created_at=now + timedelta(seconds=i),
-        ))
-    db.commit()
-    db.close()
-
-    resp = await client.get("/api/agents/pagagent1111/messages?limit=3")
-    assert resp.status_code == 200
-    data = resp.json()
-    assert len(data["messages"]) == 3
-    assert data["has_more"] is True
+    assert resp.json() == {"messages": [], "next_offset": 0, "has_earlier": False, "has_later": False}
+    resp = await client.get(f"/api/agents/{sample_agent.id}/display/pre-sent")
+    assert resp.json() == {"entries": []}
 
 
 @pytest.mark.anyio
@@ -247,10 +173,10 @@ async def test_send_message_idle_tmux_pane_missing_falls_back_to_pending(
 
 
 @pytest.mark.anyio
-async def test_send_message_idle_tmux_recover_pane_and_send_direct(
+async def test_send_message_idle_tmux_recovers_the_pane(
     client, db_engine, monkeypatch
 ):
-    """If old pane is stale but session pane can be recovered, send directly."""
+    """A stale pane is replaced by the one the session runs in. The dispatcher sends."""
     from sqlalchemy.orm import sessionmaker
     Session = sessionmaker(bind=db_engine, autoflush=False, expire_on_commit=False)
     db = Session()
@@ -268,38 +194,26 @@ async def test_send_message_idle_tmux_recover_pane_and_send_direct(
     db.commit()
     db.close()
 
-    sent = {}
+    sent = []
 
     def _verify(pane: str) -> bool:
         return pane == "%222"
-
-    def _send(pane: str, text: str) -> bool:
-        sent["pane"] = pane
-        sent["text"] = text
-        return True
 
     monkeypatch.setattr("agent_dispatcher.verify_tmux_pane", _verify)
     monkeypatch.setattr(
         "agent_dispatcher._detect_tmux_pane_for_session",
         lambda _sid, _path: "%222",
     )
-    monkeypatch.setattr("agent_dispatcher.send_tmux_message", _send)
-    # display_writer.flush_agent uses its own SessionLocal (separate in-memory DB)
-    monkeypatch.setattr("display_writer.flush_agent", lambda _agent_id: None)
+    monkeypatch.setattr("agent_dispatcher.send_tmux_message", lambda *args: sent.append(args))
 
     resp = await client.post(
         "/api/agents/syncmsg22222/messages",
         json={"content": "recover and send"},
     )
     assert resp.status_code == 201
-    payload = resp.json()
-    assert payload["status"] == "SENT"
-    assert sent == {"pane": "%222", "text": "recover and send"}
+    assert resp.json()["status"] == "queued" and sent == []
 
     db = Session()
     agent = db.get(Agent, "syncmsg22222")
     assert agent.tmux_pane == "%222"
-    msg = db.get(Message, payload["id"])
-    assert msg is not None
-    assert msg.status == MessageStatus.SENT
     db.close()

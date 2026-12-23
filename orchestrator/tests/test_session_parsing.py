@@ -199,6 +199,7 @@ def _mock_openai(monkeypatch, response_content=None, raise_exc=None):
     fake_mod = type(sys)("openai")
     fake_mod.OpenAI = FakeClient
     monkeypatch.setitem(sys.modules, "openai", fake_mod)
+    monkeypatch.setenv("OPENAI_API_KEY", "test-key")  # without one it doesn't rerank
 
 
 class TestQueryInsightsAi:
@@ -219,6 +220,15 @@ class TestQueryInsightsAi:
         assert result[0] == candidates[0]   # index 1 → candidates[0]
         assert result[1] == candidates[4]   # index 5 → candidates[4]
         assert result[2] == candidates[9]   # index 10 → candidates[9]
+
+    def test_without_a_key_the_first_ten(self, monkeypatch):
+        from agent_dispatcher import query_insights_ai
+
+        candidates = self._make_candidates(20)
+        monkeypatch.setattr("agent_dispatcher.query_insights", lambda *a, **kw: candidates)
+        _mock_openai(monkeypatch, raise_exc=AssertionError("must not be called"))
+        monkeypatch.delenv("OPENAI_API_KEY")
+        assert query_insights_ai(None, "proj", "fix the bug") == candidates[:10]
 
     def test_empty_candidates_skips_api_call(self, monkeypatch):
         from agent_dispatcher import query_insights_ai

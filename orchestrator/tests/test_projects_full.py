@@ -12,7 +12,7 @@ from schemas import ProjectCreate, ProjectOut, ProjectRename, ProjectWithStats
 # ---------------------------------------------------------------------------
 
 @pytest.mark.anyio
-async def test_list_projects_with_stats(client, db_engine):
+async def test_list_projects_with_stats(client, db_engine, tmp_path):
     """Create project with agents/tasks, verify task_total and agent_total counts."""
     from sqlalchemy.orm import sessionmaker
 
@@ -22,7 +22,7 @@ async def test_list_projects_with_stats(client, db_engine):
     db.add(Project(
         name="stats-proj",
         display_name="Stats Project",
-        path="/tmp/stats-proj",
+        path=str(tmp_path),
     ))
     db.commit()
 
@@ -76,7 +76,7 @@ async def test_list_projects_with_stats(client, db_engine):
 
 
 @pytest.mark.anyio
-async def test_list_projects_sorted_by_name(client, db_engine):
+async def test_list_projects_sorted_by_name(client, db_engine, tmp_path):
     """Multiple projects should be returned in alphabetical order by name."""
     from sqlalchemy.orm import sessionmaker
 
@@ -87,7 +87,7 @@ async def test_list_projects_sorted_by_name(client, db_engine):
         db.add(Project(
             name=name,
             display_name=name.title(),
-            path=f"/tmp/{name}",
+            path=str(tmp_path),
         ))
     db.commit()
     db.close()
@@ -99,7 +99,7 @@ async def test_list_projects_sorted_by_name(client, db_engine):
 
 
 @pytest.mark.anyio
-async def test_list_projects_with_archived_filter(client, db_engine):
+async def test_list_projects_with_archived_filter(client, db_engine, tmp_path):
     """Archived projects should be excluded from the default project list."""
     from sqlalchemy.orm import sessionmaker
 
@@ -109,13 +109,13 @@ async def test_list_projects_with_archived_filter(client, db_engine):
     db.add(Project(
         name="visible-proj",
         display_name="Visible",
-        path="/tmp/visible",
+        path=str(tmp_path),
         archived=False,
     ))
     db.add(Project(
         name="hidden-proj",
         display_name="Hidden",
-        path="/tmp/hidden",
+        path=str(tmp_path),
         archived=True,
     ))
     db.commit()
