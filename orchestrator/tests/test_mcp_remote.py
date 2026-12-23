@@ -462,6 +462,40 @@ def test_signed_out_bridge_session_stays_out(remote_db, fake_http):
     assert len(_bridge_rows(remote_db)) == 1   # no new session minted
 
 
+def test_signed_out_bridge_session_stays_out_when_xylocopa_forgets_it(remote_db, token, monkeypatch):
+    """The real session store: 30 days after a sign-out the next login deletes the
+    row, and the stored token is unknown instead of signed out."""
+    import auth_store
+    from sqlalchemy import text
+    engine = create_engine(f"sqlite:///{remote_db}")
+    db = sessionmaker(bind=engine)()
+
+    def http(method, path, body, token):
+        result = auth_store.authenticate(db, token)
+        return (201, {}, {"ok": True}) if result.ok else (401, {"x-auth-reason": result.reason}, {})
+
+    monkeypatch.setattr(mcp_remote, "_http", http)
+    assert mcp_remote.backend_call("GET", "/api/x")[0] == 201
+    auth_store.revoke_session(db, _bridge_rows(remote_db)[0][0], "user")
+    db.execute(text("UPDATE auth_sessions SET revoked_at = revoked_at - 31 * 86400"))
+    db.commit()
+    auth_store.create_session(db, device_label="phone")
+    assert [label for _, label, _ in _bridge_rows(remote_db)] == ["phone"]
+    for _ in range(2):
+        with pytest.raises(mcp_remote.BridgeError, match="signed out .* or is no longer known .* bridge-reset"):
+            mcp_remote.backend_call("GET", "/api/x")
+    assert [label for _, label, _ in _bridge_rows(remote_db)] == ["phone"]
+
+    assert mcp_remote.main(["bridge-reset"]) == 0
+    assert mcp_remote.backend_call("GET", "/api/x")[0] == 201
+    # One that only expired is still replaced by itself.
+    db.execute(text("UPDATE auth_sessions SET expires_at = expires_at - 100 * 86400"))
+    db.commit()
+    assert mcp_remote.backend_call("GET", "/api/x")[0] == 201
+    db.close()
+    engine.dispose()
+
+
 def test_bridge_reset_signs_out(remote_db, fake_http):
     mcp_remote.backend_call("GET", "/api/x")
     assert mcp_remote.revoke_bridge()

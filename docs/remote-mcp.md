@@ -35,7 +35,9 @@ They go through Xylocopa's own HTTP API on loopback, signed in as a dedicated
 session labelled **Claude Duet (remote MCP)** in the web UI's session list.
 Signing that session out there cuts them off; `mcp_remote.py bridge-reset`
 lets them sign in again. An idle-locked or expired bridge session is replaced
-automatically.
+automatically. Only one that nobody has used for 30 days after it expired needs
+`bridge-reset`, too: Xylocopa has forgotten it by then and can't tell it from one
+that you signed out.
 
 ## Gates on every request
 

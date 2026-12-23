@@ -243,7 +243,8 @@ def backend_call(method: str, path: str, body: dict | None = None):
 
     An idle-locked or expired bridge session is replaced (the old one is
     signed out). A session the user signed out in the web UI stays out:
-    `mcp_remote.py bridge-reset` is the way back.
+    `mcp_remote.py bridge-reset` is the way back. "invalid" means signed out,
+    too: Xylocopa forgets a session 30 days after that (auth_store.purge_stale).
     """
     state = _load_bridge() or _create_bridge_session()
     reason = ""
@@ -252,11 +253,12 @@ def backend_call(method: str, path: str, body: dict | None = None):
         if status != 401:
             return status, data
         reason = headers.get("x-auth-reason", "")
-        if reason == "revoked":
+        if reason in ("revoked", "invalid"):
             raise BridgeError(
-                "The Claude Duet session was signed out in Xylocopa. To allow it "
-                "again, run `mcp_remote.py bridge-reset` on the workstation.")
-        if attempt == 0 and reason in ("idle", "expired", "invalid", "missing"):
+                "The Claude Duet session was signed out in Xylocopa or is no longer "
+                "known there. To allow it again, run `mcp_remote.py bridge-reset` on "
+                "the workstation.")
+        if attempt == 0 and reason in ("idle", "expired", "missing"):
             if reason in ("idle", "expired"):
                 try:
                     revoke_bridge(reason=f"superseded ({reason})")
