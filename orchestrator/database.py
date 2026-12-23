@@ -45,10 +45,10 @@ def get_db():
         db.close()
 
 
-def _table_columns(conn, table_name: str) -> set[str]:
-    """Return the set of column names for a SQLite table."""
+def _table_columns(conn, table_name: str) -> dict[str, str]:
+    """Return the columns of a SQLite table: name -> type."""
     result = conn.execute(text(f"PRAGMA table_info({table_name})"))
-    return {row[1] for row in result}
+    return {row[1]: row[2] for row in result}
 
 
 def init_db():
@@ -255,8 +255,9 @@ def init_db():
             conn.execute(text("ALTER TABLE agents DROP COLUMN priority"))
             conn.commit()
 
+        # The one that tasks have now is an INTEGER, added below
         columns = _table_columns(conn, "tasks")
-        if "priority" in columns and "mode" in columns:
+        if columns.get("priority", "INTEGER") != "INTEGER":
             conn.execute(text("ALTER TABLE tasks DROP COLUMN priority"))
             conn.commit()
 
@@ -374,8 +375,6 @@ def init_db():
             conn.execute(text("ALTER TABLE tasks ADD COLUMN skip_permissions BOOLEAN NOT NULL DEFAULT 1"))
         if "sync_mode" not in task_cols3:
             conn.execute(text("ALTER TABLE tasks ADD COLUMN sync_mode BOOLEAN NOT NULL DEFAULT 0"))
-        if "scheduled_at" not in task_cols3:
-            conn.execute(text("ALTER TABLE tasks ADD COLUMN scheduled_at DATETIME"))
         conn.commit()
 
         # Migrate scheduled_at → notify_at + dispatch_at on tasks

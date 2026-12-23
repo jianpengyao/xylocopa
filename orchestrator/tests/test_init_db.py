@@ -1,5 +1,7 @@
 """init_db(): the message migrations of an old database, and cheap restarts."""
 
+from datetime import datetime
+
 import pytest
 from sqlalchemy import create_engine, event, text
 from sqlalchemy.orm import sessionmaker
@@ -122,3 +124,41 @@ def test_starts_with_a_task_that_has_no_project(db):
     with engine.connect() as conn:
         assert dict(conn.execute(text("SELECT id, project_name FROM tasks")).fetchall()) == {
             "idea": None, "old": "garden", "gone": None}
+
+
+def test_a_restart_changes_nothing(db):
+    """What the user set stays, and no table is changed."""
+    engine, ran = db
+    database.init_db()
+    with database.SessionLocal() as session:
+        session.add_all([Task(id="high", title="Fix the login", priority=1),
+                         Task(id="later", title="Water the plants", notify_at=datetime(2026, 5, 1, 8))])
+        session.commit()
+    ran.clear()
+    database.init_db()
+    with database.SessionLocal() as session:
+        assert session.get(Task, "high").priority == 1
+        assert session.get(Task, "later").notify_at == datetime(2026, 5, 1, 8)
+    assert [s for s in ran if s.startswith("ALTER TABLE")] == []
+
+
+def test_first_task_table_is_migrated(db):
+    """P0/P1/P2 in the column that is now a number, and one time for two purposes."""
+    engine, _ = db
+    with engine.begin() as conn:
+        conn.execute(text(
+            "CREATE TABLE tasks (id VARCHAR(12) PRIMARY KEY, project VARCHAR(100) NOT NULL, "
+            "prompt TEXT NOT NULL, priority VARCHAR(2) NOT NULL, status VARCHAR(11) NOT NULL, "
+            "scheduled_at DATETIME)"))
+        conn.execute(text(
+            "INSERT INTO tasks VALUES ('plan', 'garden', 'Dig', 'P1', 'INBOX', '2026-05-01 08:00:00'), "
+            "('auto', 'garden', 'Sow', 'P2', 'COMPLETED', NULL)"))
+    for _ in range(2):
+        database.init_db()
+        with engine.connect() as conn:
+            assert conn.execute(text(
+                "SELECT id, mode, priority, title, status, notify_at FROM tasks ORDER BY id")).fetchall() == [
+                    ("auto", "AUTO", 0, "Sow", "COMPLETE", None),
+                    ("plan", "PLAN", 0, "Dig", "INBOX", "2026-05-01 08:00:00")]
+            columns = {row[1]: row[2] for row in conn.execute(text("PRAGMA table_info(tasks)"))}
+        assert columns["priority"] == "INTEGER" and "scheduled_at" not in columns
