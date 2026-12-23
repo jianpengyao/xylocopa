@@ -350,6 +350,12 @@ def test_the_innermost_directory_decides(listed, ask, allow, path, decides):
         assert "the user has to agree first" in bash(f"rm -rf {path}")
 
 
+def test_the_innermost_directory_decides_over_ssh(listed):
+    listed("cluster:/vol/theirs", "cluster:/vol")
+    assert bash("ssh cluster 'rm -rf /vol/a/b'") is None
+    assert "# ask user: " in bash("ssh cluster 'rm -rf /vol/theirs/a/b'")
+
+
 # ---- commands that tell the user why ----
 
 @pytest.mark.parametrize("command", [

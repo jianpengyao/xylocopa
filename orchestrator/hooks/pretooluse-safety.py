@@ -294,7 +294,7 @@ class WorkArea:
         if reason:
             self.ask("delete", written, host, reason)
             return None
-        if re.fullmatch(IN_TEMP, target) or any(_two_levels_below(place, d) for d in self.allowed):
+        if re.fullmatch(IN_TEMP, target) or not self._ask_dir(place) and any(_two_levels_below(place, d) for d in self.allowed):
             return None
         return f"it is on another machine. {HOW_TO_ASK}"
 
