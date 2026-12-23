@@ -708,35 +708,31 @@ async def batch_process_tasks(request: Request, db: Session = Depends(get_db)):
     ensure_internal_project(db)
     host_project = INTERNAL_PROJECT_NAME
 
-    prompt = f"""You are a task triage assistant for Xylocopa. Analyze the inbox tasks below, then update each one using the Xylocopa MCP tools.
+    # Tool and parameter names have to match mcp_server.py: it ignores unknown parameters.
+    prompt = f"""Triage the Xylocopa inbox below: make each task clear, give it a project, and start the ones that are ready. The tasks were noted down quickly. Each will be carried out by an agent that sees only the task and the project.
 
-FOR EACH TASK:
-1. **Title**: Rewrite to be clear, specific, and actionable (<80 chars). Keep good titles unchanged.
-2. **Description**: Focus on making the problem definition crystal clear — what is the current behavior, what is the desired outcome, and why it matters. Do NOT add implementation steps or technical solutions — the executing agent will explore the codebase and figure out the approach itself. Preserve existing good content. Keep the original language.
-3. **Project**: If project_name is null, assign the best-matching project. If none fits, leave null.
-4. **Dispatch**: If the task has enough detail AND a project, dispatch it for execution.
+For each task:
+- Title: clear, specific and actionable, under 80 characters. Keep a good title unchanged.
+- Description: what happens now, what should happen instead, and why it matters. Keep a description that already says this unchanged. Otherwise keep its language and every fact the user gave, and copy lines like [Attached file: /path] unchanged, they are how the agent finds the file. Don't add facts the user didn't give, implementation steps or solutions: the agent that carries out the task explores the code and chooses the approach.
+- Project: if project_name is null, take the project that fits best. If none fits, leave it null.
+- Ready: it has a project and enough detail to work on.
 
-AVAILABLE PROJECTS:
+`config` holds what the user has already set for the task. Leave that as it is.
+
+Projects:
 {json.dumps(project_list, ensure_ascii=False, indent=2)}
 
-INBOX TASKS:
-{json.dumps(tasks_data, ensure_ascii=False, indent=2)}
+Inbox:
+{json.dumps(tasks_data, ensure_ascii=False, indent=2, default=str)}
 
-TOOLS TO USE:
-- `mcp__xylocopa__update_task` — update a task's fields. Pass the task id plus the fields you want to change (title, description, project_name, etc.). Preserve every field shown in the task's `config` object verbatim — the task owner already configured those.
-- `mcp__xylocopa__dispatch_task` — queue a task for execution once it has enough detail and a project assigned.
-- `mcp__xylocopa__list_tasks` — inspect the current inbox if you need more context than the data above.
-- `mcp__xylocopa__create_task` — create a new task (use only if you need to split or spawn a task; normal triage does not require this).
-- `mcp__xylocopa__read_session` / `mcp__xylocopa__list_sessions` — optional, for pulling context from prior conversations when a task description references earlier work.
+First show the user what you propose for each task: title, project, whether it is ready, and the full new description where you rewrite it, because it replaces the user's own text. Where a task could mean different things or belong to several projects, ask instead of guessing. Change nothing until the user agrees.
 
-Use the MCP tools listed above; do not attempt other ways to reach the orchestrator.
+Then use the xylocopa MCP tools, and no other way to reach the orchestrator:
+- `mcp__xylocopa__task_update` with task_id and only the fields that change (title, description, project).
+- `mcp__xylocopa__task_dispatch` for each task that is ready. An agent starts on it within seconds.
+- `mcp__xylocopa__session_list` and `mcp__xylocopa__session_read` if a task refers to earlier work, `mcp__xylocopa__task_create` if one has to be split.
 
-INSTRUCTIONS:
-1. First, analyze all tasks and present a summary table of your proposed changes (title, project assignment, ready status)
-2. If anything is ambiguous — unclear intent, multiple possible projects, vague descriptions that could go different directions — ask the user to clarify before proceeding. Don't guess on important decisions.
-3. Ask the user to confirm before applying changes
-4. After confirmation, call `mcp__xylocopa__update_task` for each task that needs updates, then `mcp__xylocopa__dispatch_task` for each task that is ready to execute.
-5. Report a final summary of what was changed and dispatched"""
+At the end, say briefly what you changed and started, and what is still open."""
 
     # Launch via the tmux agent endpoint (no task for the triage agent itself —
     # the individual inbox tasks maintain their own task→agent links when dispatched)
