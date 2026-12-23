@@ -188,6 +188,18 @@ describe("InboxCard description: a draft doesn't replace something newer", () =>
     expect(sent("description")).toEqual(["old text, much longer"]);
   });
 
+  it("asks before the start, too, if the text changed while the user was typing", async () => {
+    await showList({ open: true });
+    await type("old text, longer");
+    task = { ...task, description: "written on the desktop" };
+    await refreshList();
+    confirm.mockReturnValue(false);
+    await act(async () => fireEvent.click(screen.getByTitle("Start task"))); // on a phone the editor keeps the focus
+    expect(confirm).toHaveBeenCalledTimes(1);
+    expect(sent("description")).toEqual([]);
+    expect(dispatchTask).toHaveBeenCalledWith("T1");
+  });
+
   it("doesn't take his own saves for changes from elsewhere when the list is late", async () => {
     vi.useFakeTimers();
     listIsLate = true;

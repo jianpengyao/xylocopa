@@ -179,8 +179,8 @@ export default memo(function InboxCard({ task, selecting, selected, onToggle, on
   // Flush pending description to server immediately
   const flushServerSave = useCallback(async () => {
     clearTimeout(saveTimerRef.current);
-    const { draft } = descRef.current;
-    if (draft.unsaved) await saveDesc(draft.text);
+    const text = descRef.current.draft.settle();
+    if (text !== null) await saveDesc(text);
   }, [saveDesc]);
 
   // Debounced server save (800ms after last keystroke)

@@ -11,7 +11,6 @@ import useDraft from "./useDraft";
  *
  * Returns
  *   text:     what was typed, or null: show `saved`
- *   unsaved:  the server doesn't have it yet
  *   outdated: somebody else changed the server's text after this one was typed:
  *             settle() before saving
  */
@@ -38,7 +37,6 @@ export default function useEditDraft(key, saved) {
 
   return {
     text,
-    unsaved,
     outdated,
     drop,
     setText: (next) => {
