@@ -914,7 +914,7 @@ async def get_backup_status():
 async def trigger_manual_backup():
     """Trigger a manual backup immediately."""
     from backup import do_backup
-    name = do_backup()
+    name = await asyncio.to_thread(do_backup)
     return {"detail": "ok", "name": name}
 
 

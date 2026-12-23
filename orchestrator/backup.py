@@ -9,6 +9,7 @@ import re
 import shutil
 import sqlite3
 import tempfile
+import threading
 import zipfile
 from datetime import datetime, timezone
 
@@ -23,6 +24,9 @@ _rt_max_backups = MAX_BACKUPS
 
 # Event to wake the backup loop early (manual backup / config change)
 _wake_event = asyncio.Event()
+
+# One at a time: both the loop and the user can start one, each in its own thread.
+_copying = threading.Lock()
 
 # With a backup overdue at startup, let the backend settle first (seconds)
 _OVERDUE_DELAY = 300
@@ -92,7 +96,7 @@ async def run_backup_loop():
             wait = _rt_interval_hours * 3600
 
             if _rt_enabled:
-                do_backup()
+                await asyncio.to_thread(do_backup)  # seconds for a large database
         except asyncio.CancelledError:
             logger.info("Backup loop cancelled")
             break
@@ -139,6 +143,11 @@ def _unfinished_folder() -> str:
 
 def do_backup():
     """Perform a single backup. Returns the backup directory name."""
+    with _copying:
+        return _do_backup()
+
+
+def _do_backup():
     ts = datetime.now(timezone.utc).strftime("%Y%m%d_%H%M%S")
     name = f"backup_{ts}"
     backup_subdir = _unfinished_folder()
@@ -268,6 +277,13 @@ def _check_database(path: str):
         raise ValueError(f"The backup has no whole Xylocopa database: {problem}")
 
 
+def _keep_present_state(name: str):
+    with _copying:
+        unfinished = _unfinished_folder()
+        _copy_state(unfinished)
+        os.rename(unfinished, os.path.join(BACKUP_DIR, name))
+
+
 async def restore_backup(name: str):
     """Restore database and registry from a backup snapshot.
 
@@ -287,9 +303,7 @@ async def restore_backup(name: str):
     # Without pruning, which could remove the backup that is wanted
     ts = datetime.now(timezone.utc).strftime("%Y%m%d_%H%M%S")
     before = f"backup_{ts}_before_restore"
-    unfinished = _unfinished_folder()
-    _copy_state(unfinished)
-    os.rename(unfinished, os.path.join(BACKUP_DIR, before))
+    await asyncio.to_thread(_keep_present_state, before)
 
     restored = []
 

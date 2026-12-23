@@ -5,6 +5,7 @@ import contextlib
 import os
 import shutil
 import sqlite3
+import threading
 
 import pytest
 from sqlalchemy import create_engine
@@ -179,3 +180,24 @@ async def test_a_backup_that_was_broken_off_doesnt_count(client, state, monkeypa
 async def test_two_backups_in_the_same_second(client, state):
     for _ in range(2):
         assert (await client.post("/api/system/backup")).status_code == 200
+
+
+@pytest.mark.anyio
+async def test_the_server_answers_during_a_backup(client, state, monkeypatch):
+    """A copy of a large database takes seconds. A second backup waits for the first."""
+    copy, started, go_on = backup._copy_database, threading.Event(), threading.Event()
+
+    def slow_copy(source, dest):
+        started.set()
+        assert go_on.wait(20)
+        copy(source, dest)
+
+    monkeypatch.setattr(backup, "_copy_database", slow_copy)
+    first = asyncio.create_task(client.post("/api/system/backup"))
+    await asyncio.wait_for(asyncio.to_thread(started.wait), 10)
+    assert (await client.get("/api/system/backup")).json()["backup_count"] == 0
+    second = asyncio.create_task(client.post("/api/system/backup"))
+    go_on.set()
+    names = [(await task).json()["name"] for task in (first, second)]
+    assert all(name.startswith("backup_") for name in names)
+    assert state.folders() == sorted(set(names))  # nothing unfinished
