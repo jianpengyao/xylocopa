@@ -1,10 +1,9 @@
 """TaskStateMachine — centralised status transitions with validation and timestamps."""
 
 import logging
-from datetime import datetime, timezone
 
 from models import Task, TaskStatus
-from task_state_machine import VALID_TRANSITIONS, InvalidTransitionError, can_transition
+from task_state_machine import InvalidTransitionError, can_transition
 from utils import utcnow as _utcnow
 
 logger = logging.getLogger("orchestrator.task_state")

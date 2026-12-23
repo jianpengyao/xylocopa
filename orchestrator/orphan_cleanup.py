@@ -259,7 +259,7 @@ def scan_stale_agents(db: SASession, *, max_age_days: int = STALE_AGENT_DAYS) ->
 
     Returns scan result with agent IDs and subagent counts.
     """
-    from models import Agent, AgentStatus, Message, StarredSession
+    from models import Agent, AgentStatus, StarredSession
 
     cutoff = datetime.now(timezone.utc).replace(tzinfo=None) - timedelta(days=max_age_days)
 
@@ -355,7 +355,7 @@ def delete_stale_agents(db: SASession, scan_result: dict) -> dict:
     Also cleans up orphan subagents whose parents no longer exist.
     """
     from models import Agent, Message, Task
-    from session_cache import cleanup_source_session, evict_session
+    from session_cache import cleanup_source_session
 
     deleted_agents = 0
     deleted_subagents = 0

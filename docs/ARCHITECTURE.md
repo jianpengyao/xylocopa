@@ -96,8 +96,6 @@ deduplicates by message id). Public API:
 - `rebuild_agent` (line 286), reset `display_seq`, truncate, re-flush all
   (used after compact)
 - `delete_agent` (line 319), remove the file
-- `startup_rebuild_all` (line 330), rebuild for all active agents on server
-  start
 
 ### Layer 4, WebUI
 

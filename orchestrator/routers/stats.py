@@ -4,11 +4,10 @@ import logging
 from datetime import datetime, timedelta, timezone
 
 from fastapi import APIRouter, Depends, Query
-from sqlalchemy import func
 from sqlalchemy.orm import Session
 
 from database import get_db
-from models import Agent, SessionViewEvent
+from models import SessionViewEvent
 
 logger = logging.getLogger(__name__)
 

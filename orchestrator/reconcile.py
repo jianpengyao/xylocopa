@@ -54,7 +54,7 @@ if __package__ in (None, ""):
     sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 
 from config import CLAUDE_HOME, PROJECT_CONFIGS_PATH, PROJECTS_DIR
-from database import SessionLocal, engine
+from database import SessionLocal
 from models import Agent, AssetMark, AssetRef, Message, Project, StarredSession, Task
 from orphan_cleanup import scan_orphans, scan_stale_agents
 from route_helpers import is_managed_tmux_session, tmux_session_to_agent_prefix

@@ -2,7 +2,6 @@
 
 import hashlib
 import logging
-from typing import BinaryIO
 
 logger = logging.getLogger("orchestrator.dropbox.hashing")
 

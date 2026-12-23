@@ -5,7 +5,6 @@ import json
 import logging
 import os
 import re
-import threading
 import uuid as _uuid
 
 from datetime import datetime, timedelta, timezone
@@ -16,7 +15,7 @@ from sqlalchemy.orm import Session
 
 from config import CC_MODEL, OPENAI_API_KEY, VALID_MODELS
 from database import get_db
-from models import Agent, AgentMode, AgentStatus, Message, MessageRole, MessageStatus, Project, Task, TaskStatus
+from models import Agent, AgentMode, AgentStatus, Message, MessageStatus, Project, Task, TaskStatus
 from project_programs import require_allowed
 from schemas import AttemptAgentOut, MessageOut, TaskCancelOut, TaskCreate, TaskDetailOut, TaskOut, TaskUpdate
 from task_state_machine import can_transition, InvalidTransitionError

@@ -2,26 +2,23 @@
 
 import asyncio
 import ipaddress
-import json
 import logging
 import os
 import re
 import time
 from collections import defaultdict, deque
-from datetime import datetime, timezone
 
 import base64
 import uuid
 
 from fastapi import APIRouter, Depends, HTTPException, Request
 from fastapi.responses import FileResponse, HTMLResponse, Response, StreamingResponse
-from sqlalchemy import func
 from sqlalchemy.orm import Session
 
 from config import BACKUP_DIR, CLAUDE_HOME, DB_PATH, LOG_DIR, UPLOADS_DIR
 from plat import platform as _platform
 from database import SessionLocal, get_db
-from models import Agent, AgentStatus, Message, Project, SystemConfig, Task, TaskStatus
+from models import Agent, Project, SystemConfig
 from schemas import HealthResponse
 from route_helpers import IMPORT_CHECK_TIMEOUT as _IMPORT_CHECK_TIMEOUT, API_REQUEST_TIMEOUT as _API_REQUEST_TIMEOUT
 
@@ -1395,11 +1392,11 @@ async def mem_introspect(request: Request, collect: int = 0):
     try:
         ad = request.app.state.agent_dispatcher
         for attr in ("_sync_tasks", "_sync_wake", "_sync_manual_wake",
-                     "_sync_locks", "_sync_contexts", "_generation_ids",
+                     "_sync_locks", "_sync_contexts",
                      "_generating_agents", "_promote_ack_pending",
                      "_promote_ack_by_agent", "_launch_tasks",
                      "_launching_panes", "_launch_session_futures",
-                     "_stale_session_retries", "_idle_no_pane_retries",
+                     "_idle_no_pane_retries",
                      "_known_subagents"):
             v = getattr(ad, attr, None)
             if v is not None:

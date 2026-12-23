@@ -42,12 +42,6 @@ def content_likely_has_video(content: str) -> bool:
     return any(ext in lower for ext in _VIDEO_EXT_BYTES)
 
 
-def is_video_file(path: str) -> bool:
-    """Check if path has a video extension."""
-    _, ext = os.path.splitext(path)
-    return ext.lower() in VIDEO_EXTS
-
-
 def thumb_path_for(video_path: str) -> str:
     """Return the thumbnail path for a given video file."""
     return video_path + ".thumb.jpg"

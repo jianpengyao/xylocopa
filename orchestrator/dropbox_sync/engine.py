@@ -18,9 +18,7 @@ from config import DROPBOX_APP_KEY, DROPBOX_RELAY_URL, DROPBOX_SYNC_DIR, DROPBOX
 from .auth import (
     DropboxTokenProvider,
     LinkFlow,
-    NotLinkedError,
     TokenStore,
-    unlink as auth_unlink,
 )
 from .client import (
     SMALL_FILE_LIMIT,
@@ -303,7 +301,6 @@ def reset_for_tests(sync_dir: str) -> None:
     config.DROPBOX_SYNC_DIR = sync_dir
     # Re-import into our own namespace
     global DROPBOX_SYNC_DIR
-    import importlib
     # just update the local reference
     globals()["DROPBOX_SYNC_DIR"] = sync_dir
 
@@ -664,7 +661,6 @@ def get_status() -> dict:
 
     state = get_state()
     last_run = state.run_last()
-    current_run_db = state.run_current()
 
     # Build current run from in-memory progress
     current_run = None
@@ -698,9 +694,6 @@ def get_status() -> dict:
         ps = sync_stats.get(pname, {})
         folders_raw = p.get("dropbox_folders")
         folders = json.loads(folders_raw) if folders_raw else None
-
-        # Count pending prune (files in state that no longer exist on disk)
-        files_in_state = state.count_files(pname)
 
         projects_list.append({
             "name": pname,

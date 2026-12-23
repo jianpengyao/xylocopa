@@ -20,29 +20,25 @@ from fastapi import APIRouter, Depends, HTTPException, Query, Request
 from sqlalchemy import case, func, update, text
 from sqlalchemy.orm import Session
 
-from config import CC_MODEL, CLAUDE_HOME, PROJECT_CONFIGS_PATH, SUMMARY_MODEL, VALID_MODELS
+from config import CC_MODEL, PROJECT_CONFIGS_PATH, SUMMARY_MODEL
 from database import SessionLocal, get_db
 from models import (
     Agent, AgentInsightSuggestion, AgentStatus, Base, Message, MessageRole,
-    MessageStatus, Project, StarredSession, Task, TaskStatus, WebApp,
+    Project, StarredSession, Task, TaskStatus, WebApp,
 )
-from agent_dispatcher import ACTIVE_STATUSES, TERMINAL_STATUSES
+from agent_dispatcher import ACTIVE_STATUSES
 from project_scaffolder import link_out_of_project
 from registry import read_registry, write_registry
 from schemas import (
-    AgentBrief, AgentInsightSuggestionOut, AgentOut, MessageOut,
-    ProgramsAllow, ProjectCreate, ProjectOut, ProjectRename, ProjectWithStats,
-    SessionSummary, TaskOut,
+    AgentBrief, ProgramsAllow, ProjectCreate, ProjectOut, ProjectRename, ProjectWithStats,
+    SessionSummary,
 )
 from task_state import COMPLETED_STATES
 from route_helpers import (
-    resolve_project_path, check_project_capacity, compute_successor_id,
-    enrich_agent_briefs, get_project_or_404,
-    API_REQUEST_TIMEOUT, SUBPROCESS_STRIP_VARS,
-    subprocess_clean_env, graceful_kill_tmux,
-    graceful_kill_tmux_agent, tmux_session_candidates,
+    resolve_project_path, enrich_agent_briefs, get_project_or_404,
+    subprocess_clean_env, tmux_session_candidates,
 )
-from utils import utcnow as _utcnow, is_interrupt_message
+from utils import is_interrupt_message
 
 logger = logging.getLogger("orchestrator")
 

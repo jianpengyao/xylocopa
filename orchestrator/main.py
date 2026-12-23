@@ -21,9 +21,9 @@ from sqlalchemy.exc import SQLAlchemyError
 from sqlalchemy.orm import Session
 
 from config import BACKEND_HOST, CORS_ORIGINS, PORT, PROJECT_CONFIGS_PATH, CC_MODEL, VALID_MODELS, XY_ALLOWED_HOSTS
-from database import SessionLocal, get_db, init_db
+from database import SessionLocal, init_db
 from log_config import LOG_DIR, setup_logging
-from models import Agent, Project, Task, TaskStatus, AgentStatus
+from models import Project, Task, TaskStatus, AgentStatus
 from auth import (auth_disabled, auth_error_response, get_password_hash, is_loopback, normalize_ip,
                   sync_disable_auth_from_env_file)
 import auth_store

@@ -23,7 +23,6 @@ Functions:
     pre_sent_list / pre_sent_get — read helpers (in-memory)
     rebuild_agent          — rebuild the display file, preserving _pre_sent entries
     delete_agent           — remove the display file
-    startup_rebuild_all    — rebuild all active agents on server startup
 """
 
 import asyncio
@@ -39,7 +38,7 @@ from sqlalchemy import func, text
 
 from config import DISPLAY_DIR
 from database import SessionLocal
-from models import Agent, AgentStatus, Message, MessageRole, MessageStatus
+from models import Agent, Message, MessageRole
 
 logger = logging.getLogger("orchestrator.display_writer")
 
@@ -58,8 +57,7 @@ logger = logging.getLogger("orchestrator.display_writer")
 # writes).
 #
 # The index is built lazily per agent on first access (see
-# `_ensure_index_loaded`) or eagerly during `rebuild_agent` /
-# `startup_rebuild_all`.
+# `_ensure_index_loaded`) or eagerly during `rebuild_agent`.
 _pre_sent_index: dict[str, dict[str, dict]] = {}
 _pre_sent_index_ready: set[str] = set()
 _pre_sent_lock = threading.Lock()
@@ -188,38 +186,6 @@ def _serialize_message(msg: Message, seq: int, replace: bool = False) -> str:
     if replace:
         obj["_replace"] = True
 
-    return json.dumps(obj, separators=(",", ":"))
-
-
-def _serialize_queued(msg: Message, replace: bool = False) -> str:
-    """Serialize a pre-sent (queued) Message as a `_queued` JSONL line.
-
-    No `seq` field — queued entries are not part of the main partition.
-    Carries the same fields the frontend's queued-bubble render consumes
-    from the DB fallback MessageOut: id, role, content, status, source,
-    metadata, created_at, scheduled_at, delivered_at (null), tool_use_id,
-    kind.
-    """
-    role_val, content, metadata = _prepare_display_fields(msg)
-    tool_use_id = getattr(msg, "_resolved_tool_use_id", None)
-
-    obj = {
-        "id": msg.id,
-        "_queued": True,
-        "role": role_val,
-        "kind": msg.kind if hasattr(msg, "kind") else None,
-        "content": content,
-        "source": msg.source,
-        "status": msg.status.value if msg.status else None,
-        "metadata": metadata,
-        "tool_use_id": tool_use_id,
-        "created_at": msg.created_at.isoformat() if msg.created_at else None,
-        "scheduled_at": msg.scheduled_at.isoformat() if msg.scheduled_at else None,
-        "completed_at": msg.completed_at.isoformat() if msg.completed_at else None,
-        "delivered_at": msg.delivered_at.isoformat() if msg.delivered_at else None,
-    }
-    if replace:
-        obj["_replace"] = True
     return json.dumps(obj, separators=(",", ":"))
 
 
@@ -948,46 +914,3 @@ def delete_agent(agent_id: str):
     with _pre_sent_lock:
         _pre_sent_index.pop(agent_id, None)
         _pre_sent_index_ready.discard(agent_id)
-
-
-def startup_rebuild_all():
-    """On server startup, rebuild display files for all active agents.
-
-    Query agents WHERE status NOT IN ('STOPPED', 'ERROR'), rebuild each.
-    After rebuild, ensure every active agent's pre-sent index is
-    initialised (read-only scan is cheap for any agent the rebuild step
-    already loaded).
-    """
-    db = SessionLocal()
-    try:
-        agents = (
-            db.query(Agent.id)
-            .filter(Agent.status.notin_([AgentStatus.STOPPED, AgentStatus.ERROR]))
-            .all()
-        )
-    finally:
-        db.close()
-
-    if not agents:
-        logger.info("No active agents — skipping display file rebuild")
-        return
-
-    logger.info("Rebuilding display files for %d active agents", len(agents))
-    for (aid,) in agents:
-        try:
-            rebuild_agent(aid)
-        except Exception:
-            logger.exception("Failed to rebuild display file for agent %s", aid[:8])
-
-    # Safety net: for agents whose rebuild failed or was skipped, still
-    # load the pre-sent index so the reader endpoint serves a correct
-    # queued partition on first request.
-    for (aid,) in agents:
-        try:
-            _ensure_index_loaded(aid)
-        except Exception:
-            logger.exception(
-                "Failed to load pre_sent index for agent %s", aid[:8]
-            )
-
-    logger.info("Display file rebuild complete")

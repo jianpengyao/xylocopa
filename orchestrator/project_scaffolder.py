@@ -567,55 +567,6 @@ def scaffold_project(project_name: str, project_path: str,
     return result
 
 
-def trim_existing_claude(project_name: str, project_path: str) -> bool:
-    """Trim an existing scaffolded CLAUDE.md that is over MAX_CLAUDE_LINES.
-
-    Extracts the ## Project-Specific Rules section, and if it's too long,
-    moves it to README.md and replaces with a pointer.
-
-    Returns True if trimmed.
-    """
-    claude_path = os.path.join(project_path, "CLAUDE.md")
-    if not os.path.isfile(claude_path):
-        return False
-
-    try:
-        with open(claude_path, "r", encoding="utf-8", errors="replace") as f:
-            text = f.read()
-    except OSError:
-        return False
-
-    lines = text.split("\n")
-    if len(lines) <= MAX_CLAUDE_LINES:
-        return False
-
-    # Find the ## Project-Specific Rules section
-    m = re.search(r"^## Project-Specific Rules\s*\n", text, re.MULTILINE)
-    if not m:
-        return False
-
-    before = text[:m.end()]
-    overflow = text[m.end():].strip()
-
-    if not overflow:
-        return False
-
-    # Move overflow to README.md
-    _overflow_to_readme(project_path, project_name, overflow)
-
-    # Replace in CLAUDE.md
-    trimmed = before + "See README.md for detailed project documentation.\n"
-    try:
-        with open(claude_path, "w", encoding="utf-8") as f:
-            f.write(trimmed)
-        logger.info("Trimmed CLAUDE.md for '%s': %d -> %d lines",
-                     project_name, len(lines), len(trimmed.split("\n")))
-        return True
-    except OSError as e:
-        logger.error("Failed to trim CLAUDE.md for '%s': %s", project_name, e)
-        return False
-
-
 def backfill_all_projects(registry_path: str) -> list[dict]:
     """Backfill CLAUDE.md and PROGRESS.md for all projects in the registry.
 

@@ -22,7 +22,7 @@ import json
 import logging
 import subprocess
 
-from models import Agent, AgentStatus, AttentionJob, Task, TaskStatus
+from models import Agent, AgentStatus, Task, TaskStatus
 from utils import utcnow as _utcnow
 from attention.registry import Action, register_action
 
@@ -363,7 +363,3 @@ def _dispatcher():
         return getattr(main.app.state, "agent_dispatcher", None)
     except Exception:
         return None
-
-
-def resolve_job(db, job_id: str) -> AttentionJob | None:
-    return db.get(AttentionJob, job_id)

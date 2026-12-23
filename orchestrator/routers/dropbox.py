@@ -214,7 +214,7 @@ async def link_complete(request: Request):
     if not code:
         raise HTTPException(status_code=400, detail="Missing code")
 
-    from dropbox_sync.engine import get_link_flow, refresh_account_info
+    from dropbox_sync.engine import get_link_flow
     from dropbox_sync.auth import LinkStateError, LinkError
 
     flow = get_link_flow()
@@ -275,7 +275,7 @@ async def dropbox_callback(request: Request):
         code = params.get("code")
         state = params.get("state")
 
-        from dropbox_sync.engine import get_link_flow, refresh_account_info, _emit
+        from dropbox_sync.engine import get_link_flow
         from dropbox_sync.auth import LinkStateError, LinkError
 
         flow = get_link_flow()

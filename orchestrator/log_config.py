@@ -104,15 +104,6 @@ def setup_logging():
                  _LOG_MAX_BYTES // (1024 * 1024), _LOG_BACKUP_COUNT + 1)
 
 
-def save_worker_log(task_id: str, log_content: str):
-    """Persist a worker's stream log to the logs volume."""
-    worker_log_dir = os.path.join(LOG_DIR, "workers")
-    os.makedirs(worker_log_dir, exist_ok=True)
-    path = os.path.join(worker_log_dir, f"worker-{task_id}.json")
-    with open(path, "w") as f:
-        f.write(log_content)
-
-
 def get_recent_logs(level: str = "", limit: int = 100) -> list[str]:
     """Read recent log lines from the orchestrator log file, optionally filtered by level.
 

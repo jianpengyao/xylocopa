@@ -7,26 +7,24 @@ import os
 import re
 import subprocess
 import tempfile
-import threading
 import time
 import time as _time
-from datetime import datetime, timedelta, timezone
+from datetime import datetime, timezone
 
 from pydantic import BaseModel
 from fastapi import APIRouter, Depends, HTTPException, Query, Request
-from sqlalchemy import case, func, or_
+from sqlalchemy import func, or_
 from sqlalchemy.exc import IntegrityError
 from sqlalchemy.orm import Session
 
 import card_text
 import hook_auth
-from config import CC_MODEL, CLAUDE_HOME, DISPLAY_DIR, PORT, VALID_MODELS
-from database import SessionLocal, get_db
+from config import CC_MODEL, DISPLAY_DIR, PORT, VALID_MODELS
+from database import get_db
 from models import (
     Agent, AgentInsightSuggestion, AgentMode, AgentStatus,
     Message, MessageRole, MessageStatus, Project, Task, TaskStatus,
 )
-from agent_dispatcher import ACTIVE_STATUSES, ALIVE_STATUSES, TERMINAL_STATUSES
 from plat import platform as _platform
 from outside_changes import HOOK_ARGUMENTS
 from project_programs import AGENT_SETTINGS, require_allowed
@@ -44,15 +42,15 @@ from route_helpers import (
     get_agent_or_404, get_project_or_404,
     generate_worktree_name_local, graceful_kill_tmux,
     graceful_kill_tmux_agent,
-    subprocess_clean_env, tmux_launch_sem,
+    tmux_launch_sem,
     tmux_session_candidates, tmux_session_name,
     TMUX_CMD_TIMEOUT,
     TUI_STARTUP_TIMEOUT, TUI_SETTLE_DELAY,
     MAX_STARTING_AGENTS,
-    IMPORT_CHECK_TIMEOUT, SUBPROCESS_STRIP_VARS,
+    IMPORT_CHECK_TIMEOUT,
 )
-from utils import utcnow as _utcnow, is_interrupt_message
-from task_state_machine import can_transition, InvalidTransitionError
+from utils import utcnow as _utcnow
+from task_state_machine import can_transition
 from task_state import TaskStateMachine
 from websocket import emit_task_update, emit_agent_update
 
@@ -871,7 +869,6 @@ async def _launch_tmux_background(
         send_tmux_message,
     )
     from database import SessionLocal
-    from websocket import emit_agent_update
 
     def _mark_error(reason: str):
         """End the agent as ERROR. Claude goes, too: it may have the prompt
@@ -1325,8 +1322,6 @@ async def adopt_unlinked_session(
     Body: {"project": "project-name"}
     Optional: {"agent_id": "existing-agent-id"} to bind to existing agent.
     """
-    import secrets
-    from session_cache import session_source_dir
 
     udir = _get_unlinked_dir()
     info_path = os.path.join(udir, f"{file_key}.json")
@@ -1479,7 +1474,6 @@ async def convert_and_adopt_unlinked_session(
     file_key is "rejected-<sid_prefix>" — the JSON content carries the
     full session_id used everywhere downstream.
     """
-    import secrets
     import asyncio as _asyncio
     from agent_dispatcher import _find_claude_pid_for_session, _terminate_pid
     from route_helpers import create_tmux_claude_session, tmux_session_name
@@ -2193,7 +2187,7 @@ async def get_agent_suggestions(agent_id: str, status: str = "pending",
 
     status: "pending" (default), "accepted", "rejected", or "processed" (accepted+rejected).
     """
-    agent = get_agent_or_404(db, agent_id)
+    get_agent_or_404(db, agent_id)
     q = db.query(AgentInsightSuggestion).filter(
         AgentInsightSuggestion.agent_id == agent_id,
     )
@@ -2219,7 +2213,6 @@ async def apply_agent_suggestions(agent_id: str, body: _ApplySuggestionsBody,
     project = get_project_or_404(db, agent.project)
 
     accepted_ids = {item["id"] for item in body.accepted}
-    edits = {item["id"]: item.get("edited_content") for item in body.accepted}
 
     # Build PROGRESS.md section from accepted suggestions
     accepted_contents = []
@@ -2380,7 +2373,6 @@ async def permanently_delete_agent(agent_id: str, request: Request, db: Session 
     if ad:
         ad._cancel_sync_task(agent.id)
         ad._cancel_launch_task(agent.id)
-        ad._stale_session_retries.pop(agent.id, None)
         ad._known_subagents.pop(agent.id, None)
 
     # 1. Collect all agents to delete (parent + subagents cascade)
@@ -2496,11 +2488,7 @@ async def resume_agent(agent_id: str, request: Request, db: Session = Depends(ge
         if agent.status not in (AgentStatus.STOPPED, AgentStatus.ERROR):
             raise HTTPException(status_code=400, detail="Agent is already running")
 
-    # Clear stale session retry counter so resumed agents get
-    # full retry budget for session recovery
     ad = getattr(request.app.state, "agent_dispatcher", None)
-    if ad:
-        ad._stale_session_retries.pop(agent.id, None)
 
     # Resume implicitly discards the prior stop-cycle's insight suggestions.
     # The next stop will regenerate from the full conversation (which now
@@ -2743,7 +2731,7 @@ async def get_agent_display_sent(
     updates and delivery-status patches; `_deleted` tombstones drop the
     entry entirely.
     """
-    agent = get_agent_or_404(db, agent_id)
+    get_agent_or_404(db, agent_id)
 
     display_path = os.path.join(DISPLAY_DIR, f"{agent_id}.jsonl")
     empty = SentDisplayResponse(messages=[], next_offset=0, has_earlier=False, has_later=False)
@@ -2864,7 +2852,7 @@ async def get_agent_display_pre_sent(
     the increment-vs-snapshot semantic confusion that gave us the
     "queued bubble disappears" bug.
     """
-    agent = get_agent_or_404(db, agent_id)
+    get_agent_or_404(db, agent_id)
 
     from display_writer import pre_sent_list
     entries: list[DisplayEntry] = []
@@ -3092,7 +3080,7 @@ async def delete_message(agent_id: str, message_id: str, db: Session = Depends(g
     Distinct from `POST .../messages/{id}/cancel` which only soft-cancels
     (used by ESC to grey-out queued backlog without removing it).
     """
-    agent = get_agent_or_404(db, agent_id)
+    get_agent_or_404(db, agent_id)
 
     from display_writer import (
         pre_sent_cancel,
@@ -3135,7 +3123,7 @@ async def cancel_message(agent_id: str, message_id: str, db: Session = Depends(g
     bubbles disappear — distinct from the DELETE endpoint which removes
     the bubble entirely.
     """
-    agent = get_agent_or_404(db, agent_id)
+    get_agent_or_404(db, agent_id)
 
     from display_writer import pre_sent_cancel, pre_sent_get
     from websocket import emit_pre_sent_updated
@@ -3167,7 +3155,7 @@ async def update_message(
     db: Session = Depends(get_db),
 ):
     """Update content and/or scheduled_at of a queued/scheduled pre-sent message."""
-    agent = get_agent_or_404(db, agent_id)
+    get_agent_or_404(db, agent_id)
 
     from display_writer import pre_sent_get, pre_sent_update
     from websocket import emit_pre_sent_updated
@@ -3883,7 +3871,6 @@ _last_escape: dict[str, float] = {}  # agent_id → timestamp
 @router.post("/api/agents/{agent_id}/escape")
 async def send_escape_to_agent(agent_id: str, request: Request, db: Session = Depends(get_db)):
     """Send Escape key to the agent's tmux pane to dismiss interactive prompts."""
-    import time
 
     agent = get_agent_or_404(db, agent_id)
     if not agent.tmux_pane:

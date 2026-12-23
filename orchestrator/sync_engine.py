@@ -28,7 +28,7 @@ from models import (
     MessageRole,
     MessageStatus,
 )
-from utils import utcnow as _utcnow, is_interrupt_message
+from utils import utcnow as _utcnow
 
 
 def _parse_jsonl_ts(ts: str | None) -> datetime | None:
@@ -858,7 +858,6 @@ async def sync_import_new_turns(ad, ctx: SyncContext, hook: bool = True):
     """
     from jsonl_parser import (
         parse_session_turns as _parse_session_turns,
-        merge_interactive_meta as _merge_interactive_meta,
     )
     from websocket import emit_agent_update
     from thumbnails import generate_thumbnails_for_message

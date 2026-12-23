@@ -262,7 +262,7 @@ def main() -> int:
         # task_update / task_dispatch alias
         m = re.search(r"`([^`]+)`", out_old)
         alias_task = m.group(1)
-        out_new_dispatch = mcp.task_dispatch(task_id=alias_task)
+        mcp.task_dispatch(task_id=alias_task)
         # Reset the next created task to test old-name dispatch
         out2 = mcp.task_create(title="A3", project="test-mcp-proj")
         m2 = re.search(r"`([^`]+)`", out2)
@@ -274,7 +274,7 @@ def main() -> int:
             out_old_dispatch,
         )
 
-        out_new_update = mcp.task_update(task_id=alias_task, description="fresh")
+        mcp.task_update(task_id=alias_task, description="fresh")
         out_old_update = mcp.update_task(task_id=alias_task2, description="fresh")
         _check(
             "alias: update_task behaves like task_update",

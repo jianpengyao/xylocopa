@@ -185,13 +185,6 @@ class GitManager:
             worktrees.append(current)
         return worktrees
 
-    def get_head(self, project_path: str) -> str | None:
-        """Get current HEAD commit hash."""
-        result = self._run_git(project_path, ["rev-parse", "HEAD"])
-        if result.startswith("ERROR:"):
-            return None
-        return result.strip()
-
     def get_current_branch(self, project_path: str) -> str | None:
         """Get the current branch name."""
         result = self._run_git(project_path, ["branch", "--show-current"])
@@ -202,23 +195,6 @@ class GitManager:
     def checkout(self, project_path: str, ref: str) -> str:
         """Checkout a branch or commit."""
         return self._run_git(project_path, ["checkout", ref])
-
-    def reset_hard(self, project_path: str, commit: str) -> str:
-        """Reset current branch to a specific commit.
-
-        Stashes uncommitted PROGRESS.md changes before reset to prevent
-        auto-summary data loss.
-        """
-        # Guard: stash uncommitted PROGRESS.md before destructive reset
-        status = self._run_git(project_path, ["status", "--porcelain", "--", "PROGRESS.md"])
-        if status.strip() and not status.startswith("ERROR:"):
-            logger.warning("reset_hard: stashing uncommitted PROGRESS.md in %s", project_path)
-            self._run_git(project_path, ["stash", "push", "-m", "auto-stash PROGRESS.md before reset", "--", "PROGRESS.md"])
-        return self._run_git(project_path, ["reset", "--hard", commit])
-
-    def get_diff(self, project_path: str, ref: str = "HEAD") -> str:
-        """Get diff for a ref."""
-        return self._run_git(project_path, ["diff", ref])
 
     def set_identity(self, project_path: str) -> None:
         """Write the orchestrator commit identity into the repo's local config."""
@@ -308,18 +284,6 @@ class GitManager:
             "current_branch": current,
             "merged_branch": branch,
         }
-
-    def get_main_branch(self, project_path: str) -> str:
-        """Detect the main branch name (main, master, etc.)."""
-        ref = self._run_git(project_path, ["symbolic-ref", "refs/remotes/origin/HEAD"])
-        if not ref.startswith("ERROR:"):
-            return ref.replace("refs/remotes/origin/", "").strip()
-        # Fallback: check if main or master exists
-        for name in ("main", "master"):
-            result = self._run_git(project_path, ["rev-parse", "--verify", name])
-            if not result.startswith("ERROR:"):
-                return name
-        return "main"  # last resort default
 
     def remove_worktree(self, project_path: str, worktree_path: str) -> str:
         """Remove a git worktree. Git refuses if it has uncommitted work."""

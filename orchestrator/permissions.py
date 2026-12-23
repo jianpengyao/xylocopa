@@ -165,12 +165,6 @@ class PermissionManager:
             })
         return results
 
-    def pending_count(self, agent_id: str | None = None) -> int:
-        """Count pending requests, optionally for a specific agent."""
-        if agent_id:
-            return sum(1 for r in self._pending.values() if r.agent_id == agent_id)
-        return len(self._pending)
-
     def find_pending_by_tool(self, agent_id: str, tool_name: str) -> str | None:
         """Find a pending request by agent_id and tool_name. Returns request_id or None."""
         for req in self._pending.values():

@@ -28,8 +28,7 @@ def project(db_session, tmp_path, launches, monkeypatch):
     db_session.add(Project(name="app", display_name="App", path=str(tmp_path / "app"), default_model="claude-opus-4-8"))
     (tmp_path / "app").mkdir()
     db_session.commit()
-    ad = MagicMock(_stale_session_retries={},
-                   _prepare_dispatch=AsyncMock(side_effect=lambda db, agent, *a, **k: (MagicMock(), "prompt", [])))
+    ad = MagicMock(_prepare_dispatch=AsyncMock(side_effect=lambda db, agent, *a, **k: (MagicMock(), "prompt", [])))
     monkeypatch.setattr(main.app.state, "agent_dispatcher", ad, raising=False)
     monkeypatch.setattr(main.app.state, "worker_manager", MagicMock(), raising=False)
     monkeypatch.setattr("route_helpers.CLAUDE_BIN", "claude")

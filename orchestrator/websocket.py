@@ -248,21 +248,6 @@ async def emit_tasks_invalidated(task_ids: list[str], reason: str = ""):
     })
 
 
-async def emit_worker_update(action: str, process_name: str, project: str = ""):
-    await ws_manager.broadcast("worker_update", {
-        "action": action,  # "created" | "destroyed"
-        "process": process_name,
-        "project": project,
-    })
-
-
-async def emit_system_alert(message: str, level: str = "warning"):
-    await ws_manager.broadcast("system_alert", {
-        "message": message,
-        "level": level,
-    })
-
-
 async def emit_attention_fired(title: str, body: str, url: str,
                                meta: dict | None = None):
     """An attention job fired — the in-app twin of its push notification.

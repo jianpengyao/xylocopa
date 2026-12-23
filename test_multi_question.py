@@ -498,7 +498,7 @@ def test_derive_selected_index():
 
     # Import the function directly and test it with a synthetic item
     sys.path.insert(0, os.path.join(os.path.dirname(__file__), "orchestrator"))
-    from agent_dispatcher import _derive_selected_index
+    from jsonl_parser import _derive_selected_index
 
     # Multi-question item with answer containing both labels
     item = {

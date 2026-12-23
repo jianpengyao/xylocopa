@@ -1,7 +1,6 @@
 """Agent Dispatcher — scheduling loop for persistent agent processes."""
 
 import asyncio
-import hashlib
 import json
 import logging
 import os
@@ -13,26 +12,22 @@ from sqlalchemy import or_, text
 from sqlalchemy.exc import IntegrityError, OperationalError
 from sqlalchemy.orm import Session
 
-from config import CLAUDE_HOME, MAX_CONCURRENT_WORKERS, SUMMARY_MODEL
+from config import CLAUDE_HOME, SUMMARY_MODEL
 from plat import platform as _platform
-from utils import utcnow as _utcnow, truncate as _truncate
+from utils import utcnow as _utcnow
 from database import SessionLocal
 from models import (
     Agent,
-    AgentMode,
     AgentStatus,
     Message,
     MessageRole,
     MessageStatus,
     Project,
-    SystemConfig,
     Task,
     TaskStatus,
 )
 from session_cache import (
     session_source_dir,
-    cleanup_source_session,
-    evict_session,
 )
 from worker_manager import WorkerManager
 
@@ -57,9 +52,6 @@ CONFIRM_SECONDS = 5.0
 from jsonl_parser import (  # noqa: E402 — extracted module
     parse_session_turns as _parse_session_turns,
     strip_agent_preamble as _strip_agent_preamble,
-    # _derive_selected_index is re-imported from here by routers/hooks.py
-    # and test_multi_question.py — keep even though unused locally.
-    derive_selected_index as _derive_selected_index,
 )
 
 
@@ -1045,56 +1037,6 @@ def _get_session_pid(session_id: str) -> int | None:
     return None
 
 
-def _get_session_slug(jsonl_path: str) -> str | None:
-    """Extract the session slug from the first few lines of a JSONL file.
-
-    Claude Code writes the slug in SessionStart events at the top of every
-    JSONL.  A /clear transition reuses the same slug in the new session,
-    providing PID-independent proof of continuity.
-    """
-    try:
-        with open(jsonl_path, "r") as f:
-            for i, line in enumerate(f):
-                if i >= 20:
-                    break
-                if '"slug"' not in line:
-                    continue
-                try:
-                    obj = json.loads(line)
-                except (json.JSONDecodeError, ValueError):
-                    logger.debug("Skipped malformed JSONL line in _get_session_slug")
-                    continue
-                slug = obj.get("slug")
-                if slug:
-                    return slug
-    except OSError as e:
-        logger.debug("_get_session_slug: failed to read %s: %s", jsonl_path, e)
-    return None
-
-
-def _get_session_cwd(jsonl_path: str) -> str | None:
-    """Extract the working directory from the first user/assistant entry in a JSONL.
-
-    Each JSONL entry written by Claude Code includes a ``cwd`` field.
-    """
-    try:
-        with open(jsonl_path, "r") as f:
-            for i, line in enumerate(f):
-                if i >= 20:
-                    break
-                try:
-                    obj = json.loads(line)
-                except (json.JSONDecodeError, ValueError):
-                    logger.debug("Skipped malformed JSONL line in _get_session_cwd")
-                    continue
-                cwd = obj.get("cwd")
-                if cwd:
-                    return cwd
-    except OSError as e:
-        logger.debug("_get_session_cwd: failed to read %s: %s", jsonl_path, e)
-    return None
-
-
 def _dedup_sig(text: str) -> str:
     """Normalize content for dedup comparison (backward-compat fallback).
 
@@ -1108,37 +1050,6 @@ def _dedup_sig(text: str) -> str:
     the order matters because tab→space expansion changes char count.
     """
     return re.sub(r"\s+", " ", text).strip()[:200]
-
-
-def _get_first_user_content(jsonl_path: str) -> str | None:
-    """Extract the content of the first user message from a JSONL file."""
-    try:
-        with open(jsonl_path, "r") as f:
-            for i, line in enumerate(f):
-                if i >= 50:
-                    break
-                if '"user"' not in line:
-                    continue
-                try:
-                    obj = json.loads(line)
-                except (json.JSONDecodeError, ValueError):
-                    logger.debug("Skipped malformed JSONL line in _get_first_user_content")
-                    continue
-                msg = obj.get("message", {})
-                if msg.get("role") != "user":
-                    continue
-                content = msg.get("content", "")
-                if isinstance(content, str) and content.strip():
-                    return content
-                if isinstance(content, list):
-                    for block in content:
-                        if isinstance(block, dict) and block.get("type") == "text":
-                            text = block.get("text", "")
-                            if text.strip():
-                                return text
-    except OSError as e:
-        logger.debug("_get_first_user_content: failed to read %s: %s", jsonl_path, e)
-    return None
 
 
 def _get_first_user_uuid(jsonl_path: str) -> str | None:
@@ -1166,25 +1077,6 @@ def _get_first_user_uuid(jsonl_path: str) -> str | None:
     except OSError as e:
         logger.debug("_get_first_user_uuid: failed to read %s: %s", jsonl_path, e)
     return None
-
-
-def _pid_owns_session(pid: int, session_id: str) -> bool:
-    """Check if *pid* has open file handles referencing *session_id*.
-
-    Claude Code keeps ``~/.claude/tasks/{session_id}/`` open for the
-    life of the session.  When ``/clear`` reuses the same process, the
-    new session's debug log lacks the "Acquired PID lock" line, so
-    ``_get_session_pid`` returns None.  This fallback scans the
-    process's open files for paths pointing into the task directory.
-    """
-    tasks_fragment = f"/tasks/{session_id}"
-    try:
-        for target in _platform.get_open_files(pid):
-            if tasks_fragment in target:
-                return True
-    except Exception as e:
-        logger.debug("_pid_owns_session: open files scan failed for PID %d: %s", pid, e)
-    return False
 
 
 def _is_orchestrator_process(pid: int) -> bool:
@@ -1630,11 +1522,6 @@ class AgentDispatcher:
         self.worker_mgr = worker_manager
         self.running = False
 
-        # Track stale session recovery retries per agent to avoid infinite loops.
-        # agent_id -> consecutive retry count
-        self._stale_session_retries: dict[str, int] = {}
-        self._max_stale_retries = 3
-
         # Grace retries for IDLE agents that temporarily lose
         # tmux pane association (e.g. tmux hiccup or race during re-detect).
         # agent_id -> consecutive no-pane ticks
@@ -1644,8 +1531,7 @@ class AgentDispatcher:
         # CLI session sync tasks: agent_id -> asyncio.Task
         self._sync_tasks: dict[str, asyncio.Task] = {}
 
-        # Generation tracking: monotonic ID per agent + set of currently generating agents
-        self._generation_ids: dict[str, int] = {}
+        # Agents that were working when the server started
         self._generating_agents: set[str] = set()
         # Per-agent events to wake sync loops immediately on stop hook
         self._sync_wake: dict[str, asyncio.Event] = {}
@@ -1745,55 +1631,6 @@ class AgentDispatcher:
         if self._tmux_map_cache is None:
             self._tmux_map_cache = _build_tmux_claude_map()
         return self._tmux_map_cache
-
-    def _release_session(
-        self,
-        session_id: str | None,
-        exclude_agent_id: str,
-        project_path: str | None,
-        worktree: str | None,
-        db,
-    ) -> None:
-        """Release a session — clean up source + cache if no other agent uses it."""
-        if not session_id or not project_path:
-            return
-        # Check if another agent still references this session
-        other = (
-            db.query(Agent.id)
-            .filter(Agent.session_id == session_id, Agent.id != exclude_agent_id)
-            .first()
-        )
-        if other:
-            logger.debug(
-                "Session %s still referenced by agent %s — skipping cleanup",
-                session_id, other[0],
-            )
-            return
-        evict_session(session_id, project_path, worktree)
-        cleanup_source_session(session_id, project_path, worktree)
-
-    def _clear_agent_session(
-        self,
-        db,
-        agent: Agent,
-        *,
-        reason: str = "",
-        emit: bool = True,
-        add_message: bool = True,
-    ):
-        """Clear agent's session_id with consistent notification.
-
-        Centralises the session_id = None pattern so every call site
-        gets a system message and a WebSocket emit by default.
-        """
-        if not agent.session_id:
-            return
-        agent.session_id = None
-        if add_message and reason:
-            self._add_system_message(db, agent.id, f"Session ended: {reason}")
-        if emit:
-            from websocket import emit_agent_update
-            self._emit(emit_agent_update(agent.id, agent.status.value, agent.project))
 
     def _clear_agent_pane(
         self,
@@ -2377,10 +2214,8 @@ Here are the day's conversations (with timestamps):
         if cancel_tasks:
             self._cancel_sync_task(agent.id)
             self._cancel_launch_task(agent.id)
-            self._stale_session_retries.pop(agent.id, None)
             self._idle_no_pane_retries.pop(agent.id, None)
             self._known_subagents.pop(agent.id, None)
-            self._generation_ids.pop(agent.id, None)
             # GHOST_DELIVERED instrumentation: clear ack-tracking entries
             # for this agent so they don't accumulate forever after stop.
             for _short in self._promote_ack_by_agent.pop(agent.id, []):
@@ -3234,9 +3069,6 @@ Here are the day's conversations (with timestamps):
         # 0a. Dispatch PENDING v2 tasks → create execution agents
         await self._dispatch_pending_tasks(db)
 
-        # 3. Start new agents
-        self._start_new_agents(db)
-
         # 4. Dispatch pending messages to idle agents
         self._dispatch_pending_messages(db)
 
@@ -3253,18 +3085,10 @@ Here are the day's conversations (with timestamps):
 
         db.commit()
 
-    # ---- Step 4: Start new agents ----
-
-    def _start_new_agents(self, db: Session):
-        """No-op — all agents are tmux-managed (STARTING → IDLE via
-        the background launch task)."""
-        pass
-
     # ---- Step 4: Dispatch pending messages ----
 
     def _dispatch_pending_messages(self, db: Session):
         """Handle IDLE agents with no tmux pane (grace window + reap)."""
-        from websocket import emit_agent_update
 
         # IDLE agents without a pane: retry pane re-detection for a
         # short grace window before declaring them dead. This avoids false
@@ -3768,7 +3592,6 @@ Here are the day's conversations (with timestamps):
         running claude process, or falls back to session file freshness.
         """
         import time
-        from websocket import emit_agent_update
 
         stale_threshold = _STALE_SESSION_THRESHOLD
 
@@ -4074,7 +3897,6 @@ Here are the day's conversations (with timestamps):
         Returns True on success, False if the rotation was blocked
         (e.g. UNIQUE constraint violation).
         """
-        from websocket import emit_agent_update
 
         db = SessionLocal()
         try:
@@ -4170,7 +3992,6 @@ Here are the day's conversations (with timestamps):
                     agent_id, new_sid[:12],
                 )
                 return False
-            agent_project = agent.project
             logger.info(
                 "Rotated agent %s session in-place: %s → %s",
                 agent_id, (old_sid or "")[:12], new_sid[:12],
@@ -4313,7 +4134,6 @@ Here are the day's conversations (with timestamps):
         """Inner sync loop — delegates to sync_engine for heavy lifting."""
         from sync_engine import (
             SyncContext,
-            _content_hash,
             count_usage,
             sync_import_new_turns,
             sync_full_scan,
@@ -4682,7 +4502,7 @@ Here are the day's conversations (with timestamps):
                     kill_tmux=True, add_message=False,
                     emit=False, cancel_tasks=False,
                 )
-                sys_msg = self._add_system_message(db, agent_id, "CLI session ended — sync stopped")
+                self._add_system_message(db, agent_id, "CLI session ended — sync stopped")
                 agent.last_message_at = _utcnow()
                 db.commit()
 
@@ -4743,7 +4563,6 @@ Here are the day's conversations (with timestamps):
 
         Returns the set of agent IDs that were stopped.
         """
-        from websocket import emit_agent_update
 
         idle_agents = db.query(Agent).filter(
             Agent.tmux_pane.is_not(None),
@@ -4876,7 +4695,6 @@ Here are the day's conversations (with timestamps):
                 if agent.session_id:
                     project = db.get(Project, agent.project)
                     if project:
-                        import time as _time
                         project_path = project.path
                         jsonl_path = _resolve_session_jsonl(
                             agent.session_id, project_path, agent.worktree

@@ -8,10 +8,7 @@ import sqlite3
 import threading
 from dataclasses import dataclass
 from datetime import datetime, timezone
-from typing import TYPE_CHECKING, Iterable, Protocol
-
-if TYPE_CHECKING:
-    from dropbox_sync.scanner import ScanEntry
+from typing import Iterable, Protocol
 
 log = logging.getLogger("orchestrator.dropbox.state")
 

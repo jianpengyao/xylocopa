@@ -7,7 +7,6 @@ import os
 import subprocess
 import tempfile
 import time
-from datetime import datetime, timezone
 
 from fastapi import APIRouter, Depends, HTTPException, Request
 from sqlalchemy.orm import Session
@@ -15,7 +14,7 @@ from sqlalchemy.orm import Session
 import hook_auth
 import outside_changes
 from database import SessionLocal, get_db
-from models import Agent, AgentMode, AgentStatus, Message, MessageRole, MessageStatus, Project, Task, TaskStatus
+from models import Agent, AgentStatus, Message, MessageRole, MessageStatus, Project
 from utils import utcnow as _utcnow
 
 logger = logging.getLogger(__name__)
@@ -894,7 +893,7 @@ async def hook_agent_tool_activity(request: Request):
     if _is_subprocess_session(agent_id, hook_sid, request):
         return {}
 
-    from websocket import emit_tool_activity, _tool_input_summary, _tool_output_summary
+    from websocket import emit_tool_activity
 
     ad = getattr(request.app.state, "agent_dispatcher", None)
 
@@ -929,16 +928,14 @@ async def hook_agent_tool_activity(request: Request):
     if artifact_done:
         _schedule_asset_catch_up()
 
-    tool_name = phase = summary = output_summary = ""
+    tool_name = phase = ""
     is_error = False
-    kind = "tool"
 
     # --- Tool lifecycle ---
     if hook_event == "PreToolUse":
         tool_name = body.get("tool_name", "")
         phase = "start"
         tool_input = body.get("tool_input")
-        summary = _tool_input_summary(tool_name, tool_input) if tool_input else ""
         await emit_tool_activity(agent_id, tool_name, phase, tool_input=tool_input)
         # Interactive cards (AskUserQuestion/ExitPlanMode): wake sync loop
         # immediately so it imports the assistant turn from JSONL. By the
@@ -962,8 +959,6 @@ async def hook_agent_tool_activity(request: Request):
         is_error = hook_event == "PostToolUseFailure"
         tool_input = body.get("tool_input")
         tool_output = body.get("tool_output") or body.get("tool_error") or None
-        summary = _tool_input_summary(tool_name, tool_input) if tool_input else ""
-        output_summary = _tool_output_summary(tool_name, tool_output, is_error) if tool_output else ""
         await emit_tool_activity(agent_id, tool_name, phase, tool_input=tool_input,
                                   tool_output=tool_output, is_error=is_error)
         # Notify dropbox sync of write-like tool completions
@@ -1017,8 +1012,8 @@ async def hook_agent_tool_activity(request: Request):
                             _item["answer"] = _answer_text
                             if is_auto:
                                 _item["auto_approved"] = True
-                            from agent_dispatcher import _derive_selected_index
-                            _derive_selected_index(_item)
+                            from jsonl_parser import derive_selected_index
+                            derive_selected_index(_item)
                             _msg_changed = True
                         if _msg_changed:
                             _msg.meta_json = json.dumps(_meta)
@@ -1044,9 +1039,7 @@ async def hook_agent_tool_activity(request: Request):
         agent_type = body.get("agent_type", "subagent")
         tool_name = f"Agent:{agent_type}"
         phase = "start"
-        kind = "subagent"
         desc = body.get("description", "") or body.get("prompt", "")[:80] or ""
-        summary = desc
         await emit_tool_activity(agent_id, tool_name, phase,
                                   tool_input={"description": desc} if desc else None)
         # Create Agent record immediately so UI shows the subagent
@@ -1095,8 +1088,6 @@ async def hook_agent_tool_activity(request: Request):
         agent_type = body.get("agent_type", "subagent")
         tool_name = f"Agent:{agent_type}"
         phase = "end"
-        kind = "subagent"
-        output_summary = "done"
         await emit_tool_activity(agent_id, tool_name, phase, tool_output="done")
         # Final import of subagent messages + mark STOPPED
         sub_agent_id = body.get("agent_id", "")
@@ -1174,8 +1165,6 @@ async def hook_agent_tool_activity(request: Request):
     elif hook_event == "PreCompact" and not _from_subagent(body):
         tool_name = "Compact"
         phase = "start"
-        kind = "compact"
-        summary = "context compaction"
         await emit_tool_activity(agent_id, tool_name, phase)
         # /compact skips UserPromptSubmit. mark_delivered is deferred until
         # AFTER the drain below so the single-check appears once the old

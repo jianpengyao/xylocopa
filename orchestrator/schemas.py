@@ -9,7 +9,7 @@ from typing import Annotated, Literal
 from pydantic import AliasChoices, BaseModel, Field, field_validator
 
 from config import DEFAULT_CLAUDE_MODEL
-from models import AgentMode, AgentStatus, MessageRole, MessageStatus, TaskStatus
+from models import AgentMode, AgentStatus, MessageRole, TaskStatus
 
 logger = logging.getLogger("orchestrator.schemas")
 
