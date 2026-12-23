@@ -1281,6 +1281,10 @@ def _is_cli_session_alive(project_path: str, tmux_pane: str | None = None) -> bo
     return False
 
 
+# Text and Enter would choose an option of this menu, and the text would be lost.
+_LIMIT_MENU = re.compile(r"^\W*\d+\.\s+Stop and wait for limit to reset", re.MULTILINE)
+
+
 def send_tmux_message(pane_id: str, text: str) -> bool:
     """Send a message to a tmux pane.
 
@@ -1652,10 +1656,15 @@ class AgentDispatcher:
             import subprocess as _sp
             from route_helpers import tmux_session_candidates
             for sess_name in tmux_session_candidates(agent.id):
-                result = _sp.run(
-                    ["tmux", "kill-session", "-t", sess_name],
-                    capture_output=True, timeout=5,
-                )
+                try:
+                    result = _sp.run(
+                        ["tmux", "kill-session", "-t", sess_name],
+                        capture_output=True, timeout=5,
+                    )
+                except _sp.TimeoutExpired:
+                    # The caller still has to save how the agent ended.
+                    logger.warning("tmux did not confirm the end of %s", sess_name)
+                    continue
                 if result.returncode != 0:
                     logger.debug(
                         "tmux kill-session %s failed for agent %s (rc=%d): %s",
@@ -2712,6 +2721,10 @@ Here are the day's conversations (with timestamps):
             # GHOST_DELIVERED probe: capture pane state + status right before
             # send so an ack_missing warning has full context.
             _pane_before = capture_tmux_pane(agent.tmux_pane)
+            if _LIMIT_MENU.search(_pane_before or ""):
+                logger.debug("%s: agent %s shows the usage-limit menu, message %s goes on waiting",
+                             send_path, agent.id[:8], msg_id[:8])
+                return
             _status_at_promote = agent.status.value if agent.status else None
             _gen_at_promote = bool(agent.generating_msg_id)
 
