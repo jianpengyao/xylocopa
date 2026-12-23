@@ -242,7 +242,7 @@ function isTidier(dir) {
 
 const former = brand.previous[0];
 
-// The folder of an installed Xylocopa, or undefined.
+// The folder of the app under its former name, or undefined.
 function findFormer() {
   const dirs = [former.slug, `${former.slug}-main`].map(name => path.join(os.homedir(), name));
   if (which('pm2')) {

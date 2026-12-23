@@ -7,7 +7,7 @@ set -euo pipefail
 # In one line:     curl -fsSL https://raw.githubusercontent.com/jianpengyao/xylocopa/main/setup.sh | bash
 
 REPO="https://github.com/jianpengyao/xylocopa.git"
-BRANCH="main"  # as in brand.json: the default branch may still hold Xylocopa
+BRANCH="main"  # as in brand.json: the default branch may still hold the old app
 INSTALL_DIR="${TIDIER_DIR:-$HOME/tidier}"
 
 is_tidier() { grep -q '^  "name": "Tidier"' "$1/brand.json" 2>/dev/null && [ -f "$1/install.js" ]; }

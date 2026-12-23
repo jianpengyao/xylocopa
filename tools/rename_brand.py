@@ -30,7 +30,8 @@ NEW = {"name": "Tidier", "slug": "tidier", "env": ["TIDIER"], "short": "td",
 KEEP_FILES = [(re.compile(path), reason) for path, reason in (
     (r"tools/rename_brand\.py", "this script"),
     (r"brand\.json", "the names before this one"),  # see renamed_brand
-    (r"orchestrator/tests/test_(old_names|other_install)\.py|frontend/src/.*\.oldnames\.test\.\w+", "tests that old names still work"),
+    (r"orchestrator/tests/test_(old_names|other_install|installer|move_\w+)\.py|frontend/src/.*\.oldnames\.test\.\w+", "tests that old names still work"),
+    (r"move/.*", "the move out of the old installation"),
     (r"docs/oauth/.*", "one live page for old and new installations"),
     (r".*\.md|docs/.*", "texts for people, written by hand"),
 )]
@@ -40,6 +41,7 @@ LOOKALIKE = "only looks like an old name"
 KEEP = [
     (r".*rename_brand: keep.*", "marked in the code"),
     (r"jianpengyao(?:\.github\.io)?/xylocopa", "address of the repository"),
+    (r"what you have in Xylocopa", "text about the move"),
     (r"xylocopa-telemetry\.jyao073\.workers\.dev", "address of the telemetry"),
     (r'"integrity": ".*"', LOOKALIKE),
     (r"(?i:proxy|galaxy|xyz|maxy|w1xy3)", LOOKALIKE),  # the last one is in the made-up key of a test

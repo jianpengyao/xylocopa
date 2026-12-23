@@ -333,7 +333,7 @@ def _write_mcp_config(project_path: str):
 def _without_own_session_hook(groups: list) -> list:
     """The SessionStart hooks that the user or another program added."""
     # The name of the script before the app got its present one.
-    former = [os.path.join(root, "orchestrator", "hooks", "session-start.sh") for root in brand.OWN_ROOTS]
+    former = [os.path.join(root, "orchestrator", "hooks", "session-start.sh") for root in brand.OWN_ROOTS]  # rename_brand: keep
 
     def is_own(hook):
         path = os.path.normpath(str(hook.get("command")))

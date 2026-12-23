@@ -23,9 +23,9 @@ mkdir -p "$SCRIPT_DIR/data" "$SCRIPT_DIR/logs" "$SCRIPT_DIR/backups" "$SCRIPT_DI
 unset NODE_CHANNEL_FD NODE_CHANNEL_SERIALIZATION_MODE
 
 # ── Settings: only those in our .env ──────────────────────────────────
-# The shell may be one of another installation (a pane of Xylocopa has its PORT,
+# The shell may be one of another installation (a pane of the old app has its PORT,
 # DB_PATH and more), and pm2 passes on all that is set here.
-unset ${!TIDIER_@} ${!XYLOCOPA_@} ${!XY_@}
+unset ${!TIDIER_@} ${!XYLOCOPA_@} ${!XY_@}  # rename_brand: keep
 unset PROJECTS_DIR PROJECT_CONFIGS_PATH $(sed -nE 's/^(# )?([A-Z][A-Z0-9_]*)=.*/\2/p' "$SCRIPT_DIR/.env.example" \
     | grep -vE '^(CLAUDE_|OPENAI_API_KEY$)')
 if [ -f "$SCRIPT_DIR/.env" ]; then
@@ -93,7 +93,7 @@ FPORT="${FRONTEND_PORT:-$(brand ports.page)}"
 
 # ── The list that pm2 starts at boot ─────────────────────────────────
 # `pm2 save` writes down what is there right now. What other programs have saved
-# and don't have there at the moment (Xylocopa after a crash, say) stays in the list.
+# and don't have there at the moment (the old app after a crash, say) stays in the list.
 _save_list() {
     node - "$SLUG" <<'JS'
 const fs = require('fs'), path = require('path');
