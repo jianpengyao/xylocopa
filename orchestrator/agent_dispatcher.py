@@ -2336,6 +2336,78 @@ Here are the day's conversations (with timestamps):
                 continue
         return imported
 
+    def _end_agent(
+        self, db: Session, agent: Agent, status: AgentStatus, reason: str, *,
+        kill_tmux: bool, emit: bool, add_message: bool, fail_executing: bool,
+        cancel_tasks: bool, fail_reason: str | None = None,
+    ) -> bool:
+        """The steps that stop_agent_cleanup and error_agent_cleanup share. See
+        there for the arguments. False if the agent has ended already."""
+        if agent.status in (AgentStatus.STOPPED, AgentStatus.ERROR):
+            return False
+
+        # Kill tmux + clear pane
+        self._clear_agent_pane(db, agent, kill_tmux=kill_tmux)
+
+        # Clear generating state — _cancel_sync_task pops the task before
+        # cancel, so the sync loop's finally block skips _stop_generating.
+        # _stop_generating handles DB status → IDLE + generating_msg_id clear.
+        if agent.id in self._generating_agents:
+            self._stop_generating(agent.id)
+
+        agent.status = status
+
+        # Port web apps die with their presenting agent (one live instance
+        # per agent by design — see webapp_reaper module docstring).
+        try:
+            from webapp_reaper import reap_agent_webapps
+            reap_agent_webapps(db, agent.id)
+        except Exception:
+            logger.exception("webapp reaper failed for agent %s", agent.id[:8])
+
+        if fail_executing:
+            executing_msgs = db.query(Message).filter(
+                Message.agent_id == agent.id,
+                Message.status == MessageStatus.EXECUTING,
+            ).all()
+            for m in executing_msgs:
+                self._fail_message(m, fail_reason or reason)
+
+        # Pre-delivery entries (queued / scheduled / cancelled in file)
+        # will never be dispatched any more — tombstone them.
+        self._fail_all_pre_sent(agent.id, reason=reason or "agent_stopped")
+
+        if add_message:
+            self._add_system_message(db, agent.id, reason)
+
+        if cancel_tasks:
+            self._cancel_sync_task(agent.id)
+            self._cancel_launch_task(agent.id)
+            self._stale_session_retries.pop(agent.id, None)
+            self._idle_no_pane_retries.pop(agent.id, None)
+            self._known_subagents.pop(agent.id, None)
+            self._generation_ids.pop(agent.id, None)
+            # GHOST_DELIVERED instrumentation: clear ack-tracking entries
+            # for this agent so they don't accumulate forever after stop.
+            for _short in self._promote_ack_by_agent.pop(agent.id, []):
+                self._promote_ack_pending.pop(_short, None)
+            # Clean up hook signal files (both new and legacy paths)
+            from route_helpers import unlink_session_signals
+            unlink_session_signals(agent.id)
+
+            # Clear pending permission requests for this agent
+            from main import app as _app
+            pm = getattr(_app.state, "permission_manager", None)
+            if pm:
+                pm.clear_agent(agent.id)
+
+        if emit:
+            from websocket import emit_agent_update
+            self._emit(emit_agent_update(agent.id, status.value, agent.project))
+
+        # The display file stays, so that the chat can still be read.
+        return True
+
     def stop_agent_cleanup(
         self,
         db: Session,
@@ -2372,67 +2444,13 @@ Here are the day's conversations (with timestamps):
             skip_task_transition: Skip auto-transitioning the linked task
                                   (caller will handle it, e.g. user-initiated stop).
         """
-        if agent.status in (AgentStatus.STOPPED, AgentStatus.ERROR):
+        if not self._end_agent(
+            db, agent, AgentStatus.STOPPED, reason,
+            kill_tmux=kill_tmux, emit=emit, add_message=add_message,
+            fail_executing=fail_executing, fail_reason=fail_reason,
+            cancel_tasks=cancel_tasks,
+        ):
             return False
-
-        # Kill tmux + clear pane
-        self._clear_agent_pane(db, agent, kill_tmux=kill_tmux)
-
-        # Clear generating state — _cancel_sync_task pops the task before
-        # cancel, so the sync loop's finally block skips _stop_generating.
-        # _stop_generating handles DB status → IDLE + generating_msg_id clear.
-        if agent.id in self._generating_agents:
-            self._stop_generating(agent.id)
-
-        agent.status = AgentStatus.STOPPED
-
-        # Port web apps die with their presenting agent (one live instance
-        # per agent by design — see webapp_reaper module docstring).
-        try:
-            from webapp_reaper import reap_agent_webapps
-            reap_agent_webapps(db, agent.id)
-        except Exception:
-            logger.exception("webapp reaper failed for agent %s", agent.id[:8])
-
-        if fail_executing:
-            executing_msgs = db.query(Message).filter(
-                Message.agent_id == agent.id,
-                Message.status == MessageStatus.EXECUTING,
-            ).all()
-            for m in executing_msgs:
-                self._fail_message(m, fail_reason or reason)
-
-        # Pre-delivery entries (queued / scheduled / cancelled in file)
-        # will never be dispatched for a stopped agent — tombstone them.
-        self._fail_all_pre_sent(agent.id, reason=reason or "agent_stopped")
-
-        if add_message:
-            self._add_system_message(db, agent.id, reason)
-
-        if cancel_tasks:
-            self._cancel_sync_task(agent.id)
-            self._cancel_launch_task(agent.id)
-            self._stale_session_retries.pop(agent.id, None)
-            self._idle_no_pane_retries.pop(agent.id, None)
-            self._known_subagents.pop(agent.id, None)
-            self._generation_ids.pop(agent.id, None)
-            # GHOST_DELIVERED instrumentation: clear ack-tracking entries
-            # for this agent so they don't accumulate forever after stop.
-            for _short in self._promote_ack_by_agent.pop(agent.id, []):
-                self._promote_ack_pending.pop(_short, None)
-            # Clean up hook signal files (both new and legacy paths)
-            from route_helpers import unlink_session_signals
-            unlink_session_signals(agent.id)
-
-            # Clear pending permission requests for this agent
-            from main import app as _app
-            pm = getattr(_app.state, "permission_manager", None)
-            if pm:
-                pm.clear_agent(agent.id)
-
-        if emit:
-            from websocket import emit_agent_update
-            self._emit(emit_agent_update(agent.id, "STOPPED", agent.project))
 
         if cascade_subagents:
             child_subs = db.query(Agent).filter(
@@ -2447,8 +2465,6 @@ Here are the day's conversations (with timestamps):
                     fail_executing=fail_executing, fail_reason=fail_reason,
                     cancel_tasks=True, cascade_subagents=False,
                 )
-
-        # Keep display file for stopped agents so chat history remains viewable
 
         if not skip_task_transition:
             self._transition_linked_task(db, agent)
@@ -2483,54 +2499,12 @@ Here are the day's conversations (with timestamps):
             cancel_tasks: Cancel dispatcher sync/launch tasks and clear
                           retry state for this agent.
         """
-        if agent.status in (AgentStatus.STOPPED, AgentStatus.ERROR):
+        if not self._end_agent(
+            db, agent, AgentStatus.ERROR, reason,
+            kill_tmux=kill_tmux, emit=emit, add_message=add_message,
+            fail_executing=fail_executing, cancel_tasks=cancel_tasks,
+        ):
             return False
-
-        self._clear_agent_pane(db, agent, kill_tmux=kill_tmux)
-
-        agent.status = AgentStatus.ERROR
-
-        # Port web apps die with their presenting agent (see webapp_reaper).
-        try:
-            from webapp_reaper import reap_agent_webapps
-            reap_agent_webapps(db, agent.id)
-        except Exception:
-            logger.exception("webapp reaper failed for agent %s", agent.id[:8])
-
-        if fail_executing:
-            for m in db.query(Message).filter(
-                Message.agent_id == agent.id,
-                Message.status == MessageStatus.EXECUTING,
-            ).all():
-                self._fail_message(m, reason)
-
-        # Tombstone any pre-sent entries — they won't be dispatched now.
-        self._fail_all_pre_sent(agent.id, reason=reason or "agent_error")
-
-        if add_message:
-            db.add(Message(
-                agent_id=agent.id,
-                role=MessageRole.SYSTEM,
-                content=reason,
-                status=MessageStatus.COMPLETED,
-                delivered_at=_utcnow(),
-            ))
-
-        if cancel_tasks:
-            self._cancel_sync_task(agent.id)
-            self._cancel_launch_task(agent.id)
-            self._stale_session_retries.pop(agent.id, None)
-            self._idle_no_pane_retries.pop(agent.id, None)
-            self._known_subagents.pop(agent.id, None)
-            self._generation_ids.pop(agent.id, None)
-            for _short in self._promote_ack_by_agent.pop(agent.id, []):
-                self._promote_ack_pending.pop(_short, None)
-
-        if emit:
-            from websocket import emit_agent_update
-            self._emit(emit_agent_update(agent.id, "ERROR", agent.project))
-
-        # Keep display file for errored agents so chat history remains viewable
 
         self._transition_linked_task(db, agent, TaskStatus.FAILED)
 
