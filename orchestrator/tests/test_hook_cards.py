@@ -136,7 +136,7 @@ async def test_the_user_decides_about_a_call(claude, given, allowed, answer, ind
     hook = await ask(claude)
     pending = (await claude.client.get(f"/api/agents/{claude.id}/permissions/pending")).json()
     assert [(p["tool_name"], p["tool_input"]) for p in pending] == [("Bash", {"command": "make install"})]
-    assert claude.pushes == ["[interactive cards] make install"]
+    assert claude.pushes == ["Needs your OK: make install"]
     assert claude.chat()[2:] == ["Install it", "I install.", "> `Bash` make install", ""]  # the card is last
 
     assert await respond(claude, pending[0]["request_id"], decision=given, tool_name="Bash") == 200

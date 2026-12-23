@@ -900,7 +900,7 @@ async def cancel_task_v2(task_id: str, request: Request, db: Session = Depends(g
     if not can_transition(task.status, TaskStatus.CANCELLED):
         raise HTTPException(409, f"Invalid task transition: {task.status.value} -> cancelled (task {task.id})")
     ad = getattr(request.app.state, "agent_dispatcher", None)
-    _stop_task_agents(db, task, ad, "Agent stopped — task cancelled")
+    _stop_task_agents(db, task, ad, "Stopped. Task dropped.")
     TaskStateMachine.transition(task, TaskStatus.CANCELLED)
     proj = db.query(Project).filter(Project.name == task.project_name).first()
     kept = _remove_own_worktree(db, task, proj.path) if proj and task.worktree_name else None
@@ -922,7 +922,7 @@ async def complete_task_v2(task_id: str, request: Request, db: Session = Depends
     if not can_transition(task.status, TaskStatus.COMPLETE):
         raise HTTPException(409, f"Cannot complete task in {task.status.value} state")
     ad = getattr(request.app.state, "agent_dispatcher", None)
-    _stop_task_agents(db, task, ad, "Agent stopped — task completed")
+    _stop_task_agents(db, task, ad, "Stopped. Task done.")
     TaskStateMachine.transition(task, TaskStatus.COMPLETE)
     task.completed_at = _utcnow()
     db.commit()
