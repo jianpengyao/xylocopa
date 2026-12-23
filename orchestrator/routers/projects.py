@@ -1619,7 +1619,10 @@ async def scan_projects(request: Request, db: Session = Depends(get_db)):
         dirpath = os.path.join(projects_dir, dirname)
         if not os.path.isfile(os.path.join(dirpath, "CLAUDE.md")) or \
            not os.path.isfile(os.path.join(dirpath, "PROGRESS.md")):
-            scaffold_project(dirname, dirpath)
+            try:
+                scaffold_project(dirname, dirpath)
+            except OSError as e:  # a folder of another user, for example
+                logger.warning("No files generated in %s: %s", dirpath, e)
 
     if skipped_archived:
         logger.info("Scan skipped %d archived project(s): %s", len(skipped_archived), ", ".join(skipped_archived))

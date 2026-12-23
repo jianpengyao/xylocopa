@@ -6,6 +6,7 @@ import os
 import socket
 import subprocess
 import time
+from unittest import mock
 
 import pytest
 from sqlalchemy.exc import OperationalError
@@ -297,3 +298,80 @@ async def test_first_commit_of_a_large_folder_holds_nothing_up(client, home, lon
     assert r.status_code == 201, r.text
     assert "big.bin" in git(home / "projects" / "data", "ls-files")
     assert longest_pause() < 1.5
+
+
+# ---- Files that are not what they should be ----
+
+@pytest.mark.anyio
+@pytest.mark.parametrize("name, content", [
+    (".gitignore", "gebäude/\n".encode("latin-1")),
+    ("requirements.txt", "torch==2.0\n".encode("utf-16")),
+    ("pyproject.toml", "# gebäude\n".encode("latin-1")),
+    ("Gemfile", "# gebäude\n".encode("latin-1")),
+    ("Makefile", "# gebäude\nbuild:\n".encode("latin-1")),
+    ("package.json", b'{"dependencies": null, "scripts": null}'),
+    ("package.json", b'["a", "list"]'),
+    ("package.json", b'{"scripts": ["a", "list"], "dependencies": "text"}'),
+    ("package.json", b'{ half written'),
+    ("package.json", b"[" * 100_000),
+    ("package.json", '{"name": "gebäude"}'.encode("latin-1")),
+], ids=lambda value: value if isinstance(value, str) else "")
+async def test_scan_gets_past_a_file_it_cannot_read(client, home, name, content):
+    for folder in ("aaa", "bbb"):
+        (home / "projects" / folder).mkdir()
+    (home / "projects" / "aaa" / name).write_bytes(content)
+    r = await client.post("/api/projects/scan")
+    assert r.status_code == 200, r.text
+    for folder in ("aaa", "bbb"):
+        for made in ("CLAUDE.md", "PROGRESS.md", ".gitignore"):
+            assert (home / "projects" / folder / made).exists()
+    assert (home / "projects" / "aaa" / name).read_bytes().startswith(content)
+
+
+@pytest.mark.anyio
+async def test_scan_gets_past_a_folder_it_cannot_open(client, home):
+    for folder in ("aaa", "bbb"):
+        (home / "projects" / folder).mkdir()
+    (home / "projects" / "aaa").chmod(0)
+    r = await client.post("/api/projects/scan")
+    (home / "projects" / "aaa").chmod(0o755)
+    assert r.status_code == 200, r.text
+    assert (home / "projects" / "bbb" / "CLAUDE.md").exists()
+
+
+@pytest.mark.parametrize("name", ["CLAUDE.md", "PROGRESS.md"])
+def test_generated_file_with_notes_above_its_header_is_left_alone(home, name):
+    from project_scaffolder import scaffold_project
+    folder = home / "projects"
+    scaffold_project("app", str(folder))
+    text = "Note of mine\n" * 6 + (folder / name).read_text() + "- A rule of mine\n"
+    (folder / name).write_text(text)
+    scaffold_project("app", str(folder))
+    assert (folder / name).read_text() == text
+
+
+def test_only_regular_files_are_read(tmp_path):
+    from project_scaffolder import _detect_commands
+    (tmp_path / "Makefile").symlink_to("/dev/null")  # /dev/zero would never end
+    with mock.patch("builtins.open", side_effect=AssertionError("opened")):
+        assert _detect_commands(str(tmp_path))["build"] == "N/A"
+
+
+def test_tech_stack_and_commands(tmp_path):
+    from project_scaffolder import _detect_commands, _detect_tech_stack
+    (tmp_path / "package.json").write_text(
+        '{"dependencies": {"react": "19"}, "devDependencies": {"vite": "7"}, "scripts": {"build": "vite build"}}')
+    (tmp_path / "requirements.txt").write_text("FastAPI\ntorch\n")
+    (tmp_path / "Makefile").write_text("test:\n\tpytest\n")
+    (tmp_path / "pyproject.toml").write_text("[tool.ruff]\n")
+    assert _detect_tech_stack(str(tmp_path)) == "React, Vite, Python, PyTorch, FastAPI"
+    assert _detect_commands(str(tmp_path)) == {"build": "`npm run build`", "test": "`make test`", "lint": "`ruff check .`"}
+
+
+def test_progress_notes_of_the_user_are_kept_whole(home):
+    from project_scaffolder import scaffold_project
+    progress = home / "projects" / "PROGRESS.md"
+    progress.write_text("# Roadmap\n\nImportant plan: ship in May\n\n## 2026-01-02\nDid x\n")
+    scaffold_project("app", str(home / "projects"))
+    text = progress.read_text()
+    assert text.index("Lessons Learned") < text.index("Important plan: ship in May") < text.index("Did x")
