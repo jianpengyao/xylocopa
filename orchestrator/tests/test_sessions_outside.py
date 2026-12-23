@@ -248,7 +248,7 @@ async def test_convert_moves_the_session_into_tmux(
     assert (f"--resume {SID}" if has_talked else f"--session-id {SID}") in launches.commands[0]
     assert synced == [(agent.id, SID, str(tmp_path / "app/sub"))]
     with open(os.path.join(transcripts, f"{SID}.owner")) as f:
-        assert json.load(f) == {"agent_id": agent.id}
+        assert json.load(f) == {"agent_id": agent.id, "root": brand.ROOT}
     assert await _shown(client) == []
 
 
@@ -395,14 +395,14 @@ def test_sessions_outside_tmux_are_all_kept_while_the_server_is_off(tmp_path):
     assert sorted(kept) == ["s-1", "s-2", "s-4"]
 
 
-# ---- Agents of an installed Xylocopa that work in a folder of ours ----
+# ---- Agents of an installation under a former name that work in a folder of ours ----
 
 THEIRS = "xy-aaaaaaaa"  # rename_brand: keep
 
 
 @pytest.mark.anyio
 @pytest.mark.parametrize("moved", [False, True])
-async def test_agents_of_xylocopa_are_not_offered(client, db_session, tmp_path, synced, terminal, monkeypatch, moved):
+async def test_agents_of_another_installation_are_not_offered(client, db_session, tmp_path, synced, terminal, monkeypatch, moved):
     if moved:
         monkeypatch.setattr("brand.OWN", brand.ALL[:2])
     claude = await terminal()

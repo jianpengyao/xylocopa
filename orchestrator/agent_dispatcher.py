@@ -13,6 +13,7 @@ from sqlalchemy import or_, text
 from sqlalchemy.exc import IntegrityError, OperationalError
 from sqlalchemy.orm import Session
 
+import brand
 from config import CLAUDE_HOME, SUMMARY_MODEL
 from plat import platform as _platform
 from utils import utcnow as _utcnow
@@ -64,14 +65,15 @@ from jsonl_parser import (  # noqa: E402 — extracted module
 def _write_session_owner(session_dir: str, sid: str, agent_id: str):
     """Write ownership sidecar file next to a session JSONL.
 
-    Creates ``{session_dir}/{sid}.owner`` as JSON containing agent_id.
+    Creates ``{session_dir}/{sid}.owner`` as JSON containing agent_id, and the
+    folder of this installation: another one can use the same ~/.claude.
     Also removes stale .owner files for the same agent_id (from previous
     /clear cycles) to prevent unbounded accumulation.
     """
     path = os.path.join(session_dir, f"{sid}.owner")
     try:
         with open(path, "w") as f:
-            json.dump({"agent_id": agent_id}, f)
+            json.dump({"agent_id": agent_id, "root": brand.ROOT}, f)
     except OSError as e:
         logger.warning("_write_session_owner: failed to write %s: %s", path, e)
 
