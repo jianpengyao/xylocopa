@@ -9,7 +9,7 @@ import re
 import time as _time
 from datetime import datetime, timedelta, timezone
 
-from sqlalchemy import text
+from sqlalchemy import or_, text
 from sqlalchemy.exc import IntegrityError, OperationalError
 from sqlalchemy.orm import Session
 
@@ -3093,30 +3093,16 @@ Here are the day's conversations (with timestamps):
             except Exception:
                 logger.exception("Task %s: tmux dispatch failed", task.id)
                 continue
-            if agent_id:
-                # Atomic CAS: only update if task is still PENDING
-                rows = (
-                    db.query(Task)
-                    .filter(Task.id == task.id, Task.status == TaskStatus.PENDING)
-                    .update({
-                        "status": TaskStatus.EXECUTING,
-                        "agent_id": agent_id,
-                        "started_at": _utcnow(),
-                        "error_message": None,
-                    }, synchronize_session="fetch")
-                )
-                if rows == 0:
-                    db.rollback()
-                    logger.warning("Task %s: status changed concurrently, skipping", task.id)
-                    continue
-                db.commit()
-                from websocket import emit_task_update, emit_agent_update
-                self._emit(emit_task_update(
-                    task.id, task.status.value, task.project_name or "",
-                    title=task.title, agent_id=agent_id,
-                ))
-                self._emit(emit_agent_update(agent_id, AgentStatus.STARTING.value, proj.name))
-                logger.info("Task %s dispatched to tmux agent %s", task.id, agent_id)
+            if not agent_id:
+                logger.info("Task %s: started or cancelled elsewhere, skipping", task.id)
+                continue
+            from websocket import emit_task_update, emit_agent_update
+            self._emit(emit_task_update(
+                task.id, task.status.value, task.project_name or "",
+                title=task.title, agent_id=agent_id,
+            ))
+            self._emit(emit_agent_update(agent_id, AgentStatus.STARTING.value, proj.name))
+            logger.info("Task %s dispatched to tmux agent %s", task.id, agent_id)
 
     def _build_task_prompt(
         self, task: Task, db: Session | None = None,
@@ -3526,7 +3512,9 @@ Here are the day's conversations (with timestamps):
             previous = (
                 db.query(Agent.id)
                 .filter(Agent.task_id == task.id, Agent.id != agent.id,
-                        Agent.is_subagent == False)  # noqa: E712
+                        Agent.is_subagent == False,  # noqa: E712
+                        # A launch that failed has no conversation
+                        or_(Agent.status != AgentStatus.ERROR, Agent.session_id.is_not(None)))
                 .order_by(Agent.created_at.desc())
                 .first()
             )

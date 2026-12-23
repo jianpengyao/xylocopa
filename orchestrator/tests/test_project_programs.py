@@ -497,7 +497,7 @@ async def test_allow_takes_only_keys(client, project, keys):
 
 
 @pytest.mark.anyio
-async def test_queued_task_returns_to_the_inbox_with_the_reason(session, project, launched, monkeypatch):
+async def test_queued_task_returns_to_the_inbox_with_the_reason(session, project, launches, monkeypatch):
     """Nobody is there to ask when the queue starts a task."""
     from agent_dispatcher import AgentDispatcher
     dispatcher = AgentDispatcher(MagicMock())
@@ -509,7 +509,7 @@ async def test_queued_task_returns_to_the_inbox_with_the_reason(session, project
     await dispatcher._dispatch_pending_tasks(session)
     task = session.get(Task, "task1")
     assert task.status == TaskStatus.INBOX and "have not allowed" in task.error_message
-    assert launched == [] and emitted == ["emit_task_update"]
+    assert launches.commands == [] and emitted == ["emit_task_update"]
     assert session.query(Agent).count() == 0
 
     # Started after all, the reason goes away.
@@ -517,11 +517,7 @@ async def test_queued_task_returns_to_the_inbox_with_the_reason(session, project
     task.status = TaskStatus.PENDING
     session.commit()
 
-    async def _started(*args):
-        return "bbbb11112222"
-    monkeypatch.setattr("routers.tasks._dispatch_task_tmux", _started)
-    session.add(Agent(id="bbbb11112222", project="app", name="b", mode=AgentMode.AUTO, model="claude-opus-4-7"))
-    session.commit()
+    monkeypatch.setattr("agent_dispatcher._query_insights_threadsafe", lambda *args: [])
     await dispatcher._dispatch_pending_tasks(session)
     session.refresh(task)
     assert task.status == TaskStatus.EXECUTING and task.error_message is None

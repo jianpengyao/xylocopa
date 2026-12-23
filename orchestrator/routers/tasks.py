@@ -5,7 +5,9 @@ import json
 import logging
 import os
 import re
+import shlex
 import threading
+import uuid as _uuid
 
 from datetime import datetime, timedelta, timezone
 
@@ -13,7 +15,7 @@ from fastapi import APIRouter, Depends, HTTPException, Query, Request
 from sqlalchemy import func
 from sqlalchemy.orm import Session
 
-from config import CC_MODEL, OPENAI_API_KEY, VALID_MODELS
+from config import CC_MODEL, CLAUDE_BIN, OPENAI_API_KEY, VALID_MODELS
 from database import get_db
 from models import Agent, AgentMode, AgentStatus, Message, MessageRole, MessageStatus, Project, Task, TaskStatus
 from project_programs import require_allowed
@@ -24,7 +26,7 @@ from websocket import emit_task_update, emit_agent_update, emit_agent_created
 from task_service import build_task
 from route_helpers import (
     check_project_capacity, create_tmux_claude_session,
-    generate_worktree_name_local, get_task_or_404, resolve_project_path,
+    generate_worktree_name_local, get_task_or_404, graceful_kill_tmux_agent, resolve_project_path,
     sanitize_worktree_name, tmux_session_candidates, tmux_session_name,
 )
 from utils import utcnow as _utcnow
@@ -122,7 +124,9 @@ def _stop_task_agents(db: Session, task, ad, reason, *, emit=True, add_message=F
         agent = db.get(Agent, task.agent_id)
         if agent:
             if ad:
-                ad.stop_agent_cleanup(db, agent, reason, add_message=add_message, emit=emit)
+                # The caller ends the task
+                ad.stop_agent_cleanup(db, agent, reason, add_message=add_message, emit=emit,
+                                      skip_task_transition=True)
             elif agent.status not in (AgentStatus.STOPPED, AgentStatus.ERROR):
                 import subprocess as _sp
                 agent.status = AgentStatus.STOPPED
@@ -140,19 +144,13 @@ def _stop_task_agents(db: Session, task, ad, reason, *, emit=True, add_message=F
 _generate_worktree_name_local = generate_worktree_name_local
 
 
-async def _dispatch_task_tmux(db: Session, task: Task, proj: Project, ad) -> str | None:
-    """Create a tmux agent for a task. Returns agent_id or None.
+async def _dispatch_task_tmux(db: Session, task: Task, proj: Project, ad, **changes) -> str | None:
+    """Start a tmux agent for a task, which is EXECUTING from then on.
 
-    Extracted from launch_tmux_agent endpoint so dispatch_task_v2 can
-    create tmux agents through the unified pipeline.
+    Returns the agent's id, or None if somebody else has started, changed or
+    cancelled the task meanwhile. *changes* are more columns of the task to
+    set. If the launch fails, the task is again as it was.
     """
-    import secrets
-    import shlex
-    import subprocess as _sp
-    import uuid as _uuid
-
-    from config import CLAUDE_BIN
-
     prompt = task.description or task.title
     model = task.model or proj.default_model or CC_MODEL
     if model not in VALID_MODELS:
@@ -169,61 +167,9 @@ async def _dispatch_task_tmux(db: Session, task: Task, proj: Project, ad) -> str
     skip_permissions = getattr(task, "skip_permissions", True)
 
     await require_allowed(proj, worktree)
-    # That can take seconds. Somebody else may have started the task meanwhile.
-    if db.query(Task.status).filter(Task.id == task.id).scalar() != task.status:
-        raise HTTPException(409, "Task status changed concurrently")
 
-    # Get existing tmux session names for collision check
-    try:
-        _tmux_ls = _sp.run(
-            ["tmux", "list-sessions", "-F", "#{session_name}"],
-            capture_output=True, text=True, timeout=5,
-        )
-        _existing_tmux = set(_tmux_ls.stdout.strip().splitlines()) if _tmux_ls.returncode == 0 else set()
-    except (OSError, _sp.TimeoutExpired):
-        _existing_tmux = set()
-
-    # Generate unique agent ID
-    for _ in range(20):
-        agent_hex = secrets.token_hex(6)
-        tmux_session = tmux_session_name(agent_hex)
-        if db.get(Agent, agent_hex) is None and tmux_session not in _existing_tmux:
-            break
-    else:
-        return None
-
-    # Pre-generate session UUID and write .owner sidecar
-    pre_session_id = str(_uuid.uuid4())
-    from agent_dispatcher import _write_session_owner
-    from session_cache import session_source_dir
-    _sdir = session_source_dir(proj.path)
-    os.makedirs(_sdir, exist_ok=True)
-    _write_session_owner(_sdir, pre_session_id, agent_hex)
-
-    # Build claude command (interactive mode)
-    cmd_parts = [CLAUDE_BIN, "--session-id", pre_session_id,
-                 "--output-format", "stream-json", "--verbose"]
-    if skip_permissions:
-        cmd_parts.append("--dangerously-skip-permissions")
-    if model:
-        from routers.agents import _model_for_cli
-        cmd_parts += ["--model", _model_for_cli(model)]
-    if effort:
-        cmd_parts += ["--effort", effort]
-    if worktree:
-        cmd_parts += ["--worktree", worktree]
-    claude_cmd = " ".join(shlex.quote(p) for p in cmd_parts)
-
-    from routers.agents import _preflight_claude_project, _launch_tmux_background
-    _preflight_claude_project(proj.path)
-    # 5 sync `tmux` subprocess calls (kill/new-session/display-message/send-keys×2)
-    # would otherwise stall the event loop ~150-300ms during dispatch.
-    pane_id = await asyncio.to_thread(
-        create_tmux_claude_session,
-        tmux_session, proj.path, claude_cmd, agent_hex,
-    )
-
-    # Create Agent record
+    from routers.agents import _allocate_agent_id
+    agent_hex = _allocate_agent_id(db)
     agent = Agent(
         id=agent_hex,
         project=proj.name,
@@ -232,7 +178,6 @@ async def _dispatch_task_tmux(db: Session, task: Task, proj: Project, ad) -> str
         status=AgentStatus.STARTING,
         model=model,
         cli_sync=True,
-        tmux_pane=pane_id,
         effort=effort,
         worktree=worktree if worktree else None,
         skip_permissions=skip_permissions,
@@ -244,51 +189,112 @@ async def _dispatch_task_tmux(db: Session, task: Task, proj: Project, ad) -> str
     db.add(agent)
     db.flush()
 
+    # Take the task before anything starts: another click, another device or
+    # the queue may ask for it in the same second.
+    changes = {
+        "status": TaskStatus.EXECUTING, "agent_id": agent_hex,
+        "started_at": _utcnow(), "error_message": None, **changes,
+    }
+    before = {column: getattr(task, column) for column in changes}
+    if not _update_if(db, task, changes, status=before["status"]):
+        db.rollback()
+        return None
+
     from display_writer import write_retry_marker_for_agent
     write_retry_marker_for_agent(db, agent)
-
-    # Commit the agent row NOW so we release SQLite's exclusive write lock
-    # before the ~1s _prepare_dispatch (OpenAI translate + FTS5).  Otherwise
-    # any other writer (e.g. sync_loop processing JSONL deltas) blocks for
-    # up to busy_timeout=5s and crashes with "database is locked".
     db.commit()
-    db.refresh(agent)
+
+    try:
+        started = await _launch_task_agent(db, agent, proj, prompt, ad)
+    except BaseException as e:
+        logger.warning("Task %s: launch of agent %s failed: %r", task.id, agent_hex, e)
+        db.rollback()
+        _update_if(db, task, before, status=TaskStatus.EXECUTING, agent_id=agent_hex)
+        graceful_kill_tmux_agent(None, agent_hex)
+        ad.error_agent_cleanup(db, agent, f"Could not start: {e}")
+        db.commit()
+        raise
+    db.refresh(task)
+    return agent_hex if started else None
+
+
+def _update_if(db: Session, task: Task, changes: dict, **expected) -> bool:
+    """Change the task only if it still has the *expected* values."""
+    return bool(db.query(Task).filter(Task.id == task.id).filter_by(**expected).update(
+        changes, synchronize_session="fetch"))
+
+
+async def _launch_task_agent(db: Session, agent: Agent, proj: Project, prompt: str, ad) -> bool:
+    """Start Claude in tmux and give it the prompt. False if the agent was
+    stopped meanwhile, because its task was cancelled."""
+    # Pre-generate session UUID and write .owner sidecar
+    pre_session_id = str(_uuid.uuid4())
+    from agent_dispatcher import _write_session_owner
+    from routers.agents import _launch_tmux_background, _model_for_cli, _preflight_claude_project
+    from session_cache import session_source_dir
+    _sdir = session_source_dir(proj.path)
+    os.makedirs(_sdir, exist_ok=True)
+    _write_session_owner(_sdir, pre_session_id, agent.id)
+
+    # Build claude command (interactive mode)
+    cmd_parts = [CLAUDE_BIN, "--session-id", pre_session_id,
+                 "--output-format", "stream-json", "--verbose"]
+    if agent.skip_permissions:
+        cmd_parts.append("--dangerously-skip-permissions")
+    if agent.model:
+        cmd_parts += ["--model", _model_for_cli(agent.model)]
+    if agent.effort:
+        cmd_parts += ["--effort", agent.effort]
+    if agent.worktree:
+        cmd_parts += ["--worktree", agent.worktree]
+    claude_cmd = " ".join(shlex.quote(p) for p in cmd_parts)
+
+    _preflight_claude_project(proj.path)
+    # 5 sync `tmux` subprocess calls (kill/new-session/display-message/send-keys×2)
+    # would otherwise stall the event loop ~150-300ms during dispatch.
+    pane_id = await asyncio.to_thread(
+        create_tmux_claude_session,
+        tmux_session_name(agent.id), proj.path, claude_cmd, agent.id,
+    )
+    starting = db.query(Agent).filter(Agent.id == agent.id, Agent.status == AgentStatus.STARTING)
+    if not starting.update({"tmux_pane": pane_id}, synchronize_session="fetch"):
+        db.rollback()
+        await asyncio.to_thread(graceful_kill_tmux_agent, pane_id, agent.id)
+        return False
+    db.commit()
 
     # Notify clients immediately — fire-and-forget so AgentsPage shows the
     # STARTING card without waiting for sync_engine's first user_turn (~2s)
     # or the 5s list poll. Mirrors how emit_task_update drives TasksPage.
     asyncio.ensure_future(emit_agent_created(agent))
 
+    if not (prompt and ad):
+        return True
+
     # Schedule launch task EARLY with a prompt future, so its TUI polling
     # (~1s of process-detect + REPL-ready + settle) overlaps with
     # _prepare_dispatch (~1s of OpenAI translate + FTS5).  Without this
     # parallelism the two phases run serially and double the launch latency.
-    if prompt and ad:
-        prompt_future: asyncio.Future = asyncio.get_running_loop().create_future()
-        launch_task = asyncio.ensure_future(
-            _launch_tmux_background(
-                ad, agent_hex, pane_id, prompt_future, proj.path,
-                pre_session_id=pre_session_id,
-            )
+    prompt_future: asyncio.Future = asyncio.get_running_loop().create_future()
+    ad.track_launch_task(agent.id, asyncio.ensure_future(
+        _launch_tmux_background(
+            ad, agent.id, pane_id, prompt_future, proj.path,
+            pre_session_id=pre_session_id,
         )
-        ad.track_launch_task(agent_hex, launch_task)
-
-        try:
-            msg, launch_prompt, _ = await ad._prepare_dispatch(
-                db, agent, proj, prompt,
-                source="task",
-                wrap_prompt=True,
-            )
-            msg.status = MessageStatus.COMPLETED
-            msg.completed_at = _utcnow()
-            db.commit()
-            prompt_future.set_result(launch_prompt)
-        except BaseException as e:
-            if not prompt_future.done():
-                prompt_future.set_exception(e)
-            raise
-
-    return agent_hex
+    ))
+    msg, launch_prompt, _ = await ad._prepare_dispatch(
+        db, agent, proj, prompt,
+        source="task",
+        wrap_prompt=True,
+    )
+    msg.status = MessageStatus.COMPLETED
+    msg.completed_at = _utcnow()
+    db.commit()
+    db.refresh(agent)
+    if agent.status in (AgentStatus.STOPPED, AgentStatus.ERROR):
+        return False
+    prompt_future.set_result(launch_prompt)
+    return True
 
 
 # ---- Routes ----
@@ -860,49 +866,22 @@ async def dispatch_task_v2(task_id: str, request: Request, db: Session = Depends
     # Enforce per-project capacity
     check_project_capacity(db, task.project_name)
 
-    expected_status = task.status
-
-    # Redo: prepare retry context before creating agent
-    if expected_status in (TaskStatus.FAILED, TaskStatus.TIMEOUT):
-        task.attempt_number += 1
-        if task.agent_summary:
-            task.retry_context = task.agent_summary
-        task.agent_id = None
-        task.agent_summary = None
-        task.started_at = None
-        task.completed_at = None
+    # Redo: the next attempt gets the summary of the last one
+    changes = {}
+    if task.status in (TaskStatus.FAILED, TaskStatus.TIMEOUT):
+        changes = {
+            "attempt_number": task.attempt_number + 1,
+            "retry_context": task.agent_summary or task.retry_context,
+            "agent_summary": None,
+            "completed_at": None,
+        }
 
     ad = getattr(request.app.state, "agent_dispatcher", None)
 
     # All tasks dispatch via tmux
-    agent_id = await _dispatch_task_tmux(db, task, proj, ad)
-
+    agent_id = await _dispatch_task_tmux(db, task, proj, ad, **changes)
     if not agent_id:
-        raise HTTPException(500, "Failed to create agent for task")
-
-    # Atomic CAS: only update if status hasn't changed since we read it
-    from task_state import TaskStateMachine
-    update_dict: dict = {
-        "status": TaskStatus.EXECUTING,
-        "agent_id": agent_id,
-        "started_at": _utcnow(),
-        "error_message": None,
-    }
-    # Include retry fields in the CAS for FAILED/TIMEOUT
-    if expected_status in (TaskStatus.FAILED, TaskStatus.TIMEOUT):
-        update_dict["attempt_number"] = task.attempt_number
-        update_dict["retry_context"] = task.retry_context
-        update_dict["agent_summary"] = None
-        update_dict["completed_at"] = None
-    rows = (
-        db.query(Task)
-        .filter(Task.id == task_id, Task.status == expected_status)
-        .update(update_dict, synchronize_session="fetch")
-    )
-    if rows == 0:
         raise HTTPException(409, "Task status changed concurrently")
-    db.commit()
-    db.refresh(task)
     asyncio.ensure_future(emit_task_update(
         task.id, task.status.value, task.project_name or "",
         title=task.title, agent_id=agent_id,
