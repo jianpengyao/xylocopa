@@ -75,6 +75,7 @@ def ad_env(db_engine, monkeypatch):
     # Default tmux stubs — tests override as needed.
     monkeypatch.setattr("agent_dispatcher.verify_tmux_pane", lambda _pane: True)
     sent: list[tuple[str, str]] = []
+    from agent_dispatcher import send_tmux_message as real_send
 
     def _send(pane: str, text: str) -> bool:
         sent.append((pane, text))
@@ -115,6 +116,7 @@ def ad_env(db_engine, monkeypatch):
     ctx = {
         "Session": Session,
         "sent": sent,
+        "real_send": real_send,
         "mk_agent": _mk_agent,
     }
     yield ctx
@@ -357,3 +359,145 @@ def test_next_dispatch_seq_defaults_to_one(ad_env):
         assert AgentDispatcher.next_dispatch_seq(db, agent_id) == 1
     finally:
         db.close()
+
+
+# ---------------------------------------------------------------------------
+# A message is typed once, whatever goes wrong
+# ---------------------------------------------------------------------------
+
+def _due(msg_id):
+    past = (datetime.now(timezone.utc) - timedelta(seconds=60)).isoformat()
+    return _mk_entry(msg_id, content="deploy it", status="scheduled", scheduled_at=past)
+
+
+async def _try_to_send(ad_env, agent_id, times=3):
+    """What happens at the end of turns and at ticks, also after an error."""
+    d = _make_dispatcher()
+    for _ in range(times):
+        await d.dispatch_pending_message(agent_id)
+        with ad_env["Session"]() as db:
+            try:
+                d._dispatch_tmux_scheduled(db)
+                db.commit()
+            except Exception:
+                pass  # run() logs it and goes on with the next tick
+
+
+def _shown(agent_id):
+    """The chat's messages by id, as the display file has them."""
+    import json
+    from display_writer import _display_path
+    with open(_display_path(agent_id)) as f:
+        return {m["id"]: m for m in map(json.loads, f)}
+
+
+def _restart(agent_id):
+    from display_writer import _pre_sent_index, _pre_sent_index_ready
+    _pre_sent_index.pop(agent_id, None)
+    _pre_sent_index_ready.discard(agent_id)
+
+
+@pytest.mark.anyio
+@pytest.mark.parametrize("entry", [_mk_entry("m1", content="deploy it"), _due("m1")],
+                         ids=["queued", "scheduled"])
+async def test_full_disk_does_not_send_a_message_again(ad_env, monkeypatch, entry):
+    import display_writer
+    agent_id = ad_env["mk_agent"]()
+    display_writer.pre_sent_create(agent_id, entry)
+    write = display_writer._write_locked
+
+    def _disk_full(path, lines):
+        raise OSError(28, "No space left on device")
+    monkeypatch.setattr(display_writer, "_write_locked", _disk_full)
+    await _try_to_send(ad_env, agent_id, times=1)
+    monkeypatch.setattr(display_writer, "_write_locked", write)
+    _restart(agent_id)
+    await _try_to_send(ad_env, agent_id)
+
+    assert ad_env["sent"] == [("%42", "deploy it")]
+    assert display_writer.pre_sent_list(agent_id) == []
+    assert _shown(agent_id)["m1"]["status"] == "sent"
+
+
+@pytest.mark.anyio
+@pytest.mark.parametrize("entry", [_mk_entry("m1", content="deploy it"), _due("m1")],
+                         ids=["queued", "scheduled"])
+async def test_locked_database_does_not_send_a_message_again(ad_env, monkeypatch, entry):
+    from sqlalchemy.exc import OperationalError
+    from sqlalchemy.orm import Session
+    from display_writer import pre_sent_create, pre_sent_list
+    agent_id = ad_env["mk_agent"]()
+    pre_sent_create(agent_id, entry)
+    commit = Session.commit
+
+    def _locked(self):
+        if any(isinstance(row, Message) for row in self.new):
+            raise OperationalError("INSERT", {}, Exception("database is locked"))
+        commit(self)
+    monkeypatch.setattr(Session, "commit", _locked)
+    await _try_to_send(ad_env, agent_id)
+    monkeypatch.setattr(Session, "commit", commit)
+    await _try_to_send(ad_env, agent_id)
+
+    assert ad_env["sent"] == [("%42", "deploy it")]
+    assert pre_sent_list(agent_id) == []
+    assert _shown(agent_id)["m1"]["status"] == "sent"
+
+
+@pytest.mark.anyio
+async def test_message_that_arrived_before_a_crash_stays_delivered(ad_env):
+    """Killed after the message was typed and before the chat file was written.
+    The transcript confirms it, then the waiting entry is seen again."""
+    from display_writer import pre_sent_create, pre_sent_list
+    agent_id = ad_env["mk_agent"]()
+    pre_sent_create(agent_id, _due("m1"))
+    with ad_env["Session"]() as db:
+        db.add(Message(id="m1", agent_id=agent_id, role=MessageRole.USER, content="deploy it",
+                       status=MessageStatus.COMPLETED, source="web", jsonl_uuid="u1",
+                       delivered_at=datetime.now(timezone.utc), display_seq=1))
+        db.commit()
+    await _try_to_send(ad_env, agent_id)
+
+    assert ad_env["sent"] == []
+    assert pre_sent_list(agent_id) == []
+    assert _shown(agent_id)["m1"]["delivered_at"]
+    assert _shown(agent_id)["m1"]["status"] == "COMPLETED"
+
+
+@pytest.mark.anyio
+async def test_message_that_could_not_be_typed_goes_on_waiting(ad_env, monkeypatch):
+    from display_writer import pre_sent_create, pre_sent_get
+    agent_id = ad_env["mk_agent"]()
+    pre_sent_create(agent_id, _mk_entry("m1", content="deploy it"))
+    typed = []
+    monkeypatch.setattr("agent_dispatcher.send_tmux_message", lambda *a: len(typed) > 1 or typed.append(a))
+    await _try_to_send(ad_env, agent_id, times=2)
+    assert pre_sent_get(agent_id, "m1")["status"] == "queued"
+    with ad_env["Session"]() as db:
+        assert db.get(Message, "m1") is None
+
+    await _try_to_send(ad_env, agent_id, times=1)
+    assert pre_sent_get(agent_id, "m1") is None
+    assert _shown(agent_id)["m1"]["status"] == "sent"
+
+
+@pytest.mark.anyio
+async def test_enter_without_an_answer_from_tmux_is_not_repeated(ad_env, monkeypatch):
+    """On a busy computer tmux can take longer than the limit and press Enter all the same."""
+    import subprocess
+    import agent_dispatcher
+    from display_writer import pre_sent_create
+    typed = []
+
+    def _tmux(cmd, **kwargs):
+        if cmd[-1] == "Enter":
+            raise subprocess.TimeoutExpired(cmd, 5)
+        if "-l" in cmd:
+            typed.append(cmd[-1])
+        return subprocess.CompletedProcess(cmd, 0, "", "")
+    monkeypatch.setattr(agent_dispatcher._sp, "run", _tmux)
+    monkeypatch.setattr(agent_dispatcher, "send_tmux_message", ad_env["real_send"])
+    agent_id = ad_env["mk_agent"]()
+    pre_sent_create(agent_id, _mk_entry("m1", content="deploy it"))
+    await _try_to_send(ad_env, agent_id)
+    assert typed == ["deploy it"]

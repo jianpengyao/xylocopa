@@ -1442,10 +1442,16 @@ def send_tmux_message(pane_id: str, text: str) -> bool:
             time.sleep(0.15)
 
         # Send Enter to submit
-        r = _sp.run(
-            ["tmux", "send-keys", "-t", pane_id, "Enter"],
-            capture_output=True, text=True, timeout=5,
-        )
+        try:
+            r = _sp.run(
+                ["tmux", "send-keys", "-t", pane_id, "Enter"],
+                capture_output=True, text=True, timeout=5,
+            )
+        except _sp.TimeoutExpired:
+            # A busy tmux may still press it. False would make the caller type
+            # the text again.
+            logger.warning("tmux did not confirm Enter in pane %s", pane_id)
+            return True
         if r.returncode != 0:
             logger.warning("tmux send-keys Enter failed: %s", r.stderr)
             return False
@@ -2839,55 +2845,15 @@ Here are the day's conversations (with timestamps):
                 )
                 return
 
-            # GHOST_DELIVERED probe: capture pane state + status right before
-            # send so an ack_missing warning has full context.
-            _pane_before = capture_tmux_pane(agent.tmux_pane)
-            _status_at_promote = agent.status.value if agent.status else None
-            _gen_at_promote = bool(agent.generating_msg_id)
-
-            ok = send_tmux_message(agent.tmux_pane, entry["content"])
-            if not ok:
-                logger.warning(
-                    "dispatch_pending: send_tmux_message failed for agent %s",
-                    agent_id[:8],
-                )
-                return
-
-            self._promote_pre_sent_to_sent(db, agent, entry)
-            self._record_promote_for_ack(
-                msg_id=entry["id"], agent_id=agent_id,
-                agent_status=_status_at_promote, generating=_gen_at_promote,
-                content=entry.get("content") or "",
-                pane_before=_pane_before, send_path="dispatch_pending",
-            )
+            self._promote_pre_sent_to_sent(db, agent, entry, send_path="dispatch_pending")
         except Exception:
             logger.exception("dispatch_pending: error for agent %s", agent_id[:8])
         finally:
             db.close()
 
-    def _promote_pre_sent_to_sent(
-        self, db: Session, agent: Agent, entry: dict,
-    ) -> None:
-        """Atomic _pre_sent → sent transition: INSERT DB row, write sent line
-        to display file, emit message_sent WS.
-
-        `entry` is a pre-sent dict returned by `pre_sent_list`.
-        Caller must have already verified the entry is still pending in
-        the index and that tmux send succeeded.
-
-        Sync (no `await`) so schedule-tick callers in `_dispatch_tmux_scheduled`
-        don't have to spawn a task on the event loop. Async callers just
-        drop the `await` keyword.
-        """
+    def _insert_sent_row(self, db: Session, agent: Agent, entry: dict) -> Message:
+        """Save a pre-sent entry as a DB row with status SENT."""
         from sqlalchemy import func
-
-        from display_writer import (
-            _serialize_message,
-            pre_sent_promote_to_sent,
-        )
-        from websocket import emit_message_sent, emit_pre_sent_tombstoned
-
-        msg_id = entry["id"]
 
         # Allocate display_seq: max(existing) + 1.
         max_seq = db.query(func.max(Message.display_seq)).filter(
@@ -2910,7 +2876,7 @@ Here are the day's conversations (with timestamps):
         meta_json = json.dumps(meta) if meta else None
 
         msg = Message(
-            id=msg_id,
+            id=entry["id"],
             agent_id=agent.id,
             role=MessageRole.USER,
             content=entry.get("content") or "",
@@ -2929,21 +2895,71 @@ Here are the day's conversations (with timestamps):
         db.add(msg)
         db.commit()
         db.refresh(msg)
+        return msg
+
+    def _promote_pre_sent_to_sent(
+        self, db: Session, agent: Agent, entry: dict, send_path: str,
+    ) -> None:
+        """_pre_sent → sent transition: INSERT DB row, type the text into the
+        agent's pane, write sent line to display file, emit message_sent WS.
+
+        `entry` is a pre-sent dict returned by `pre_sent_list`.
+        Caller must have already verified the entry is still pending in
+        the index and that the pane is there.
+
+        The row comes first because it says that the text may have reached
+        Claude Code. An entry that has one is not typed again, whatever failed
+        after it (full disk, crash): at worst the message stays "sent" without
+        ever being confirmed.
+
+        Sync (no `await`) so schedule-tick callers in `_dispatch_tmux_scheduled`
+        don't have to spawn a task on the event loop. Async callers just
+        drop the `await` keyword.
+        """
+        from display_writer import (
+            _serialize_message,
+            pre_sent_promote_to_sent,
+        )
+        from websocket import emit_message_sent, emit_pre_sent_tombstoned
+
+        msg_id = entry["id"]
+        msg = db.get(Message, msg_id)
+        if msg is None:
+            # GHOST_DELIVERED probe: capture pane state + status right before
+            # send so an ack_missing warning has full context.
+            _pane_before = capture_tmux_pane(agent.tmux_pane)
+            _status_at_promote = agent.status.value if agent.status else None
+            _gen_at_promote = bool(agent.generating_msg_id)
+
+            msg = self._insert_sent_row(db, agent, entry)
+            if not send_tmux_message(agent.tmux_pane, entry["content"]):
+                logger.warning("%s: message %s could not be typed for agent %s, it goes on waiting",
+                               send_path, msg_id[:8], agent.id[:8])
+                db.delete(msg)
+                db.commit()
+                return
+            self._record_promote_for_ack(
+                msg_id=msg_id, agent_id=agent.id,
+                agent_status=_status_at_promote, generating=_gen_at_promote,
+                content=entry.get("content") or "",
+                pane_before=_pane_before, send_path=send_path,
+            )
 
         # Build sent_line via the shared serializer, then override `status`
         # to the new vocabulary label ("sent") while keeping the DB enum as
         # MessageStatus.SENT. Frontend maps "SENT"/"sent" to the faded
         # grey single-check; "COMPLETED"/"delivered" to solid green; and
         # messages with completed_at to the double-check executed state.
-        sent_line = json.loads(_serialize_message(msg, next_seq))
-        sent_line["status"] = "sent"
+        sent_line = json.loads(_serialize_message(msg, msg.display_seq))
+        if msg.status == MessageStatus.SENT:
+            sent_line["status"] = "sent"
 
-        pre_sent_promote_to_sent(agent.id, msg_id, next_seq, sent_line)
+        pre_sent_promote_to_sent(agent.id, msg_id, msg.display_seq, sent_line)
         asyncio.ensure_future(emit_pre_sent_tombstoned(agent.id, msg_id))
         asyncio.ensure_future(emit_message_sent(agent.id, msg_id))
         logger.info(
-            "dispatch_pending: promoted %s → sent (seq=%d) for agent %s",
-            msg_id[:8], next_seq, agent.id[:8],
+            "%s: promoted %s → sent (seq=%d) for agent %s",
+            send_path, msg_id[:8], msg.display_seq, agent.id[:8],
         )
 
         # Update agent.last_message_preview for notifications.
@@ -3397,29 +3413,7 @@ Here are the day's conversations (with timestamps):
                 self._clear_agent_pane(db, agent, kill_tmux=False)
                 continue
 
-            # GHOST_DELIVERED probe (scheduled-send path)
-            _pane_before = capture_tmux_pane(agent.tmux_pane)
-            _status_at_promote = agent.status.value if agent.status else None
-            _gen_at_promote = bool(agent.generating_msg_id)
-
-            ok = send_tmux_message(agent.tmux_pane, entry["content"])
-            if not ok:
-                logger.warning(
-                    "Failed to dispatch scheduled message %s via tmux for agent %s",
-                    entry["id"], agent.id,
-                )
-                continue
-            logger.info(
-                "Dispatched scheduled message %s to agent %s via tmux",
-                entry["id"], agent.id,
-            )
-            self._promote_pre_sent_to_sent(db, agent, entry)
-            self._record_promote_for_ack(
-                msg_id=entry["id"], agent_id=agent.id,
-                agent_status=_status_at_promote, generating=_gen_at_promote,
-                content=entry.get("content") or "",
-                pane_before=_pane_before, send_path="scheduled",
-            )
+            self._promote_pre_sent_to_sent(db, agent, entry, send_path="scheduled")
 
     # ------------------------------------------------------------------
     # Unified message preparation
