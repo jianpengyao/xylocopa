@@ -1672,6 +1672,7 @@ class AgentDispatcher:
         self._launch_session_futures: dict[str, asyncio.Future[str]] = {}
 
         self._last_good_tick = _time.monotonic()
+        self._started_at = _utcnow().replace(tzinfo=None)  # as the database gives it
         self._attention_pass: asyncio.Task | None = None
 
         # CLI auto-detect tick counter (run every ~30s, not every 2s tick)
@@ -4876,7 +4877,7 @@ Here are the day's conversations (with timestamps):
             # Each agent launched via tmux has session name `xy-{id[:8]}` (or
             # legacy `ah-{id[:8]}`), so we can resolve pane→agent without
             # fragile CWD heuristics.
-            from route_helpers import tmux_session_candidates
+            from route_helpers import graceful_kill_tmux_agent, tmux_session_candidates
             pane_map = _build_tmux_claude_map()
             # session_name → pane_id for quick lookup
             session_name_to_pane: dict[str, str] = {
@@ -4893,13 +4894,20 @@ Here are the day's conversations (with timestamps):
                 return None
 
             for agent in agents:
-                if agent.status == AgentStatus.STARTING:
+                if not agent.session_id and agent.status == AgentStatus.STARTING:
+                    # Its launch ended with the old process, and nobody knows
+                    # whether Claude got the prompt. A younger agent is one of
+                    # this process: the recovery is tried again if it fails.
+                    if agent.created_at < self._started_at:
+                        graceful_kill_tmux_agent(None, agent.id)
+                        self.error_agent_cleanup(
+                            db, agent, "Xylocopa was restarted while this agent was starting",
+                            emit=False, cancel_tasks=False,
+                        )
                     continue
 
                 # Check if this agent has an active session
-                if agent.session_id and agent.status in (
-                    AgentStatus.IDLE, AgentStatus.EXECUTING,
-                ):
+                if agent.session_id:
                     project = db.get(Project, agent.project)
                     if project:
                         import time as _time
