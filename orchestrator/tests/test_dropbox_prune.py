@@ -95,3 +95,16 @@ async def test_only_what_is_really_deleted_is_counted(synced, fake):
     run = await synced()
     assert "top.txt" in _in_dropbox(fake)
     assert run["files_deleted"] == 0
+
+
+@pytest.mark.anyio
+async def test_a_name_in_other_letters_stays(synced, fake, tmp_path):
+    """For Dropbox docs/C.txt and docs/c.txt are one file."""
+    os.rename(os.path.join(synced.path, "docs/c.txt"), os.path.join(synced.path, "docs/C.txt"))
+    await synced()
+    assert _in_dropbox(fake) == set(FILES)
+
+    os.remove(os.path.join(synced.path, "docs/C.txt"))
+    _make_project(tmp_path, "proj", {"docs/d.txt": "5"})
+    await synced()
+    assert _in_dropbox(fake) == set(FILES) - {"docs/c.txt"} | {"docs/d.txt"}

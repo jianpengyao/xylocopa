@@ -121,14 +121,14 @@ def diff_entries(
     seen: set[str] = set()
 
     for entry in entries:
-        seen.add(entry.rel_path)
+        seen.add(entry.rel_path.lower())  # "A.txt" and "a.txt" are one file in Dropbox
         rec = known.get(entry.rel_path)
         if rec is None or rec.size != entry.size or rec.mtime_ns != entry.mtime_ns:
             changed.append(entry)
         else:
             unchanged.append(entry)
 
-    deleted = [rp for rp in known if rp not in seen and not _is_in(rp, unseen)]
+    deleted = [rp for rp in known if rp.lower() not in seen and not _is_in(rp, unseen)]
     return changed, deleted, unchanged
 
 
