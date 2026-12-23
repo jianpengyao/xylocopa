@@ -1797,25 +1797,23 @@ class AgentDispatcher:
         return bumped
 
     def get_active_sessions(self) -> list[tuple[str, str]]:
-        """Return (session_id, project_path) for all agents with sessions.
+        """Return (session_id, folder) for all running agents with sessions.
 
-        Used by the session cache loop to know which sessions to back up.
+        Used by the session cache loop to know which sessions to back up. An
+        agent with a worktree has its transcript there or in the project, so it
+        gives both.
         """
         db = SessionLocal()
         try:
-            agents = db.query(Agent).filter(
+            agents = db.query(Agent, Project.path).join(Project, Project.name == Agent.project).filter(
                 Agent.session_id.is_not(None),
-                Agent.status.in_([
-                    AgentStatus.IDLE, AgentStatus.EXECUTING,
-                    AgentStatus.IDLE,
-                ]),
+                Agent.status.in_([AgentStatus.IDLE, AgentStatus.EXECUTING]),
             ).all()
             results = []
-            for agent in agents:
-                project = db.get(Project, agent.project)
-                if not project:
-                    continue
-                results.append((agent.session_id, project.path))
+            for agent, path in agents:
+                results.append((agent.session_id, path))
+                if agent.worktree:
+                    results.append((agent.session_id, os.path.join(path, ".claude", "worktrees", agent.worktree)))
             return results
         finally:
             db.close()

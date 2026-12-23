@@ -222,93 +222,55 @@ def ensure_cleanup_disabled() -> None:
     update_json(os.path.join(CLAUDE_HOME, "settings.json"), change)
 
 
+def _copy_new_bytes(src: str, dst: str) -> bool:
+    """Bring the copy *dst* of a file that grows at its end up to date.
+    False if there was nothing new."""
+    size = os.path.getsize(dst) if os.path.exists(dst) else 0
+    if os.path.getsize(src) <= size:
+        return False
+    if size:
+        overlap = min(size, 4096)
+        with open(src, "rb") as new, open(dst, "r+b") as copy:
+            new.seek(size - overlap)
+            copy.seek(size - overlap)
+            if new.read(overlap) == copy.read():
+                shutil.copyfileobj(new, copy)
+                return True
+    # The first copy, or the file was written anew (compaction)
+    os.makedirs(os.path.dirname(dst), exist_ok=True)
+    tmp_path = dst + ".tmp"
+    try:
+        shutil.copy2(src, tmp_path)
+        os.replace(tmp_path, dst)
+    except OSError:
+        if os.path.exists(tmp_path):
+            os.unlink(tmp_path)
+        raise
+    return True
+
+
 def cache_session(session_id: str, project_path: str) -> bool:
-    """Incrementally cache a session JSONL file.
-
-    JSONL files are append-only, so we only write the new bytes since the last
-    cache.  If the cached file doesn't exist yet, we do a full copy.  If the
-    source hasn't grown, we skip entirely.
-
-    Subdirectories (subagents, tool-results) are copied once if missing.
+    """Bring the backup of a session up to date: its JSONL file and its folder
+    (subagents, tool-results). Only what is new gets written.
 
     Returns True if anything was written, False if already up-to-date.
     """
     source_dir = session_source_dir(project_path)
     cache_dir = session_cache_dir(project_path)
-
-    jsonl_src = os.path.join(source_dir, f"{session_id}.jsonl")
-    subdir_src = os.path.join(source_dir, session_id)
-
-    if not os.path.exists(jsonl_src):
+    transcript = os.path.join(source_dir, f"{session_id}.jsonl")
+    if not os.path.exists(transcript):
         return False
 
-    src_size = os.path.getsize(jsonl_src)
-    jsonl_dst = os.path.join(cache_dir, f"{session_id}.jsonl")
-    dst_size = os.path.getsize(jsonl_dst) if os.path.exists(jsonl_dst) else 0
-
-    # Check subdirectory
-    subdir_dst = os.path.join(cache_dir, session_id)
-    subdir_needed = os.path.isdir(subdir_src) and not os.path.isdir(subdir_dst)
-
-    # Nothing to do — source hasn't grown and subdir already cached
-    if src_size <= dst_size and not subdir_needed:
-        return False
-
-    os.makedirs(cache_dir, exist_ok=True)
-    cached = False
-
-    # Incremental JSONL cache
-    if src_size > dst_size:
+    files = [transcript]
+    for folder, _, names in os.walk(os.path.join(source_dir, session_id)):
+        files += [os.path.join(folder, name) for name in names]
+    written = False
+    for path in files:
         try:
-            if dst_size == 0:
-                # First time — full copy (atomic)
-                tmp_path = jsonl_dst + ".tmp"
-                shutil.copy2(jsonl_src, tmp_path)
-                os.replace(tmp_path, jsonl_dst)
-            else:
-                # Append only the new bytes
-                with open(jsonl_src, "rb") as src_f:
-                    src_f.seek(dst_size)
-                    new_bytes = src_f.read()
-                if new_bytes:
-                    with open(jsonl_dst, "ab") as dst_f:
-                        dst_f.write(new_bytes)
-            cached = True
-            logger.debug(
-                "Cached session %s: %d -> %d bytes (+%d)",
-                session_id, dst_size, src_size, src_size - dst_size,
-            )
+            written |= _copy_new_bytes(path, os.path.join(cache_dir, os.path.relpath(path, source_dir)))
         except OSError as e:
-            logger.warning("Failed to cache session JSONL %s: %s", session_id, e)
-            # Clean up partial temp file if full copy failed
-            try:
-                tmp_path = jsonl_dst + ".tmp"
-                if os.path.exists(tmp_path):
-                    os.unlink(tmp_path)
-            except OSError as _cleanup_err:
-                logger.debug("Cleanup failed: %s", _cleanup_err)
-
-    # Copy subdirectory once (subagents, tool-results)
-    if subdir_needed:
-        tmp_subdir = subdir_dst + ".tmp"
-        try:
-            if os.path.exists(tmp_subdir):
-                shutil.rmtree(tmp_subdir)
-            shutil.copytree(subdir_src, tmp_subdir)
-            if os.path.exists(subdir_dst):
-                shutil.rmtree(subdir_dst)
-            os.rename(tmp_subdir, subdir_dst)
-            cached = True
-        except OSError as e:
-            logger.warning(
-                "Failed to cache session subdir %s: %s", session_id, e
-            )
-            try:
-                shutil.rmtree(tmp_subdir)
-            except OSError as _cleanup_err:
-                logger.debug("Cleanup failed: %s", _cleanup_err)
-
-    return cached
+            logger.warning("Failed to back up %s: %s", path, e)
+    return written
 
 
 def cleanup_source_session(
@@ -508,13 +470,7 @@ async def run_session_cache_loop(
                 continue
             cached = 0
             for session_id, project_path in sessions:
-                try:
-                    if cache_session(session_id, project_path):
-                        cached += 1
-                except OSError:
-                    logger.exception(
-                        "Failed to cache session %s", session_id
-                    )
+                cached += await asyncio.to_thread(cache_session, session_id, project_path)
             if cached:
                 logger.info("Cached %d/%d active sessions", cached, len(sessions))
         except asyncio.CancelledError:
