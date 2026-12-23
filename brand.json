@@ -1,0 +1,26 @@
+{
+  "name": "Xylocopa",
+  "slug": "xylocopa",
+  "env": [
+    "XYLOCOPA",
+    "XY"
+  ],
+  "short": "xy",
+  "ports": {
+    "page": 3000,
+    "backend": 8080,
+    "remote": 8092
+  },
+  "repo": "jianpengyao/xylocopa",
+  "previous": [
+    {
+      "name": "AgentHive",
+      "slug": "agenthive",
+      "env": [
+        "AGENTHIVE",
+        "AHIVE"
+      ],
+      "short": "ah"
+    }
+  ]
+}
