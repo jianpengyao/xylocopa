@@ -1114,8 +1114,13 @@ async def system_restart():
     # Let PM2 handle the restart lifecycle — it's the process manager,
     # not us.  --update-env re-reads ecosystem.config.cjs for config
     # changes (ports, max_size, env vars).
-    _sp.Popen(
-        ["pm2", "restart", ecosystem, "--update-env"],
+    # `restart` starts what is missing, but leaves alone what the file no
+    # longer has, so the remote MCP endpoint goes first, and `save` keeps it
+    # from coming back at the next boot. All of it runs in the background of a
+    # shell that has exited: PM2 stops a process together with its children,
+    # and as one of ours this command would end halfway.
+    _sp.run(
+        ["sh", "-c", '(pm2 delete xylocopa-remote-mcp; pm2 restart "$0" --update-env; pm2 save) &', ecosystem],
         cwd=project_root,
         stdout=_sp.DEVNULL,
         stderr=_sp.DEVNULL,

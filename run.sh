@@ -169,8 +169,11 @@ UNIT
         # PM2's process table referencing dead PIDs, causing TypeError crashes
         # on `pm2 restart`.  `delete` is idempotent and clears that state.
         # Delete both new (xylocopa-*) and legacy (agenthive-*) names so an
-        # upgraded install doesn't end up running both.
-        pm2 delete xylocopa-backend xylocopa-frontend agenthive-backend agenthive-frontend 2>/dev/null || true
+        # upgraded install doesn't end up running both. One at a time, because
+        # pm2 stops at the first name that doesn't exist.
+        for name in xylocopa-backend xylocopa-frontend xylocopa-remote-mcp agenthive-backend agenthive-frontend; do
+            pm2 delete "$name" >/dev/null 2>&1 || true
+        done
         sleep 1   # let PM2 daemon finish cleanup to avoid stale-process race
         pm2 start "$ECOSYSTEM"
 
