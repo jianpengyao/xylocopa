@@ -553,7 +553,6 @@ class Start(Step):
 
     def do(self, ctx):
         before = count(ctx.database)
-        ctx.journal.set(counts=before)
         for name in ctx.ours(NOW.slug, ctx.new):
             ctx.must(["pm2", "delete", name])
         ctx.must(["pm2", "start", os.path.join(ctx.new, "ecosystem.config.cjs")])

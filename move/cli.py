@@ -9,6 +9,7 @@ import sys
 
 sys.dont_write_bytecode = True  # check only reads
 
+import contextlib  # noqa: E402
 import os  # noqa: E402
 import signal  # noqa: E402
 
@@ -122,9 +123,10 @@ def run(ctx, options) -> int:
         ctx.log(f"\n{e if isinstance(e, steps.Trouble) else repr(e)}\nSo everything goes back to {OLD.name}.")
         go_back(ctx)
         return 1
-    counts = ctx.journal.data["counts"]
-    ctx.log(f"\nDone. {NOW.name} answers at https://localhost:{ctx.ports['page']} with {counts['projects']:,} projects, "
-            f"{counts['agents']:,} chats and {counts['tasks']:,} tasks.")
+    with contextlib.closing(steps.open_database(ctx.database)) as db:
+        n = look.counts(db)  # the same numbers as in the report
+    ctx.log(f"\nDone. {NOW.name} answers at https://localhost:{ctx.ports['page']} with {n['projects']:,} projects, "
+            f"{n['chats']:,} chats and {n['tasks']:,} tasks.")
     for trouble in ctx.troubles:
         ctx.log(f"This didn't work: {trouble}")
     ctx.log(f"If something is wrong, ./tidier move back brings {OLD.name} back. The log is in {ctx.journal.folder}.")

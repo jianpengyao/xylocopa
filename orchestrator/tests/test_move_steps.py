@@ -255,6 +255,19 @@ def test_run_moves_everything_and_leaves_links(world):
     assert not os.path.exists(f"{world.old}/ecosystem.config.cjs")
 
 
+def test_check_and_run_give_the_same_numbers(world, capsys):
+    db = sqlite3.connect(f"{world.old}/data/orchestrator.db")
+    db.execute("INSERT INTO agents VALUES ('9', 'a', 'paper', 'STOPPED', 1)")  # a subagent, which is no chat of its own
+    db.execute("INSERT INTO projects (name, path) VALUES ('.xylo-internal', '/nowhere')")  # the app's own
+    db.commit()
+    db.close()
+    move(world, "check")
+    assert "2 projects (0 archived), 3 chats" in capsys.readouterr().out
+
+    assert move(world, "run", "--yes") == 0
+    assert "with 2 projects, 3 chats and 0 tasks." in capsys.readouterr().out
+
+
 def test_the_data_of_the_trial_is_set_aside(world):
     assert move(world, "run", "--yes") == 0
     stamp = json.loads(text(world, "tidier/.move/journal.json"))["stamp"]
