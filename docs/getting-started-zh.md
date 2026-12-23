@@ -146,7 +146,7 @@ project 建好后，回 inbox 点开刚才那条任务，选上 project，点 **
 
 打开 **Auto** 后，agent 以 `claude --dangerously-skip-permissions` 启动，执行工具调用不再逐个询问。无论 Auto 开关与否，[safety hook](../README.md#safety-guardrails) 都会在可能丢失“不是 agent 自己做出来的东西”之前拦一下：
 
-- **项目以外的删除**，包括通过 ssh 在其他机器上的删除，只要东西在 agent 第一次提到它之前就已经存在。agent 自己做出来的东西直接删，不用问，临时目录里的也一样。
+- **项目以外的删除**，包括通过 ssh 在其他机器上的删除，只要东西在 agent 第一次提到它之前就已经存在。agent 自己做出来的东西直接删，不用问，临时目录里的也一样。在其他机器上，不带 `-r` 的 `rm` 只在 `XY_SAFETY_ASK_DIRS` 为那台机器列出的目录（`host:/dir`）里检查。
 - **项目以内一次删除超过 10 GB**，只要不是 agent 自己做的。更小的删除不会拦：agent 会被告知删除不是自己做的文件前要先问你，但 hook 不强制。
 - **`git reset --hard`、`git checkout -- .`、`git restore .`**，仅当会丢掉未提交的改动或提交时；以及 **`git clean -f`**、**`DROP TABLE`**、**`TRUNCATE`**。
 - **强制推送**，始终拦截。
@@ -157,7 +157,7 @@ project 建好后，回 inbox 点开刚才那条任务，选上 project，点 **
 
 agent 可以编辑项目目录和临时目录里的文件。其他目录在 `.env` 里有两个列表：写进 `XY_SAFETY_ALLOW_DIRS` 的，编辑和删除都放行；写进 `XY_SAFETY_ASK_DIRS` 的（比如 `~/.claude/skills`），编辑放行，删除按上面的规则处理，对话里还会有一张卡片列出它改了什么。
 
-这个 hook 防的是误操作，不是沙箱。它不读脚本文件和其他语言的代码，也不会发现用 `cp` 等方式写入的文件，只看得到 Claude 自带编辑工具的改动。是不是 agent 自己做的，按文件的修改时间判断：别人后来放进 agent 目录的文件会被当成它自己的；解压出来但保留了旧日期的文件则不会，所以会来问你。低风险任务（文档、UI 细节、worktree 里的隔离重构）开 Auto，想逐个审批工具调用就关着。
+这个 hook 防的是误操作，不是沙箱。它不读脚本文件和其他语言的代码，不带 `-r` 的 `rm` 如果文件来自管道或变量（`ls | xargs rm`、`rm $f`）也不会拦，更不会发现用 `cp` 等方式写入的文件，只看得到 Claude 自带编辑工具的改动。是不是 agent 自己做的，按文件的修改时间判断：别人后来放进 agent 目录的文件会被当成它自己的；解压出来但保留了旧日期的文件则不会，所以会来问你。低风险任务（文档、UI 细节、worktree 里的隔离重构）开 Auto，想逐个审批工具调用就关着。
 
 仓库还可能自带会自动启动的程序，在 agent 动手之前就运行：`.mcp.json` 里的 MCP 服务器、`.claude/settings.json` 里的 hook 和命令、`.claude/skills/` 里的插件。第一次在这样的项目里启动 agent 时，会弹窗逐条列出，点 **Allow and start** 之后才会运行。以后 `git pull` 新增或改动了其中某一条，下次启动会再问。从队列自动启动的任务没人可问，会退回收件箱并写明原因。Xylocopa 只比对这些文件里的条目，不检查它们调用的脚本内容。
 

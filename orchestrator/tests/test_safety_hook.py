@@ -63,6 +63,8 @@ def edit(path, cwd=ROOT):
     "rm -rf /tmp/x /var/tmp/y",
     "rm -rf /tmp/claude-1000/proj/session/scratchpad/out",
     "rm -rf /data/sets/project/old-run",
+    "rm -f /tmp/$NAME", "rm -f /tmp/$NAME* /tmp/$NAME/*.log", "cd /tmp && rm -f ./$NAME", "rm -f /tmp/claude-1000/proj/$NAME",
+    "rm -f /data/sets/project/$NAME",
     # targets worked out from the command itself
     'S=/tmp/x; rm -rf "$S/out"',
     'S=/tmp; A=$S/a; B="$A/b"; rm -rf $B',
@@ -632,6 +634,7 @@ def large(own):
     # a variable counts as everything that it could stand for
     "rm -rf old/$NAME", "find old -name $NAME -delete",
     "mv old new && rm -rf new", "mkdir trash; mv old1.pt old2.pt trash/; rm -rf trash",
+    "rm -f old/$NAME", "for i in $(seq 9); do rm $i.pt old/$i.pt; done",
     "find old -delete", "find old -exec rm -f {} ';'", "find old -name '*.pt' -delete", "find . -path './old/*.pt' -print -delete",
     "find old -name '*.pt' -fprintf log '%p' -exec ls {} + -delete", "find . -name '*.pt' -mmin +900 -exec rm {} +",
     "find . -maxdepth 1 -name old -exec rm -rf {} +", "find deep old1.pt -name '*.pt' -exec rm $FLAGS {} ';'",
@@ -645,6 +648,7 @@ def test_more_than_10_gb_in_the_project(large, command):
     "rm -rf mine", "rm -rf mine/ckpt/*", "rm -rf mine old1.pt",  # only 6 GB aren't its own
     "rm old/a.pt", "rm -rf deep", "rm -rf old1.pt gone", "rm -rf old1.pt old1.pt", "rm -rf old/$NAME/x",
     "rm *", "rm old/l*", "rm -rf link", "rm -rf *.txt",
+    "rm old/l$NAME", "rm mine/ckpt/$NAME", "rm -f deep/$NAME",
     "find deep -delete", "find deep -exec rm -rf {} +", "find . -name a.pt -delete", "find . -name '*.log' -delete",
     "find old -name '*.pt' -newermt 2000-01-01 -name 'a*' -delete", "find . -name $NAME -exec echo {} +",
 ])
@@ -703,6 +707,41 @@ def test_plain_rm_in_the_project_is_free(own):
     os.utime(old, (1, 1))
     assert own.problem("rm .git/index.lock *") is None
     assert "agree" in own.problem("rm ../*")
+
+
+def test_plain_rm_of_a_partly_unknown_path(own):
+    """It is judged by its known beginning, as with -r. Without one, or with a
+    list from a pipe, nothing is known, and a plain `rm` runs."""
+    runs = own.runs
+    for command in ("for i in $(seq 0 9); do rm -f {}/%s/ckpt/$i.pt; done", "ls {}/%s/ckpt | xargs -I{{}} rm {}/%s/ckpt/{{}}",
+                    "for f in $(ls {}/%s/ckpt); do rm {}/%s/ckpt/$f; done", "cd {}/%s && rm -f ckpt/$NAME", "rm -f {}/%s/$DIR/log"):
+        for name, free in (("old1", False), ("run1", True), ("gone", True)):
+            problem = own.problem(command.replace("%s", name).format(runs, runs))
+            assert problem is None if free else "the user has to agree first" in (problem or ""), (command, name)
+    for command in (f"ls {runs}/old1/ckpt/*.pt | xargs rm -f", f"rm -f $(ls {runs}/old1/ckpt/*.pt | head -1)",
+                    f"find {runs}/old1 -name '*.pt' | while read f; do rm \"$f\"; done", "rm -f $FILES"):
+        assert own.problem(command) is None, command
+
+
+def test_plain_rm_on_another_machine(own):
+    """Only what is in a directory that the settings list for it is looked at."""
+    runs = own.runs
+    for command in ("rm -f {}/old1/ckpt/*.pt", "cd {}/old1 && rm -f log ckpt/*", "rm {}/old1/log", "rm -f {}/run*/log {}/old1/*",
+                    "rm -f {}/old1/$NAME", "rm {}/*", "for f in {}/old1/*; do R=$f; rm \"$R\"; done"):
+        assert "the user has to agree first" in (own.problem(f"ssh me@cluster '{command.format(runs, runs)}'") or ""), command
+    for command in ("rm -f {}/run1/ckpt/*.pt", "cd {}/run1 && rm -f log", "rm {}/gone", "rm -f {}/gone/$NAME"):
+        assert own.problem(f"ssh cluster '{command.format(runs)}'") is None, command
+    log = own.path / "ssh.log"
+    log.write_text("")
+    (own.path / "other").mkdir()
+    (own.path / "other/x").write_text("")
+    os.utime(own.path / "other/x", (1, 1))
+    for command in (f"rm -f {own.path}/other/x", "rm -f /tmp/x ~/x $FILES", "cd ~/x && rm -f y", f"ls {runs}/old1/* | xargs rm -f",
+                    "rm -f x*/../y"):
+        assert own.problem(f"ssh cluster '{command}'") is None, command
+        assert own.problem(f"ssh nowhere '{command}'") is None, command
+    assert own.problem(f"ssh nowhere 'rm {runs}/old1/log'") is None  # listed for the other one
+    assert log.read_text() == ""
 
 
 @pytest.mark.parametrize("ssh", ["ssh cluster", "timeout 9 ssh -p 22 -o X=y me@cluster", "ssh -t cluster --"])

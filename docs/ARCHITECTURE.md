@@ -209,10 +209,12 @@ the reason on stderr. The *work area* is the project (`CLAUDE_PROJECT_DIR`),
 temp directories, and the directories in `XY_SAFETY_ALLOW_DIRS`, which it reads
 from `.env` on every call. Blocked:
 
-- `rm -r`, `rm -rf`, `find -delete` and, on this machine, a plain `rm` outside
-  the work area or in `XY_SAFETY_ASK_DIRS`, unless the agent made all of it
-  itself. In an `XY_SAFETY_ALLOW_DIRS` directory that also holds for the folders
-  directly in it
+- `rm -r`, `rm -rf`, `find -delete` and a plain `rm` outside the work area or in
+  `XY_SAFETY_ASK_DIRS`, unless the agent made all of it itself. In an
+  `XY_SAFETY_ALLOW_DIRS` directory that also holds for the folders directly in
+  it. A plain `rm` isn't checked on another machine outside the directories that
+  `XY_SAFETY_ASK_DIRS` lists for it, or if its files come from a pipe or from a
+  path whose beginning the command doesn't show (`ls | xargs rm`, `rm $f`)
 - A command that deletes more than 10 GB of the project (or of another worktree
   of the same repository) which the agent didn't make itself
 - Deleting the project itself, its `.git`, a `.claude/worktrees/` entry, or a

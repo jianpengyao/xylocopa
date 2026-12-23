@@ -22,7 +22,8 @@ The user is asked as little as possible: only before something gets lost that
 isn't the agent's own work. That is
   - a delete in XY_SAFETY_ASK_DIRS or outside the work area, and one of more
     than 10 GB in the project, unless the agent made all of it in this session
-    (CommandCheck.check_unsure)
+    (CommandCheck.check_unsure). On another machine, an `rm` without -r only
+    counts in XY_SAFETY_ASK_DIRS
   - `git reset --hard` and the like if it discards uncommitted changes or
     commits, `git clean -f`, `DROP TABLE`
 Such a command is blocked, and the agent is told to put a comment `# ask user:
@@ -35,7 +36,8 @@ call is blocked unless the answer says "allow", also when Xylocopa can't be
 reached. Claude Code's own "ask" isn't used: --dangerously-skip-permissions
 ignores it for everything below a .claude folder, such as ~/.claude/skills.
 
-Commands inside script files and other languages aren't read.
+Commands inside script files and other languages aren't read. An `rm` without -r
+runs if its files come from a pipe or their path begins with something unknown.
 """
 
 from __future__ import annotations  # runs on whatever python3 the agent has
@@ -279,6 +281,12 @@ class WorkArea:
         if re.fullmatch(IN_TEMP, target) or any(_two_levels_below(place, d) for d in self.allowed):
             return None
         return f"it is on another machine. {HOW_TO_ASK}"
+
+    def plain_rm_matters(self, place: str, host: str) -> bool:
+        """Whether an `rm` without -r is judged there. On another machine that takes a
+        look over ssh, so only in the directories in XY_SAFETY_ASK_DIRS. In temp,
+        `rm /tmp/$NAME` is one file, whatever it is."""
+        return bool(self._ask_dir(f"{host}:{place}")) if host else UNKNOWN not in place or not self.in_temp(place)
 
     def folders_around(self, place: str, host: str) -> list:
         """`place` and the folders above it, up to the first one that can't be
@@ -527,15 +535,17 @@ class CommandCheck:
             for directory in scope.directories:
                 if not plain or "{}" in target:
                     self._delete(verb, target, directory, scope)
-                elif not scope.remote and UNKNOWN not in target and (directory or os.path.isabs(target)):
+                elif (not target.startswith(UNKNOWN) and (directory or os.path.isabs(target)) and
+                      self.area.plain_rm_matters(_normal(os.path.join(directory or "/", target), scope.remote), scope.remote)):
                     self._delete(verb, target, directory, scope, only_files=True)
 
     def _delete(self, verb: str, target: str, directory: str | None, scope: Scope, only_files: bool = False):
         """only_files: a plain `rm`, which can't remove a folder. In the project
         only the size matters then (.git/index.lock is fine), elsewhere the age."""
         shown = show(target)
-        # An unknown part may turn out empty: judge what would be deleted then.
-        path = target.replace(UNKNOWN, "")
+        # An unknown part may turn out empty: judge what would be deleted then. A plain
+        # `rm` deletes nothing if that leaves a folder, so there it has a name.
+        path = target.replace(UNKNOWN, "x" if only_files else "")
         if target.startswith(UNKNOWN) or not path:
             raise Blocked(f"can't tell what `{verb} {shown}` deletes: the path starts with a variable or "
                           "command output. Write the path out literally.")
@@ -573,7 +583,8 @@ class CommandCheck:
         if not problem:
             return
         if HOW_TO_ASK not in problem and only_files:
-            problem = IF_LARGE if _inside(os.path.realpath(written), self.area.root) else HOW_TO_ASK
+            in_project = not scope.remote and _inside(os.path.realpath(written), self.area.root)
+            problem = IF_LARGE if in_project else HOW_TO_ASK
         message = f"{verb} {shown}{'' if os.path.isabs(target) else f' (in {directory})'}: {problem}."
         if HOW_TO_ASK not in problem:
             unset = " and ".join(f"${name}" for name, values in scope.variables.items() if "" in values[1:])
