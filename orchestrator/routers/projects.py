@@ -2,6 +2,7 @@
 
 import asyncio
 import difflib
+import hashlib
 import json
 import logging
 import os
@@ -235,6 +236,16 @@ _ALLOWED_PROJECT_FILES = {"CLAUDE.md", "PROGRESS.md"}
 class ProjectFileUpdate(BaseModel):
     path: str
     content: str
+    # What the editor got with the text it started from. Without it the file is replaced.
+    version: str | None = None
+
+
+def _file_version(filepath: str) -> str | None:
+    """Tells whether a file is still the one that was read. None if there is none."""
+    if not os.path.isfile(filepath):
+        return None
+    with open(filepath, "rb") as f:
+        return hashlib.sha256(f.read()).hexdigest()
 
 
 # ---- CLAUDE.md refresh (AI-powered) ----
@@ -2209,9 +2220,10 @@ async def get_project_file(name: str, path: str, db: Session = Depends(get_db)):
         if not os.path.isfile(filepath):
             return {"exists": False, "content": None, "path": path}
     try:
+        version = _file_version(filepath)  # first: a write in between then counts as a change
         with open(filepath, "r", encoding="utf-8", errors="replace") as f:
             content = f.read()
-        return {"exists": True, "content": content, "path": path}
+        return {"exists": True, "content": content, "path": path, "version": version}
     except OSError as e:
         raise HTTPException(status_code=500, detail=str(e))
 
@@ -2220,6 +2232,7 @@ async def get_project_file(name: str, path: str, db: Session = Depends(get_db)):
 async def update_project_file(name: str, body: ProjectFileUpdate, db: Session = Depends(get_db)):
     """Write CLAUDE.md or PROGRESS.md in a project directory.
 
+    409 if the file is not the one that `version` stands for: agents write it, too.
     If the file doesn't exist and content is empty, run the scaffolder instead.
     """
     if body.path not in _ALLOWED_PROJECT_FILES:
@@ -2235,12 +2248,15 @@ async def update_project_file(name: str, body: ProjectFileUpdate, db: Session = 
         # Read back the generated content
         if os.path.isfile(filepath):
             with open(filepath, "r", encoding="utf-8", errors="replace") as f:
-                return {"saved": True, "content": f.read(), "scaffolded": True}
+                return {"saved": True, "content": f.read(), "scaffolded": True, "version": _file_version(filepath)}
         return {"saved": False, "detail": "Scaffolder did not generate the file"}
 
     try:
+        if body.version and body.version != _file_version(filepath):
+            raise HTTPException(status_code=409, detail=f"{body.path} has changed since you opened it")
         with open(filepath, "w", encoding="utf-8") as f:
             f.write(body.content)
+        version = _file_version(filepath)
     except OSError as e:
         raise HTTPException(status_code=500, detail=str(e))
 
@@ -2253,7 +2269,7 @@ async def update_project_file(name: str, body: ProjectFileUpdate, db: Session = 
         except Exception:
             logger.warning("Auto-rebuild insights failed for %s", name, exc_info=True)
 
-    return {"saved": True, "content": body.content, "scaffolded": False}
+    return {"saved": True, "content": body.content, "scaffolded": False, "version": version}
 
 
 # ---- CLAUDE.md refresh routes ----
