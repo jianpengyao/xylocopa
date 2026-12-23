@@ -239,6 +239,20 @@ def _http(method: str, path: str, body: dict | None, token: str):
     return status, {k.lower(): v for k, v in headers.items()}, parsed
 
 
+def _backend_down() -> str:
+    """What to say if the backend doesn't answer, else "". Most tools here read
+    the database, so without this nothing shows that it is down. Any answer will
+    do; /api/health would block the backend for seconds."""
+    try:
+        urllib.request.urlopen(f"{BACKEND_URL}/api/auth/check", data=b"", timeout=5).close()
+    except urllib.error.HTTPError:
+        pass
+    except OSError as e:
+        return (f"The Xylocopa backend doesn't answer at {BACKEND_URL} ({e}): agents get no "
+                "messages, and queued tasks start only once it is back.")
+    return ""
+
+
 def backend_call(method: str, path: str, body: dict | None = None):
     """Call the backend as the bridge session. Returns (status, JSON).
 
@@ -662,6 +676,25 @@ def task_create(
                             model=model, effort=effort, priority=priority)
 
 
+@functools.wraps(base.task_dispatch)
+def task_dispatch(task_id: str) -> str:
+    text, down = base.task_dispatch(task_id), _backend_down()
+    return f"{text.replace(base.STARTS_SOON, '').rstrip()} {down}" if down else text
+
+
+def system_health() -> str:
+    """Lightweight liveness check for the xylocopa orchestrator.
+
+    Asks the backend for a sign of life, verifies that the database file exists
+    and is readable and the registry file is parseable, and reports total counts
+    for projects/tasks/agents. Use this before queuing work to confirm the
+    orchestrator is up.
+    """
+    title, checks = base.system_health().split("\n", 1)
+    down = _backend_down()
+    return f"{title}\n- backend: {f'DOWN. {down}' if down else 'OK'}\n{checks}"
+
+
 def _resolve_live_agent(identifier: str):
     """Exact agent id, or a prefix of 6+ chars matching exactly one agent.
     Returns (row, error)."""
@@ -830,10 +863,10 @@ TOOL_TABLE = (
     ("task_list", base.task_list, _RO, "read"),
     ("task_get", base.task_get, _RO, "read"),
     ("task_counts", base.task_counts, _RO, "read"),
-    ("system_health", base.system_health, _RO, "read"),
+    ("system_health", system_health, _RO, "read"),
     ("task_create", task_create, _WRITE, "inbox"),
     ("task_update", base.task_update, _WRITE_IDEMPOTENT, "inbox"),
-    ("task_dispatch", base.task_dispatch, _WRITE_IDEMPOTENT, "dispatch"),
+    ("task_dispatch", task_dispatch, _WRITE_IDEMPOTENT, "dispatch"),
     ("agent_send", agent_send, _ACT, "act"),
     ("agent_answer", agent_answer, _ACT, "act"),
 )

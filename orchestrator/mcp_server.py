@@ -42,6 +42,9 @@ CLAUDE_HOME = os.path.expanduser(os.environ.get("CLAUDE_HOME", "~/.claude"))
 # Max chars of one message/turn in MCP read outputs before truncation
 TURN_CONTENT_MAX_CHARS = 3000
 
+# Said by task_dispatch; mcp_remote.py takes it out while the backend is down
+STARTS_SOON = "The orchestrator will spawn an agent within a few seconds."
+
 logging.basicConfig(level=logging.WARNING)
 logger = logging.getLogger("xylocopa.mcp")
 
@@ -790,10 +793,7 @@ def task_dispatch(task_id: str) -> str:
             return f"Task {task_id} status changed concurrently; retry."
         db.commit()
 
-    return (
-        f"Task {task_id} ({title}) queued for dispatch. "
-        f"The orchestrator will spawn an agent within a few seconds."
-    )
+    return f"Task {task_id} ({title}) queued for dispatch. {STARTS_SOON}"
 
 
 @server.tool()
@@ -1161,7 +1161,7 @@ def project_get(name: str) -> str:
         ).fetchone()[0]
         agent_active = db.execute(
             "SELECT COUNT(*) FROM agents WHERE project = ? "
-            "AND status IN ('STARTING','RUNNING','WAITING')",
+            "AND status IN ('STARTING','IDLE','EXECUTING')",
             (name,),
         ).fetchone()[0]
         task_counts = db.execute(
@@ -1404,8 +1404,8 @@ def agent_list(project: str = "", status: str = "", limit: int = 30) -> str:
 
     Args:
         project: Filter by project name (optional).
-        status: Filter by status (e.g. STARTING, RUNNING, WAITING, STOPPED,
-            ERROR, COMPLETE), case-insensitive. Empty = all statuses.
+        status: Filter by status (STARTING, IDLE, EXECUTING, ERROR, STOPPED),
+            case-insensitive. Empty = all statuses.
         limit: Max results (default 30, capped at 100).
     """
     db = _get_db()
@@ -1807,7 +1807,7 @@ def system_health() -> str:
         agent_count = db.execute("SELECT COUNT(*) FROM agents").fetchone()[0]
         active_agents = db.execute(
             "SELECT COUNT(*) FROM agents "
-            "WHERE status IN ('STARTING','RUNNING','WAITING')"
+            "WHERE status IN ('STARTING','IDLE','EXECUTING')"
         ).fetchone()[0]
     finally:
         db.close()

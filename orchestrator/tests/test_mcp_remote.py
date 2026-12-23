@@ -6,11 +6,13 @@ uvicorn (bound to 127.0.0.1, proxy_headers off) sees traffic from the local
 TLS proxy; X-Forwarded-For stands in for the proxy's client-IP header.
 """
 
+import http.server
 import json
 import os
 import shutil
 import stat
 import subprocess
+import threading
 from datetime import datetime, timedelta, timezone
 
 import pytest
@@ -345,6 +347,60 @@ def test_question_of_a_supervised_agent(token, remote_db):
     _add_card(remote_db, {"tool_name": "Bash", "summary": "npm install\n&& npm test"})
     with _client("read") as c:
         assert "  approval card: Bash: npm install && npm test\n" in _waiting(c, token)
+
+
+# -- is Xylocopa there? ------------------------------------------------------
+
+@pytest.fixture(params=["up", "down"])
+def backend_state(request, monkeypatch):
+    """A backend that answers, if only with an error, or a port without one."""
+    asked = []
+
+    class Answer(http.server.BaseHTTPRequestHandler):
+        def do_POST(self):
+            asked.append(self.path)
+            self.send_error(503)
+
+        def log_message(self, *args):
+            pass
+
+    server = http.server.HTTPServer(("127.0.0.1", 0), Answer)
+    monkeypatch.setattr(mcp_remote, "BACKEND_URL", f"http://127.0.0.1:{server.server_port}")
+    if request.param == "up":
+        threading.Thread(target=server.serve_forever, daemon=True).start()
+    else:
+        server.server_close()
+    yield request.param
+    if request.param == "up":
+        server.shutdown()
+        server.server_close()
+        assert set(asked) == {"/api/auth/check"}
+
+
+def test_health_and_dispatch_notice_a_missing_backend(token, remote_db, backend_state):
+    """Both read or write the database, which is there without the backend."""
+    with _client("dispatch") as c:
+        health = _call(c, token, "system_health")
+        first = _call(c, token, "task_dispatch", {"task_id": "t2inbox000001"})
+        again = _call(c, token, "task_dispatch", {"task_id": "t2inbox000001"})
+        assert "`t2inbox000001`" in _call(c, token, "task_list", {"status": "PENDING"})
+    queued = "Task t2inbox000001 (later) queued for dispatch."
+    if backend_state == "up":
+        assert "# Xylocopa health\n- backend: OK\n- db: OK" in health
+        assert first == f"{queued} The orchestrator will spawn an agent within a few seconds."
+        assert again == "Task t2inbox000001 is already PENDING; awaiting dispatch."
+    else:
+        assert "- backend: DOWN. The Xylocopa backend doesn't answer" in health and "\n- db: OK" in health
+        assert first.startswith(f"{queued} The Xylocopa backend doesn't answer") and "few seconds" not in first
+        assert first.endswith("queued tasks start only once it is back.") and "doesn't answer" in again
+
+
+def test_live_agents_are_counted_as_active(remote_db):
+    """Under the names that the statuses have."""
+    assert "- agents: 3 total, 2 active" in mcp_server.system_health()
+    assert "- agents: 3 total, 2 active" in mcp_server.project_get("demo")
+    for status in AgentStatus:
+        assert status.value in mcp_server.agent_list.__doc__
 
 
 # -- act tools ---------------------------------------------------------------
