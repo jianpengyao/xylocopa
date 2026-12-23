@@ -1755,6 +1755,13 @@ async def rename_project(name: str, body: ProjectRename, request: Request, db: S
         )
 
     old_path = proj.path
+    new_path = old_path  # stays if the folder has another name than the project
+    if old_path.endswith(f"/{name}") and os.path.isdir(old_path):
+        new_path = old_path.rsplit("/", 1)[0] + f"/{new_name}"
+        # The same folder: a disk that ignores case, or a link
+        if os.path.exists(new_path) and not os.path.samefile(old_path, new_path):
+            raise HTTPException(status_code=409, detail=f"Folder '{new_name}' already exists")
+
     new_display = body.display_name or (new_name if proj.display_name == name else proj.display_name)
 
     # --- Database updates (single transaction, raw SQL for PK change) ---
@@ -1786,6 +1793,25 @@ async def rename_project(name: str, body: ProjectRename, request: Request, db: S
 
     new_proj = db.get(Project, new_name)
 
+    # --- Rename directory on disk ---
+    if not os.path.exists(new_path) and new_path != old_path:
+        os.rename(old_path, new_path)
+        logger.info("Renamed project directory %s → %s", old_path, new_path)
+
+    new_proj.path = new_path
+
+    # cc_sessions.project_path is a string column (not FK) that mirrors
+    # Project.path. Migrate it in lockstep with the directory rename so
+    # session lookups (e.g. resolving an agent's parent CC session by
+    # encoded project path) keep working.
+    if new_path != old_path:
+        db.execute(
+            text("UPDATE cc_sessions SET project_path = :new WHERE project_path = :old"),
+            {"new": new_path, "old": old_path},
+        )
+
+    db.commit()
+
     # --- Registry.yaml ---
     registry_path = os.path.join(PROJECT_CONFIGS_PATH, "registry.yaml")
     if os.path.exists(registry_path):
@@ -1801,28 +1827,6 @@ async def rename_project(name: str, body: ProjectRename, request: Request, db: S
                 break
         with open(registry_path, "w") as f:
             yaml.dump(data, f, default_flow_style=False)
-
-    # --- Rename directory on disk ---
-    new_path = old_path  # default: path unchanged
-    if old_path.endswith(f"/{name}") and os.path.isdir(old_path):
-        new_path = old_path.rsplit("/", 1)[0] + f"/{new_name}"
-        if not os.path.exists(new_path):
-            os.rename(old_path, new_path)
-            logger.info("Renamed project directory %s → %s", old_path, new_path)
-
-    new_proj.path = new_path
-
-    # cc_sessions.project_path is a string column (not FK) that mirrors
-    # Project.path. Migrate it in lockstep with the directory rename so
-    # session lookups (e.g. resolving an agent's parent CC session by
-    # encoded project path) keep working.
-    if new_path != old_path:
-        db.execute(
-            text("UPDATE cc_sessions SET project_path = :new WHERE project_path = :old"),
-            {"new": new_path, "old": old_path},
-        )
-
-    db.commit()
 
     # --- Migrate Claude session directory and session cache ---
     # When the project path changes, the encoded directory name changes too.

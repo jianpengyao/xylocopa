@@ -73,3 +73,30 @@ def test_every_column_with_a_project_name_is_found():
     linked = {(t.name, c.name) for t in Base.metadata.sorted_tables for c in t.columns
               if any(f.target_fullname == "projects.name" for f in c.foreign_keys)}
     assert {column for _, column in linked} <= {"project", "project_name"}
+
+
+@pytest.mark.anyio
+async def test_folder_of_the_new_name_is_not_taken_over(client, db_session, project):
+    (project / "old" / "mine.txt").write_text("mine")
+    (project / "new").mkdir()
+    (project / "new" / "other.txt").write_text("other")
+    r = await client.put("/api/projects/old/rename", json={"new_name": "new"})
+    assert r.status_code == 409, r.text
+    assert "'new'" in r.json()["detail"]
+    db_session.expire_all()
+    assert [(p.name, p.path) for p in db_session.query(Project)] == [("old", str(project / "old"))]
+    assert (project / "old" / "mine.txt").exists() and (project / "new" / "other.txt").exists()
+    assert yaml.safe_load((project / "registry.yaml").read_text())["projects"][0]["name"] == "old"
+
+
+@pytest.mark.anyio
+async def test_nothing_changes_if_the_folder_cannot_be_renamed(client, db_session, project, monkeypatch):
+    def fail(*args):
+        raise PermissionError("not yours")
+
+    monkeypatch.setattr("os.rename", fail)
+    with pytest.raises(PermissionError):
+        await client.put("/api/projects/old/rename", json={"new_name": "new"})
+    db_session.expire_all()
+    assert [p.name for p in db_session.query(Project)] == ["old"]
+    assert yaml.safe_load((project / "registry.yaml").read_text())["projects"][0]["name"] == "old"
