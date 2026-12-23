@@ -562,6 +562,24 @@ def test_build_prompt_retry_context(dispatcher):
     assert "Previous attempt failed because of timeout" in prompt
 
 
+@pytest.mark.parametrize("retry_context, feedback", [
+    ("User feedback: still broken on phones", True),
+    ("The build ran out of memory", False),  # summary that a redo after a failure puts here
+    (None, False),
+])
+def test_retry_prompt_only_calls_feedback_what_the_user_said(dispatcher, retry_context, feedback):
+    t = Task(title="Retry task", description="Fix the login page", attempt_number=2, retry_context=retry_context)
+    prompt, _insights = dispatcher._build_task_prompt(t, previous_agent_id="a1")
+    assert ("The user reviewed" in prompt) == ("user feedback above" in prompt) == feedback
+    assert ("no summary of the previous attempt" in prompt) == (retry_context is None or feedback)
+
+
+def test_build_prompt_keeps_others_work_out_of_the_commit(dispatcher):
+    """Agents without a worktree share the project folder."""
+    prompt, _insights = dispatcher._build_task_prompt(Task(title="T", attempt_number=1))
+    assert "Commit your changes, but only yours" in prompt
+
+
 def test_build_prompt_no_redo_on_first_attempt(dispatcher):
     """First attempt should not include redo context."""
     t = Task(title="First attempt", attempt_number=1)

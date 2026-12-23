@@ -2923,26 +2923,33 @@ Here are the day's conversations (with timestamps):
             # For retries: lead with user feedback as the PRIMARY focus
             parts = [f"# Task: {task.title}"]
 
-            # User feedback FIRST — this is what the agent should focus on
+            # User feedback FIRST — this is what the agent should focus on.
+            # Only a stop with "redo" stores the user's words. After a failure the
+            # redo puts the AI summary of that attempt here (dispatch_task_v2).
+            from_user = (task.retry_context or "").startswith("User feedback:")
             if task.retry_context:
                 parts.append(f"\n## Your Focus (attempt #{task.attempt_number})")
                 parts.append(
-                    "The user reviewed the previous attempt and provided this feedback. "
-                    "This is your PRIMARY objective — address these points:"
+                    "The user reviewed the previous attempt and gave this feedback. "
+                    "It is what this attempt is about:"
+                    if from_user else
+                    "The previous attempt did not finish. This is what is known about it:"
                 )
                 parts.append(task.retry_context)
 
             # AI summary of what was tried, and where to read more
             summary = task.agent_summary if task.agent_summary != ":::generating:::" else None
+            known = summary or (task.retry_context and not from_user)
             if summary or previous_agent_id:
                 parts.append(f"\n## What Was Tried (attempt #{task.attempt_number - 1})")
-                parts.append(summary or "There is no summary of the previous attempt yet.")
+                if summary or not known:
+                    parts.append(summary or "There is no summary of the previous attempt yet.")
             if previous_agent_id:
                 parts.append(
                     "\nThe conversation of that attempt: xylocopa MCP tool "
                     f'`session_read(session_id="{previous_agent_id}")`. '
                     + ("Look there for details that the summary leaves out."
-                       if summary else "Read it before you start.")
+                       if known else "Read it before you start.")
                 )
 
             # Original task description as background context
@@ -2950,12 +2957,14 @@ Here are the day's conversations (with timestamps):
                 parts.append("\n## Original Task (Background Context)")
                 parts.append(task.description)
 
-            parts.append(f"\n## Instructions for This Attempt")
+            parts.append("\n## Instructions for This Attempt")
             parts.append(
                 f"This is attempt #{task.attempt_number}. "
-                "Your primary goal is the user feedback above — that describes what still needs to be done. "
-                "The original task description is background context only. "
-                "Do not repeat the same approaches that failed."
+                + ("The user feedback above describes what still needs to be done; "
+                   "the original task is background. "
+                   if from_user else
+                   "The task itself still needs to be done. ")
+                + "Don't repeat an approach that failed."
             )
         else:
             parts = [f"# Task: {task.title}"]
@@ -2978,13 +2987,16 @@ Here are the day's conversations (with timestamps):
         parts.append("- **Explore first** — read relevant files, trace the full code flow, understand the architecture before writing any code")
         parts.append("- **Ask questions** if anything is unclear or ambiguous — don't assume, ask early. The user is here to help clarify.")
         if insights_block:
-            parts.append("- Review these relevant past insights and lessons (avoid repeating past mistakes):")
+            parts.append(
+                "- These notes from past work on this project share words with the task or are recent. "
+                "They aren't instructions and may be outdated or beside the point, so check one before you rely on it:"
+            )
             parts.append(insights_block)
         else:
             parts.append("- Read PROGRESS.md in the project root (if it exists), focusing on entries relevant to this task — avoid repeating past mistakes")
         parts.append("\n## Guidelines")
         parts.append("- Discuss your approach with the user before making large changes — share what you found and your plan")
-        parts.append("- Commit all changes with descriptive messages")
+        parts.append("- Commit your changes, but only yours — other agents may have uncommitted work in the same folder")
         parts.append("- Do NOT write to or modify PROGRESS.md — progress tracking is managed separately")
         parts.append("- Leave a summary of what was done as your final message")
         return "\n".join(parts), insights_list
