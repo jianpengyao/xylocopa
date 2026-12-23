@@ -13,6 +13,7 @@ const change = (content) => { file = { content, version: `v${Number(file?.versio
 const click = (element) => act(async () => fireEvent.click(element));
 const button = (name) => screen.getByText(name, { selector: "button" });
 const editor = () => document.querySelector("textarea");
+const escape = () => act(async () => fireEvent.keyDown(window, { key: "Escape" }));
 async function open(typed) {
   await act(async () => { render(<ProjectFileModal project="demo" filename="PROGRESS.md" onClose={closed} />); });
   if (typed === undefined) return;
@@ -93,5 +94,32 @@ describe("ProjectFileModal", () => {
     expect(screen.queryByText("Save anyway")).toBeNull();
     await click(button("Save"));
     expect(file.content).toBe("mine");
+  });
+});
+
+describe("closing ProjectFileModal", () => {
+  it("asks before a typed text is lost, with Escape as with the X", async () => {
+    confirm.mockReturnValue(false);
+    await open("mine");
+    await escape(); // leaves the editor
+    await escape();
+    expect(confirm).toHaveBeenCalledExactlyOnceWith("Discard unsaved changes?");
+    expect(closed).not.toHaveBeenCalled();
+    await click(button("Edit"));
+    expect(editor()).toHaveValue("mine");
+
+    await escape();
+    confirm.mockReturnValue(true);
+    await escape();
+    expect(closed).toHaveBeenCalled();
+  });
+
+  it("doesn't ask when nothing was typed", async () => {
+    await open();
+    await click(button("Edit"));
+    await escape();
+    await escape();
+    expect(closed).toHaveBeenCalled();
+    expect(confirm).not.toHaveBeenCalled();
   });
 });

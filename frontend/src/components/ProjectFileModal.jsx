@@ -33,17 +33,23 @@ export default function ProjectFileModal({ project, filename, onClose }) {
 
   useEffect(() => { load(); }, [load]);
 
+  // Escape leaves the editor but keeps what was typed
+  const hasChanges = draft !== content;
+  const close = useCallback(() => {
+    if (!hasChanges || confirm("Discard unsaved changes?")) onClose();
+  }, [hasChanges, onClose]);
+
   // Escape to close (but not when editing)
   useEffect(() => {
     const handler = (e) => {
       if (e.key === "Escape") {
         if (editing) setEditing(false);
-        else onClose();
+        else close();
       }
     };
     window.addEventListener("keydown", handler);
     return () => window.removeEventListener("keydown", handler);
-  }, [onClose, editing]);
+  }, [close, editing]);
 
   // Lock body scroll
   useEffect(() => {
@@ -103,7 +109,6 @@ export default function ProjectFileModal({ project, filename, onClose }) {
   };
 
   const label = filename === "CLAUDE.md" ? "CLAUDE.md" : "PROGRESS.md";
-  const hasChanges = draft !== content;
 
   return (
     <div className="fixed inset-0 z-50 flex flex-col bg-page">
@@ -111,7 +116,7 @@ export default function ProjectFileModal({ project, filename, onClose }) {
       <div className="shrink-0 flex items-center gap-2 px-4 py-3 border-b border-divider safe-area-pt">
         <button
           type="button"
-          onClick={() => { if (editing && hasChanges) { if (confirm("Discard unsaved changes?")) { setEditing(false); setDraft(content); onClose(); } } else onClose(); }}
+          onClick={close}
           className="w-8 h-8 flex items-center justify-center rounded-lg hover:bg-input transition-colors"
         >
           <svg className="w-5 h-5 text-label" fill="none" stroke="currentColor" strokeWidth={2} viewBox="0 0 24 24">
