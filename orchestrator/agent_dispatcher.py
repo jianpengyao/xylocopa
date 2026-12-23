@@ -424,8 +424,9 @@ def store_insights(db, project: str, date_str: str, section_text: str,
             own_db.add(row)
             own_db.flush()  # assigns row.id
             try:
+                # REPLACE: SQLite reuses the id of a deleted row, whose text may still be there.
                 own_db.execute(
-                    text("INSERT INTO progress_insights_fts(rowid, content) VALUES (:id, :content)"),
+                    text("INSERT OR REPLACE INTO progress_insights_fts(rowid, content) VALUES (:id, :content)"),
                     {"id": row.id, "content": row.content},
                 )
             except Exception:

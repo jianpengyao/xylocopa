@@ -257,6 +257,79 @@ def _file_version(filepath: str) -> str | None:
         return hashlib.sha256(f.read()).hexdigest()
 
 
+def _read_file(filepath: str) -> str:
+    """The text of a file, or nothing if there is none."""
+    if not os.path.isfile(filepath):
+        return ""
+    with open(filepath, "r", encoding="utf-8", errors="replace") as f:
+        return f.read()
+
+
+# ---- Asking Claude in the background ----
+
+class ClaudeFailed(Exception):
+    """`claude -p` gave no answer. The text says why, for the user."""
+
+
+def _ask_claude(label: str, key: str, prompt: str, model: str, timeout: int = 600) -> str:
+    """The answer of `claude -p`, or ClaudeFailed."""
+    from config import CLAUDE_BIN
+
+    started = _time.monotonic()
+    try:
+        # The prompt goes through stdin: an argument can have 128 KB at most.
+        # Run from /tmp to avoid loading project hooks (PreToolUse permission
+        # hook returns {} for non-agent subprocesses, causing empty output).
+        result = subprocess.run(
+            [CLAUDE_BIN, "-p", "-", "--output-format", "text",
+             "--no-session-persistence", "--model", model],
+            input=prompt,
+            capture_output=True, text=True, timeout=timeout,
+            cwd="/tmp",
+            env=subprocess_clean_env(),
+        )
+    except subprocess.TimeoutExpired:
+        raise ClaudeFailed(f"Claude agent timed out (>{timeout // 60}min) — try again")
+    except FileNotFoundError:
+        raise ClaudeFailed("Claude CLI not found")
+    except OSError as e:
+        raise ClaudeFailed(f"Claude CLI could not be started: {e}")
+    _log_claude_subproc(label, key, result.returncode, result.stdout, result.stderr,
+                        _time.monotonic() - started)
+    answer = result.stdout.strip()
+    # CC prints the literal string "Execution error" (rc=0) when the inner API call fails.
+    if result.returncode != 0 or answer == "Execution error":
+        logger.warning("%s failed for %s (rc=%d): %s", label, key, result.returncode, result.stderr[:500])
+        raise ClaudeFailed("Claude agent failed — try again")
+    if not answer:
+        raise ClaudeFailed("Claude agent returned empty output")
+    return answer
+
+
+def _strip_fences(answer: str) -> str:
+    """An answer without the ``` lines that the model may put around it."""
+    if not answer.startswith("```"):
+        return answer
+    lines = answer.split("\n")[1:]
+    if lines and lines[-1].strip() == "```":
+        lines.pop()
+    if not (inside := "\n".join(lines).strip()):
+        raise ClaudeFailed("Claude agent returned empty output")
+    return inside
+
+
+def _finish_job(set_job, make_data, project_name: str, *args):
+    """Keep what make_data returns, or why it failed, for the page that asks.
+    Runs in a thread, where nobody else would hear of an error."""
+    try:
+        set_job(project_name, status="complete", data=make_data(project_name, *args))
+    except ClaudeFailed as e:
+        set_job(project_name, status="error", error=str(e))
+    except Exception as e:
+        logger.exception("%s failed for %s", make_data.__name__, project_name)
+        set_job(project_name, status="error", error=f"Unexpected error: {e}")
+
+
 # ---- CLAUDE.md refresh (AI-powered) ----
 
 # Background jobs: project_name -> {status, data, error, ts}
@@ -340,8 +413,8 @@ class ApplyClaudeMdRequest(BaseModel):
 def _refresh_claudemd_background(project_name: str, project_path: str,
                                   recent_agent_activity: str,
                                   current_claudemd: str, progress_md: str,
-                                  build_files_content: str = ""):
-    """Run claude -p in a thread and store result in _claudemd_jobs."""
+                                  build_files_content: str = "") -> dict:
+    """Let Claude write a new CLAUDE.md; the result is the data of the job."""
     build_section = ""
     if build_files_content:
         build_section = f"""
@@ -380,69 +453,30 @@ Here is recent agent activity in this project (last 50 messages):
 ---
 {build_section}"""
 
-    from config import CLAUDE_BIN
+    proposed = _strip_fences(_ask_claude("claudemd_refresh", project_name, prompt, CC_MODEL))
+    # Strip preamble: discard leading lines until we hit a markdown heading
+    out_lines = proposed.split("\n")
+    start = next((i for i, line in enumerate(out_lines)
+                  if not line.strip() or line.strip().startswith(("#", ">", "- ", "* "))), 0)
+    proposed = "\n".join(out_lines[start:])
 
-    try:
-        # Run from /tmp to avoid loading project hooks (PreToolUse permission
-        # hook returns {} for non-agent subprocesses, causing empty output).
-        _t0 = _time.monotonic()
-        result = subprocess.run(
-            [CLAUDE_BIN, "-p", prompt, "--output-format", "text",
-             "--no-session-persistence", "--model", CC_MODEL],
-            capture_output=True, text=True, timeout=600,
-            cwd="/tmp",
-            env=subprocess_clean_env(),
-        )
-        _log_claude_subproc("claudemd_refresh", project_name, result.returncode,
-                            result.stdout, result.stderr, _time.monotonic() - _t0)
-
-        if result.returncode != 0:
-            logger.warning("claude -p failed for %s: %s", project_name, result.stderr[:500])
-            _claudemd_job_set(project_name, status="error", error="Claude agent failed — try again")
-            return
-        proposed = result.stdout.strip()
-        # Strip preamble: discard leading lines until we hit a markdown heading
-        out_lines = proposed.split("\n")
-        start = 0
-        for idx, ln in enumerate(out_lines):
-            stripped = ln.strip()
-            if stripped.startswith("#") or stripped.startswith(">") or stripped.startswith("- ") or stripped.startswith("* ") or stripped == "":
-                start = idx
-                break
-            # Looks like prose preamble — skip it
-        proposed = "\n".join(out_lines[start:])
-    except subprocess.TimeoutExpired:
-        _claudemd_job_set(project_name, status="error", error="Claude agent timed out (>10min) — try again")
-        return
-    except FileNotFoundError:
-        _claudemd_job_set(project_name, status="error", error="Claude CLI not found")
-        return
-
-    if not proposed:
-        _claudemd_job_set(project_name, status="error", error="Claude agent returned empty output")
-        return
-
-    # Build result data
     if not current_claudemd:
-        data = {
+        return {
             "current": "", "proposed": proposed, "diff": "",
             "hunks": [], "is_new": True, "warning": None,
         }
-    elif current_claudemd.strip() == proposed.strip():
-        data = {"hunks": [], "message": "No changes needed"}
-    else:
-        raw_diff, hunks = _compute_diff_hunks(current_claudemd, proposed)
-        proposed_lines = len(proposed.splitlines())
-        warning = None
-        if proposed_lines > 60:
-            warning = f"Proposed CLAUDE.md is {proposed_lines} lines (recommended max: 60)"
-            logger.warning("refresh-claudemd %s: %s", project_name, warning)
-        data = {
-            "current": current_claudemd, "proposed": proposed,
-            "diff": raw_diff, "hunks": hunks, "warning": warning,
-        }
-
-    _claudemd_job_set(project_name, status="complete", data=data)
+    if current_claudemd.strip() == proposed.strip():
+        return {"hunks": [], "message": "No changes needed"}
+    raw_diff, hunks = _compute_diff_hunks(current_claudemd, proposed)
+    proposed_lines = len(proposed.splitlines())
+    warning = None
+    if proposed_lines > 60:
+        warning = f"Proposed CLAUDE.md is {proposed_lines} lines (recommended max: 60)"
+        logger.warning("refresh-claudemd %s: %s", project_name, warning)
+    return {
+        "current": current_claudemd, "proposed": proposed,
+        "diff": raw_diff, "hunks": hunks, "warning": warning,
+    }
 
 
 # ---- PROGRESS.md daily summary ----
@@ -510,12 +544,6 @@ def cancel_insight_run(agent_id: str) -> bool:
     return True
 
 
-def _is_insight_cancelled(agent_id: str) -> bool:
-    with _INSIGHT_RUNS_LOCK:
-        entry = _INSIGHT_RUNS.get(agent_id)
-        return bool(entry and entry.get('cancelled'))
-
-
 _PROGRESS_RUNNING_TTL = 900  # 15 min — auto-expire stuck "running" jobs
 
 
@@ -545,8 +573,9 @@ def _progress_job_clear(project_name: str):
 
 
 def _summarize_progress_background(project_name: str, project_path: str,
-                                   session_context: str):
-    """Run claude -p in a thread to generate a daily summary section (incremental append)."""
+                                   session_context: str) -> dict:
+    """Let Claude write a daily summary section (incremental append); the result
+    is the data of the job."""
     from datetime import datetime as _dt, timezone as _tz
     today = _dt.now(_tz.utc).date().isoformat()
     progress_path = os.path.join(project_path, "PROGRESS.md")
@@ -587,47 +616,7 @@ Here are today's conversations (with timestamps):
 
 {session_context}"""
 
-    from config import CLAUDE_BIN
-
-    try:
-        # Run from /tmp to avoid loading project hooks (PreToolUse permission
-        # hook returns {} for non-agent subprocesses, causing empty output).
-        _t0 = _time.monotonic()
-        result = subprocess.run(
-            [CLAUDE_BIN, "-p", "-", "--output-format", "text",
-             "--no-session-persistence", "--model", SUMMARY_MODEL],
-            input=prompt,
-            capture_output=True, text=True, timeout=600,
-            cwd="/tmp",
-            env=subprocess_clean_env(),
-        )
-        _log_claude_subproc("progress_summary", project_name, result.returncode,
-                            result.stdout, result.stderr, _time.monotonic() - _t0)
-
-        if result.returncode != 0:
-            logger.warning("progress summary failed for %s: %s", project_name, result.stderr[:500])
-            _progress_job_set(project_name, status="error", error="Claude agent failed — try again")
-            return
-        new_section = result.stdout.strip()
-    except subprocess.TimeoutExpired:
-        _progress_job_set(project_name, status="error", error="Summary timed out (>10min)")
-        return
-    except FileNotFoundError:
-        _progress_job_set(project_name, status="error", error="Claude CLI not found")
-        return
-
-    if not new_section:
-        _progress_job_set(project_name, status="error", error="Claude agent returned empty output")
-        return
-
-    # Strip markdown fences if LLM wrapped output
-    if new_section.startswith("```"):
-        lines = new_section.split("\n")
-        if lines[-1].strip() == "```":
-            lines = lines[1:-1]
-        else:
-            lines = lines[1:]
-        new_section = "\n".join(lines).strip()
+    new_section = _strip_fences(_ask_claude("progress_summary", project_name, prompt, SUMMARY_MODEL))
 
     # Grep-based dedup against existing PROGRESS.md
     if existing_progress:
@@ -635,8 +624,7 @@ Here are today's conversations (with timestamps):
         new_section = _grep_dedup_insights(new_section, existing_progress, project_path)
 
     # For manual flow: show proposed section for user review before appending
-    data = {"proposed": new_section, "is_append": True}
-    _progress_job_set(project_name, status="complete", data=data)
+    return {"proposed": new_section, "is_append": True}
 
 
 def _gather_agent_conversation_context(db, agent_id: str) -> str:
@@ -721,26 +709,41 @@ def _run_agent_summary_background(agent_id: str, agent_name: str,
     mid-generation) can terminate the claude subprocess and flip a flag
     that suppresses any DB writes on the way out.
     """
+    run = {'proc': None, 'cancelled': False}
     with _INSIGHT_RUNS_LOCK:
-        _INSIGHT_RUNS[agent_id] = {'proc': None, 'cancelled': False}
-
+        _INSIGHT_RUNS[agent_id] = run
     try:
-        from config import CLAUDE_BIN
-
-        own_db = SessionLocal()
-        try:
-            context = _gather_agent_conversation_context(own_db, agent_id)
-        finally:
-            own_db.close()
-
-        if _is_insight_cancelled(agent_id):
-            return
-        if not context:
-            logger.info("No conversation context for agent %s — skipping summary", agent_id)
+        insights = _ask_for_insights(run, agent_id, agent_name, task_title)
+        if insights and not run['cancelled']:
+            _store_insight_suggestions(agent_id, insights, project_name)
+    except Exception as e:
+        if not run['cancelled']:
+            logger.warning("No insights from agent %s: %s", agent_id, e,
+                           exc_info=not isinstance(e, ClaudeFailed))
             _set_insight_status(agent_id, "failed", project_name)
-            return
+    finally:
+        with _INSIGHT_RUNS_LOCK:
+            if _INSIGHT_RUNS.get(agent_id) is run:  # and not the next one, after a cancel
+                del _INSIGHT_RUNS[agent_id]
 
-        prompt = f"""You are a project analyst. Read the following agent conversation and extract insights worth remembering for PROGRESS.md.
+
+def _ask_for_insights(run: dict, agent_id: str, agent_name: str, task_title: str) -> list[str] | None:
+    """What Claude finds worth remembering in the conversation of an agent, or
+    None if nobody wants to know any more. Raises ClaudeFailed if it finds nothing."""
+    from config import CLAUDE_BIN
+
+    own_db = SessionLocal()
+    try:
+        agent = own_db.get(Agent, agent_id)
+        if agent and agent.status in ACTIVE_STATUSES:
+            return None  # resumed while this run waited for its turn
+        context = _gather_agent_conversation_context(own_db, agent_id)
+    finally:
+        own_db.close()
+    if not context:
+        raise ClaudeFailed("no conversation")
+
+    prompt = f"""You are a project analyst. Read the following agent conversation and extract insights worth remembering for PROGRESS.md.
 
 ALWAYS respond in English regardless of the source language.
 
@@ -757,143 +760,84 @@ Agent: {agent_name} | Task: {task_title}
 
 {context}"""
 
-        try:
-            # Run from /tmp to avoid loading project hooks (PreToolUse permission
-            # hook returns {} for non-agent subprocesses, causing empty output).
-            # Popen (not run) so cancel_insight_run can terminate the proc mid-flight.
-            proc = subprocess.Popen(
-                [CLAUDE_BIN, "-p", "-", "--output-format", "text",
-                 "--no-session-persistence", "--model", SUMMARY_MODEL],
-                stdin=subprocess.PIPE, stdout=subprocess.PIPE,
-                stderr=subprocess.PIPE, text=True,
-                cwd="/tmp",
-                env=subprocess_clean_env(),
-            )
-            with _INSIGHT_RUNS_LOCK:
-                entry = _INSIGHT_RUNS.get(agent_id)
-                if entry is not None:
-                    if entry.get('cancelled'):
-                        try:
-                            proc.terminate()
-                        except OSError:
-                            pass
-                    else:
-                        entry['proc'] = proc
+    # Run from /tmp to avoid loading project hooks (PreToolUse permission
+    # hook returns {} for non-agent subprocesses, causing empty output).
+    # Popen (not run) so cancel_insight_run can terminate the proc mid-flight.
+    with _INSIGHT_RUNS_LOCK:  # so that a cancel comes before the start, or finds the process
+        if run['cancelled']:
+            return None
+        proc = run['proc'] = subprocess.Popen(
+            [CLAUDE_BIN, "-p", "-", "--output-format", "text",
+             "--no-session-persistence", "--model", SUMMARY_MODEL],
+            stdin=subprocess.PIPE, stdout=subprocess.PIPE,
+            stderr=subprocess.PIPE, text=True,
+            cwd="/tmp",
+            env=subprocess_clean_env(),
+        )
 
-            _t0 = _time.monotonic()
-            try:
-                stdout, stderr = proc.communicate(input=prompt, timeout=300)
-            except subprocess.TimeoutExpired:
-                proc.kill()
-                stdout, stderr = proc.communicate()
-                _log_claude_subproc("agent_insight_TIMEOUT", agent_id,
-                                    proc.returncode or -1, stdout, stderr,
-                                    _time.monotonic() - _t0)
-                if _is_insight_cancelled(agent_id):
-                    return
-                logger.warning("Agent summary timed out for %s", agent_id)
-                _set_insight_status(agent_id, "failed", project_name)
-                return
-            _log_claude_subproc("agent_insight", agent_id, proc.returncode,
-                                stdout, stderr, _time.monotonic() - _t0)
+    started = _time.monotonic()
+    timed_out = False
+    try:
+        stdout, stderr = proc.communicate(input=prompt, timeout=300)
+    except subprocess.TimeoutExpired:
+        timed_out = True
+        proc.kill()
+        stdout, stderr = proc.communicate()
+    _log_claude_subproc("agent_insight_TIMEOUT" if timed_out else "agent_insight", agent_id,
+                        proc.returncode, stdout, stderr, _time.monotonic() - started)
+    if timed_out:
+        raise ClaudeFailed("timed out")
+    if proc.returncode != 0:
+        raise ClaudeFailed(f"rc={proc.returncode}: {stderr[:500]}")
 
-            if _is_insight_cancelled(agent_id):
-                return
+    # Without a numbered line there is nothing to store: an empty answer, or
+    # "Execution error", which CC prints (rc=0) when the inner API call fails.
+    insights = re.findall(r"^\d+\.\s+(.+)", _strip_fences(stdout.strip()), re.MULTILINE)
+    if not insights:
+        raise ClaudeFailed("no insights in the answer")
+    return [content.strip() for content in insights]
 
-            if proc.returncode != 0:
-                logger.warning("Agent summary failed for %s (rc=%d): %s",
-                               agent_id, proc.returncode, stderr[:500])
-                _set_insight_status(agent_id, "failed", project_name)
-                return
 
-            raw_output = stdout.strip()
-        except FileNotFoundError:
-            if _is_insight_cancelled(agent_id):
-                return
-            logger.warning("Claude CLI not found for agent summary")
-            _set_insight_status(agent_id, "failed", project_name)
-            return
-        except Exception:
-            if _is_insight_cancelled(agent_id):
-                return
-            logger.exception("Unexpected error in agent summary for %s", agent_id)
-            _set_insight_status(agent_id, "failed", project_name)
-            return
-
-        if _is_insight_cancelled(agent_id):
-            return
-        # CC prints the literal string "Execution error" (rc=0) when the
-        # inner API call fails — that's a failure, not a summary.
-        if not raw_output or raw_output == "Execution error":
-            logger.info("Claude returned empty/error output for agent %s summary", agent_id)
-            _set_insight_status(agent_id, "failed", project_name)
-            return
-
-        # Strip markdown fences if LLM wrapped output
-        if raw_output.startswith("```"):
-            lines = raw_output.split("\n")
-            if lines[-1].strip() == "```":
-                lines = lines[1:-1]
-            else:
-                lines = lines[1:]
-            raw_output = "\n".join(lines).strip()
-
-        # Parse numbered insights
-        insight_items = re.findall(r"^\d+\.\s+(.+)", raw_output, re.MULTILINE)
-        if not insight_items:
-            logger.info("No insights parsed from agent %s summary", agent_id)
-            _set_insight_status(agent_id, "failed", project_name)
-            return
-
-        if _is_insight_cancelled(agent_id):
-            return
-
-        # Store as AgentInsightSuggestion rows
-        own_db = SessionLocal()
-        try:
-            for content in insight_items:
-                own_db.add(AgentInsightSuggestion(
-                    agent_id=agent_id,
-                    content=content.strip(),
+def _store_insight_suggestions(agent_id: str, insights: list[str], project_name: str):
+    """Offer the insights to the user, and tell the pages."""
+    own_db = SessionLocal()
+    try:
+        for content in insights:
+            own_db.add(AgentInsightSuggestion(agent_id=agent_id, content=content))
+        agent = own_db.get(Agent, agent_id)
+        if agent:
+            agent.has_pending_suggestions = True
+            agent.insight_status = None  # Clear — success
+            # Save combined insights as task agent_summary, if the task
+            # ended with this agent. After a redo the field belongs to the
+            # retry summary, which the next agent gets.
+            task = own_db.get(Task, agent.task_id) if agent.task_id else None
+            if task and task.agent_id == agent_id and task.status in COMPLETED_STATES:
+                task.agent_summary = _clip_summary("\n".join(
+                    f"{i}. {content}" for i, content in enumerate(insights, 1)
                 ))
-            agent = own_db.get(Agent, agent_id)
-            if agent:
-                agent.has_pending_suggestions = True
-                agent.insight_status = None  # Clear — success
-                # Save combined insights as task agent_summary, if the task
-                # ended with this agent. After a redo the field belongs to the
-                # retry summary, which the next agent gets.
-                if agent.task_id:
-                    _task = own_db.get(Task, agent.task_id)
-                    if _task and _task.agent_id == agent_id and _task.status in COMPLETED_STATES:
-                        _task.agent_summary = _clip_summary("\n".join(
-                            f"{i+1}. {c.strip()}" for i, c in enumerate(insight_items)
-                        ))
-            own_db.commit()
-            logger.info("Stored %d insight suggestions for agent %s", len(insight_items), agent_id)
-        finally:
-            own_db.close()
-
-        # Emit WS events (from background thread → use stored main event loop):
-        #   - progress_suggestions_ready: AgentChatPage shows the new card + toast
-        #   - agent_update: AgentsPage / ProjectDetailPage flip the badge from
-        #     "generating" to "insights" without waiting for the 5s poll
-        from websocket import emit_progress_suggestions_ready, emit_agent_update
-        loop = _main_event_loop
-        if loop and loop.is_running():
-            asyncio.run_coroutine_threadsafe(
-                emit_progress_suggestions_ready(agent_id, len(insight_items), project_name),
-                loop,
-            )
-            asyncio.run_coroutine_threadsafe(
-                emit_agent_update(agent_id, "STOPPED", project_name, insight_status=""),
-                loop,
-            )
-        else:
-            logger.debug("Main event loop not available for WS emit")
+        own_db.commit()
+        logger.info("Stored %d insight suggestions for agent %s", len(insights), agent_id)
     finally:
-        with _INSIGHT_RUNS_LOCK:
-            _INSIGHT_RUNS.pop(agent_id, None)
+        own_db.close()
+
+    # Emit WS events (from background thread → use stored main event loop):
+    #   - progress_suggestions_ready: AgentChatPage shows the new card + toast
+    #   - agent_update: AgentsPage / ProjectDetailPage flip the badge from
+    #     "generating" to "insights" without waiting for the 5s poll
+    from websocket import emit_progress_suggestions_ready, emit_agent_update
+    loop = _main_event_loop
+    if loop and loop.is_running():
+        asyncio.run_coroutine_threadsafe(
+            emit_progress_suggestions_ready(agent_id, len(insights), project_name),
+            loop,
+        )
+        asyncio.run_coroutine_threadsafe(
+            emit_agent_update(agent_id, "STOPPED", project_name, insight_status=""),
+            loop,
+        )
+    else:
+        logger.debug("Main event loop not available for WS emit")
 
 
 def _generate_retry_summary_background(agent_id: str, task_id: str,
@@ -915,8 +859,6 @@ def _generate_retry_summary_impl(agent_id: str, task_id: str,
                                  task_title: str, project_name: str,
                                  project_path: str,
                                  incomplete_reason: str | None):
-    from config import CLAUDE_BIN
-
     own_db = SessionLocal()
     try:
         context = _gather_agent_conversation_context(own_db, agent_id)
@@ -946,33 +888,9 @@ Task: {task_title}{reason_line}
 {context}"""
 
     try:
-        # Run from /tmp to avoid loading project hooks (PreToolUse permission
-        # hook returns {} for non-agent subprocesses, causing empty output).
-        _t0 = _time.monotonic()
-        result = subprocess.run(
-            [CLAUDE_BIN, "-p", "-", "--output-format", "text",
-             "--no-session-persistence", "--model", SUMMARY_MODEL],
-            input=prompt,
-            capture_output=True, text=True, timeout=120,
-            cwd="/tmp",
-            env=subprocess_clean_env(),
-        )
-        _log_claude_subproc("retry_summary", task_id, result.returncode,
-                            result.stdout, result.stderr, _time.monotonic() - _t0)
-
-        if result.returncode != 0:
-            logger.warning("Retry summary failed for task %s (rc=%d): %s",
-                           task_id, result.returncode, result.stderr[:300])
-            return
-        summary = _clip_summary(result.stdout.strip())
-    except subprocess.TimeoutExpired:
-        logger.warning("Retry summary timed out for task %s", task_id)
-        return
-
-    # CC prints the literal string "Execution error" (rc=0) when the inner
-    # API call fails — don't save it as the summary.
-    if not summary or summary == "Execution error":
-        logger.warning("Retry summary returned empty/error output for task %s", task_id)
+        summary = _clip_summary(_ask_claude("retry_summary", task_id, prompt, SUMMARY_MODEL, timeout=120))
+    except ClaudeFailed as e:
+        logger.warning("No retry summary for task %s: %s", task_id, e)
         return
 
     # Save summary and notify frontend
@@ -1237,77 +1155,39 @@ async def _refresh_resume_hint(agent_id: str):
 # ===========================================================================
 
 
+def _agent_numbers(db: Session) -> dict[str, dict]:
+    """The numbers of each project's agents, without subagents. The task_ numbers
+    count agents with a task, as the Agents page does. A project without agents is missing."""
+    def count(condition):
+        return func.count(case((condition, 1)))
+
+    rows = (
+        db.query(
+            Agent.project,
+            func.count(Agent.id).label("total"),
+            count(Agent.status.in_(ACTIVE_STATUSES)).label("active"),
+            count(Agent.status == AgentStatus.EXECUTING).label("executing"),
+            count(Agent.status == AgentStatus.IDLE).label("idle"),
+            func.max(Agent.last_message_at).label("last_activity"),
+            func.count(Task.id).label("task_total"),
+            count(Task.status == TaskStatus.COMPLETE).label("task_completed"),
+            count(Task.status.in_([TaskStatus.FAILED, TaskStatus.TIMEOUT])).label("task_failed"),
+            count(Task.status.in_([TaskStatus.PENDING, TaskStatus.EXECUTING])).label("task_running"),
+        )
+        .outerjoin(Task, Agent.task_id == Task.id)
+        .filter(Agent.is_subagent == False)  # noqa: E712
+        .group_by(Agent.project)
+    )
+    return {row.project: dict(row._mapping) for row in rows}
+
+
 @router.get("/api/projects", response_model=list[ProjectWithStats])
 async def list_projects(db: Session = Depends(get_db)):
     """List all active (non-archived) projects with task and agent statistics."""
-    projects = sorted(active_projects(db), key=lambda p: p.name)
+    numbers = _agent_numbers(db)
     results = []
-    for proj in projects:
-        # Count agents linked to tasks (matches Agents page filtering)
-        task_agent_base = (
-            db.query(Agent)
-            .join(Task, Agent.task_id == Task.id)
-            .filter(
-                Agent.project == proj.name,
-                Agent.task_id.isnot(None),
-                Agent.is_subagent == False,  # noqa: E712
-            )
-            .subquery()
-        )
-        task_row_total = db.query(func.count(task_agent_base.c.id)).scalar()
-        task_row_completed = (
-            db.query(func.count(Agent.id))
-            .join(Task, Agent.task_id == Task.id)
-            .filter(
-                Agent.project == proj.name,
-                Agent.task_id.isnot(None),
-                Agent.is_subagent == False,  # noqa: E712
-                Task.status == TaskStatus.COMPLETE,
-            )
-            .scalar()
-        )
-        task_row_failed = (
-            db.query(func.count(Agent.id))
-            .join(Task, Agent.task_id == Task.id)
-            .filter(
-                Agent.project == proj.name,
-                Agent.task_id.isnot(None),
-                Agent.is_subagent == False,  # noqa: E712
-                Task.status.in_([TaskStatus.FAILED, TaskStatus.TIMEOUT]),
-            )
-            .scalar()
-        )
-        task_row_running = (
-            db.query(func.count(Agent.id))
-            .join(Task, Agent.task_id == Task.id)
-            .filter(
-                Agent.project == proj.name,
-                Agent.task_id.isnot(None),
-                Agent.is_subagent == False,  # noqa: E712
-                Task.status.in_([TaskStatus.PENDING, TaskStatus.EXECUTING]),
-            )
-            .scalar()
-        )
-
-        # Agent stats
-        agent_row = (
-            db.query(
-                func.count(Agent.id).label("total"),
-                func.count(
-                    case((Agent.status.in_([
-                        AgentStatus.EXECUTING,
-                        AgentStatus.STARTING, AgentStatus.IDLE,
-                    ]), 1))
-                ).label("active"),
-            )
-            .filter(Agent.project == proj.name, Agent.is_subagent == False)  # noqa: E712
-            .one()
-        )
-
-        last_activity = db.query(func.max(Agent.last_message_at)).filter(
-            Agent.project == proj.name, Agent.is_subagent == False,  # noqa: E712
-        ).scalar()
-
+    for proj in sorted(active_projects(db), key=lambda p: p.name):
+        agents = numbers.get(proj.name, {})
         results.append(
             ProjectWithStats(
                 name=proj.name,
@@ -1317,13 +1197,13 @@ async def list_projects(db: Session = Depends(get_db)):
                 description=proj.description,
                 max_concurrent=proj.max_concurrent,
                 default_model=proj.default_model,
-                task_total=task_row_total,
-                task_completed=task_row_completed,
-                task_failed=task_row_failed,
-                task_running=task_row_running,
-                agent_total=agent_row.total,
-                agent_active=agent_row.active,
-                last_activity=last_activity,
+                task_total=agents.get("task_total", 0),
+                task_completed=agents.get("task_completed", 0),
+                task_failed=agents.get("task_failed", 0),
+                task_running=agents.get("task_running", 0),
+                agent_total=agents.get("total", 0),
+                agent_active=agents.get("active", 0),
+                last_activity=agents.get("last_activity"),
             )
         )
     return results
@@ -1350,27 +1230,20 @@ def list_all_folders(
         all_dirs = []
 
     db_projects = {p.name: p for p in db.query(Project).all()}
+    numbers = _agent_numbers(db)
 
     results = []
     for dirname in all_dirs:
         proj = db_projects.get(dirname)
         active = proj is not None and not proj.archived
-
-        agent_count = db.query(func.count(Agent.id)).filter(
-            Agent.project == dirname,
-            Agent.is_subagent == False,  # noqa: E712
-        ).scalar()
-        last_activity = db.query(func.max(Agent.last_message_at)).filter(
-            Agent.project == dirname,
-            Agent.is_subagent == False,  # noqa: E712
-        ).scalar()
+        agents = numbers.get(dirname, {})
 
         entry = {
             "name": dirname,
             "display_name": proj.display_name if proj else dirname,
             "active": active,
-            "agent_count": agent_count,
-            "last_activity": last_activity,
+            "agent_count": agents.get("total", 0),
+            "last_activity": agents.get("last_activity"),
             "git_remote": proj.git_remote if proj else None,
             "description": proj.description if proj else None,
             "auto_progress_summary": proj.auto_progress_summary if proj else False,
@@ -1382,18 +1255,6 @@ def list_all_folders(
 
         # Richer stats for active projects
         if active:
-            agent_active_count = (
-                db.query(func.count(Agent.id))
-                .filter(
-                    Agent.project == dirname,
-                    Agent.is_subagent == False,  # noqa: E712
-                    Agent.status.in_([
-                        AgentStatus.IDLE, AgentStatus.EXECUTING,
-                        AgentStatus.STARTING,
-                    ]),
-                )
-                .scalar()
-            )
             # Pipeline counts: inbox / executing / idle — feed the per-project
             # status bar on the Projects list
             inbox_count = (
@@ -1401,45 +1262,6 @@ def list_all_folders(
                 .filter(
                     Task.project_name == dirname,
                     Task.status == TaskStatus.INBOX,
-                )
-                .scalar()
-            )
-            executing_count = (
-                db.query(func.count(Agent.id))
-                .filter(
-                    Agent.project == dirname,
-                    Agent.is_subagent == False,  # noqa: E712
-                    Agent.status == AgentStatus.EXECUTING,
-                )
-                .scalar()
-            )
-            idle_count = (
-                db.query(func.count(Agent.id))
-                .filter(
-                    Agent.project == dirname,
-                    Agent.is_subagent == False,  # noqa: E712
-                    Agent.status == AgentStatus.IDLE,
-                )
-                .scalar()
-            )
-            # Count agents linked to tasks (matches Agents page filtering)
-            task_agent_total = (
-                db.query(func.count(Agent.id))
-                .filter(
-                    Agent.project == dirname,
-                    Agent.task_id.isnot(None),
-                    Agent.is_subagent == False,  # noqa: E712
-                )
-                .scalar()
-            )
-            task_agent_completed = (
-                db.query(func.count(Agent.id))
-                .join(Task, Agent.task_id == Task.id)
-                .filter(
-                    Agent.project == dirname,
-                    Agent.task_id.isnot(None),
-                    Agent.is_subagent == False,  # noqa: E712
-                    Task.status == TaskStatus.COMPLETE,
                 )
                 .scalar()
             )
@@ -1497,15 +1319,15 @@ def list_all_folders(
                         _valid_pcts.append(round(_de["completed"] / _adj * 100))
             _w_pct = round(sum(_valid_pcts) / len(_valid_pcts)) if _valid_pcts else 0
 
-            entry["agent_active"] = agent_active_count
-            entry["task_total"] = task_agent_total
-            entry["task_completed"] = task_agent_completed
+            entry["agent_active"] = agents.get("active", 0)
+            entry["task_total"] = agents.get("task_total", 0)
+            entry["task_completed"] = agents.get("task_completed", 0)
             entry["weekly_total"] = _w_total
             entry["weekly_completed"] = _w_completed
             entry["weekly_success_pct"] = _w_pct
             entry["inbox_count"] = inbox_count
-            entry["executing_count"] = executing_count
-            entry["idle_count"] = idle_count
+            entry["executing_count"] = agents.get("executing", 0)
+            entry["idle_count"] = agents.get("idle", 0)
 
         results.append(entry)
 
@@ -1539,7 +1361,10 @@ async def delete_trash_folder(name: str):
     if not os.path.isdir(target):
         raise HTTPException(status_code=404, detail=f"Trash folder '{name}' not found")
     try:
-        shutil.rmtree(target)
+        if os.path.islink(target):  # the project was a link: its folder is the user's
+            os.unlink(target)
+        else:
+            shutil.rmtree(target)
     except OSError as e:
         logger.error("Failed to delete trash folder %s: %s", target, e)
         raise HTTPException(status_code=500, detail=f"Failed to delete: {e}")
@@ -1648,6 +1473,7 @@ async def create_project(body: ProjectCreate, request: Request, db: Session = De
 
     existing = db.get(Project, body.name)
     if existing:
+        before = existing.git_remote, existing.description
         if existing.archived:
             # Re-activate archived project — preserves all history
             existing.archived = False
@@ -1681,15 +1507,17 @@ async def create_project(body: ProjectCreate, request: Request, db: Session = De
                 await asyncio.to_thread(wm.clone_project, body.name, body.git_url)
             except Exception as e:
                 # Clone failed — revert: re-archive if reactivated, else delete
-                if existing and existing.archived is False:
+                if existing:
                     proj.archived = True
-                    db.commit()
+                    proj.git_remote, proj.description = before
                 else:
                     db.delete(proj)
-                    db.commit()
+                db.commit()
+                # git says why in its last line; the error itself only has the command.
+                said = e.stderr.strip() if isinstance(e, subprocess.CalledProcessError) else ""
                 raise HTTPException(
                     status_code=400,
-                    detail=f"Git clone failed: {e}",
+                    detail=f"Git clone failed: {said.splitlines()[-1] if said else e}",
                 )
         else:
             wm.ensure_project_dir(body.name)
@@ -2042,44 +1870,34 @@ async def list_project_agents(
 
 # ---- Sessions (from ~/.claude/history.jsonl) ----
 
+def _unix_ms(moment: datetime | None) -> int:
+    """Milliseconds for a time of the database, which is UTC without saying so."""
+    return int(moment.replace(tzinfo=timezone.utc).timestamp() * 1000) if moment else 0
+
+
 @router.get("/api/projects/{name}/sessions", response_model=list[SessionSummary])
 async def list_project_sessions(name: str, db: Session = Depends(get_db)):
     """List all past Claude conversations for a project from history.jsonl."""
-    import json
     from config import CLAUDE_HISTORY_PATH, PROJECTS_DIR
 
-    projects_dir = PROJECTS_DIR or "/projects"
-    history_path = CLAUDE_HISTORY_PATH
-
-    if not os.path.isfile(history_path):
-        return []
+    proj = db.get(Project, name)
+    folder = (proj.path if proj else os.path.join(PROJECTS_DIR or "/projects", name)).rstrip("/")
 
     # Group entries by sessionId
     sessions: dict[str, list[dict]] = {}
-    with open(history_path) as f:
-        for line in f:
-            line = line.strip()
-            if not line:
-                continue
-            try:
-                entry = json.loads(line)
-            except json.JSONDecodeError:
-                logger.debug("Skipped malformed JSONL line in session history")
-                continue
-            sid = entry.get("sessionId")
-            if not sid:
-                continue
-            sessions.setdefault(sid, []).append(entry)
+    for line in _read_file(CLAUDE_HISTORY_PATH).split("\n"):  # splitlines() also splits at U+2028
+        try:
+            entry = json.loads(line)
+        except json.JSONDecodeError:  # also an empty line
+            continue
+        if isinstance(entry, dict) and entry.get("sessionId"):
+            sessions.setdefault(entry["sessionId"], []).append(entry)
 
     # Filter sessions matching this project by path basename or full path
     matched: dict[str, list[dict]] = {}
     for sid, entries in sessions.items():
-        project_path = entries[0].get("project", "")
-        if not project_path:
-            continue
-        basename = os.path.basename(project_path.rstrip("/"))
-        canonical = os.path.join(projects_dir, name)
-        if basename == name or project_path.rstrip("/") == canonical.rstrip("/"):
+        project_path = (entries[0].get("project") or "").rstrip("/")
+        if project_path == folder or os.path.basename(project_path) == name:
             matched[sid] = entries
 
     # Build agent session_id lookup for linking
@@ -2141,8 +1959,8 @@ async def list_project_sessions(name: str, db: Session = Depends(get_db)):
         if msg_count == 0:
             continue
 
-        created_ms = int(agent.created_at.timestamp() * 1000) if agent.created_at else 0
-        last_ms = int(agent.last_message_at.timestamp() * 1000) if agent.last_message_at else created_ms
+        created_ms = _unix_ms(agent.created_at)
+        last_ms = _unix_ms(agent.last_message_at or agent.created_at)
 
         results.append(SessionSummary(
             session_id=sid,
@@ -2150,7 +1968,7 @@ async def list_project_sessions(name: str, db: Session = Depends(get_db)):
             message_count=msg_count,
             created_at=created_ms,
             last_activity_at=last_ms,
-            project_path=os.path.join(projects_dir, name),
+            project_path=folder,
             linked_agent_id=agent.id,
         ))
 
@@ -2320,14 +2138,8 @@ async def refresh_claudemd(name: str, db: Session = Depends(get_db)):
 
     claudemd_path = os.path.join(project_path, "CLAUDE.md")
     progress_path = os.path.join(project_path, "PROGRESS.md")
-    current_claudemd = ""
-    if os.path.isfile(claudemd_path):
-        with open(claudemd_path, "r", encoding="utf-8", errors="replace") as f:
-            current_claudemd = f.read()
-    progress_md = ""
-    if os.path.isfile(progress_path):
-        with open(progress_path, "r", encoding="utf-8", errors="replace") as f:
-            progress_md = f.read()
+    current_claudemd = _read_file(claudemd_path)
+    progress_md = _read_file(progress_path)
 
     # Pre-read build/config files so the agent doesn't need tool access
     build_files_content = ""
@@ -2345,7 +2157,7 @@ async def refresh_claudemd(name: str, db: Session = Depends(get_db)):
     # Mark as running and submit to bounded pool (caps concurrent claude -p)
     _claudemd_job_set(name, status="running")
     INSIGHT_EXECUTOR.submit(
-        _refresh_claudemd_background,
+        _finish_job, _claudemd_job_set, _refresh_claudemd_background,
         name, project_path, recent_agent_activity, current_claudemd,
         progress_md, build_files_content,
     )
@@ -2397,6 +2209,11 @@ async def apply_claudemd(name: str, body: ApplyClaudeMdRequest, db: Session = De
 
     proposed = job["data"].get("proposed", "")
     current = job["data"].get("current", "")
+    if not proposed:  # "No changes needed"
+        raise HTTPException(status_code=400, detail="No proposed content")
+    if _read_file(claudemd_path) != current:
+        _claudemd_job_clear(name)
+        raise HTTPException(status_code=409, detail="CLAUDE.md has changed since this proposal — run refresh again")
 
     if body.mode == "accept_all":
         final_content = proposed
@@ -2464,7 +2281,7 @@ async def summarize_progress(name: str, db: Session = Depends(get_db)):
 
     _progress_job_set(name, status="running")
     INSIGHT_EXECUTOR.submit(
-        _summarize_progress_background, name, project_path, session_context,
+        _finish_job, _progress_job_set, _summarize_progress_background, name, project_path, session_context,
     )
     return {"status": "started"}
 
@@ -2503,17 +2320,16 @@ async def apply_progress(name: str, db: Session = Depends(get_db)):
         raise HTTPException(status_code=400, detail="No proposed content")
 
     try:
-        existing = ""
-        if os.path.isfile(progress_path):
-            with open(progress_path, "r", encoding="utf-8", errors="replace") as f:
-                existing = f.read()
-
-        separator = "\n\n" if existing and not existing.endswith("\n\n") else ("\n" if existing and not existing.endswith("\n") else "")
+        existing = _read_file(progress_path)
+        separator = "\n\n" if existing and not existing.endswith("\n\n") else ""
         final_content = existing + separator + new_section + "\n"
         with open(progress_path, "w", encoding="utf-8") as f:
             f.write(final_content)
     except OSError as e:
         raise HTTPException(status_code=500, detail=str(e))
+
+    # Before anything else can fail: a second try would add the section again.
+    _progress_job_clear(name)
 
     # Store parsed insights into DB + FTS5 for RAG retrieval
     from datetime import datetime as _dt2, timezone as _tz2
@@ -2522,7 +2338,6 @@ async def apply_progress(name: str, db: Session = Depends(get_db)):
     if n:
         logger.info("Stored %d insights in FTS5 for %s", n, name)
 
-    _progress_job_clear(name)
     return {"success": True, "content": final_content, "lines": len(final_content.splitlines())}
 
 
@@ -2661,13 +2476,12 @@ async def get_project_tree(name: str, depth: int = 3, db: Session = Depends(get_
             return []
         try:
             entries = sorted(os.listdir(dirpath))
-        except PermissionError:
+        except OSError:  # not allowed, or an agent has just deleted it
             return []
         items = []
         for entry in entries:
-            if entry.startswith(".") and entry not in (".env.example",):
-                if entry not in (".env",):
-                    continue
+            if entry.startswith(".") and entry not in (".env", ".env.example"):
+                continue
             full = os.path.join(dirpath, entry)
             rel = os.path.relpath(full, project_path)
             if os.path.isdir(full):
