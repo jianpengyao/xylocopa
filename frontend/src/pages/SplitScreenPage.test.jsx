@@ -5,7 +5,7 @@ import { browser, button, buttons, fakeServer, openApp, settle, tap, where } fro
 // What a pane shows is not the point here, only which page is in which pane.
 const page = vi.hoisted(() => (name) => async () => {
   const { useParams } = await import("react-router-dom");
-  return { default: () => <p data-page>{[name, ...Object.values(useParams())].join(" ")}</p> };
+  return { default: function Page() { return <p data-page>{[name, ...Object.values(useParams())].join(" ")}</p>; } };
 });
 // Here, unlike in the built app, the two names are two copies of the router.
 vi.mock("react-router", () => import("react-router-dom"));

@@ -113,6 +113,7 @@ export const writes = (server) => server.requests.map((r) => r.route).filter((r)
 
 const NO_AUTH = { authReady: true, authDisabled: true, session: null, idleTimeoutMinutes: null, refresh: async () => null };
 
+// eslint-disable-next-line react-refresh/only-export-components -- a helper for tests is never refreshed
 function Where() {
   const { pathname, search } = useLocation();
   return <output data-testid="where">{pathname + search}</output>;
