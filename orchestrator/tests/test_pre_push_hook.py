@@ -78,6 +78,18 @@ def test_home_folder(repo, tmp_path):
     assert "the path of your home folder" in push(repo)[1]
 
 
+def test_what_is_no_secret(repo, tmp_path):
+    (repo / ".env").write_text("CLAUDE_CREDENTIALS_PATH=~/.claude/.credentials.json\n")
+    commit(repo, "no secrets", notes=f"~/.claude/.credentials.json {tmp_path}/somebody-else/x", **{"odd\u2028name\f": "x"})
+    assert push(repo) == (0, "")
+
+
+@pytest.mark.parametrize("source", [":/add this", "HEAD@{0 seconds ago}"])
+def test_a_source_with_blanks_is_checked(repo, source):
+    commit(repo, "add this", notes=SECRET)
+    assert "MY_API_KEY from .env" in push(repo, "origin", f"{source}:refs/heads/x")[1]
+
+
 def test_a_later_commit_doesnt_hide_it(repo):
     commit(repo, "oops", notes=SECRET)
     commit(repo, "remove it", notes="nothing")

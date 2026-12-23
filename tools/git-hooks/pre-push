@@ -8,7 +8,8 @@ stops the push at
   - what has the shape of a key: OpenAI, GitHub, Google, Telegram, a private key, …
   - files that never belong into the repository: .env, keys, databases
   - your home folder's path and the public host name of the Duet endpoint
-It says what and where, never the value itself. Installed by
+It says what and where, never the value itself. It does not compare values that
+are shorter than 12 characters or have blanks in them. Installed by
 tools/install-git-hooks.sh; one push without it: git push --no-verify
 """
 
@@ -41,6 +42,7 @@ SHAPES = [(name, start.encode(), re.compile(shape.encode())) for name, start, sh
     ("a private key", "PRIVATE KEY-----", r"-----BEGIN (?:[A-Z]+ )?PRIVATE KEY-----\s*(?:\\n)?\s*[A-Za-z0-9+/=]{40,}"),
 )]
 MADE_UP = re.compile(rb"(.)\1{5}|123456|abcdef|example|placeholder|fake|dummy", re.I)
+HOME = "the path of your home folder"
 NEVER = re.compile(r"(^|/)\.env(\.(?!example$)[^/]*)?$|\.(pem|key|p12|pfx|crt|db|sqlite3?)$", re.I)
 
 
@@ -70,12 +72,12 @@ def in_use(root: str) -> dict:
             return ""
 
     for line in read(".env").splitlines():
-        name, equals, value = line.strip().removeprefix("export ").partition("=")
+        name, equals, value = re.sub(r"^export\s+", "", line.strip()).partition("=")
         name = name.strip()
         if equals and not name.startswith("#"):
             if name == "XY_REMOTE_MCP_PUBLIC_HOST":
                 add(value.split(" #")[0], "the public host name of the Duet endpoint")
-            elif SECRET_NAME.search(name) and not NOT_SECRET.search(name):
+            elif SECRET_NAME.search(name) and not NOT_SECRET.search(name) and not name.endswith("_PATH"):
                 add(value.split(" #")[0], f"{name} from .env")
     for path in (("data", "remote_mcp", "backend_session.json"), ("data", "dropbox", "token.json")):
         try:
@@ -98,12 +100,13 @@ def in_use(root: str) -> dict:
         add(lines[len(lines) // 2] if lines else "", f"the key in certs/{os.path.basename(path)}", shortest=40)
     home = os.path.expanduser("~")
     if home.count("/") > 1 and os.path.basename(home) not in ("user", "ubuntu", "you", "runner"):  # as in sample paths
-        add(home, "the path of your home folder", shortest=8)
+        add(home, HOME, shortest=8)
     return found
 
 
 def problems(data: bytes, private: dict) -> set:
-    found = {what for value, what in private.items() if value in data}
+    found = {what for value, what in private.items() if value in data and (
+        what != HOME or re.search(re.escape(value) + rb"(?![A-Za-z0-9_-])", data))}  # /home/use isn't in /home/user
     for what, start, shape in SHAPES:
         if start in data:
             values = [match[0] for match in shape.finditer(data)]
@@ -120,12 +123,13 @@ def new_objects(remote: str, pushed: list) -> dict:
                            stdout=subprocess.PIPE, check=True).stdout.decode().splitlines()
     out = git("rev-list", "--objects", *(local for local, _ in pushed), "--not", *known,
               *(line for line in there if " " not in line))
-    return {name: path for name, _, path in (line.partition(" ") for line in out.splitlines())}
+    return {name: path for name, _, path in (line.partition(" ") for line in out.split("\n") if line)}
 
 
 def main() -> int:
     remote = sys.argv[1] if len(sys.argv) > 1 else "origin"
-    pushed = [(line[1], line[3]) for line in map(str.split, sys.stdin) if len(line) == 4 and line[1].strip("0")]
+    lines = (line.strip().rsplit(" ", 3) for line in sys.stdin)  # the first word may be `:/add thing`
+    pushed = [(line[1], line[3]) for line in lines if len(line) == 4 and line[1].strip("0")]
     if not pushed:
         return 0  # only deletes
     objects = new_objects(remote, pushed)
