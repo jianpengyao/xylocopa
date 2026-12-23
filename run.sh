@@ -201,27 +201,22 @@ UNIT
         fi
         pm2 start "$ECOSYSTEM"
 
-        # Wait for backend health
-        echo -n "Waiting for backend..."
-        for i in $(seq 1 30); do
-            if curl -sf "http://localhost:${PORT}/api/health" >/dev/null 2>&1; then
-                echo " ready!"
-                break
-            fi
-            echo -n "."
-            sleep 1
-        done
-
-        # Verify frontend
-        echo -n "Waiting for frontend..."
-        for i in $(seq 1 15); do
-            if curl -sfk "https://localhost:${FPORT}" >/dev/null 2>&1; then
-                echo " ready!"
-                break
-            fi
-            echo -n "."
-            sleep 1
-        done
+        _wait() {  # what, address, seconds
+            echo -n "Waiting for $1..."
+            for i in $(seq 1 "$3"); do
+                if curl -sfk "$2" >/dev/null 2>&1; then
+                    echo " ready!"
+                    return 0
+                fi
+                echo -n "."
+                sleep 1
+            done
+            echo " no answer yet."
+            return 1
+        }
+        RUNNING=1
+        _wait "the server" "http://localhost:${PORT}/api/health" 30 || RUNNING=0
+        _wait "the page" "https://localhost:${FPORT}" 15 || RUNNING=0
 
         echo ""
         pm2 status
@@ -236,7 +231,11 @@ UNIT
         else
             ADDRESS=$(hostname -I 2>/dev/null | awk '{print $1}')
         fi
-        echo "Tidier is running. Open https://${ADDRESS:-localhost}:${FPORT} on your phone."
+        if [ $RUNNING = 1 ]; then
+            echo "Tidier is running. Open https://${ADDRESS:-localhost}:${FPORT} on your phone."
+        else
+            echo "Tidier doesn't answer yet. ./tidier logs shows why."
+        fi
         ;;
     *)
         echo "Usage: ./run.sh [start|stop|restart|status|logs|kill|startup|build-frontend-if-stale|reset-password]"

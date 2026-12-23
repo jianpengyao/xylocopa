@@ -49,16 +49,25 @@ function which(cmd) {
   catch { return null; }
 }
 
+let nobody = false;  // the input has ended: every question gets its default
+
 function ask(question, defaultVal) {
-  const rl = readline.createInterface({ input: process.stdin, output: process.stdout });
   const hint = defaultVal ? ` ${DIM}(${defaultVal})${R}` : '';
+  if (nobody) {
+    console.log(`  ${B}>${R} ${question}${hint}`);
+    return Promise.resolve(defaultVal || '');
+  }
+  const rl = readline.createInterface({ input: process.stdin, output: process.stdout });
   return new Promise(resolve => {
     rl.question(`  ${B}>${R} ${question}${hint}: `, answer => {
       resolve(answer.trim() || defaultVal || '');
       rl.close();
     });
     rl.on('SIGINT', () => process.exit(130));
-    rl.on('close', () => resolve(defaultVal || ''));  // nobody there to ask
+    rl.on('close', () => {
+      nobody = process.stdin.readableEnded;
+      resolve(defaultVal || '');
+    });
   });
 }
 
