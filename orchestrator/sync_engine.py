@@ -1433,7 +1433,7 @@ async def sync_full_scan(ad, ctx: SyncContext, reason: str = "startup"):
     """Read-only audit + pointer reset.
 
     Called on: startup, compact, clear, new session, manual trigger.
-    - On compact: deletes orphaned DB messages, reassigns session_seq.
+    - On compact: deletes this session's orphaned DB messages, reassigns session_seq.
     - On mismatch: logs warning, resets pointer for reimport.
     - Always: resets the sync pointer to current state.
     - NEVER creates or updates regular messages from JSONL.
@@ -1522,7 +1522,13 @@ async def sync_full_scan(ad, ctx: SyncContext, reason: str = "startup"):
         # Orphan detection is only meaningful when the whole file was read.
         _scan_truncated = MAX_AUDIT_FILE_SIZE > 0 and current_size > MAX_AUDIT_FILE_SIZE
         if reason == "compact":
-            _cli_orphans = [m for m in extra_in_db if m.source == "cli"]
+            # Rows from before this transcript began are of the agent's earlier
+            # sessions (/clear, /resume in the terminal), not orphans.
+            _began = min((_naive_utc(at) for t in turns if (at := _parse_jsonl_ts(t[5]))), default=None)
+            _cli_orphans = [
+                m for m in extra_in_db
+                if m.source == "cli" and _began and _naive_utc(m.created_at) >= _began
+            ]
             if _cli_orphans and _scan_truncated:
                 logger.warning(
                     "Agent %s: compact scan read only the last %d of %d bytes — "
