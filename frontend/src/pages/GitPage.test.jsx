@@ -355,6 +355,53 @@ describe("Branch merge", () => {
 });
 
 // =============================================================================
+// What the agents are told: other agents may work in the same folders
+// =============================================================================
+describe("Prompts that merge and delete", () => {
+  const promptAfter = async (click, mocks) => {
+    setupMocks(mocks);
+    renderGitPage();
+    await waitFor(() => expect(screen.getByText("feature-x")).toBeInTheDocument());
+    await click();
+    await waitFor(() => expect(launchTmuxAgent).toHaveBeenCalledTimes(1));
+    return launchTmuxAgent.mock.calls[0][0].prompt;
+  };
+  const merge = (direction) => () => {
+    fireEvent.click(screen.getAllByText("Merge…").find((el) => el.tagName === "BUTTON"));
+    fireEvent.click(screen.getAllByRole("menuitem")[direction]);
+  };
+  const mergeAll = () => fireEvent.click(screen.getByText("Merge All"));
+  const clean = () => {
+    fireEvent.click(screen.getByText("Clean"));
+    fireEvent.click(screen.getByText("feature-x"));
+    fireEvent.click(screen.getByText("Confirm (1)"));
+  };
+
+  it.each([
+    ["merge into the current branch", merge(0)],
+    ["merge into another branch", merge(1)],
+    ["Merge All", mergeAll, { worktrees: MOCK_WORKTREES_MULTI }],
+    ["Clean", clean],
+  ])("%s leaves the work of others alone", async (_, click, mocks) => {
+    const prompt = await promptAfter(click, mocks);
+    expect(prompt).toContain("leave uncommitted changes as they are");
+    expect(prompt).not.toMatch(/git checkout|branch -D|use --force if/);
+  });
+
+  it("Clean deletes only what is merged", async () => {
+    const prompt = await promptAfter(clean);
+    expect(prompt).toContain("Branches to process: feature-x");
+    expect(prompt).toContain("delete the branches whose commits are all in main. Keep the skipped ones");
+  });
+
+  it("Merge All doesn't expect a branch called main, and keeps worktrees with unsaved work", async () => {
+    const prompt = await promptAfter(mergeAll, { worktrees: MOCK_WORKTREES_MULTI });
+    expect(prompt).toContain("(main or master)");
+    expect(prompt).toContain("Don't use --force.");
+  });
+});
+
+// =============================================================================
 // Project loading
 // =============================================================================
 describe("Project loading", () => {

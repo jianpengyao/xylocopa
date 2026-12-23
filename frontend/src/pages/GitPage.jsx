@@ -17,6 +17,15 @@ import {
 import { relativeTime } from "../lib/formatters";
 import { useToast } from "../contexts/ToastContext";
 import { forwardState } from "../lib/nav";
+
+// --- Parts of the prompts below ---
+// Their agents work in the project folder itself, while others may be at work there.
+const CONFLICTS =
+  "On a conflict, keep what both sides were meant to do; if they contradict each other, say in the report which one you took and why.";
+const SHARED_FOLDERS =
+  "Other agents may be working in the project folder and in its worktrees right now, so leave uncommitted changes as they are and don't switch a folder to another branch: " +
+  "if the target branch isn't checked out anywhere, merge in a temporary worktree. If something is in the way, stop there and tell me.";
+
 // --- Merge dropdown (single ghost button → two plain-text options) ---
 function MergeDropdown({ branchName, currentName, isMerging, disabled, onMerge }) {
   const [open, setOpen] = useState(false);
@@ -261,15 +270,13 @@ export default function GitPage({ theme, onToggleTheme, isActive = true }) {
       try {
         const currentBranch = branches.find((b) => b.current)?.name || "current branch";
         const prompt =
-          direction === "into-current"
-            ? `Merge the branch "${branchName}" into the current branch (${currentBranch}). ` +
-              `Steps: 1) git fetch origin, 2) git merge ${branchName} --no-edit. ` +
-              `If there are merge conflicts, resolve them intelligently by reading both versions and picking the correct resolution. ` +
-              `After resolving, stage and commit. Report the result.`
-            : `Merge the current branch (${currentBranch}) into "${branchName}". ` +
-              `Steps: 1) git fetch origin, 2) git checkout ${branchName}, 3) git merge ${currentBranch} --no-edit. ` +
-              `If there are merge conflicts, resolve them intelligently by reading both versions and picking the correct resolution. ` +
-              `After resolving, stage and commit. Then checkout back to ${currentBranch}. Report the result.`;
+          (direction === "into-current"
+            ? `Merge the branch "${branchName}" into the current branch (${currentBranch}), after a git fetch. `
+            : `Merge the current branch (${currentBranch}) into "${branchName}", after a git fetch. ` +
+              (branchName.startsWith("origin/")
+                ? `That is a branch on the remote: merge into the local branch that follows it, create that one if it is missing, and leave the push to me. `
+                : "")) +
+          `${CONFLICTS} ${SHARED_FOLDERS} Report the result.`;
         const agent = await launchTmuxAgent({
           project: selectedProject,
           mode: "AUTO",
@@ -374,12 +381,14 @@ export default function GitPage({ theme, onToggleTheme, isActive = true }) {
         mode: "AUTO",
         skip_permissions: true,
         prompt:
-          `Merge all worktree branches into main and clean up. ` +
-          `The branches to merge are: ${branchList}. ` +
-          `For each branch: 1) checkout main, 2) git merge <branch>, ` +
-          `3) git worktree remove <path> (use --force if needed), ` +
-          `4) git branch -d <branch>. ` +
-          `List worktrees first with 'git worktree list' to get exact paths.`,
+          `Merge all worktree branches into the project's main branch (main or master) and clean up. ` +
+          `The branches to merge are: ${branchList}. ${CONFLICTS} ${SHARED_FOLDERS}` +
+          `\n\nAfter that, remove each worktree whose branch is merged (git worktree remove) and delete its branch (git branch -d). ` +
+          `Keep the worktree and its branch, and tell me what is in it, if` +
+          `\n- it has uncommitted or untracked files,` +
+          `\n- an agent is still working in it (the xylocopa MCP tools agent_list and agent_get show that), or` +
+          `\n- its git-ignored files (git status --ignored) are results that can't simply be made again. git worktree remove deletes those without a warning.` +
+          `\n\nDon't use --force. A worktree can still be locked after its Claude session has ended: unlock it if the process named in the lock is gone.`,
       });
       navigate(`/agents/${agent.id}`, { state: forwardState(location) });
     } catch (err) {
@@ -414,16 +423,16 @@ export default function GitPage({ theme, onToggleTheme, isActive = true }) {
         mode: "AUTO",
         skip_permissions: true,
         prompt:
-          `Clean up the selected branches for this project. The main branch is "${currentBranch}".` +
+          `Clean up the selected branches of this project: merge what is missing into the current branch (${currentBranch}), then delete them.` +
           `\n\nBranches to process: ${branchList}` +
-          `\n\nSteps:` +
-          `\n1) Checkout ${currentBranch}: 'git checkout ${currentBranch}'.` +
-          `\n2) For each selected branch: ` +
-          `check if it has useful changes not yet in ${currentBranch} using 'git log ${currentBranch}..<branch> --oneline'. ` +
-          `If it has commits, try 'git merge <branch> --no-edit'. If merge conflicts occur, abort with 'git merge --abort' and skip that branch. ` +
-          `\n3) After merging (or skipping), delete each selected branch with 'git branch -D <branch>'.` +
-          `\n4) Run 'git branch -a' to show the final state.` +
-          `\nReport a summary of what was merged, deleted, and skipped.`,
+          `\n\n- Merge every branch that has commits which aren't in ${currentBranch} yet (git log ${currentBranch}..<branch> --oneline), also one that is checked out in a worktree. ` +
+          `On a conflict, abort the merge and skip the branch.` +
+          `\n- Then delete the branches whose commits are all in ${currentBranch}. Keep the skipped ones, and those that are checked out in a worktree.` +
+          (branchList.includes("origin/")
+            ? `\n- The names with origin/ are branches on the remote. Ask me before you delete one there.`
+            : "") +
+          `\n\n${SHARED_FOLDERS} ` +
+          `Report what was merged, deleted and skipped, and what the skipped branches contain.`,
       });
       navigate(`/agents/${agent.id}`, { state: forwardState(location) });
     } catch (err) {
