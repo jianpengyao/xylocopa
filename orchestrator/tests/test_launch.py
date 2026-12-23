@@ -45,7 +45,7 @@ def claude(launches, dispatcher, project, tmp_path, monkeypatch):
     """Set `claude.script` to what Claude Code does. The launch is the real one."""
     (tmp_path / "bin").mkdir()
     shutil.copy(shutil.which("bash"), tmp_path / "bin" / "claude")
-    monkeypatch.setattr("route_helpers.session_signal_path", lambda agent_id: str(tmp_path / f"signal-{agent_id}"))
+    monkeypatch.setattr("tempfile.tempdir", str(tmp_path))
     monkeypatch.setattr("routers.agents._launch_tmux_background", _launch_tmux_background)
     monkeypatch.setattr("routers.agents._TUI_SETTLE_DELAY", 0)
 
@@ -91,9 +91,14 @@ async def test_the_prompt_arrives(client, db_session, project, dispatcher, claud
 
 
 @pytest.mark.anyio
-async def test_the_session_starts_before_the_prompt_is_sent(client, db_session, project, dispatcher, claude, tmp_path):
+@pytest.mark.parametrize("launch_is_waiting", [True, False])
+async def test_the_session_starts_before_the_prompt_is_sent(
+        client, db_session, project, dispatcher, claude, tmp_path, launch_is_waiting):
+    """The hook may even come before the launch looks out for it. Then it leaves a file."""
     claude.script = f"until [ -e '{tmp_path}/go' ]; do sleep 0.05; done; " + READY
     agent = (await client.post(LAUNCH, json={"project": "app", "prompt": "Fix the tables"})).json()
+    if not launch_is_waiting:
+        await until(lambda: dispatcher._launch_session_futures.pop(agent["id"], None))
     await _session_starts(client, agent)
     assert not dispatcher.start_session_sync.called
     (tmp_path / "go").touch()

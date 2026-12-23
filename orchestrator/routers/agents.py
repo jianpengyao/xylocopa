@@ -1064,22 +1064,6 @@ async def _launch_tmux_background(
             agent = db.get(Agent, agent_id)
             if not agent or agent.status == AgentStatus.STOPPED:
                 return
-            # Final guard: verify no other agent grabbed this session
-            # in the meantime (race protection)
-            existing = db.query(Agent).filter(
-                Agent.session_id == session_id,
-                Agent.id != agent_id,
-            ).first()
-            if existing:
-                logger.warning(
-                    "Session %s already owned by agent %s — "
-                    "cannot assign to agent %s",
-                    session_id[:12], existing.id, agent_id,
-                )
-                _mark_error(
-                    "Session %s already owned by another agent" % session_id[:12]
-                )
-                return
             agent.session_id = session_id
             # Status stays STARTING — sync_engine flips it to EXECUTING
             # when it sees the first user turn in JSONL. Writing IDLE
@@ -1090,10 +1074,10 @@ async def _launch_tmux_background(
             try:
                 db.commit()
             except IntegrityError:
-                # UNIQUE constraint on session_id — another agent raced us
+                # UNIQUE constraint on session_id
                 db.rollback()
                 _mark_error(
-                    "Session %s UNIQUE constraint violation" % session_id[:12]
+                    "Session %s already owned by another agent" % session_id[:12]
                 )
                 return
         finally:
