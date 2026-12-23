@@ -70,8 +70,8 @@ PKCE, so there is no app secret, and the app key isn't one either. link/start wi
 mode "auto" picks one of these. A log-in that was started is valid for 10 minutes.
   relay   The default. Dropbox only accepts registered return addresses, and every
           installation has another one. So it returns to a static page
-          (DROPBOX_RELAY_URL, source: docs/oauth/dropbox/), which sends the browser
-          on to <origin>/api/dropbox/callback. The page keeps the origin in
+          (DROPBOX_RELAY_URL), which sends the browser on to
+          <origin>/api/dropbox/callback. The page keeps the origin in
           localStorage and never takes it from the address Dropbox calls.
   direct  With an own DROPBOX_APP_KEY and without DROPBOX_RELAY_URL. Dropbox returns
           to <origin>/api/dropbox/callback.
@@ -87,8 +87,9 @@ AN OWN DROPBOX APP
 4. DROPBOX_APP_KEY=<app key> in .env, then restart.
 
 FOR THE MAINTAINER
-The address of the relay page has to be registered as a redirect URI of the
-project's Dropbox app. Installed copies have that address built in
-(DROPBOX_RELAY_URL in config.py), so the page has to stay there. Dropbox wants an
+The relay page is https://jianpengyao.github.io/dropbox-relay/. Xylocopa uses
+docs/oauth/dropbox/ of this repository. Both addresses have to be redirect URIs of
+the project's Dropbox app, and installed copies have them built in
+(DROPBOX_RELAY_URL in config.py), so both pages have to stay. Dropbox wants an
 app to apply for production status once it has 50 linked users.
 """
