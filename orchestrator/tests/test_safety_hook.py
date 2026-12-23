@@ -552,6 +552,52 @@ def test_what_a_subagent_did_is_part_of_the_session(own):
     assert own.problem(f"rm -rf {own.runs}/run7") is None
 
 
+def test_a_mention_has_the_whole_name(own):
+    """B, final or m3 are in many a long line before somebody makes such a folder."""
+    runs = own.runs
+    own.make("B", 1.5)
+    for text in (f"{runs}/B2 {runs}/A-B {runs}/B.tar {runs}/.B {runs}/run_B", "plan B/plan C: truns/B, runs2/B",
+                 "B is the one that runs longest"):  # not even the folder around runs/ is in there
+        own.said(1.9, text)
+        assert "the user has to agree first" in (own.problem(f"rm -rf {runs}/B") or ""), text
+
+
+@pytest.mark.parametrize("text", ["mkdir {0}/B", "cd {1} && mkdir runs/B", "cd {0}; mkdir A B", "train --out {0} --name B", "ls {0}\nA\nB\n",
+                                  "saved to runs/B.", "OUT={0}; mkdir \"$OUT/B\""])
+def test_forms_of_a_mention(own, text):
+    own.make("B", 1.5)
+    own.said(1.9, text.format(own.runs, own.path))
+    assert own.problem(f"rm -rf {own.runs}/B") is None
+
+
+def test_a_mention_below_a_home_folder(own):
+    """On another machine the home folder may be in no entry: `~` is used to make
+    something there, but refused in a delete."""
+    run, deeper = "/home/ubuntu/runs/B", "/home/ubuntu/work/runs/B"
+    area = hook.WorkArea(str(own.path), [], str(own.path), str(own.path / "session.jsonl"))
+    own.said(1.9, "ssh cluster 'cd ~/runs && mkdir B'")
+    first = area.first_mentioned({run, deeper})
+    assert first[run] == pytest.approx(time.time() - 1.9 * HOUR, abs=60)
+    assert first[deeper] == pytest.approx(time.time(), abs=60)
+
+
+def test_a_mention_between_chinese_characters():
+    assert hook._known("runs/B")[1]("删除runs/B文件夹".encode())  # as Claude Code writes it
+
+
+def test_a_mention_of_a_partly_known_name(own):
+    """Only its known end has to be the end of a name."""
+    runs = own.runs
+    for name in ("exp_a", "exp_b", "a.ckpt"):
+        own.make(name, 1.5)
+    own.said(1.9, f"{runs}/my_exp_1 {runs}/a.ckpt2")
+    for glob in ("exp_*", "*.ckpt"):
+        assert "the user has to agree first" in (own.problem(f"rm -rf {runs}/{glob}") or ""), glob
+    own.said(1.8, f"for i in a b; do mkdir {runs}/exp_$i {runs}/$i.ckpt; done")
+    for glob in ("exp_*", "exp_?", "*.ckpt"):
+        assert own.problem(f"rm -rf {runs}/{glob}") is None, glob
+
+
 def test_without_a_transcript_nothing_is_its_own(own):
     for transcript in ("", "missing.jsonl"):
         assert own.problem(f"rm -rf {own.runs}/run1", transcript)

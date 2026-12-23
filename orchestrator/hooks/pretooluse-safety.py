@@ -293,21 +293,26 @@ class WorkArea:
 
     def first_mentioned(self, folders: set) -> dict:
         """When the session, with its subagents, first had each of these in a
-        command, a result or a message, together with the name of the folder it is
-        in (`run1` alone could be anything). Now, if never or if one of the two
-        names isn't known."""
-        found, names = dict.fromkeys(folders, time.time()), {}  # names: parent -> {folder: name}
+        command, a result or a message: as `runs/run1`, or the names of the folder,
+        of the one it is in and of the one around that (`run1` alone could be
+        anything, and so could `run1` and `runs` in a long text). Now, if never or
+        if one of the first two names isn't known."""
+        found, names = dict.fromkeys(folders, time.time()), {}  # names: parent -> {folder: (name, tests...)}
         for folder in folders:
-            name, parent = (_literal_name(path).encode() for path in (folder, os.path.dirname(folder)))
+            around, parent, name = ["", *folder.split("/")][-3:]
+            if os.path.dirname(folder) == self.root or re.fullmatch(HOME_OR_TOP, os.path.dirname(os.path.dirname(folder))):
+                around = ""  # two names are enough directly in the project, and for what `~/runs/run1` can stand for
+            (name, is_name), (parent, is_parent), (_, is_path), (_, is_around) = map(
+                _known, (name, parent, f"{parent}/{name}", around))
             if name and parent:
-                names.setdefault(parent, {})[folder] = name
+                names.setdefault(parent, {})[folder] = name, is_name, is_parent, is_path, is_around
         subagents = glob.escape(self.transcript.removesuffix(".jsonl")) + "/subagents/**/*.jsonl"
         for file in [self.transcript, *glob.glob(subagents, recursive=True)]:
             missing = {parent: dict(inner) for parent, inner in names.items()}
             with contextlib.suppress(OSError), open(file, "rb") as lines:
                 for line in lines:
                     for parent in [parent for parent in missing if parent in line]:
-                        for folder in [folder for folder, name in missing[parent].items() if name in line]:
+                        for folder in [folder for folder, tests in missing[parent].items() if _mentions(line, *tests)]:
                             with contextlib.suppress(ValueError, KeyError):
                                 stamp = str(json.loads(line)["timestamp"]).replace("Z", "+00:00")
                                 found[folder] = min(found[folder], datetime.fromisoformat(stamp).timestamp())
@@ -822,9 +827,22 @@ def _for_shell(path: str) -> str:
     return "*".join(map(shlex.quote, WILD.split(path)))
 
 
-def _literal_name(path: str) -> str:
-    """The longest part of a file name that is known: "run_" for run_*."""
-    return max(WILD.split(os.path.basename(path)), key=len)
+def _known(name: str) -> tuple:
+    """The part of a file name, or of `folder/name`, that is known ("run_" for run_*),
+    and a search for it in a transcript that doesn't find it in a longer name: run1
+    isn't run10."""
+    parts = WILD.split(name)
+    known = max(parts, key=lambda part: ("/" in part, len(part)))
+    text = re.escape(known.encode())
+    # A line break is \n in there. What stands before the text is checked last: that is much faster.
+    before = rb"(?:(?<![\w.-]%s)|(?<=\\[nrt]%s))" % (text, text) if known == parts[0] else b""
+    after = rb"(?![\w-]|\.\w)" if known == parts[-1] else b""
+    return known.encode(), re.compile(text + before + after).search
+
+
+def _mentions(line: bytes, name: bytes, is_name, is_parent, is_path, is_around) -> bool:
+    """See WorkArea.first_mentioned."""
+    return name in line and bool(is_name(line) and is_parent(line) and (is_path(line) or is_around(line)))
 
 
 def _may_overlap(a: str, b: str) -> bool:

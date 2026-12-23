@@ -233,7 +233,10 @@ was last changed before the session first mentioned it
 there before that.
 
 - The mention comes from the transcripts of the session and its subagents: the
-  first entry with the name of the folder and that of its parent
+  first entry that has the path (`runs/run1`), or the names of the folder and of
+  the two around it. For a folder directly in the project, or in a folder directly
+  in a home folder, its name and that of the folder around it are enough. Only
+  whole names count: `run10` doesn't mention `run1`
 - The dates come from one read-only `find` script. On another machine it runs
   through the agent's own ssh arguments, which takes a second or two. If the
   look fails or takes longer than a minute, the user decides
