@@ -88,7 +88,8 @@ def _write_session_owner(session_dir: str, sid: str, agent_id: str):
             try:
                 with open(fpath) as f:
                     data = json.load(f)
-                if data.get("agent_id") == agent_id:
+                # Older versions wrote the bare id, and some read as a number.
+                if isinstance(data, dict) and data.get("agent_id") == agent_id:
                     os.unlink(fpath)
             except (OSError, json.JSONDecodeError, ValueError):
                 continue
