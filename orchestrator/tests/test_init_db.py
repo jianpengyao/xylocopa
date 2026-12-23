@@ -5,6 +5,7 @@ from sqlalchemy import create_engine, event, text
 from sqlalchemy.orm import sessionmaker
 
 import database
+from models import Project, Task
 
 OLD_INDEX = ("CREATE UNIQUE INDEX uq_messages_agent_jsonl_uuid ON messages(agent_id, jsonl_uuid) "
              "WHERE jsonl_uuid IS NOT NULL AND jsonl_uuid NOT LIKE 'hook-%'")
@@ -103,3 +104,21 @@ def test_only_agents_with_new_messages_are_numbered(db):
         _add(conn, "new", "a", minute=1)
     database.init_db()
     assert _seqs(engine) == {"a0": 0, "a1": 1, "new": 2, "a2": 3, "b0": 0, "b1": 10, "b2": 20}
+
+
+def test_starts_with_a_task_that_has_no_project(db):
+    """An idea in the inbox, or a task whose project was archived."""
+    engine, _ = db
+    event.listen(engine, "connect", lambda conn, _: conn.execute("PRAGMA foreign_keys=ON"))
+    engine.dispose()
+    database.init_db()
+    with database.SessionLocal() as session:
+        session.add(Project(name="garden", display_name="Garden", path="/srv/garden"))
+        session.flush()
+        session.add_all([Task(id="idea", title="Later"), Task(id="old", title="Before", project="garden"),
+                         Task(id="gone", title="Archived", project="cellar")])
+        session.commit()
+    database.init_db()
+    with engine.connect() as conn:
+        assert dict(conn.execute(text("SELECT id, project_name FROM tasks")).fetchall()) == {
+            "idea": None, "old": "garden", "gone": None}

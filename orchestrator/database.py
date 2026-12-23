@@ -360,7 +360,7 @@ def init_db():
         ))
         conn.execute(text(
             "UPDATE tasks SET project_name = project "
-            "WHERE project_name IS NULL AND project IS NOT NULL"
+            "WHERE project_name IS NULL AND project IN (SELECT name FROM projects)"
         ))
         # Migrate COMPLETED → COMPLETE
         conn.execute(text(
