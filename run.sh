@@ -1,11 +1,11 @@
 #!/bin/bash
-# Tidier — cross-platform launch script (Linux + macOS)
-# Uses pm2 for process management.  Auto-migrates from systemd on first run.
+# Starts and stops Tidier (Linux and macOS), with pm2. ./tidier has the same commands and more.
 # Usage:
-#   ./run.sh                       — restart both backend + frontend
+#   ./run.sh                       — start or restart backend + frontend
 #   ./run.sh stop                  — stop both
 #   ./run.sh status                — show service status
-#   ./run.sh logs                  — follow pm2 logs
+#   ./run.sh logs                  — follow the logs
+#   ./run.sh kill                  — take both out of pm2
 #   ./run.sh startup               — enable auto-start on boot
 #   ./run.sh build-frontend-if-stale — rebuild dist/ only if src is newer
 #   ./run.sh reset-password [...]  — break-glass web UI password reset (--help)
@@ -18,13 +18,22 @@ ECOSYSTEM="$SCRIPT_DIR/ecosystem.config.cjs"
 # ── Ensure required directories exist ─────────────────────────────────
 mkdir -p "$SCRIPT_DIR/data" "$SCRIPT_DIR/logs" "$SCRIPT_DIR/backups" "$SCRIPT_DIR/project-configs"
 
-# ── Load .env for variable resolution ─────────────────────────────────
+# pm2 gives the backend a channel to it. In a command that the backend starts
+# the channel is closed, and node would end with an error because of it.
+unset NODE_CHANNEL_FD NODE_CHANNEL_SERIALIZATION_MODE
+
+# ── Settings: only those in our .env ──────────────────────────────────
+# The shell may be one of another installation (a pane of Xylocopa has its PORT,
+# DB_PATH and more), and pm2 passes on all that is set here.
+unset ${!TIDIER_@} ${!XYLOCOPA_@} ${!XY_@}
+unset PROJECTS_DIR PROJECT_CONFIGS_PATH $(sed -nE 's/^(# )?([A-Z][A-Z0-9_]*)=.*/\2/p' "$SCRIPT_DIR/.env.example" \
+    | grep -vE '^(CLAUDE_|OPENAI_API_KEY$)')
 if [ -f "$SCRIPT_DIR/.env" ]; then
     set -a; source "$SCRIPT_DIR/.env"; set +a
 fi
 
 # ── Break-glass password reset ───────────────────────────────────────
-# Dispatched before the systemd/pm2 steps so it works with only the venv
+# Dispatched before the pm2 steps so it works with only the venv
 # (server running or stopped). See orchestrator/reset_password.py.
 if [ "${1:-}" = "reset-password" ]; then
     shift
@@ -32,33 +41,6 @@ if [ "${1:-}" = "reset-password" ]; then
     [ -x "$PY" ] || PY=python3
     cd "$SCRIPT_DIR/orchestrator"
     exec "$PY" reset_password.py "$@"
-fi
-
-# ── Migrate from systemd → pm2 (one-time, Linux only) ────────────────
-_migrate_from_systemd() {
-    local SYSTEMD_DIR="$HOME/.config/systemd/user"
-    local BACKEND_UNIT="cc-orchestrator.service"
-    local FRONTEND_UNIT="cc-frontend.service"
-    local migrated=0
-
-    if [ -f "$SYSTEMD_DIR/$BACKEND_UNIT" ] || [ -f "$SYSTEMD_DIR/$FRONTEND_UNIT" ]; then
-        echo "Migrating from systemd to pm2..."
-        # Stop and disable old services
-        systemctl --user stop "$FRONTEND_UNIT" "$BACKEND_UNIT" 2>/dev/null || true
-        systemctl --user disable "$FRONTEND_UNIT" "$BACKEND_UNIT" 2>/dev/null || true
-        # Remove unit files
-        rm -f "$SYSTEMD_DIR/$BACKEND_UNIT" "$SYSTEMD_DIR/$FRONTEND_UNIT"
-        systemctl --user daemon-reload 2>/dev/null || true
-        echo "Old systemd services removed."
-        migrated=1
-    fi
-
-    return $migrated
-}
-
-# Only attempt migration on Linux where systemctl exists
-if command -v systemctl >/dev/null 2>&1; then
-    _migrate_from_systemd || true
 fi
 
 # ── Frontend stale-detection + auto-rebuild ──────────────────────────
@@ -85,20 +67,21 @@ _needs_frontend_build() {
 
 _build_frontend_if_stale() {
     if _needs_frontend_build; then
-        echo "Frontend src newer than dist — rebuilding..."
-        if ! ( cd "$SCRIPT_DIR/frontend" && npx vite build ); then
-            echo "Frontend build FAILED — aborting." >&2
+        if ! node -e 'const [a, b] = process.versions.node.split(".").map(Number); process.exit(a > 22 || a === 22 && b >= 12 ? 0 : 1)'; then
+            echo "Tidier needs Node.js 22.12 or newer. This is $(node --version). Get it from https://nodejs.org." >&2
             return 1
         fi
-        echo "Frontend rebuilt."
-    else
-        echo "Frontend dist up to date — skipping build."
+        echo "Building the app…"
+        if ! ( cd "$SCRIPT_DIR/frontend" && npx vite build ); then
+            echo "The build failed. Nothing was restarted." >&2
+            return 1
+        fi
     fi
 }
 
 # ── Ensure pm2 is available ──────────────────────────────────────────
 if ! command -v pm2 >/dev/null 2>&1; then
-    echo "pm2 not found — installing globally..."
+    echo "Installing pm2…"
     npm install -g pm2
 fi
 
@@ -107,6 +90,30 @@ brand() { node -p "require(process.argv[1]).$1" "$SCRIPT_DIR/brand.json"; }
 SLUG=$(brand slug)
 PORT="${PORT:-$(brand ports.backend)}"
 FPORT="${FRONTEND_PORT:-$(brand ports.page)}"
+
+# ── The list that pm2 starts at boot ─────────────────────────────────
+# `pm2 save` writes down what is there right now. What other programs have saved
+# and don't have there at the moment (Xylocopa after a crash, say) stays in the list.
+_save_list() {
+    node - "$SLUG" <<'JS'
+const fs = require('fs'), path = require('path');
+const file = path.join(process.env.PM2_HOME || path.join(require('os').homedir(), '.pm2'), 'dump.pm2');
+const read = () => { try { return JSON.parse(fs.readFileSync(file, 'utf8')); } catch { return []; } };
+const before = read();
+require('child_process').execFileSync('pm2', ['save'], { stdio: 'ignore' });
+const now = read();
+const others = before.filter(p => !p.name.startsWith(`${process.argv[2]}-`) && !now.some(q => q.name === p.name));
+if (others.length) fs.writeFileSync(file, JSON.stringify([...now, ...others], null, 2));
+JS
+}
+
+# ── Our own processes ────────────────────────────────────────────────
+# Taken out one at a time, because pm2 stops at the first name that doesn't exist.
+_delete_own() {
+    for name in backend frontend remote-mcp; do
+        pm2 delete "$SLUG-$name" >/dev/null 2>&1 || true
+    done
+}
 
 # ── Command dispatch ──────────────────────────────────────────────────
 CMD="${1:-restart}"
@@ -117,19 +124,26 @@ case "$CMD" in
         pm2 stop "$ECOSYSTEM" 2>/dev/null || true
         echo "Stopped."
         ;;
+    kill)
+        _delete_own
+        echo "Tidier's processes are gone from pm2. Start it again with ./tidier start."
+        ;;
     status)
         pm2 status
         ;;
     logs)
-        pm2 logs --lines 50
+        pm2 logs "/^$SLUG-/" --lines 50
         ;;
     startup)
-        echo "Configuring auto-start on boot..."
         "$SCRIPT_DIR/heal-venv.sh" || echo "heal-venv: continuing despite errors"
         pm2 start "$ECOSYSTEM" 2>/dev/null || true
-        pm2 save
-        pm2 startup
-        echo "Follow the instructions above if prompted."
+        _save_list
+        if systemctl is-enabled "pm2-$(id -un)" >/dev/null 2>&1; then
+            echo "pm2 already starts with this computer, and Tidier with it."
+        else
+            pm2 startup || true
+            echo "If there is a sudo command above, run it once."
+        fi
 
         # Install tmux user service for cold-boot reliability.
         # tmux servers forked from pm2's systemd cgroup are killed at
@@ -156,14 +170,14 @@ UNIT
             systemctl --user enable "$SLUG-tmux.service" 2>/dev/null || true
             # Enable lingering so user services start at boot without login
             loginctl enable-linger "$(whoami)" 2>/dev/null || true
-            echo "tmux cold-boot service installed."
+            echo "tmux starts with this computer, too ($SLUG-tmux.service)."
         fi
         ;;
     build-frontend-if-stale)
         _build_frontend_if_stale
         ;;
     restart|start)
-        echo "Restarting Tidier..."
+        echo "Starting Tidier..."
         # Self-heal venv shebangs/activate paths if the project dir was moved
         "$SCRIPT_DIR/heal-venv.sh" || echo "heal-venv: continuing despite errors"
         # Rebuild frontend dist/ if src/ has moved ahead — `vite preview`
@@ -172,11 +186,19 @@ UNIT
         # Delete stale processes first — a prior crash or direct-kill can leave
         # PM2's process table referencing dead PIDs, causing TypeError crashes
         # on `pm2 restart`.  `delete` is idempotent and clears that state.
-        # One at a time, because pm2 stops at the first name that doesn't exist.
-        for name in backend frontend remote-mcp; do
-            pm2 delete "$SLUG-$name" >/dev/null 2>&1 || true
-        done
+        _delete_own
         sleep 1   # let PM2 daemon finish cleanup to avoid stale-process race
+        # vite and uvicorn may take a moment to let go of their ports
+        PORTS=("$FPORT" "$PORT")
+        [ -z "${TIDIER_REMOTE_MCP_PUBLIC_HOST:-}" ] || PORTS+=("${TIDIER_REMOTE_MCP_PORT:-$(brand ports.remote)}")
+        for i in 1 2 3 4 5; do
+            TAKEN=$("$SCRIPT_DIR/tools/ports.sh" "${PORTS[@]}") && break
+            sleep 1
+        done
+        if [ -n "$TAKEN" ]; then
+            printf '%s\n' "$TAKEN" "Tidier did not start. Stop that program, or set another PORT or FRONTEND_PORT in .env." >&2
+            exit 1
+        fi
         pm2 start "$ECOSYSTEM"
 
         # Wait for backend health
@@ -208,11 +230,16 @@ UNIT
         # pm2 resurrect replays dump.pm2 verbatim — it does not re-read
         # ecosystem.config.cjs or .env — so a stale dump would bring the
         # service back with whatever env was saved last, not what's running now.
-        pm2 save >/dev/null 2>&1 || true
-        echo "Tidier running at https://localhost:${FPORT}"
+        _save_list || true
+        if [ "$(uname -s)" = Darwin ]; then
+            ADDRESS=$(ipconfig getifaddr en0 || ipconfig getifaddr en1 || true)
+        else
+            ADDRESS=$(hostname -I 2>/dev/null | awk '{print $1}')
+        fi
+        echo "Tidier is running. Open https://${ADDRESS:-localhost}:${FPORT} on your phone."
         ;;
     *)
-        echo "Usage: ./run.sh [start|stop|restart|status|logs|startup|build-frontend-if-stale|reset-password]"
+        echo "Usage: ./run.sh [start|stop|restart|status|logs|kill|startup|build-frontend-if-stale|reset-password]"
         exit 1
         ;;
 esac

@@ -1,11 +1,11 @@
 #!/usr/bin/env node
 /**
- * Tidier — cross-platform interactive installer (Linux + macOS)
+ * Tidier: interactive installer (Linux + macOS)
  *
  * Usage:
- *   npx create-tidier           ← one-liner (clones repo + full setup)
- *   node install.js               ← run inside an existing clone
- *   curl … | bash → setup.sh      ← bash bootstrap → this script
+ *   npx create-tidier             gets the code, then installs
+ *   node install.js               inside a clone
+ *   curl ... | bash (setup.sh)    gets the code, then runs this script
  */
 
 const { execSync, spawnSync } = require('child_process');
@@ -54,9 +54,11 @@ function ask(question, defaultVal) {
   const hint = defaultVal ? ` ${DIM}(${defaultVal})${R}` : '';
   return new Promise(resolve => {
     rl.question(`  ${B}>${R} ${question}${hint}: `, answer => {
-      rl.close();
       resolve(answer.trim() || defaultVal || '');
+      rl.close();
     });
+    rl.on('SIGINT', () => process.exit(130));
+    rl.on('close', () => resolve(defaultVal || ''));  // nobody there to ask
   });
 }
 
@@ -108,46 +110,46 @@ async function setWebPassword(port, fport) {
     check = null;
   }
   if (!check || typeof check.needs_setup !== 'boolean') {
-    warn(`Backend not reachable — open https://localhost:${fport} and set a password there`);
+    warn(`Tidier doesn't answer yet. Open https://localhost:${fport} and set a password there`);
     return;
   }
   if (check.auth_disabled) {
-    warn('Password protection is off (DISABLE_AUTH=1 in .env) — turn it on in Monitor & Settings > Security');
+    warn('There is no password (DISABLE_AUTH=1 in .env). Turn it on in Monitor & Settings > Security');
     return;
   }
   if (!check.needs_setup) {
-    info('Web UI password already set');
+    info('You have set a password already');
     return;
   }
 
   const openWarning = () => {
-    warn('No web UI password yet. Until one is set, anyone who can reach this machine');
-    warn(`can use Tidier — open https://localhost:${fport} now and set it there.`);
+    warn('No password yet. Until you set one, anyone who can reach this computer');
+    warn(`can use Tidier. Open https://localhost:${fport} now and set it there.`);
   };
   if (!process.stdin.isTTY) {
     openWarning();
     return;
   }
-  console.log(`  ${DIM}Every device (browser, phone) will need this password to sign in.${R}`);
+  console.log(`  ${DIM}You sign in with it on your phone and in every browser.${R}`);
   for (let attempt = 0; attempt < 3; attempt++) {
-    const password = await askSecret(`Web UI password (at least ${MIN_PASSWORD_LENGTH} characters)`);
+    const password = await askSecret(`Pick a password (at least ${MIN_PASSWORD_LENGTH} characters)`);
     if (!password) {
-      if (await confirm('Skip setting a password now?', false)) break;
+      if (await confirm('Go on without a password?', false)) break;
       continue;
     }
     if (password.length < MIN_PASSWORD_LENGTH) {
-      warn(`Password must be at least ${MIN_PASSWORD_LENGTH} characters`);
+      warn(`At least ${MIN_PASSWORD_LENGTH} characters, please`);
       continue;
     }
-    if (await askSecret('Repeat password') !== password) {
-      warn('Passwords do not match');
+    if (await askSecret('Once more') !== password) {
+      warn("They don't match");
       continue;
     }
     let r;
     try {
       r = await backendPost(port, '/api/auth/set-password', { password, device_label: 'Installer' });
     } catch (e) {
-      warn(`Could not reach the backend: ${e.message}`);
+      warn(`Tidier doesn't answer: ${e.message}`);
       break;
     }
     if (!r.ok) {
@@ -160,7 +162,7 @@ async function setWebPassword(port, fport) {
     if (r.data.token) {
       await backendPost(port, '/api/auth/logout', {}, r.data.token).catch(() => {});
     }
-    info('Web UI password set — change it later in Monitor & Settings > Security');
+    info('Password set. You can change it in Monitor & Settings > Security');
     return;
   }
   openWarning();
@@ -219,12 +221,64 @@ function failWithInstallHint(missingCmds) {
   process.exit(1);
 }
 
+// ── This computer ───────────────────────────────────────────────────
+
+const isApp = (dir) => fs.existsSync(path.join(dir, 'orchestrator', 'main.py'));
+
+function isTidier(dir) {
+  try { return JSON.parse(fs.readFileSync(path.join(dir, 'brand.json'), 'utf8')).name === brand.name; }
+  catch { return false; }
+}
+
+const former = brand.previous[0];
+
+// The folder of an installed Xylocopa, or undefined.
+function findFormer() {
+  const dirs = [former.slug, `${former.slug}-main`].map(name => path.join(os.homedir(), name));
+  if (which('pm2')) {
+    try {
+      const list = JSON.parse(execSync('pm2 jlist 2>/dev/null', { encoding: 'utf8', timeout: 20_000 }));
+      dirs.unshift(...list.filter(p => p.name === `${former.slug}-backend`).map(p => path.dirname(p.pm2_env.pm_cwd)));
+    } catch { /* pm2 has no list yet */ }
+  }
+  return dirs.find(dir => isApp(dir) && !isTidier(dir));
+}
+
+function setting(root, name, fallback) {
+  try {
+    const m = fs.readFileSync(path.join(root, '.env'), 'utf8').match(new RegExp(`^${name}=(.+)$`, 'm'));
+    return m ? m[1].trim().replace(/^(["'])(.*)\1$/, '$2') : fallback;
+  } catch { return fallback; }
+}
+
+// The first address of this computer in the local network.
+function lanAddress() {
+  if (PLATFORM === 'linux') {
+    const r = spawnSync('hostname', ['-I'], { encoding: 'utf8' });
+    return (r.status === 0 && r.stdout.trim().split(/\s+/)[0]) || '127.0.0.1';
+  }
+  for (const iface of ['en0', 'en1']) {  // some Macs use en1 for Wi-Fi
+    const r = spawnSync('ipconfig', ['getifaddr', iface], { encoding: 'utf8' });
+    if (r.status === 0 && r.stdout.trim()) return r.stdout.trim();
+  }
+  return '127.0.0.1';
+}
+
+// Which program has this port ("Port 8440 is in use by ..."), or '' if it is free.
+const portTaken = (root, port) =>
+  spawnSync('bash', [path.join(root, 'tools', 'ports.sh'), String(port)], { encoding: 'utf8' }).stdout.trim();
+
 // ── Main ────────────────────────────────────────────────────────────
 
 async function main() {
+  const [major, minor] = process.versions.node.split('.').map(Number);
+  if (major < 22 || (major === 22 && minor < 12)) {
+    fail(`Tidier needs Node.js 22.12 or newer. This is ${process.version}.\n    Get a newer one from https://nodejs.org, then run this again.`);
+  }
+
   console.log(`
   ${B}==========================================${R}
-  ${B}      Tidier Interactive Installer${R}
+  ${B}             Install Tidier${R}
   ${B}==========================================${R}
   Platform: ${PLATFORM === 'darwin' ? 'macOS' : 'Linux'}
   Node:     ${process.version}
@@ -233,35 +287,44 @@ async function main() {
   // ─────────────────────────────────────────────────────────────────
   // Step 0: Determine install directory (npx vs local)
   // ─────────────────────────────────────────────────────────────────
-  const isInsideRepo = fs.existsSync(path.join(process.cwd(), 'orchestrator', 'main.py'));
-  let ROOT;
+  let ROOT = process.cwd();
 
-  if (isInsideRepo) {
-    ROOT = process.cwd();
-    info(`Running inside existing repo: ${ROOT}`);
+  if (isTidier(ROOT) && isApp(ROOT)) {
+    info(`Installing in ${ROOT}`);
   } else {
-    step(0, 'Choose install location');
-    const defaultDir = path.join(os.homedir(), brand.slug);
-    const installDir = await ask('Install directory', defaultDir);
-    ROOT = path.resolve(installDir);
+    if (isApp(ROOT)) info(`${ROOT} holds ${former.name}. It stays as it is.`);
+    step(0, 'Folder');
+    ROOT = path.resolve(await ask('Where should Tidier go?', path.join(os.homedir(), brand.slug)));
 
-    if (fs.existsSync(path.join(ROOT, 'orchestrator', 'main.py'))) {
-      info(`Tidier already cloned at ${ROOT}`);
+    if (isTidier(ROOT) && isApp(ROOT)) {
+      info(`Tidier is already in ${ROOT}`);
     } else {
+      if (fs.existsSync(ROOT) && fs.readdirSync(ROOT).length) {
+        fail(`${ROOT} holds something else. Run this again and pick another folder.`);
+      }
       if (!which('git')) {
-        warn('git is required to clone the repository but was not found');
+        warn('git is needed to get the code, but it is not installed');
         failWithInstallHint(['git']);
       }
-      info(`Cloning Tidier to ${ROOT}...`);
-      run(`git clone https://github.com/${brand.repo}.git "${ROOT}"`);
-      info('Repository cloned');
+      info(`Getting Tidier into ${ROOT}...`);
+      run(`git clone --branch "${brand.branch}" https://github.com/${brand.repo}.git "${ROOT}"`);
+      if (!isTidier(ROOT)) {
+        fail(`The branch ${brand.branch} of github.com/${brand.repo} is not Tidier. Nothing was installed.\n    You can delete ${ROOT}.`);
+      }
+      info('Got it');
     }
+  }
+
+  const formerRoot = findFormer();
+  if (formerRoot) {
+    console.log(`\n  ${former.name} is in ${formerRoot}. Both can run beside each other: Tidier has its own ports, projects and data.`);
+    console.log(`  ${B}cd ${ROOT} && ./tidier move check${R} shows what would move to Tidier. It changes nothing.`);
   }
 
   // ─────────────────────────────────────────────────────────────────
   // Step 1: System dependencies
   // ─────────────────────────────────────────────────────────────────
-  step(1, 'Checking system dependencies');
+  step(1, 'What Tidier needs');
 
   const depCmds = ['python3', 'tmux', 'openssl', 'git'];
   const missing = depCmds.filter(cmd => !which(cmd));
@@ -269,36 +332,52 @@ async function main() {
   if (missing.length) {
     failWithInstallHint(missing);
   } else {
-    info('python3, tmux, openssl, git — all found');
+    info('python3, tmux, openssl and git are there');
+  }
+
+  // Ports. Those in an .env that is there are checked by run.sh, once our own processes have ended.
+  const ports = { FRONTEND_PORT: brand.ports.page, PORT: brand.ports.backend };
+  if (!fs.existsSync(path.join(ROOT, '.env'))) {
+    for (const [name, what] of [['FRONTEND_PORT', 'the page'], ['PORT', 'the server behind it']]) {
+      for (let taken; (taken = portTaken(ROOT, ports[name]));) {
+        warn(taken);
+        let free = brand.ports.remote + 1;
+        while (portTaken(ROOT, free) || Object.values(ports).includes(free)) free++;
+        ports[name] = Number(await ask(`Another port for ${what}`, String(free))) || free;
+      }
+    }
+    const remote = portTaken(ROOT, brand.ports.remote);
+    if (remote) warn(`${remote} Tidier needs that port only for Claude Duet; TIDIER_REMOTE_MCP_PORT in .env changes it.`);
+    info(`Ports: ${ports.FRONTEND_PORT} for the page, ${ports.PORT} for the server behind it`);
   }
 
   // ─────────────────────────────────────────────────────────────────
   // Step 2: Claude Code CLI
   // ─────────────────────────────────────────────────────────────────
-  step(2, 'Claude Code CLI');
+  step(2, 'Claude Code');
 
   if (which('claude')) {
     const ver = run('claude --version 2>/dev/null || echo unknown', { quiet: true });
-    info(`Claude CLI found: ${(ver || '').trim()}`);
+    info(`Claude Code ${(ver || '').trim()}`);
   } else {
-    warn('Claude Code CLI not found');
-    if (await confirm('Install @anthropic-ai/claude-code globally?')) {
+    warn('Claude Code is not installed');
+    if (await confirm('Install it now? (npm install -g @anthropic-ai/claude-code)')) {
       run('npm install -g @anthropic-ai/claude-code');
-      info('Claude Code CLI installed');
+      info('Claude Code installed');
     } else {
-      warn('Skipped — you can install later: npm install -g @anthropic-ai/claude-code');
+      warn('Skipped. Later: npm install -g @anthropic-ai/claude-code');
     }
   }
 
   // ─────────────────────────────────────────────────────────────────
   // Step 3: pm2 (process manager)
   // ─────────────────────────────────────────────────────────────────
-  step(3, 'Process manager (pm2)');
+  step(3, 'pm2, which keeps Tidier running');
 
   if (which('pm2')) {
-    info('pm2 found');
+    info('pm2 is there');
   } else {
-    info('Installing pm2...');
+    info('Installing pm2…');
     run('npm install -g pm2');
     info('pm2 installed');
   }
@@ -306,75 +385,64 @@ async function main() {
   // ─────────────────────────────────────────────────────────────────
   // Step 4: Python virtual environment + dependencies
   // ─────────────────────────────────────────────────────────────────
-  step(4, 'Python environment');
+  step(4, 'Python packages');
 
   const venvDir = path.join(ROOT, '.venv');
   if (!fs.existsSync(venvDir)) {
-    info('Creating virtual environment...');
     run(`python3 -m venv "${venvDir}"`);
-  } else {
-    info('Virtual environment exists');
   }
 
   const pip = path.join(venvDir, 'bin', 'pip');
-  info('Installing Python packages...');
+  info('Installing…');
   run(`"${pip}" install --upgrade pip -q`, { quiet: true });
   run(`"${pip}" install -q -r "${path.join(ROOT, 'orchestrator', 'requirements.txt')}"`);
-  info('Python dependencies installed');
+  info('Python packages installed');
 
   // ─────────────────────────────────────────────────────────────────
   // Step 5: Frontend dependencies
   // ─────────────────────────────────────────────────────────────────
-  step(5, 'Frontend dependencies');
+  step(5, 'The app');
 
-  info('Running npm install...');
+  info('Installing its packages…');
   run('npm install', { cwd: path.join(ROOT, 'frontend') });
-  info('Frontend dependencies installed');
+  info('Packages installed');
 
   // ─────────────────────────────────────────────────────────────────
   // Step 6: Configuration (.env)
   // ─────────────────────────────────────────────────────────────────
-  step(6, 'Configuration');
+  step(6, 'Settings');
 
   const envFile = path.join(ROOT, '.env');
   const envExample = path.join(ROOT, '.env.example');
 
   if (fs.existsSync(envFile)) {
-    info('.env already exists — skipping');
+    info('.env is there and stays as it is');
   } else {
     let envContent = fs.readFileSync(envExample, 'utf8');
 
     // Projects directory
     const defaultProjectsDir = path.join(os.homedir(), `${brand.slug}-projects`);
-    const projectsDir = await ask('Where should project repos live?', defaultProjectsDir);
-    envContent = envContent.replace(/^HOST_PROJECTS_DIR=.*$/m, `HOST_PROJECTS_DIR=${projectsDir}`);
-    fs.mkdirSync(projectsDir, { recursive: true });
-    info(`Projects directory: ${projectsDir}`);
-
-    // OpenAI API key (optional, for voice input)
-    console.log(`\n  ${DIM}Voice input uses OpenAI Whisper for speech-to-text.${R}`);
-    const openaiKey = await ask('OpenAI API key (optional, press Enter to skip)', '');
-    if (openaiKey) {
-      envContent = envContent.replace(/^OPENAI_API_KEY=.*$/m, `OPENAI_API_KEY=${openaiKey}`);
-      info('OpenAI API key set');
-    } else {
-      info('Voice input skipped — you can add OPENAI_API_KEY to .env later');
+    let projectsDir;
+    for (;;) {
+      projectsDir = path.resolve((await ask('Where do you keep your projects?', defaultProjectsDir)).replace(/^~(?=\/|$)/, os.homedir()));
+      const theirs = formerRoot && setting(formerRoot, 'HOST_PROJECTS_DIR', path.join(os.homedir(), `${former.slug}-projects`));
+      if (!theirs || !`${projectsDir}/`.startsWith(`${path.resolve(theirs)}/`)) break;
+      warn(`${former.name} uses that folder. Pick another one, or take its projects over later with ./tidier move.`);
     }
+    envContent = envContent.replace(/^HOST_PROJECTS_DIR=.*$/m, () => `HOST_PROJECTS_DIR=${projectsDir}`);
+    fs.mkdirSync(projectsDir, { recursive: true });
+    info(`Projects: ${projectsDir}`);
 
-    // Claude model
-    console.log(`\n  ${DIM}Available models: claude-fable-5-2, claude-fable-5-1, claude-fable-5, claude-opus-5-6, claude-opus-5-5, claude-opus-5, claude-opus-4-8, claude-sonnet-5-6, claude-sonnet-5-5, claude-sonnet-5, claude-haiku-5-5, claude-haiku-4-5-20251001${R}`);
-    const model = await ask('Default Claude model', 'claude-opus-5-6');
-    envContent = envContent.replace(/^CC_MODEL=.*$/m, `CC_MODEL=${model}`);
-    info(`Default model: ${model}`);
+    const openaiKey = await ask('OpenAI key for voice input (Enter to skip)', '');
+    if (openaiKey) envContent = envContent.replace(/^OPENAI_API_KEY=.*$/m, () => `OPENAI_API_KEY=${openaiKey}`);
+    info(openaiKey ? 'Voice input is on' : 'No voice input. You can add OPENAI_API_KEY to .env later');
 
-    // Ports
-    const port = await ask('Backend API port', String(brand.ports.backend));
-    const fport = await ask('Frontend HTTPS port', String(brand.ports.page));
-    envContent = envContent.replace(/^PORT=.*$/m, `PORT=${port}`);
-    envContent = envContent.replace(/^FRONTEND_PORT=.*$/m, `FRONTEND_PORT=${fport}`);
-
-    fs.writeFileSync(envFile, envContent);
-    info('.env created');
+    for (const [name, port] of Object.entries(ports)) {
+      envContent = envContent.replace(new RegExp(`^${name}=.*$`, 'm'), `${name}=${port}`);
+    }
+    envContent = envContent.replace(/^(CORS_ORIGINS=https:\/\/localhost:).*$/m, `$1${ports.FRONTEND_PORT}`);
+    fs.writeFileSync(envFile, envContent, { mode: 0o600 });
+    info(`Settings are in ${envFile}`);
   }
 
   // ─────────────────────────────────────────────────────────────────
@@ -387,30 +455,14 @@ async function main() {
   // ─────────────────────────────────────────────────────────────────
   // Step 8: SSL certificates
   // ─────────────────────────────────────────────────────────────────
-  step(7, 'SSL certificates');
+  step(7, 'Certificate');
 
   const certsDir = path.join(ROOT, 'certs');
   if (fs.existsSync(path.join(certsDir, 'selfsigned.crt'))) {
-    info('Certificates already exist');
+    info('There is one already');
   } else {
-    // Detect LAN IP
-    let lanIp = '127.0.0.1';
-    if (PLATFORM === 'linux') {
-      const r = spawnSync('hostname', ['-I'], { encoding: 'utf8' });
-      if (r.status === 0) lanIp = r.stdout.trim().split(/\s+/)[0] || '127.0.0.1';
-    } else {
-      // macOS: try en0 first, then en1 (some Macs use en1 for Wi-Fi)
-      for (const iface of ['en0', 'en1']) {
-        const r = spawnSync('ipconfig', ['getifaddr', iface], { encoding: 'utf8' });
-        if (r.status === 0 && r.stdout.trim()) { lanIp = r.stdout.trim(); break; }
-      }
-    }
-
-    console.log(`\n  ${DIM}HTTPS is required for mobile microphone access and PWA install.${R}`);
-    console.log(`  ${DIM}A self-signed certificate will be generated for LAN use.${R}`);
-    info(`Detected LAN IP: ${B}${lanIp}${R}`);
-
-    const certIp = await ask('LAN IP for certificate (verify above)', lanIp);
+    console.log(`  ${DIM}Your phone needs a secure connection. I'm making a certificate for it.${R}`);
+    const certIp = await ask("This computer's address in your network", lanAddress());
     fs.mkdirSync(certsDir, { recursive: true });
 
     run(
@@ -421,27 +473,22 @@ async function main() {
       `-addext "subjectAltName=DNS:${brand.slug},DNS:localhost,IP:127.0.0.1,IP:${certIp}"`,
       { quiet: true }
     );
-    info('Certificate generated');
+    info('Certificate made');
 
     // Trust certificate
-    if (await confirm('Trust certificate system-wide? (requires sudo password)')) {
-      if (PLATFORM === 'linux' && fs.existsSync('/usr/local/share/ca-certificates')) {
-        run(`sudo cp "${path.join(certsDir, 'selfsigned.crt')}" /usr/local/share/ca-certificates/${brand.slug}.crt`, { allowFail: true });
-        run('sudo update-ca-certificates 2>/dev/null', { allowFail: true, quiet: true });
-        info('Certificate trusted (Linux)');
-      } else if (PLATFORM === 'darwin') {
-        run(
-          `sudo security add-trusted-cert -d -r trustRoot ` +
-          `-k /Library/Keychains/System.keychain ` +
-          `"${path.join(certsDir, 'selfsigned.crt')}"`,
-          { allowFail: true }
-        );
-        info('Certificate trusted (macOS)');
-      }
+    if (await confirm('Trust the certificate on this computer? (asks for your sudo password)')) {
+      const cert = path.join(certsDir, 'selfsigned.crt');
+      const trusted = PLATFORM === 'darwin'
+        ? run(`sudo security add-trusted-cert -d -r trustRoot -k /Library/Keychains/System.keychain "${cert}"`, { allowFail: true }) !== null
+        : fs.existsSync('/usr/local/share/ca-certificates')
+          && run(`sudo cp "${cert}" /usr/local/share/ca-certificates/${brand.slug}.crt`, { allowFail: true }) !== null
+          && run('sudo update-ca-certificates 2>/dev/null', { allowFail: true, quiet: true }) !== null;
+      if (trusted) info('This computer trusts it');
+      else warn("That didn't work. The browser will warn you at the first visit.");
     } else {
-      warn('Skipped — browser will show a security warning on first visit');
+      warn('Skipped. The browser will warn you at the first visit.');
       if (PLATFORM === 'darwin') {
-        console.log(`  ${DIM}To trust later: sudo security add-trusted-cert -d -r trustRoot -k /Library/Keychains/System.keychain certs/selfsigned.crt${R}`);
+        console.log(`  ${DIM}Later: sudo security add-trusted-cert -d -r trustRoot -k /Library/Keychains/System.keychain certs/selfsigned.crt${R}`);
       }
     }
   }
@@ -458,146 +505,68 @@ async function main() {
   // ─────────────────────────────────────────────────────────────────
   // Step 10: Claude CLI auth check
   // ─────────────────────────────────────────────────────────────────
-  step(8, 'Claude CLI authentication');
+  step(8, 'Sign in to Claude Code');
 
-  const claudeHome = path.join(os.homedir(), '.claude');
-  const credFile = path.join(claudeHome, '.credentials.json');
-
-  if (fs.existsSync(credFile)) {
-    info('Claude credentials found');
-  } else {
-    warn('No Claude credentials detected');
-    console.log(`  ${DIM}Tidier needs an authenticated Claude CLI to run agents.${R}`);
-    if (which('claude')) {
-      if (await confirm('Run "claude" now to authenticate?')) {
-        console.log(`\n  ${DIM}This will open a browser window for OAuth login.${R}`);
-        console.log(`  ${DIM}Complete the login, then return here.${R}\n`);
-        run('claude --version', { allowFail: true });  // triggers auth flow
-        info('Check complete');
-      } else {
-        warn('Skipped — run "claude" manually before starting Tidier');
-      }
-    } else {
-      warn('Install Claude CLI first, then run "claude" to authenticate');
-    }
+  const credFile = path.join(os.homedir(), '.claude', '.credentials.json');
+  if (!fs.existsSync(credFile)) {
+    // A Mac keeps the login in its keychain, so there it may be fine without the file.
+    if (PLATFORM !== 'darwin') warn("You're not signed in to Claude Code.");
+    await ask(`${PLATFORM === 'darwin' ? 'If you have not signed in yet: open' : 'Open'} a second terminal, run claude, sign in, then press Enter here`, '');
   }
+  if (fs.existsSync(credFile)) info('Signed in');
+  else if (PLATFORM !== 'darwin') warn('Skipped. Run claude once and sign in before you start Tidier.');
 
   // ─────────────────────────────────────────────────────────────────
-  // Step 11: Start?
+  // Step 11: Start
   // ─────────────────────────────────────────────────────────────────
-  // Read ports from .env
-  let port = brand.ports.backend, fport = brand.ports.page;
-  try {
-    const env = fs.readFileSync(path.join(ROOT, '.env'), 'utf8');
-    const pm = env.match(/^PORT=(.+)$/m);
-    const fm = env.match(/^FRONTEND_PORT=(.+)$/m);
-    if (pm) port = pm[1].trim();
-    if (fm) fport = fm[1].trim();
-  } catch {}
+  const port = setting(ROOT, 'PORT', brand.ports.backend);
+  const fport = setting(ROOT, 'FRONTEND_PORT', brand.ports.page);
+  const page = `https://${lanAddress()}:${fport}`;
 
-  console.log(`
-  ${B}==========================================${R}
-  ${GREEN}${B}  Installation complete!${R}
-  ${B}==========================================${R}
-
-  ${B}Location:${R}  ${ROOT}
-  ${B}Backend:${R}   http://localhost:${port}
-  ${B}Frontend:${R}  https://localhost:${fport}
-  `);
-
-  step(9, 'Launch');
+  step(9, 'Start');
   const startNow = await confirm('Start Tidier now?');
   if (startNow) {
     process.chdir(ROOT);
     run(`bash "${path.join(ROOT, 'run.sh')}" start`);
 
-    step(10, 'Web UI password');
+    step(10, 'Password');
     await setWebPassword(port, fport);
   }
 
-  // Auto-start on boot — asked independently of "start now" so users who
-  // decline the immediate launch can still opt in.
+  // Start with the computer. Asked even if Tidier wasn't started now.
   //
-  // Why this matters beyond convenience: running pm2 startup moves the pm2
-  // daemon into a systemd user service (Linux) or launchd agent (macOS),
-  // lifting it out of whatever terminal scope it was spawned in. On Linux
-  // that escapes the GNOME Terminal's vte-spawn cgroup, which systemd-oomd
-  // can SIGKILL wholesale under memory pressure — taking backend+frontend
-  // with it. pm2 save persists the current process list so boot-time
-  // resurrect brings everything back.
-  // Helper: print the OOMPolicy override commands. pm2's systemd unit
-  // defaults to OOMPolicy=stop — any agent subprocess OOM tears down the
-  // whole unit, killing tmux + every running agent. The override changes
-  // the policy to `continue` so only the offending process dies.
-  const printOOMPolicyHint = (mode /* 'paired' | 'standalone' */) => {
-    const pm2User = os.userInfo().username;
-    const pm2Unit = `pm2-${pm2User}.service`;
-    if (mode === 'paired') {
-      console.log();
-      console.log(`  ${DIM}Recommended follow-up: keep tmux + other agents alive when one${R}`);
-      console.log(`  ${DIM}subprocess hits OOM. After running the pm2 sudo command above,${R}`);
-      console.log(`  ${DIM}also run:${R}`);
-    } else {
-      console.log();
-      warn(`pm2-${pm2User}.service has OOMPolicy=stop (the systemd default).`);
-      console.log(`     ${DIM}A single agent subprocess OOM will tear down the whole pm2 unit —${R}`);
-      console.log(`     ${DIM}killing the tmux server and every running agent as collateral.${R}`);
-      console.log();
-      console.log(`  ${DIM}To make subprocess OOM not affect tmux + other agents, run:${R}`);
-    }
-    console.log();
-    console.log(`    ${B}sudo install -d /etc/systemd/system/${pm2Unit}.d${R}`);
-    console.log(`    ${B}echo -e '[Service]\\nOOMPolicy=continue' | sudo tee /etc/systemd/system/${pm2Unit}.d/override.conf${R}`);
-    console.log(`    ${B}sudo systemctl daemon-reload${R}`);
-    console.log();
-    console.log(`  ${DIM}(One-time, no risk — only changes how systemd reacts to OOM,${R}`);
-    console.log(`  ${DIM} not what processes can do.)${R}`);
-  };
-
+  // More than convenience: pm2 startup moves the pm2 daemon into a systemd
+  // service (Linux) or launchd agent (macOS), out of the terminal it was
+  // started in. On Linux systemd-oomd can end that terminal's whole cgroup when
+  // memory runs short, and the server and the page with it.
   console.log();
-  const enableBoot = await confirm('Enable auto-start on boot? (pm2 startup)');
-  if (enableBoot) {
-    if (startNow) {
-      run('pm2 save', { allowFail: true });
-    } else {
-      warn('Skipping pm2 save — no running processes to persist yet.');
-      warn('After first "./run.sh start", run "pm2 save" to record them.');
-    }
-    console.log();
-    run('pm2 startup', { allowFail: true });
-    console.log(`\n  ${DIM}If pm2 printed a sudo command above, copy and run it to register${R}`);
-    console.log(`  ${DIM}the unit.${R}`);
-    // Paired hint — pm2 startup just printed its sudo command; we add the
-    // OOMPolicy override next to it so the user runs both in one sitting.
-    // Unconditional: at this point the unit may not exist yet, so we can't
-    // detect via systemctl — but we know the user is about to create it.
-    printOOMPolicyHint('paired');
-  } else {
-    // Standalone hint — user skipped pm2 startup this run, but may have
-    // installed the unit on a previous run. Detect the missing override
-    // and prompt them now so they don't keep silently losing agents to
-    // OOM cascades.
-    try {
-      const out = execSync(
-        `systemctl show pm2-${os.userInfo().username}.service -p OOMPolicy --value 2>/dev/null`,
-        { encoding: 'utf8', stdio: ['ignore', 'pipe', 'ignore'] },
-      );
-      if ((out || '').trim().toLowerCase() === 'stop') {
-        printOOMPolicyHint('standalone');
-      }
-    } catch { /* not installed or systemd unavailable — silent */ }
+  if (await confirm('Start Tidier when this computer starts?')) {
+    if (startNow) run(`bash "${path.join(ROOT, 'run.sh')}" startup`, { allowFail: true });
+    else info(`After the first start, run: cd ${ROOT} && ./tidier startup`);
   }
 
-  if (!startNow) {
+  // pm2's unit comes with OOMPolicy=stop: one agent process that runs out of
+  // memory ends the whole unit, and all agents if tmux was started from it.
+  const pm2Unit = `pm2-${os.userInfo().username}.service`;
+  const policy = spawnSync('systemctl', ['show', pm2Unit, '-p', 'OOMPolicy', '--value'], { encoding: 'utf8' }).stdout;
+  if ((policy || '').trim() === 'stop') {
     console.log(`
-  To start later:
-    ${B}cd ${ROOT}${R}
-    ${B}./run.sh${R}
+  ${DIM}If one agent runs out of memory, Linux may end all of them. To prevent that, run once:${R}
 
-  Then open ${B}https://localhost:${fport}${R} right away and set the web UI
-  password: until one is set, anyone who can reach this machine can use it.
-    `);
+    ${B}sudo install -d /etc/systemd/system/${pm2Unit}.d${R}
+    ${B}echo -e '[Service]\\nOOMPolicy=continue' | sudo tee /etc/systemd/system/${pm2Unit}.d/override.conf${R}
+    ${B}sudo systemctl daemon-reload${R}`);
   }
+
+  if (startNow) {
+    console.log(`\n  ${GREEN}${B}Done.${R} Open ${B}${page}${R} on your phone and sign in.`);
+  } else {
+    console.log(`
+  ${GREEN}${B}Done.${R} Start Tidier with ${B}cd ${ROOT} && ./tidier start${R}
+  Then open ${B}${page}${R} right away and set a password:
+  until you do, anyone who can reach this computer can use it.`);
+  }
+  console.log(`  ${DIM}./tidier in ${ROOT} shows all commands.${R}\n`);
 }
 
 main().catch(e => { fail(e.message); });

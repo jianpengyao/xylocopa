@@ -1,80 +1,59 @@
 #!/bin/bash
-# Tidier management CLI (cross-platform — Linux + macOS)
-# Uses pm2 for process management.
-# Usage: tidier {start|stop|restart|status|logs|kill|startup}
+# Tidier's commands (Linux and macOS). ./tidier shows them.
 
-set -uo pipefail
+set -euo pipefail
 
-# Resolve project dir (works on both Linux and macOS)
-_resolve_dir() {
-    local src="$0"
-    # Follow symlinks (macOS readlink has no -f)
-    while [ -L "$src" ]; do
-        local dir="$(cd "$(dirname "$src")" && pwd)"
-        src="$(readlink "$src")"
-        [[ "$src" != /* ]] && src="$dir/$src"
-    done
-    cd "$(dirname "$src")" && pwd
-}
-PROJECT_DIR="$(_resolve_dir)"
-ECOSYSTEM="$PROJECT_DIR/ecosystem.config.cjs"
+# The folder of this script, also if it was started through a link
+src="$0"
+while [ -L "$src" ]; do  # macOS readlink has no -f
+    dir="$(cd "$(dirname "$src")" && pwd)"
+    src="$(readlink "$src")"
+    [[ "$src" != /* ]] && src="$dir/$src"
+done
+ROOT="$(cd "$(dirname "$src")" && pwd)"
 
-# Ensure pm2 is available
-if ! command -v pm2 >/dev/null 2>&1; then
-    echo "pm2 not found — installing globally..."
-    npm install -g pm2
-fi
+CMD="${1:-help}"
+[ $# -eq 0 ] || shift
 
-case "${1:-}" in
-    start)
-        echo "Starting Tidier..."
-        pm2 start "$ECOSYSTEM" 2>/dev/null || pm2 restart "$ECOSYSTEM"
-        pm2 status
-        ;;
-    stop)
-        echo "Stopping Tidier..."
-        pm2 stop "$ECOSYSTEM" 2>/dev/null || true
-        echo "Stopped."
-        ;;
-    restart)
-        echo "Restarting Tidier..."
-        pm2 restart "$ECOSYSTEM" 2>/dev/null || pm2 start "$ECOSYSTEM"
-        pm2 status
-        ;;
-    status)
-        pm2 status
+case "$CMD" in
+    start|stop|restart|status|kill|startup)
+        exec "$ROOT/run.sh" "$CMD"
         ;;
     logs)
-        target="${2:-}"
-        case "$target" in
+        case "${1:-}" in
             backend|b)  pm2 logs tidier-backend --lines 50 ;;
             frontend|f) pm2 logs tidier-frontend --lines 50 ;;
-            *)          pm2 logs --lines 50 ;;
+            *)          exec "$ROOT/run.sh" logs ;;
         esac
         ;;
-    kill)
-        echo "Force-killing all Tidier processes..."
-        pm2 delete "$ECOSYSTEM" 2>/dev/null || true
-        echo "Done."
+    password)
+        exec "$ROOT/run.sh" reset-password "$@"
         ;;
-    startup)
-        echo "Configuring auto-start on boot..."
-        pm2 start "$ECOSYSTEM" 2>/dev/null || true
-        pm2 save
-        pm2 startup
-        echo "Follow the instructions above if prompted."
+    update)
+        exec "$ROOT/upgrade.sh"
+        ;;
+    move)
+        if [ ! -f "$ROOT/move/cli.py" ]; then
+            echo "This version of Tidier can't move anything over yet. Get a newer one with ./tidier update."
+            exit 1
+        fi
+        exec python3 -I "$ROOT/move/cli.py" "$@"
         ;;
     *)
-        echo "Usage: tidier {start|stop|restart|status|logs|kill|startup}"
-        echo ""
-        echo "Commands:"
-        echo "  start    Start backend and frontend"
-        echo "  stop     Stop backend and frontend (graceful)"
-        echo "  restart  Restart both servers"
-        echo "  status   Show running state"
-        echo "  logs     Tail logs (backend|frontend|all)"
-        echo "  kill     Force-kill all Tidier processes"
-        echo "  startup  Enable auto-start on boot (pm2 startup)"
-        exit 1
+        cat <<'TEXT'
+Usage: ./tidier <command>
+
+  start      Start Tidier
+  stop       Stop it. Your agents go on working
+  restart    Restart it
+  status     Is it running?
+  logs       Show what it writes (logs backend or logs frontend: only that part)
+  password   Set a new password when you forgot yours
+  update     Get the newest version and restart
+  startup    Start Tidier when this computer starts
+  move       Take over what you have in Xylocopa (move check only looks)
+  kill       Take Tidier's processes out of pm2
+TEXT
+        [ "$CMD" = help ] || [ "$CMD" = --help ] || [ "$CMD" = -h ] || exit 1
         ;;
 esac
