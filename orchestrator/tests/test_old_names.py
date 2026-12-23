@@ -22,7 +22,7 @@ import project_programs
 import project_scaffolder
 import route_helpers
 from models import Agent, AgentStatus, Project
-from routers import agents, projects
+from routers import agents, projects, terminal
 
 AGENT = "aaaa11112222"
 
@@ -301,6 +301,22 @@ def test_web_servers_that_its_agents_started(request, monkeypatch, after_a_move)
     monkeypatch.setattr("psutil.wait_procs", lambda procs, timeout: (procs, []))
     webapp_reaper._kill_port(5173, AGENT)
     assert server.terminate.called is after_a_move
+
+
+@pytest.mark.parametrize("after_a_move", [False, True])
+def test_the_web_terminal_that_is_still_open(request, monkeypatch, after_a_move):
+    if after_a_move:
+        request.getfixturevalue("moved")
+    running = {"=xylocopa-shell"}
+
+    def tmux(command, **options):
+        if command[1] == "new-session":
+            running.add("=" + command[command.index("-s") + 1])
+        return subprocess.CompletedProcess(command, 0 if command[1] == "new-session" or command[-1] in running else 1, "", "")
+
+    monkeypatch.setattr("subprocess.run", tmux)
+    for _ in range(2):
+        assert terminal._ensure_shell_session() == ("xylocopa-shell" if after_a_move else "tidier-shell")
 
 
 @pytest.mark.parametrize("after_a_move", [False, True])
