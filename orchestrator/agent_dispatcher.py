@@ -1614,15 +1614,17 @@ class AgentDispatcher:
         A new tmux server counts its panes from %0 again: by now the number of
         an agent that has ended can be that of another agent.
         """
-        from route_helpers import is_managed_tmux_session, tmux_session_to_agent_prefix
+        from route_helpers import is_foreign_tmux_session, tmux_session_to_agent_prefix
         info = pane_map.get(agent.tmux_pane)
         if not info:
             return False
         session_name = info.get("session_name", "")
         prefix = tmux_session_to_agent_prefix(session_name)
+        if prefix and agent.id.startswith(prefix):
+            return True
+        if is_foreign_tmux_session(session_name, db):
+            return False
         if prefix is None:
-            return not is_managed_tmux_session(session_name)  # an agent of another installation
-        if agent.id.startswith(prefix):
             return True
         # Not its own session. That may be a second pane there, which it took over.
         return db.query(Agent.id).filter(

@@ -340,6 +340,29 @@ def tmux_session_to_agent_prefix(name: str) -> str | None:
     return next((name[len(b.prefix):] for b in brand.OWN if name.startswith(b.prefix)), None)
 
 
+def is_foreign_tmux_session(name: str | None, db: Session) -> bool:
+    """True for an agent of an installation under a former name that our database
+    doesn't know. After a move of its data that can still be one of another copy.
+    Never offer, adopt or stop it."""
+    if not name or not name.startswith(tuple(b.prefix for b in brand.PREVIOUS)):
+        return False
+    prefix = tmux_session_to_agent_prefix(name)
+    return not prefix or not db.query(Agent.id).filter(Agent.id.startswith(prefix, autoescape=True)).first()
+
+
+def tmux_session_of_pane(pane_id: str | None) -> str | None:
+    """Name of the tmux session that the pane is in, or None."""
+    if not pane_id:  # tmux would take the pane that was used last
+        return None
+    try:
+        return _sp.run(
+            ["tmux", "display-message", "-t", pane_id, "-p", "#{session_name}"],
+            capture_output=True, text=True, timeout=TMUX_CMD_TIMEOUT,
+        ).stdout.strip() or None
+    except (OSError, _sp.TimeoutExpired):
+        return None
+
+
 def agent_id_in_environ(environ: bytes) -> str | None:
     """The agent that started a process, from the /proc/<pid>/environ of it:
     all that an agent starts inherits its id. None: no agent did. It can be one
@@ -353,7 +376,12 @@ def agent_id_in_environ(environ: bytes) -> str | None:
 
 def graceful_kill_tmux_agent(pane_id: str | None, agent_id: str):
     """Kill the agent's tmux pane (if given) and ALL session candidates."""
-    if pane_id:
+    # A new tmux server counts its panes from %0 again: by now this number can be
+    # that of an agent of another installation.
+    if pane_id and tmux_session_to_agent_prefix(name := tmux_session_of_pane(pane_id) or "") is None \
+            and is_managed_tmux_session(name):
+        logger.warning("Pane %s is now in the session %s, it goes on running", pane_id, name)
+    elif pane_id:
         try:
             _sp.run(["tmux", "send-keys", "-t", pane_id, "C-c"], capture_output=True, timeout=TMUX_CMD_TIMEOUT)
             _sp.run(["tmux", "send-keys", "-t", pane_id, "C-c"], capture_output=True, timeout=TMUX_CMD_TIMEOUT)

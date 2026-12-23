@@ -2333,6 +2333,13 @@ async def hook_agent_session_start(request: Request):
     except (subprocess.SubprocessError, FileNotFoundError, OSError):
         pass
 
+    from route_helpers import is_foreign_tmux_session
+    with _SL() as _db:
+        if is_foreign_tmux_session(tmux_session_name, _db):
+            logger.info("SessionStart hook: session %s is of an agent of another installation (%s)",
+                        session_id[:12], tmux_session_name)
+            return {}
+
     # Create unlinked entry with session_id — adopt uses it directly
     from agent_dispatcher import _write_unlinked_entry
     _write_unlinked_entry(

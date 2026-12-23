@@ -14,7 +14,9 @@ from unittest.mock import MagicMock
 
 import pytest
 
+import brand
 import main
+import route_helpers
 from agent_dispatcher import AgentDispatcher
 from models import Agent, AgentStatus, Project
 from plat import platform
@@ -391,3 +393,42 @@ def test_sessions_outside_tmux_are_all_kept_while_the_server_is_off(tmp_path):
                        env={**env, "TMUX_PANE": pane} if pane else env, cwd=tmp_path, text=True, timeout=20, check=True)
     kept = [json.loads(file.read_text())["session_id"] for file in (tmp_path / "stash").iterdir()]
     assert sorted(kept) == ["s-1", "s-2", "s-4"]
+
+
+# ---- Agents of an installed Xylocopa that work in a folder of ours ----
+
+THEIRS = "xy-aaaaaaaa"  # rename_brand: keep
+
+
+@pytest.mark.anyio
+@pytest.mark.parametrize("moved", [False, True])
+async def test_agents_of_xylocopa_are_not_offered(client, db_session, tmp_path, synced, terminal, monkeypatch, moved):
+    if moved:
+        monkeypatch.setattr("brand.OWN", brand.ALL[:2])
+    claude = await terminal()
+    await _found(client, tmp_path / "app", pane=claude.pane)
+    entry, = await _shown(client)
+    subprocess.run(["tmux", "rename-session", "-t", "term0", THEIRS], check=True)
+    try:
+        # Found before anybody knew whose it is
+        answer = await _press(client, entry, "adopt", project="app")
+        assert answer.status_code == 409 and not db_session.query(Agent).count()
+        await _found(client, tmp_path / "app", pane=claude.pane)
+        assert await _shown(client) == []
+
+        stash = tmp_path / "stash" / "a.json"
+        stash.parent.mkdir(exist_ok=True)
+        stash.write_text(json.dumps({"session_id": SID, "cwd": str(tmp_path / "app"), "tmux_pane": claude.pane}))
+        assert (await client.post("/api/unlinked-sessions/replay")).json()["skipped"] == 1
+        assert await _shown(client) == []
+
+        # An agent of ours had this pane number on an earlier tmux server
+        if not moved:
+            route_helpers.graceful_kill_tmux_agent(claude.pane, "bbbbbbbb0000")
+            assert platform.pid_exists(claude.pid)
+        else:
+            db_session.add(Agent(id="aaaaaaaa0000", project="app", name="a", status=AgentStatus.STOPPED))
+            db_session.commit()
+            assert not route_helpers.is_foreign_tmux_session(THEIRS, db_session)
+    finally:
+        subprocess.run(["tmux", "kill-session", "-t", THEIRS])
