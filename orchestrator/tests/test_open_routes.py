@@ -30,3 +30,28 @@ async def test_the_names_in_the_certificate_do_not_stop_the_server(client, monke
 
     assert (await request).json() == {"ips": ["192.0.2.7"], "dns": []}
     assert asked == ["openssl"]
+
+
+@pytest.mark.anyio
+async def test_a_strange_range_of_the_certificate_does_not_stop_the_server(client, monkeypatch, tmp_path):
+    """Any device in the network may load /api/cert, and says which part it wants.
+    (The page server lets through four times as much, which takes 16 times as long.)"""
+    (tmp_path / "rootCA.pem").write_text("the certificate")
+    expanduser = os.path.expanduser
+    monkeypatch.setattr(os.path, "expanduser", lambda path: (
+        str(tmp_path / "rootCA.pem") if path.endswith("rootCA.pem") else expanduser(path)))
+    loop, pauses = asyncio.get_running_loop(), []
+
+    async def watch():
+        while True:
+            before = loop.time()
+            await asyncio.sleep(0.01)
+            pauses.append(loop.time() - before)
+
+    assert (await client.get("/api/cert")).text == "the certificate"
+    watcher = asyncio.create_task(watch())
+    await client.get("/api/cert", headers={"Range": "bytes=" + "1" * 15000})
+    await asyncio.sleep(0.05)
+    watcher.cancel()
+
+    assert max(pauses) < 0.3
