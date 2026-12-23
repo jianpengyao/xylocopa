@@ -60,6 +60,13 @@ beforeEach(() => {
 afterEach(() => { vi.unstubAllGlobals(); vi.useRealTimers(); });
 
 describe("TaskDetailPage", () => {
+  it.each([["EXECUTING", "Working"], ["PENDING", "Waiting"], ["CANCELLED", "Dropped"]])("says %s as %s", async (status, word) => {
+    task.status = status;
+    await showPage();
+    expect(screen.getByText(word)).toBeInTheDocument();
+    expect(screen.queryByText(status)).toBeNull();
+  });
+
   it("keeps the editor open with the text if saving fails", async () => {
     updateTaskV2.mockRejectedValue(new Error("Failed to fetch"));
     const first = await showPage();

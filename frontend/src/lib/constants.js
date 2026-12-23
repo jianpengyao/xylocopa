@@ -31,6 +31,14 @@ export const AGENT_STATUS_COLORS = {
   STOPPED: "bg-gray-600",
 };
 
+export const AGENT_STATUS_LABELS = {
+  STARTING: "Starting",
+  IDLE: "Idle",
+  EXECUTING: "Working",
+  ERROR: "Error",
+  STOPPED: "Stopped",
+};
+
 export const AGENT_STATUS_TEXT_COLORS = {
   STARTING: "text-dim",
   IDLE: "text-ok",
@@ -203,6 +211,21 @@ export const TASK_STATUS_TEXT_COLORS = {
   TIMEOUT: "text-orange-600 dark:text-orange-400",
 };
 
+export const TASK_STATUS_LABELS = {
+  INBOX: "Inbox",
+  PLANNING: "Planning",
+  PENDING: "Waiting",
+  EXECUTING: "Working",
+  REVIEW: "Review",
+  MERGING: "Merging",
+  CONFLICT: "Conflict",
+  COMPLETE: "Done",
+  REJECTED: "Rejected",
+  CANCELLED: "Dropped",
+  FAILED: "Failed",
+  TIMEOUT: "Timed out",
+};
+
 export const TASK_PERSPECTIVE_TABS = [
   { key: "INBOX", label: "Inbox" },
   { key: "PLANNING", label: "Planning" },
@@ -210,6 +233,12 @@ export const TASK_PERSPECTIVE_TABS = [
   { key: "REVIEW", label: "Review" },
   { key: "DONE", label: "Done" },
 ];
+
+/** The color of a success rate. The number in a ring takes the `text` one, which some palettes have darker. */
+export function rateColor(pct, text = false) {
+  const level = pct >= 80 ? "good" : pct >= 50 ? "mid" : "bad";
+  return text ? `var(--chart-${level}-text, var(--chart-${level}))` : `var(--chart-${level})`;
+}
 
 /** What a question before cancelling a task has to add: the server then removes its worktree, too. */
 export const worktreeLoss = (task) =>

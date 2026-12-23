@@ -3,7 +3,7 @@ import { useNavigate } from "react-router-dom";
 import useHealthStatus from "../hooks/useHealthStatus";
 import { useMonitor } from "../contexts/MonitorContext";
 import { restartServer, fetchHealth, fetchViewingStatsWeek } from "../lib/api";
-import { isSystemHealthy } from "../lib/constants";
+import { isSystemHealthy, rateColor } from "../lib/constants";
 import HeaderPopover from "./HeaderPopover";
 import { APP_NAME, APP_SLUG } from "../lib/brand";
 
@@ -54,14 +54,14 @@ function TaskStatsPopover({ taskStats, onClose, containerRef }) {
   const wFirstAttemptPct = taskStats?.weekly_first_attempt_pct ?? 0;
   const wPct = taskStats?.weekly_success_pct ?? 0;
 
-  const ringColor = wTotal === 0 ? "#9ca3af" : wPct >= 80 ? "var(--chart-good)" : wPct >= 50 ? "var(--chart-mid)" : "var(--chart-bad)";
+  const ringColor = wTotal === 0 ? "var(--color-gray-400)" : rateColor(wPct);
 
   const rows = [
     { label: "Done", count: wCompleted, color: "var(--chart-good)" },
     { label: "Redone",    count: wRetries,   color: "var(--chart-retry)" },
     { label: "Failed",    count: wFailed,    color: "var(--chart-bad)" },
     { label: "Timed out", count: wTimeout,   color: "var(--chart-timeout)" },
-    { label: "Dropped",   count: wCancelled, color: "#9ca3af" },
+    { label: "Dropped",   count: wCancelled, color: "var(--color-gray-400)" },
     { label: "Rejected",  count: wRejected,  color: "var(--chart-rejected)" },
   ].filter(r => r.count > 0);
 
@@ -78,13 +78,13 @@ function TaskStatsPopover({ taskStats, onClose, containerRef }) {
             transform="rotate(-90 22 22)"
             style={{ transition: "stroke-dashoffset 0.6s ease" }} />
           <text x="22" y="22" textAnchor="middle" dominantBaseline="central"
-            fill={ringColor} style={{ fontSize: "12px", fontWeight: 700 }}>
+            fill={wTotal === 0 ? ringColor : rateColor(wPct, true)} style={{ fontSize: "12px", fontWeight: 700 }}>
             {wPct}
           </text>
         </svg>
         <div>
           <div className="text-heading text-sm font-semibold">Weekly success rate</div>
-          <div className="text-dim text-xs mt-0.5">{wTotal} tasks{wRetries > 0 ? ` · ${wRetries} retries` : ""}</div>
+          <div className="text-dim text-xs mt-0.5">{wTotal} tasks{wRetries > 0 ? ` · ${wRetries} redone` : ""}</div>
         </div>
       </div>
 
@@ -116,7 +116,7 @@ function TaskStatsPopover({ taskStats, onClose, containerRef }) {
               {wRetries > 0 && <div style={{ width: `${(wRetries / adjTotal) * 100}%`, backgroundColor: "var(--chart-retry)" }} />}
               {wFailed > 0 && <div style={{ width: `${(wFailed / adjTotal) * 100}%`, backgroundColor: "var(--chart-bad)" }} />}
               {wTimeout > 0 && <div style={{ width: `${(wTimeout / adjTotal) * 100}%`, backgroundColor: "var(--chart-timeout)" }} />}
-              {wCancelled > 0 && <div style={{ width: `${(wCancelled / adjTotal) * 100}%`, backgroundColor: "#9ca3af" }} />}
+              {wCancelled > 0 && <div style={{ width: `${(wCancelled / adjTotal) * 100}%`, backgroundColor: "var(--color-gray-400)" }} />}
               {wRejected > 0 && <div style={{ width: `${(wRejected / adjTotal) * 100}%`, backgroundColor: "var(--chart-rejected)" }} />}
             </div>
           </div>
@@ -127,7 +127,7 @@ function TaskStatsPopover({ taskStats, onClose, containerRef }) {
       {wCompleted > 0 && (
         <div className="border-t border-divider px-4 py-2.5 flex items-center justify-between">
           <div className="text-xs text-dim">Done at the first try</div>
-          <div className="text-xs font-medium tabular-nums" style={{ color: wFirstAttemptPct >= 80 ? "var(--chart-good)" : wFirstAttemptPct >= 50 ? "var(--chart-mid)" : "var(--chart-bad)" }}>
+          <div className="text-xs font-medium tabular-nums" style={{ color: rateColor(wFirstAttemptPct, true) }}>
             {wFirstAttempt}/{wCompleted} ({wFirstAttemptPct}%)
           </div>
         </div>
@@ -452,7 +452,7 @@ export default function PageHeader({ title, theme, onToggleTheme, actions, selec
   if (health === null) {
     chipCls = "bg-gray-500/15 text-gray-400";
     dotColor = "bg-gray-400";
-    chipLabel = "...";
+    chipLabel = "…";
     chipTitle = "Checking…";
   } else if (!isHealthy) {
     chipCls = "bg-red-500/15 text-red-400";
@@ -482,7 +482,7 @@ export default function PageHeader({ title, theme, onToggleTheme, actions, selec
   const wPct = taskStats?.weekly_success_pct ?? 0;
   const ringR = 10, ringStroke = 2.5, ringC = 2 * Math.PI * ringR;
   const ringOffset = ringC * (1 - wPct / 100);
-  const ringColor = wTotal === 0 ? "#9ca3af" : wPct >= 80 ? "var(--chart-good)" : wPct >= 50 ? "var(--chart-mid)" : "var(--chart-bad)";
+  const ringColor = wTotal === 0 ? "var(--color-gray-400)" : rateColor(wPct);
 
   return (
     <div className="shrink-0 bg-page border-b border-divider z-10">
@@ -502,7 +502,7 @@ export default function PageHeader({ title, theme, onToggleTheme, actions, selec
                   strokeLinecap="round" strokeDasharray={ringC} strokeDashoffset={ringOffset}
                   transform="rotate(-90 13 13)" style={{ transition: "stroke-dashoffset 0.6s ease" }} />
                 <text x="13" y="13" textAnchor="middle" dominantBaseline="central"
-                  fill={ringColor} style={{ fontSize: "8px", fontWeight: 700 }}>
+                  fill={wTotal === 0 ? ringColor : rateColor(wPct, true)} style={{ fontSize: "8px", fontWeight: 700 }}>
                   {wPct}
                 </text>
               </svg>

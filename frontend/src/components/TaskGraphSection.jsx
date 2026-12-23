@@ -1,55 +1,34 @@
 import { useState, useEffect, useCallback } from "react";
 import { useNavigate, useLocation } from "react-router-dom";
 import { fetchProjectAgents, fetchTasksV2 } from "../lib/api";
-import { AGENT_STATUS_COLORS, AGENT_STATUS_TEXT_COLORS } from "../lib/constants";
+import {
+  AGENT_STATUS_COLORS, AGENT_STATUS_LABELS, AGENT_STATUS_TEXT_COLORS, TASK_STATUS_LABELS, TASK_STATUS_TEXT_COLORS,
+} from "../lib/constants";
 import { relativeTime } from "../lib/formatters";
 import { forwardState } from "../lib/nav";
 
-// Status dot colors for the tree nodes (chart tokens in index.css, or hex values matching Tailwind classes)
+// Status dot colors for the tree nodes: chart tokens of index.css, or the colors behind the Tailwind classes
 const STATUS_HEX = {
-  STARTING: "#6b7280",
+  STARTING: "var(--color-gray-500)",
   IDLE: "var(--chart-good)",
   EXECUTING: "var(--chart-line)",
-  ERROR: "#ef4444",
-  STOPPED: "#4b5563",
-};
-
-const STATUS_LABEL = {
-  STARTING: "Starting",
-  IDLE: "Idle",
-  EXECUTING: "Working",
-  ERROR: "Error",
-  STOPPED: "Stopped",
+  ERROR: "var(--color-danger)",
+  STOPPED: "var(--color-gray-600)",
 };
 
 const TASK_STATUS_HEX = {
-  INBOX: "#3b82f6",
-  PLANNING: "#8b5cf6",
-  PENDING: "#6b7280",
+  INBOX: "var(--color-blue-500)",
+  PLANNING: "var(--color-violet-500)",
+  PENDING: "var(--color-gray-500)",
   EXECUTING: "var(--chart-line)",
   REVIEW: "var(--chart-review)",
-  MERGING: "#a855f7",
-  CONFLICT: "#ef4444",
+  MERGING: "var(--color-purple-500)",
+  CONFLICT: "var(--color-danger)",
   COMPLETE: "var(--chart-good)",
   REJECTED: "var(--chart-late)",
-  CANCELLED: "#4b5563",
-  FAILED: "#ef4444",
+  CANCELLED: "var(--color-gray-600)",
+  FAILED: "var(--color-danger)",
   TIMEOUT: "var(--chart-late)",
-};
-
-const TASK_STATUS_LABEL = {
-  INBOX: "Inbox",
-  PLANNING: "Planning",
-  PENDING: "Waiting",
-  EXECUTING: "Working",
-  REVIEW: "Review",
-  MERGING: "Merging",
-  CONFLICT: "Conflict",
-  COMPLETE: "Done",
-  REJECTED: "Rejected",
-  CANCELLED: "Dropped",
-  FAILED: "Failed",
-  TIMEOUT: "Timed out",
 };
 
 function buildTree(agents) {
@@ -83,7 +62,7 @@ function buildTree(agents) {
 }
 
 function StatusDot({ status, pulse }) {
-  const color = STATUS_HEX[status] || "#6b7280";
+  const color = STATUS_HEX[status] || "var(--color-gray-500)";
   return (
     <span className="relative flex-shrink-0" style={{ width: 10, height: 10 }}>
       <span
@@ -105,8 +84,8 @@ function StatusDot({ status, pulse }) {
 }
 
 function TaskChip({ task, navigate, location }) {
-  const color = TASK_STATUS_HEX[task.status] || "#6b7280";
-  const label = TASK_STATUS_LABEL[task.status] || task.status;
+  const color = TASK_STATUS_HEX[task.status] || "var(--color-gray-500)";
+  const label = TASK_STATUS_LABELS[task.status] || task.status;
   const isActive = task.status === "EXECUTING";
 
   return (
@@ -128,10 +107,7 @@ function TaskChip({ task, navigate, location }) {
       <span className="text-[11px] text-body truncate flex-1 group-hover:text-accent transition-colors min-w-0">
         {task.title}
       </span>
-      <span
-        className="text-[10px] shrink-0 font-medium tabular-nums"
-        style={{ color }}
-      >
+      <span className={`text-[10px] shrink-0 font-medium tabular-nums ${TASK_STATUS_TEXT_COLORS[task.status] || "text-dim"}`}>
         {label}
       </span>
     </button>
@@ -158,7 +134,7 @@ function AgentNode({ agent, children, agentTaskMap, depth, isLast, navigate, loc
             {agent.name}
           </span>
           <span className={`text-[10px] shrink-0 ${textColor}`}>
-            {STATUS_LABEL[agent.status] || agent.status}
+            {AGENT_STATUS_LABELS[agent.status] || agent.status}
           </span>
           {agent.last_message_at && (
             <span className="text-[10px] text-faint ml-auto shrink-0">
@@ -277,8 +253,8 @@ export default function TaskGraphSection({ projectName, visible }) {
 
   if (error) {
     return (
-      <div className="rounded-xl bg-red-950/30 border border-red-800 p-3">
-        <p className="text-red-400 text-sm">{error}</p>
+      <div className="rounded-xl danger-tint-10 border danger-edge-40 p-3">
+        <p className="text-danger text-sm">{error}</p>
       </div>
     );
   }
@@ -309,11 +285,11 @@ export default function TaskGraphSection({ projectName, visible }) {
     <div className="space-y-3">
       {/* Summary row */}
       <div className="flex items-center gap-3 text-xs text-dim px-1">
-        <span>{roots.length} parent{roots.length !== 1 ? "s" : ""}</span>
+        <span>{roots.length} chat{roots.length !== 1 ? "s" : ""}</span>
         {subagentCount > 0 && (
           <>
             <span className="text-faint">·</span>
-            <span>{subagentCount} subagent{subagentCount !== 1 ? "s" : ""}</span>
+            <span>{subagentCount} sub-agent{subagentCount !== 1 ? "s" : ""}</span>
           </>
         )}
         {taskCount > 0 && (
@@ -327,9 +303,9 @@ export default function TaskGraphSection({ projectName, visible }) {
             <span key={s} className="flex items-center gap-1">
               <span
                 className="inline-block w-2 h-2 rounded-full"
-                style={{ backgroundColor: STATUS_HEX[s] || "#6b7280" }}
+                style={{ backgroundColor: STATUS_HEX[s] || "var(--color-gray-500)" }}
               />
-              <span className="text-[10px]">{STATUS_LABEL[s] || s}</span>
+              <span className="text-[10px]">{AGENT_STATUS_LABELS[s] || s}</span>
             </span>
           ))}
         </div>
@@ -343,9 +319,9 @@ export default function TaskGraphSection({ projectName, visible }) {
             <span key={s} className="flex items-center gap-1">
               <span
                 className="inline-block w-1.5 h-1.5 rounded-full"
-                style={{ backgroundColor: TASK_STATUS_HEX[s] || "#6b7280" }}
+                style={{ backgroundColor: TASK_STATUS_HEX[s] || "var(--color-gray-500)" }}
               />
-              <span className="text-[10px] text-faint">{TASK_STATUS_LABEL[s] || s}</span>
+              <span className="text-[10px] text-faint">{TASK_STATUS_LABELS[s] || s}</span>
             </span>
           ))}
         </div>
