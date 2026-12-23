@@ -208,16 +208,14 @@ class UsageCount:
 
     def totals(self, jsonl_path: str) -> dict[str, int]:
         with self._lock:
+            number = 0
             try:
-                lines, from_the_start = self._file.new_lines(jsonl_path)
+                for number, line in enumerate(self._file.new_lines(jsonl_path, self._start_over), 1):
+                    self._add(line)
+                self._file.done(number)
             except OSError as e:
                 logger.debug("UsageCount: read failed for %s: %s", jsonl_path, e)
                 return dict.fromkeys(self._cum, 0)
-            if from_the_start:
-                self._start_over()
-            for line in lines:
-                self._add(line)
-            self._file.done(lines)
             return dict(self._cum)
 
     def _add(self, line: bytes):

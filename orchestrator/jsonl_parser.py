@@ -479,21 +479,20 @@ class Transcript:
         self._turns: list[tuple] = []  # of the lines that are done
         self._cards: dict[str, dict] = {}  # the questions in them, still without an answer or not
 
+    def _start_over(self):
+        self._turns.clear()
+        self._cards.clear()
+
     def turns(self, jsonl_path: str) -> list[tuple[str, str, dict | None, str | None, str | None, str | None]]:
         try:
-            lines, from_the_start = self._file.new_lines(jsonl_path)
+            lines = self._file.new_lines(jsonl_path, self._start_over)
+            turns, lines_done, turns_done = _read_turns(
+                (line.decode("utf-8", "replace") for line in lines), self._cards)
+            self._file.done(lines_done)
         except OSError as e:
             logger.warning("Failed to read %s: %s", jsonl_path, e)
             return []
-        if from_the_start:
-            self._turns, self._cards = [], {}
-        turns, lines_done, turns_done = _read_turns(
-            (line.decode("utf-8", "replace") for line in lines), self._cards)
-        self._file.done(lines[:lines_done])
         self._turns += turns[:turns_done]
-        if sum(map(len, lines)) > _TRIM_ABOVE:
-            del lines
-            _give_memory_back()
         # An answer that comes later is written into the card: not into this one.
         return [(role, content, copy.deepcopy(meta) if meta and "interactive" in meta else meta, *rest)
                 for role, content, meta, *rest in _without_repeats(self._turns + turns[turns_done:])]
