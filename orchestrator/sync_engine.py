@@ -190,8 +190,9 @@ def _notify_interactive(ad, agent, new_turns):
 
 def _is_unimported_turn(role: str, kind: str | None) -> bool:
     """True for JSONL turns the import loop intentionally never writes to
-    the DB (currently: slash_signal user turns — CC's /command markers,
-    skipped since 93ca3330 to avoid duplicate "/compact" bubbles).
+    the DB: slash_signal user turns — CC's /command markers, skipped since
+    93ca3330 to avoid duplicate "/compact" bubbles — and turn_signal ones,
+    which only say that a turn has begun.
 
     Every drift audit (sync_full_scan's missing_in_db, the realtime drift
     snapshot in sync_import_new_turns) MUST exclude these turns via this
@@ -200,7 +201,22 @@ def _is_unimported_turn(role: str, kind: str | None) -> bool:
     replaying history through the status-signal accumulator (the
     auto-compact → spurious IDLE incident, 2026-06-03).
     """
-    return role == "user" and kind == "slash_signal"
+    return role == "user" and kind in ("slash_signal", "turn_signal")
+
+
+def _ends_turn(turn) -> bool:
+    return turn[0] == "system" and turn[4] in ("stop_hook", "interrupt", "rate_limit", "api_error")
+
+
+def _begins_turn(turn, interrupted_at: float) -> bool:
+    """True for a prompt that Claude works on. A command ("/…", "!…") is none,
+    and neither is a prompt from before the last use of the interrupt button."""
+    if turn[0] != "user" or turn[4] == "slash_signal":
+        return False
+    if turn[1].startswith(("<bash-input>", "<bash-stdout>", "<bash-stderr>")):
+        return False
+    sent_at = _parse_jsonl_ts(turn[5])
+    return not sent_at or sent_at.timestamp() > interrupted_at
 
 
 def _is_thinking_update(meta) -> bool:
@@ -212,6 +228,12 @@ def _is_thinking_update(meta) -> bool:
 def _is_queued_prompt(meta) -> bool:
     """True for text that the user sent while the agent was working."""
     return isinstance(meta, dict) and bool(meta.get("queued_prompt"))
+
+
+def _is_imported_since_lately(turn) -> bool:
+    """True for turns that the parser did not give in earlier versions. A chat
+    from then has no rows for them, and none are added later."""
+    return _is_queued_prompt(turn[2]) or turn[4] in ("rate_limit", "api_error")
 
 
 def _first_unseen_prompt(turns, end: int, known) -> int:
@@ -231,9 +253,9 @@ def _first_unseen_prompt(turns, end: int, known) -> int:
 def _is_drift_exempt_turn(turn) -> bool:
     """True for parser turns whose absence from the DB is not drift.
 
-    Unimported turns never get rows. Progress updates and queued prompts are
-    imported only when live (see _agent_row_watermark), so history from before
-    the parser emitted them stays absent for good. Both drift audits
+    Unimported turns never get rows. Progress updates, queued prompts and API
+    errors are imported only when live (see _agent_row_watermark), so history
+    from before the parser emitted them stays absent for good. Both drift audits
     (sync_full_scan's missing_in_db and the realtime snapshot) MUST use this
     same predicate — see _is_unimported_turn for why an asymmetry rewinds the
     pointer on every full scan.
@@ -241,7 +263,7 @@ def _is_drift_exempt_turn(turn) -> bool:
     role = turn[0]
     meta = turn[2] if len(turn) > 2 else None
     kind = turn[4] if len(turn) > 4 else None
-    return _is_unimported_turn(role, kind) or _is_thinking_update(meta) or _is_queued_prompt(meta)
+    return _is_unimported_turn(role, kind) or _is_thinking_update(meta) or _is_imported_since_lately(turn)
 
 
 def _naive_utc(dt: datetime | None) -> datetime | None:
@@ -264,8 +286,7 @@ def _belongs_to_hook(ctx: SyncContext, turns) -> bool:
     - The last turn is text. More text would become part of it, but the import
       never goes back to a turn, so the rest would be missing in the chat.
     - A turn ended and the next one already runs: importing the end would set
-      a working agent to IDLE. (That can't be seen for a turn that a task
-      notification started, until its first output.)
+      a working agent to IDLE.
     In the last two cases the agent works, so its next hook is on the way.
     """
     if len(turns) < ctx.last_turn_count:
@@ -281,14 +302,14 @@ def _belongs_to_hook(ctx: SyncContext, turns) -> bool:
     for turn in reversed(turns):
         if turn[3] and turn[3] in known:
             break
-        if not _is_unimported_turn(turn[0], turn[4]):
+        if turn[4] == "turn_signal" or not _is_unimported_turn(turn[0], turn[4]):
             new.append(turn)
-    if not any(turn[0] == "assistant" or turn[4] in ("stop_hook", "interrupt", "rate_limit") for turn in new):
+    if not any(turn[0] == "assistant" or _ends_turn(turn) for turn in new):
         return True
 
     later = []  # turns after the last end of a turn
     for turn in new:
-        if turn[0] == "system" and turn[4] in ("stop_hook", "interrupt", "rate_limit"):
+        if _ends_turn(turn):
             # Claude Code may write an entry of the ended turn after its end.
             # It has the earlier timestamp.
             end = _naive_utc(_parse_jsonl_ts(turn[5]))
@@ -326,8 +347,9 @@ def _infer_status_from_signals(
     saw_user_turn: bool,
     saw_assistant_turn: bool,
     saw_stop_hook: bool,
-    saw_rate_limit: bool,
+    saw_api_error: bool,
     saw_interrupt: bool,
+    saw_next_prompt: bool,
 ) -> str | None:
     """Derive the agent.status transition implied by JSONL signals seen this
     sync cycle. The single writer of EXECUTING/IDLE based on JSONL truth.
@@ -339,14 +361,17 @@ def _infer_status_from_signals(
     against a fresh agent row.
 
     Rules:
-      saw_stop_hook | saw_rate_limit | saw_interrupt → IDLE (only if not
+      saw_stop_hook | saw_api_error | saw_interrupt → IDLE (only if not
         already IDLE; clears generating_msg_id)
+      … and saw_next_prompt, a prompt after the last of them → no change
       saw_user_turn | saw_assistant_turn (and no stop signal) → EXECUTING
         (only if status is IDLE/STARTING — never overrides STOPPED/ERROR)
 
     EXECUTING vs IDLE in the same cycle: a stop signal ends the turn, so
-    IDLE wins over the user/assistant turns of the cycle. The caller leaves
-    out a stop signal that a later prompt follows.
+    IDLE wins over the user/assistant turns of the cycle. If a prompt follows
+    the signal, the status already is what came last: EXECUTING from the
+    UserPromptSubmit hook, or IDLE from the interrupt button. The transcript
+    does not tell which, since an early interrupt leaves no entry.
 
     saw_assistant_turn covers the recovery case where user_prompt hook
     was missed (network/config/restart) but Claude is clearly working
@@ -358,7 +383,9 @@ def _infer_status_from_signals(
     if not agent or agent.status in (AgentStatus.STOPPED, AgentStatus.ERROR):
         return None
 
-    if saw_stop_hook or saw_rate_limit or saw_interrupt:
+    if saw_stop_hook or saw_api_error or saw_interrupt:
+        if saw_next_prompt and agent.status != AgentStatus.STARTING:
+            return None
         if agent.status != AgentStatus.IDLE or agent.generating_msg_id is not None:
             agent.status = AgentStatus.IDLE
             agent.generating_msg_id = None
@@ -951,10 +978,10 @@ async def sync_import_new_turns(ad, ctx: SyncContext, hook: bool = True):
         # Lazily read once per batch, before any of this batch's inserts.
         _update_watermark: datetime | None = None
         _update_watermark_read = False
-        # A queued prompt is history if a later turn has a row already: that
-        # one would not have been imported without it.
+        # A queued prompt or an API error is history if a later turn has a row
+        # already: that one would not have been imported without it.
         _last_known = -1
-        if any(_is_queued_prompt(t[2]) for t in new_turns):
+        if any(map(_is_imported_since_lately, new_turns)):
             _known = {r[0] for r in db.query(Message.jsonl_uuid).filter(
                 Message.agent_id == ctx.agent_id, Message.source == "cli", Message.jsonl_uuid.isnot(None))}
             _last_known = max((i for i, t in enumerate(new_turns) if t[3] in _known), default=-1)
@@ -981,7 +1008,8 @@ async def sync_import_new_turns(ad, ctx: SyncContext, hook: bool = True):
                          ctx.agent_id[:8], seq, role, kind, jsonl_uuid, len(content or ""))
 
             if _is_unimported_turn(role, kind):
-                _slash_commands.append(content)
+                if kind == "slash_signal":
+                    _slash_commands.append(content)
                 _drift_skipped_other_role.append((seq, role))
                 continue
 
@@ -992,7 +1020,7 @@ async def sync_import_new_turns(ad, ctx: SyncContext, hook: bool = True):
                 _replayed_idx.add(i)
                 continue
 
-            if _is_queued_prompt(meta) and i < _last_known:
+            if i < _last_known and _is_imported_since_lately(new_turns[i]):
                 _drift_skipped_other_role.append((seq, role))
                 _replayed_idx.add(i)
                 continue
@@ -1236,30 +1264,33 @@ async def sync_import_new_turns(ad, ctx: SyncContext, hook: bool = True):
         _saw_assistant_turn = False
         _saw_stop_hook = False
         _saw_interrupt = False
-        _saw_rate_limit = False
-        # A prompt after the last stop signal has begun the next turn. Both
-        # come in one batch when the reading takes longer than the sending: a
-        # message sent with an interrupt, and a transcript of 100 MB or more.
+        _saw_api_error = False
+        # A prompt after the last stop signal has begun the next turn. Both are
+        # in one batch when nothing woke the sync in between (an interrupt in
+        # the terminal), or when the sync had no time: another import held the
+        # lock, or a message was sent right after the interrupt.
         _next_turn = False
+        from routers.agents import _last_escape
+        _interrupted_at = _last_escape.get(ctx.agent_id, 0)
         for _i, _t in enumerate(new_turns):
             if _i in _replayed_idx:
                 continue
             _r = _t[0]
             _k = _t[4] if len(_t) > 4 else None
             if _r == "user":
-                if _k != "slash_signal":
+                if _begins_turn(_t, _interrupted_at):
                     _saw_user_turn = _next_turn = True
             elif _r == "assistant":
                 _saw_assistant_turn = True
             elif _r == "system":
-                if _k in ("stop_hook", "interrupt", "rate_limit"):
+                if _ends_turn(_t):
                     _next_turn = False
                 if _k == "stop_hook":
                     _saw_stop_hook = True
                 elif _k == "interrupt":
                     _saw_interrupt = True
-                elif _k == "rate_limit":
-                    _saw_rate_limit = True
+                elif _k in ("rate_limit", "api_error"):
+                    _saw_api_error = True
 
         # Status inference from accumulated signals — sync_engine is the
         # truth writer for EXECUTING/IDLE.
@@ -1267,9 +1298,10 @@ async def sync_import_new_turns(ad, ctx: SyncContext, hook: bool = True):
             db, ctx,
             saw_user_turn=_saw_user_turn,
             saw_assistant_turn=_saw_assistant_turn,
-            saw_stop_hook=_saw_stop_hook and not _next_turn,
-            saw_rate_limit=_saw_rate_limit and not _next_turn,
-            saw_interrupt=_saw_interrupt and not _next_turn,
+            saw_stop_hook=_saw_stop_hook,
+            saw_api_error=_saw_api_error,
+            saw_interrupt=_saw_interrupt,
+            saw_next_prompt=_next_turn,
         )
         if _inferred_status:
             from websocket import emit_agent_update as _emit_agent_update
@@ -1283,23 +1315,23 @@ async def sync_import_new_turns(ad, ctx: SyncContext, hook: bool = True):
         # avoid a self-deadlock: the loop holds uncommitted SAVEPOINTs on one
         # connection, and whatever opens a second one to write — same async
         # task, SQLite single-writer lock — waits 5s and crashes.
-        if (_saw_stop_hook or _saw_interrupt or _saw_rate_limit) and not _next_turn:
+        if (_saw_stop_hook or _saw_interrupt or _saw_api_error) and not _next_turn:
             ad._stop_generating(ctx.agent_id)
 
-        # Rate limit detected: transition to IDLE but do NOT dispatch queued
-        # messages — the agent cannot process them while rate-limited.  The
+        # Rate limit or another API error: transition to IDLE but do NOT dispatch
+        # queued messages — the API would refuse them, too.  The
         # /rate-limit-options menu Claude Code shows is left for the user to
         # dismiss manually (auto-dismiss removed for thread-safety).
-        if _saw_rate_limit:
+        if _saw_api_error:
             logger.info(
-                "sync: rate_limit detected for agent %s — "
+                "sync: rate limit or API error detected for agent %s — "
                 "transitioning to IDLE (no dispatch)",
                 ctx.agent_id[:8],
             )
 
         # Interrupt detected in JSONL: dispatch PENDING messages.
         if _saw_interrupt:
-            if not _saw_rate_limit:
+            if not _saw_api_error:
                 asyncio.ensure_future(ad.dispatch_pending_message(ctx.agent_id, delay=0))
             # Dismiss any unanswered interactive cards — the interrupt killed
             # the tool_use before a tool_result could be written, so the
@@ -1384,7 +1416,7 @@ async def sync_import_new_turns(ad, ctx: SyncContext, hook: bool = True):
             _sc.mark_completed(ctx.agent_id)
             # dispatch pending (no delay — response already imported above)
             # Skip dispatch if rate-limited — agent can't process messages
-            if not _saw_rate_limit:
+            if not _saw_api_error:
                 asyncio.ensure_future(
                     ad.dispatch_pending_message(ctx.agent_id, delay=0)
                 )
@@ -1473,7 +1505,7 @@ async def sync_full_scan(ad, ctx: SyncContext, reason: str = "startup"):
 
     logger.info("Full scan for agent %s (reason=%s)", ctx.agent_id, reason)
 
-    turns = await asyncio.to_thread(_parse_session_turns, ctx.jsonl_path, max_bytes=MAX_AUDIT_FILE_SIZE)
+    turns = await asyncio.to_thread(_parse_session_turns, ctx.jsonl_path, max_bytes=MAX_AUDIT_FILE_SIZE, signals=True)
     try:
         current_size = os.path.getsize(ctx.jsonl_path)
     except OSError as e:
