@@ -2576,6 +2576,8 @@ function AgentChat({ id, embedded, onClose, onNavigateAgent }) {
     () => [...sentMessages, ...preSentMessages],
     [sentMessages, preSentMessages],
   );
+  // Some arrived although their answer didn't.
+  useLayoutEffect(() => dropUndelivered(id, messages), [id, messages]);
   // Composer-based edit of a queued/scheduled message: {id, content} while
   // active. The bubble gets a highlight ring and ChatInput swaps into edit
   // mode (the old inline-bubble textarea was covered by the mobile keyboard).
@@ -4045,10 +4047,11 @@ function AgentChat({ id, embedded, onClose, onNavigateAgent }) {
   };
 
   // Send message — backend decides tmux-immediate (QUEUED) vs PENDING
-  const handleSend = async (content) => {
+  const handleSend = async (content, undelivered) => {
     activeToolRef.current = (null);
     toolStartTimeRef.current = (null);
-    if (await deliver(id, content, () => sendMessage(id, content))) refreshMessages();
+    const send = (messageId) => sendMessage(id, content, { id: messageId });
+    if (await deliver(id, content, send, undelivered)) refreshMessages();
   };
 
   // Send later (queued with scheduled_at)
@@ -4108,11 +4111,6 @@ function AgentChat({ id, embedded, onClose, onNavigateAgent }) {
     if (content === original || await handleUpdateMessage(msgId, { content })) endEdit(msgId);
   };
   const handleCancelMessageEdit = () => setEditingMessage(null);
-
-  const handleRetryFailed = (msg) => {
-    dropUndelivered(id, msg.id);
-    handleSend(msg.content);
-  };
 
   // Send a scheduled message immediately — pre-sent transition (still
   // pre-sent, just status changes). Refresh pre-sent for canonical state.
@@ -4895,11 +4893,11 @@ function AgentChat({ id, embedded, onClose, onNavigateAgent }) {
                         </div>
                         <div className="flex gap-2 mt-1 mr-1">
                           <button
-                            onClick={() => handleRetryFailed(msg)}
+                            onClick={() => handleSend(msg.content, msg)}
                             className="text-xs text-accent hover:opacity-80 transition-colors"
                           >Retry</button>
                           <button
-                            onClick={() => dropUndelivered(id, msg.id)}
+                            onClick={() => dropUndelivered(id, [msg])}
                             className="text-xs text-dim hover:text-body transition-colors"
                           >Dismiss</button>
                         </div>

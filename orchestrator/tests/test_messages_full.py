@@ -93,6 +93,27 @@ async def test_send_message_to_idle_agent(client, db_engine):
 
 
 @pytest.mark.anyio
+async def test_a_message_sent_again_with_its_id_is_the_same_one(client, db_engine):
+    """The answer to the first request was lost, so the browser sends it again,
+    maybe only after the agent got it."""
+    db = _make_session(db_engine)
+    _seed_agent(db, agent_id="twic11112222")
+    _seed_agent(db, agent_id="othr11112222")
+    for _ in range(2):
+        assert await _queue(client, "twic11112222", "deploy", id="0123456789ab") == "0123456789ab"
+    assert list(await _waiting(client, "twic11112222")) == ["0123456789ab"]
+
+    db.add(Message(id="ba9876543210", agent_id="twic11112222", role=MessageRole.USER, content="deploy",
+                   status=MessageStatus.COMPLETED))
+    db.commit()
+    assert await _queue(client, "twic11112222", "deploy", id="ba9876543210") == "ba9876543210"
+    assert list(await _waiting(client, "twic11112222")) == ["0123456789ab"]
+
+    resp = await client.post("/api/agents/twic11112222/messages", json={"content": "x", "id": "../../etc"})
+    assert resp.status_code == 422
+
+
+@pytest.mark.anyio
 async def test_send_message_to_stopped_agent(client, db_engine):
     """POST to a STOPPED agent returns 400."""
     db = _make_session(db_engine)

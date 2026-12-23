@@ -327,6 +327,8 @@ class MessageSearchResponse(BaseModel):
 
 class SendMessage(BaseModel):
     content: str = Field(..., min_length=1)
+    # Chosen by the client, so that sending again after a lost answer is safe.
+    id: str | None = Field(None, pattern=r"^[0-9a-f]{12}$")
     scheduled_at: str | None = None  # ISO datetime string for scheduled send
 
 

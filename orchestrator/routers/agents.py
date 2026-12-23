@@ -2959,10 +2959,15 @@ async def send_agent_message(
     the pre-sent entry to sent).
     """
     import slash_commands
+    from display_writer import pre_sent_create, pre_sent_get
     if slash_commands.is_slash_command(body.content) and not slash_commands.is_allowed(body.content):
         raise HTTPException(status_code=400, detail=slash_commands.rejection_message(body.content))
 
     agent = get_agent_or_404(db, agent_id)
+    if body.id and (entry := pre_sent_get(agent_id, body.id)):
+        return _synthetic_message_out(agent_id, entry)
+    if body.id and (message := db.query(Message).filter_by(id=body.id, agent_id=agent_id).first()):
+        return message
     if agent.status == AgentStatus.STOPPED:
         raise HTTPException(status_code=400, detail="Agent is stopped")
 
@@ -3010,7 +3015,7 @@ async def send_agent_message(
         raise HTTPException(status_code=400, detail="Project not found")
 
     status = "scheduled" if scheduled_at else "queued"
-    msg_id = _allocate_message_id()
+    msg_id = body.id or _allocate_message_id()
 
     ad = getattr(request.app.state, "agent_dispatcher", None)
     if ad:
@@ -3038,7 +3043,6 @@ async def send_agent_message(
         }
 
     # Write the pre-sent entry + emit WS + kick dispatcher.
-    from display_writer import pre_sent_create
     from websocket import emit_pre_sent_created
     pre_sent_create(agent.id, entry)
     asyncio.ensure_future(emit_pre_sent_created(agent.id, entry["id"]))

@@ -804,10 +804,11 @@ export const fetchDisplayPreSent = (agentId) =>
   request(`/api/agents/${agentId}/display/pre-sent`);
 export const wakeSync = (agentId) =>
   request(`/api/agents/${agentId}/wake-sync`, { method: "POST" });
-export const sendMessage = (agentId, content, { scheduled_at = null } = {}) =>
+/** With an `id` (12 hex digits), sending the same message again doesn't double it. */
+export const sendMessage = (agentId, content, { scheduled_at = null, id = null } = {}) =>
   request(`/api/agents/${agentId}/messages`, {
     method: "POST",
-    body: JSON.stringify({ content, scheduled_at }),
+    body: JSON.stringify({ content, scheduled_at, id }),
   });
 export const markAgentRead = (agentId) =>
   request(`/api/agents/${agentId}/read`, { method: "PUT" });
