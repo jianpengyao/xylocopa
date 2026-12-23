@@ -4521,13 +4521,7 @@ Here are the day's conversations (with timestamps):
                 from display_writer import flush_agent as _cli_end_flush
                 _cli_end_flush(agent.id)
 
-                from notify import notify
-                _in_use = self._is_agent_in_use(agent_id, agent.tmux_pane if agent else None)
-                _tc_decision = notify("message", agent_id,
-                       f"\u2705 {ctx.agent_name or agent_id[:8]}",
-                       "CLI session ended — sync complete",
-                       f"/agents/{agent_id}",
-                       in_use=_in_use)
+                _tc_decision = self._send_agent_notification(agent, "CLI session ended — sync complete")
                 self._emit({"type": "notification_debug",
                             "agent_id": agent_id,
                             "decision": _tc_decision,
