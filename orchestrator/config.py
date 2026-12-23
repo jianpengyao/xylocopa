@@ -49,26 +49,28 @@ DEFAULT_CLAUDE_MODEL = "claude-opus-5-6"
 CC_MODEL = os.getenv("CC_MODEL", DEFAULT_CLAUDE_MODEL)
 
 # Model for internal claude -p summarization jobs (agent insights, retry
-# summaries, PROGRESS.md summaries, insight dedup). Opus by explicit user
-# preference (2026-09-01): summary quality over sonnet's small per-job
-# saving. Keep an EXPLICIT model id here — never the bare "sonnet"/"opus"
-# CLI alias: aliases resolve through the inherited ANTHROPIC_DEFAULT_*_MODEL
-# env vars, which once mis-resolved to a 1M-context variant and failed
-# insight generation with "Usage credits required for 1M context".
-SUMMARY_MODEL = os.getenv("SUMMARY_MODEL", "claude-opus-5")
+# summaries, PROGRESS.md summaries, insight dedup) and the digests of the
+# attention assistant. Opus by explicit user preference (2026-09-01): summary
+# quality over sonnet's small per-job saving. Keep an EXPLICIT model id here —
+# never the bare "sonnet"/"opus" CLI alias: aliases resolve through the
+# inherited ANTHROPIC_DEFAULT_*_MODEL env vars, which once mis-resolved to a
+# 1M-context variant and failed insight generation with "Usage credits
+# required for 1M context".
+SUMMARY_MODEL = os.getenv("SUMMARY_MODEL", "claude-opus-5-6")
 
 # Attention assistant's interactive turns (bubble chat + compile) — its own
 # knob because the user is watching a spinner here, unlike the background
-# digest jobs (run_prompt action) which stay on SUMMARY_MODEL. Sonnet 5 by
-# MEASUREMENT, not tier intuition: on the real chat prompt (9KB, registry +
-# context) sonnet-5 ran 4.1s/5.2s vs haiku-4.5's 11.0s/23.6s — the newer
-# serving stack beats the smaller model, and haiku pads output with
-# markdown fences. Re-benchmark before "downgrading for speed" again.
-ATTENTION_MODEL = os.getenv("ATTENTION_MODEL", "claude-sonnet-5")
+# digest jobs (run_prompt action) which stay on SUMMARY_MODEL. By MEASUREMENT,
+# not tier intuition: on two real chat and two compile prompts (2026-12-23,
+# low effort, one run each) sonnet-5-6 took 2.8s on average, haiku-5-5 2.9s
+# and sonnet-5 3.2s, so speed doesn't decide. sonnet-5 answered a Chinese
+# request with an English job. haiku-5-5 costs a twentieth. Re-benchmark
+# before changing it "for speed".
+ATTENTION_MODEL = os.getenv("ATTENTION_MODEL", "claude-sonnet-5-6")
 
 # One-off orb character designs (user-invoked, quality over latency) —
 # a strong model per explicit request; the fable id also works here.
-ATTENTION_CHARGEN_MODEL = os.getenv("ATTENTION_CHARGEN_MODEL", "claude-opus-5")
+ATTENTION_CHARGEN_MODEL = os.getenv("ATTENTION_CHARGEN_MODEL", "claude-opus-5-6")
 
 # Asked instead when one of the models above can't be used, for example because
 # the account has no access to it yet. Claude Code 2.1.152 or newer does that.
