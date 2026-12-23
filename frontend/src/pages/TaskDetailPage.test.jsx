@@ -1,8 +1,9 @@
+import { useEffect } from "react";
 import { describe, it, expect, vi, beforeEach, afterEach } from "vitest";
 import { act, fireEvent, render, screen } from "@testing-library/react";
-import { MemoryRouter, Route, Routes } from "react-router-dom";
+import { MemoryRouter, Route, Routes, useNavigate } from "react-router-dom";
 import { ToastProvider } from "../contexts/ToastContext";
-import { fetchTaskV2, updateTaskV2 } from "../lib/api";
+import { dispatchTask, fetchTaskV2, updateTaskV2 } from "../lib/api";
 import { POLL_INTERVAL } from "../lib/constants";
 import { taskBriefCache, taskDetailCache } from "../lib/detailCache";
 import FloatingTaskCard from "../components/FloatingTaskCard";
@@ -25,13 +26,20 @@ vi.mock("../hooks/useWebSocket", () => ({
 
 let task; // on the server
 
+let navigate;
+function Navigator() {
+  const go = useNavigate();
+  useEffect(() => { navigate = go; }, [go]);
+  return null;
+}
+
 async function show(element) {
   // Each visit is a new page load.
-  taskDetailCache.invalidate("T1");
-  taskBriefCache.invalidate("T1");
+  taskDetailCache.clear();
+  taskBriefCache.clear();
   const view = render(
     <MemoryRouter initialEntries={["/tasks/T1"]}>
-      <ToastProvider><Routes><Route path="/tasks/:id" element={element} /></Routes></ToastProvider>
+      <ToastProvider><Navigator /><Routes><Route path="/tasks/:id" element={element} /></Routes></ToastProvider>
     </MemoryRouter>,
   );
   await act(async () => {});
@@ -55,6 +63,7 @@ beforeEach(() => {
   };
   fetchTaskV2.mockReset().mockImplementation(async () => task);
   updateTaskV2.mockReset().mockImplementation(async (id, data) => (task = { ...task, ...data }));
+  dispatchTask.mockReset().mockResolvedValue({});
   vi.stubGlobal("confirm", vi.fn(() => true));
 });
 afterEach(() => { vi.unstubAllGlobals(); vi.useRealTimers(); });
@@ -153,6 +162,18 @@ describe("TaskDetailPage", () => {
     expect(task).toMatchObject({ title: "Login page", description: "newer text of an agent" });
   });
 
+  it("doesn't start the task without the text that was just typed", async () => {
+    const started = [];
+    dispatchTask.mockImplementation(async () => { started.push(task.description); });
+    await showPage();
+    await edit();
+    await type(description(), "new text");
+    const start = screen.getByRole("button", { name: "Dispatch" });
+    await click(start);
+    if (!started.length) { await save(); await click(start); }
+    expect(started).toEqual(["new text"]);
+  });
+
   it("forgets the text when the user cancels", async () => {
     const first = await showPage();
     await edit();
@@ -162,6 +183,57 @@ describe("TaskDetailPage", () => {
     await showPage();
     expect(screen.queryByText("Title")).toBeNull();
     expect(screen.getByText("old text")).toBeInTheDocument();
+  });
+});
+
+describe("a task that opens in the place of another one", () => {
+  // As with a tap on the notification of a reminder while a task is open.
+  let other;
+  const openOther = () => act(async () => navigate("/tasks/T2"));
+  beforeEach(() => {
+    other = { ...task, id: "T2", title: "Backup", description: "the other text" };
+    fetchTaskV2.mockImplementation(async (id) => (id === "T2" ? other : task));
+  });
+
+  it("shows nothing of the first one while it loads, and starts nothing in its name", async () => {
+    await showPage();
+    fetchTaskV2.mockImplementation(() => new Promise(() => {})); // no answer
+    await openOther();
+    const start = screen.queryByRole("button", { name: "Dispatch" });
+    if (start) await click(start);
+    expect(dispatchTask).not.toHaveBeenCalled();
+    expect(screen.queryByText("old text")).toBeNull();
+  });
+
+  it("says why if it can't be loaded", async () => {
+    await showPage();
+    fetchTaskV2.mockRejectedValue(new Error("Failed to fetch"));
+    await openOther();
+    expect(screen.queryByText("old text")).toBeNull();
+    expect(screen.getByText("Failed to fetch")).toBeInTheDocument();
+  });
+
+  it("doesn't take over the open editor, and the first one gets it back", async () => {
+    await showPage();
+    await edit();
+    await type(description(), "my text");
+    await openOther();
+    expect(screen.queryByText("Title")).toBeNull();
+    expect(screen.getByText("the other text")).toBeInTheDocument();
+    await act(async () => navigate("/tasks/T1"));
+    expect(description()).toHaveValue("my text");
+  });
+
+  it("isn't replaced by a late answer for the first one", async () => {
+    vi.useFakeTimers();
+    await showPage();
+    let answer;
+    fetchTaskV2.mockImplementationOnce(() => new Promise((resolve) => { answer = () => resolve(task); }));
+    await act(async () => vi.advanceTimersByTime(POLL_INTERVAL));
+    await openOther();
+    expect(screen.getByRole("heading", { level: 1 })).toHaveTextContent("Backup");
+    await act(async () => answer());
+    expect(screen.getByRole("heading", { level: 1 })).toHaveTextContent("Backup");
   });
 });
 
