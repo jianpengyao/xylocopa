@@ -323,8 +323,8 @@ def _write_mcp_config(project_path: str):
 
     def change(config: dict):
         before = config.get("mcpServers") or {}
-        servers = {name: server for name, server in before.items() if not is_former_server(name, server)}
-        config["mcpServers"] = servers = {**servers, brand.NOW.slug: own_server()}
+        others = {name: server for name, server in before.items() if not is_former_server(name, server)}
+        config["mcpServers"] = servers = {**others, brand.NOW.slug: own_server()}
         return servers != before
 
     update_json(os.path.join(project_path, ".mcp.json"), change)

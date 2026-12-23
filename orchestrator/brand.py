@@ -4,7 +4,7 @@ Old chats, logins and files still have the former names. Code that has to
 understand them takes them from here (ALL, PREVIOUS) and spells none of them out.
 Settings such as XY_ALLOWED_HOSTS stand in the code as they do in .env.
 
-Only the standard library here: the hooks run on the python3 of the agent.
+Only the standard library here: the git hook pre-push runs on any python3.
 """
 
 import json
@@ -23,7 +23,6 @@ class Brand:
         self.projects_folder = f"{slug}-projects"
         self.internal_project = data.get("internal_project", f".{slug}-internal")
         self.git_email = f"{slug}@localhost"
-        self.prompt_marker = f"<!-- {slug}-prompt"
         short = data["short"]
         self.prefix = f"{short}-"  # of agents' tmux sessions, and of files in /tmp
         self.session_token = f"{short}s_"
@@ -50,5 +49,7 @@ PORTS = _data["ports"]  # defaults: page, backend, remote
 # {"root": its folder}. Its tmux sessions and its MCP server are ours from then
 # on. Until then it may still be running, and nothing of it is touched.
 _MOVED = "data/moved-from.json"
-FORMER_ROOT = _read(_MOVED)["root"] if os.path.exists(os.path.join(ROOT, _MOVED)) else None
-OWN = [NOW, PREVIOUS[0]] if FORMER_ROOT else [NOW]
+OWN, OWN_ROOTS = [NOW], [ROOT]
+if os.path.exists(os.path.join(ROOT, _MOVED)):
+    OWN.append(PREVIOUS[0])
+    OWN_ROOTS.append(_read(_MOVED)["root"])

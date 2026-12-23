@@ -48,8 +48,6 @@ from project_scaffolder import link_out_of_project
 
 logger = logging.getLogger("orchestrator.project_programs")
 
-# Our own folder, and the one of the installation whose data was moved here.
-OWN_ROOTS = [root for root in (brand.ROOT, brand.FORMER_ROOT) if root]
 _SERVER = "orchestrator/mcp_server.py"
 
 # The file in a project that Xylocopa puts its hooks in.
@@ -248,7 +246,7 @@ class _Scan:
 
     def is_own_server(self, server) -> bool:
         """The entry that _write_mcp_config adds, or the one in our own repository."""
-        own = [own_server(root) for root in OWN_ROOTS]
+        own = [own_server(root) for root in brand.OWN_ROOTS]
         if is_own_repository(self.project_path):
             own.append(own_server(""))
         return server in own
@@ -341,7 +339,7 @@ class _FrontMatterLoader(yaml.BaseLoader):
 
 
 def is_own_repository(path: str) -> bool:
-    return os.path.realpath(path) in [os.path.realpath(root) for root in OWN_ROOTS]
+    return os.path.realpath(path) in [os.path.realpath(root) for root in brand.OWN_ROOTS]
 
 
 def own_server(root: str = brand.ROOT) -> dict:
@@ -355,7 +353,7 @@ def is_former_server(name: str, server) -> bool:
     if name not in [b.slug for b in brand.PREVIOUS] or not isinstance(server, dict):
         return False
     path = next((str(arg) for arg in server.get("args") or [] if str(arg).endswith("/" + _SERVER)), None)
-    return path is not None and (path in [os.path.join(root, _SERVER) for root in OWN_ROOTS] or not os.path.exists(path))
+    return path is not None and (path in [os.path.join(root, _SERVER) for root in brand.OWN_ROOTS] or not os.path.exists(path))
 
 
 def _what_runs(entry) -> str:
@@ -382,7 +380,7 @@ def _is_own_hook(hook) -> bool:
         return not hook
     if hook.get("type") == "http":
         return bool(re.fullmatch(rf"http://localhost:{PORT}/api/hooks/[\w-]+", str(hook.get("url"))))
-    scripts = [os.path.join(root, "orchestrator", "hooks", "pretooluse-safety.py") for root in OWN_ROOTS]
+    scripts = [os.path.join(root, "orchestrator", "hooks", "pretooluse-safety.py") for root in brand.OWN_ROOTS]
     command = str(hook.get("command")).removesuffix(HOOK_ARGUMENTS)
     return hook.get("type") == "command" and os.path.normpath(command) in scripts
 
