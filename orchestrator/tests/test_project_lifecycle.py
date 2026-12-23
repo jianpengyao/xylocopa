@@ -1,5 +1,7 @@
 """Adding, renaming, scanning and deleting projects, with real folders and repositories."""
 
+import errno
+import os
 import subprocess
 
 import pytest
@@ -193,3 +195,41 @@ async def test_older_folder_in_the_trash_is_kept(client, home, register):
     trash = home / "projects" / ".trash"
     assert [(trash / name / "notes.txt").read_text() for name in listed] == ["first", "second", "third"]
     assert "app-3" in r.json()["detail"]
+
+
+# ---- registry.yaml ----
+
+@pytest.mark.parametrize("text", ["", "# no projects yet\n", "projects:\n"])
+def test_start_with_an_empty_registry(home, db_session, text):
+    from main import load_registry
+    (home / "config" / "registry.yaml").write_text(text)
+    load_registry(db_session)
+    assert db_session.query(Project).count() == 0
+
+
+@pytest.mark.anyio
+@pytest.mark.parametrize("change", [
+    lambda client: client.post("/api/projects", json={"name": "new"}),
+    lambda client: client.put("/api/projects/app/rename", json={"new_name": "new"}),
+    lambda client: client.post("/api/projects/app/archive"),
+], ids=["create", "rename", "archive"])
+async def test_registry_survives_a_failed_write(client, home, register, monkeypatch, change):
+    register("app")
+    registry = home / "config" / "registry.yaml"
+    registry.write_text("projects:\n- name: app\n  default_model: claude-opus-5-6\n")
+    before = registry.read_text()
+
+    real_open = open
+
+    def open_on_full_disk(file, mode="r", *args, **kwargs):
+        opened = real_open(file, mode, *args, **kwargs)
+        if "w" in mode and "registry.yaml" in str(file):
+            opened.close()  # emptied, and nothing can be written
+            raise OSError(errno.ENOSPC, "No space left on device")
+        return opened
+
+    monkeypatch.setattr("builtins.open", open_on_full_disk)
+    with pytest.raises(OSError):
+        await change(client)
+    assert registry.read_text() == before
+    assert os.listdir(home / "config") == ["registry.yaml"]

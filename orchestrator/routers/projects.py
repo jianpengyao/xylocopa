@@ -13,7 +13,6 @@ import time as _time
 from concurrent.futures import ThreadPoolExecutor
 from datetime import datetime, timezone
 
-import yaml
 from pydantic import BaseModel
 from fastapi import APIRouter, Depends, HTTPException, Query, Request
 from sqlalchemy import case, func, update, text
@@ -27,6 +26,7 @@ from models import (
 )
 from agent_dispatcher import ACTIVE_STATUSES, TERMINAL_STATUSES
 from project_scaffolder import link_out_of_project
+from registry import read_registry, write_registry
 from schemas import (
     AgentBrief, AgentInsightSuggestionOut, AgentOut, MessageOut,
     ProgramsAllow, ProjectCreate, ProjectOut, ProjectRename, ProjectWithStats,
@@ -191,17 +191,16 @@ def _validate_folder_name(name: str) -> None:
         raise HTTPException(status_code=400, detail=f"'{name}' is a reserved name")
 
 
+def _registry_path() -> str:
+    return os.path.join(PROJECT_CONFIGS_PATH, "registry.yaml")
+
+
 def _remove_from_registry(name: str):
     """Remove a project entry from registry.yaml."""
-    registry_path = os.path.join(PROJECT_CONFIGS_PATH, "registry.yaml")
-    if not os.path.exists(registry_path):
-        return
-    with open(registry_path) as f:
-        data = yaml.safe_load(f) or {}
-    projects = data.get("projects") or []
-    data["projects"] = [p for p in projects if p.get("name") != name]
-    with open(registry_path, "w") as f:
-        yaml.dump(data, f, default_flow_style=False)
+    data = read_registry(_registry_path())
+    kept = [p for p in data["projects"] if p.get("name") != name]
+    if kept != data["projects"]:
+        write_registry(_registry_path(), {**data, "projects": kept})
 
 
 def _check_no_active_agents(name: str, db: Session):
@@ -1695,22 +1694,14 @@ async def create_project(body: ProjectCreate, request: Request, db: Session = De
     migrate_session_dirs(proj.path)
 
     # Append to registry.yaml
-    registry_path = os.path.join(PROJECT_CONFIGS_PATH, "registry.yaml")
-    if os.path.exists(registry_path):
-        with open(registry_path) as f:
-            data = yaml.safe_load(f) or {}
-    else:
-        data = {}
-    if "projects" not in data or data["projects"] is None:
-        data["projects"] = []
+    data = read_registry(_registry_path())
     entry = {"name": body.name, "path": os.path.join(projects_dir, body.name)}
     if body.git_url:
         entry["git_remote"] = body.git_url
     if body.description:
         entry["description"] = body.description
     data["projects"].append(entry)
-    with open(registry_path, "w") as f:
-        yaml.dump(data, f, default_flow_style=False)
+    write_registry(_registry_path(), data)
 
     # Auto-generate CLAUDE.md / PROGRESS.md if missing
     from project_scaffolder import scaffold_project
@@ -1813,20 +1804,15 @@ async def rename_project(name: str, body: ProjectRename, request: Request, db: S
     db.commit()
 
     # --- Registry.yaml ---
-    registry_path = os.path.join(PROJECT_CONFIGS_PATH, "registry.yaml")
-    if os.path.exists(registry_path):
-        with open(registry_path) as f:
-            data = yaml.safe_load(f) or {}
-        projects_list = data.get("projects") or []
-        for entry in projects_list:
-            if entry.get("name") == name:
-                entry["name"] = new_name
-                # Update path in registry if it contained old name
-                if entry.get("path", "").endswith(f"/{name}"):
-                    entry["path"] = entry["path"].rsplit("/", 1)[0] + f"/{new_name}"
-                break
-        with open(registry_path, "w") as f:
-            yaml.dump(data, f, default_flow_style=False)
+    data = read_registry(_registry_path())
+    for entry in data["projects"]:
+        if entry.get("name") == name:
+            entry["name"] = new_name
+            # Update path in registry if it contained old name
+            if entry.get("path", "").endswith(f"/{name}"):
+                entry["path"] = entry["path"].rsplit("/", 1)[0] + f"/{new_name}"
+            write_registry(_registry_path(), data)
+            break
 
     # --- Migrate Claude session directory and session cache ---
     # When the project path changes, the encoded directory name changes too.

@@ -13,7 +13,6 @@ from logging.handlers import RotatingFileHandler
 os.environ.pop("CLAUDECODE", None)
 os.environ.pop("CLAUDE_CODE_ENTRYPOINT", None)
 
-import yaml
 from fastapi import FastAPI, Request
 from fastapi.middleware.cors import CORSMiddleware
 from fastapi.middleware.gzip import GZipMiddleware
@@ -28,6 +27,7 @@ from models import Agent, Project, Task, TaskStatus, AgentStatus
 from auth import (auth_disabled, auth_error_response, get_password_hash, normalize_ip,
                   sync_disable_auth_from_env_file)
 import auth_store
+from registry import read_registry
 from request_guard import RequestGuardMiddleware
 
 setup_logging()
@@ -68,10 +68,7 @@ def load_registry(db: Session):
         logger.warning("registry.yaml not found at %s", registry_path)
         return
 
-    with open(registry_path) as f:
-        data = yaml.safe_load(f)
-
-    projects = data.get("projects") or []
+    projects = read_registry(registry_path)["projects"]
     if not projects:
         logger.info("No projects in registry.yaml")
         return

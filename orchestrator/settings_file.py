@@ -27,7 +27,7 @@ def update_json(path: str, change: Callable[[dict], object], attempts: int = 1) 
                     mode = os.fstat(f.fileno()).st_mode & 0o777
             if not change(data):
                 return False
-            _replace(path, json.dumps(data, indent=2) + "\n", mode)
+            replace_file(path, json.dumps(data, indent=2) + "\n", mode)
             logger.info("Updated %s", path)
             return True
         except (ValueError, TypeError, AttributeError, OSError) as e:
@@ -37,7 +37,8 @@ def update_json(path: str, change: Callable[[dict], object], attempts: int = 1) 
     return False
 
 
-def _replace(path: str, content: str, mode: int | None):
+def replace_file(path: str, content: str, mode: int | None = None):
+    """Write a new file and put it in place of the old one, which stays if that fails."""
     os.makedirs(os.path.dirname(path), exist_ok=True)
     temp = f"{path}.{os.getpid()}-{threading.get_ident()}.tmp"
     try:
