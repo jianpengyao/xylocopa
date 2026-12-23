@@ -143,28 +143,18 @@ def _scan_mcp_servers(project_path: str) -> tuple[int, list[dict]]:
     that requires spawning subprocesses. Phase 2.5 can replace these
     estimates with live introspection.
     """
-    mcp_json = os.path.join(project_path, ".mcp.json")
-    if not os.path.isfile(mcp_json):
-        return 0, []
-    text = _read_text(mcp_json)
-    if not text:
-        return 0, []
     try:
-        config = json.loads(text)
+        config = json.loads(_read_text(os.path.join(project_path, ".mcp.json")) or "{}")
     except json.JSONDecodeError:
         return 0, []
-    servers = config.get("mcpServers", {}) or {}
-    breakdown = []
-    total = 0
-    for server_name in sorted(servers.keys()):
-        toks = MCP_SERVER_ESTIMATES.get(server_name, MCP_DEFAULT_ESTIMATE)
-        breakdown.append({
-            "name": server_name,
-            "tokens": toks,
-            "estimated": True,
-        })
-        total += toks
-    return total, breakdown
+    servers = config.get("mcpServers") if isinstance(config, dict) else None
+    if not isinstance(servers, dict):
+        return 0, []
+    breakdown = [
+        {"name": name, "tokens": MCP_SERVER_ESTIMATES.get(name, MCP_DEFAULT_ESTIMATE), "estimated": True}
+        for name in sorted(servers)
+    ]
+    return sum(server["tokens"] for server in breakdown), breakdown
 
 
 # ---------------------------------------------------------------------------

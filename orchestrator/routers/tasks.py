@@ -21,7 +21,7 @@ from schemas import AttemptAgentOut, MessageOut, TaskCancelOut, TaskCreate, Task
 from task_state_machine import can_transition, InvalidTransitionError
 from task_state import TaskStateMachine
 from websocket import emit_task_update, emit_agent_update, emit_agent_created
-from task_service import build_task
+from task_service import build_task, next_attempt
 from route_helpers import (
     can_have_worktree, check_project_capacity, claude_command, create_tmux_claude_session,
     generate_worktree_name_local, get_task_or_404, graceful_kill_tmux_agent, resolve_project_path,
@@ -854,20 +854,10 @@ async def dispatch_task_v2(task_id: str, request: Request, db: Session = Depends
     # Enforce per-project capacity
     check_project_capacity(db, task.project_name)
 
-    # Redo: the next attempt gets the summary of the last one
-    changes = {}
-    if task.status in (TaskStatus.FAILED, TaskStatus.TIMEOUT):
-        changes = {
-            "attempt_number": task.attempt_number + 1,
-            "retry_context": task.agent_summary or task.retry_context,
-            "agent_summary": None,
-            "completed_at": None,
-        }
-
     ad = getattr(request.app.state, "agent_dispatcher", None)
 
     # All tasks dispatch via tmux
-    agent_id = await _dispatch_task_tmux(db, task, proj, ad, **changes)
+    agent_id = await _dispatch_task_tmux(db, task, proj, ad, **next_attempt(task))
     if not agent_id:
         raise HTTPException(409, "Task status changed concurrently")
     asyncio.ensure_future(emit_task_update(

@@ -103,6 +103,15 @@ def _get_db() -> sqlite3.Connection | None:
     return conn
 
 
+def _available_projects(names) -> str:
+    """The projects an agent can name: not the hidden ones of Xylocopa itself."""
+    return f"Available: {', '.join(sorted(n for n in names if not n.startswith('.')))}"
+
+
+def _project_not_found(name: str, names) -> str:
+    return f"Project `{name}` not found.\n{_available_projects(names)}"
+
+
 # ---------------------------------------------------------------------------
 # MCP Server
 # ---------------------------------------------------------------------------
@@ -304,6 +313,7 @@ def session_read(session_id: str, max_turns: int = 50) -> str:
     if row is None:
         return f"No agent found matching: {session_id}"
 
+    max_turns = max(max_turns, 1)
     agent_name = row["name"]
     agent_id = row["id"]
     project_name = row["project"]
@@ -348,7 +358,9 @@ def _read_from_display(
         except json.JSONDecodeError:
             continue
         msg_id = obj.get("id")
-        if msg_id:
+        if obj.get("_deleted"):
+            seen.pop(msg_id, None)
+        elif msg_id:
             seen[msg_id] = obj
 
     entries = list(seen.values())
@@ -584,31 +596,20 @@ def task_create(
         if project:
             proj = db.query(Project).filter_by(name=project).one_or_none()
             if proj is None:
-                available = sorted(
-                    p.name for p in db.query(Project).all()
-                    if not p.name.startswith(".")
-                )
-                return (
-                    f"Project `{project}` not found.\n"
-                    f"Available: {', '.join(available)}"
-                )
+                return _project_not_found(project, (p.name for p in db.query(Project)))
         else:
-            cwd = os.getcwd()
+            cwd = os.getcwd()  # without links, so the paths have to be, too
             candidates = [
                 p for p in db.query(Project).all()
                 if p.path and not p.name.startswith(".")
-                and (cwd == p.path or cwd.startswith(p.path + "/"))
+                and (cwd + "/").startswith(os.path.realpath(p.path) + "/")
             ]
-            candidates.sort(key=lambda p: len(p.path), reverse=True)
+            candidates.sort(key=lambda p: len(os.path.realpath(p.path)), reverse=True)
             if not candidates:
-                available = sorted(
-                    p.name for p in db.query(Project).all()
-                    if not p.name.startswith(".")
-                )
                 return (
                     f"Could not infer project from cwd ({cwd}).\n"
                     f"Pass `project` explicitly. "
-                    f"Available: {', '.join(available)}"
+                    + _available_projects(p.name for p in db.query(Project))
                 )
             proj = candidates[0]
             project = proj.name
@@ -679,7 +680,15 @@ def task_update(
         priority: New priority (0 normal, 1 high). None = leave unchanged.
     """
     # Lazy imports so read-only callers don't pay the cost
+    from pydantic import ValidationError
+
     from models import Project, Task
+    from schemas import TaskCreate
+
+    try:
+        TaskCreate(title=title, description=description or None, model=model or None, effort=effort or None)
+    except ValidationError as e:
+        return f"Validation error:\n{e}"
 
     with _get_write_session() as db:
         task = db.get(Task, task_id)
@@ -691,14 +700,7 @@ def task_update(
         if project:
             proj = db.query(Project).filter_by(name=project).one_or_none()
             if proj is None:
-                available = sorted(
-                    p.name for p in db.query(Project).all()
-                    if not p.name.startswith(".")
-                )
-                return (
-                    f"Project `{project}` not found.\n"
-                    f"Available: {', '.join(available)}"
-                )
+                return _project_not_found(project, (p.name for p in db.query(Project)))
             if task.project_name != project:
                 task.project_name = project
                 changes.append(f"project={project}")
@@ -760,6 +762,7 @@ def task_dispatch(task_id: str) -> str:
     """
     # Lazy imports so read-only callers don't pay the cost
     from models import Task, TaskStatus
+    from task_service import next_attempt
     from task_state_machine import can_transition
 
     with _get_write_session() as db:
@@ -787,7 +790,7 @@ def task_dispatch(task_id: str) -> str:
         rows = (
             db.query(Task)
             .filter(Task.id == task_id, Task.status == current_status)
-            .update({"status": TaskStatus.PENDING}, synchronize_session="fetch")
+            .update({"status": TaskStatus.PENDING, **next_attempt(task)}, synchronize_session="fetch")
         )
         if rows == 0:
             return f"Task {task_id} status changed concurrently; retry."
@@ -1113,15 +1116,8 @@ def project_get(name: str) -> str:
     try:
         row = _project_row(db, name)
         if row is None:
-            available = sorted(
-                r["name"] for r in db.execute(
-                    "SELECT name FROM projects WHERE archived = 0"
-                ).fetchall()
-            )
-            return (
-                f"Project `{name}` not found.\n"
-                f"Available: {', '.join(available)}"
-            )
+            return _project_not_found(name, (
+                r["name"] for r in db.execute("SELECT name FROM projects WHERE archived = 0")))
 
         agent_total = db.execute(
             "SELECT COUNT(*) FROM agents WHERE project = ?", (name,)
@@ -1201,8 +1197,8 @@ def project_create(
         return f"Project name too long: {len(name)} chars (max 100)."
 
     if not path:
-        path = os.path.expanduser(f"~/xylocopa-projects/{name}")
-    path = os.path.abspath(path)
+        path = f"~/xylocopa-projects/{name}"
+    path = os.path.abspath(os.path.expanduser(path))
 
     from models import Project
     from project_scaffolder import scaffold_project
@@ -1644,7 +1640,7 @@ def probe_list(agent_id: str = "", include_fired: bool = False) -> str:
         q = sess.query(Probe)
         if agent_id:
             q = q.filter(Probe.agent_id == agent_id)
-        now = _utcnow()
+        now = _utcnow().replace(tzinfo=None)  # the database has UTC without a time zone
         if not include_fired:
             q = q.filter(Probe.fired_at.is_(None), Probe.expires_at > now)
         rows = q.order_by(Probe.created_at.desc()).limit(50).all()
@@ -1719,7 +1715,7 @@ def probe_update(
     sess = _get_write_session()
     try:
         from models import Probe
-        from datetime import datetime as _dt
+        from datetime import datetime as _dt, timezone
 
         probe = sess.get(Probe, probe_id)
         if probe is None:
@@ -1731,9 +1727,11 @@ def probe_update(
             return f"No fields to update for probe {probe_id}."
 
         try:
-            probe.expires_at = _dt.fromisoformat(expires_at.replace("Z", "+00:00"))
+            ends = _dt.fromisoformat(expires_at.replace("Z", "+00:00"))
         except ValueError:
             return f"Error: invalid expires_at ISO timestamp: {expires_at!r}"
+        # The database has UTC without a time zone, and drops another one
+        probe.expires_at = ends.astimezone(timezone.utc).replace(tzinfo=None) if ends.tzinfo else ends
 
         sess.commit()
         return f"Probe {probe_id} updated: expires_at={probe.expires_at.isoformat()}"
@@ -1808,40 +1806,20 @@ def _lookup_agent(db: sqlite3.Connection, identifier: str) -> dict | None:
 
     Returns a dict with agent fields + project path, or None.
     """
-    # Join with projects to get path in one query
-    base_query = (
-        "SELECT a.id, a.name, a.project, a.session_id, p.path "
-        "FROM agents a JOIN projects p ON a.project = p.name "
-    )
-
-    # Exact session_id match
-    row = db.execute(
-        base_query + "WHERE a.session_id = ?", (identifier,)
-    ).fetchone()
-    if row:
-        return row
-
-    # Exact agent_id match
-    row = db.execute(
-        base_query + "WHERE a.id = ?", (identifier,)
-    ).fetchone()
-    if row:
-        return row
-
-    # Prefix match on session_id
-    row = db.execute(
-        base_query + "WHERE a.session_id LIKE ? ORDER BY a.last_message_at DESC LIMIT 1",
-        (f"{identifier}%",),
-    ).fetchone()
-    if row:
-        return row
-
-    # Prefix match on agent_id
-    row = db.execute(
-        base_query + "WHERE a.id LIKE ? ORDER BY a.last_message_at DESC LIMIT 1",
-        (f"{identifier}%",),
-    ).fetchone()
-    return row
+    if not identifier:  # the start of every id
+        return None
+    # The exact id wins over the start of another one. No LIKE: "_" and "%" are no wildcards here.
+    for matches in ("a.session_id = ?1", "a.id = ?1",
+                    "substr(a.session_id, 1, length(?1)) = ?1", "substr(a.id, 1, length(?1)) = ?1"):
+        row = db.execute(
+            "SELECT a.id, a.name, a.project, a.session_id, p.path "
+            "FROM agents a JOIN projects p ON a.project = p.name "
+            f"WHERE {matches} ORDER BY a.last_message_at DESC LIMIT 1",
+            (identifier,),
+        ).fetchone()
+        if row:
+            return row
+    return None
 
 
 # ---------------------------------------------------------------------------
@@ -2019,7 +1997,7 @@ def webapp_present(target: str, title: str = "", description: str = "",
                 return (f"Error: {target} not found in project {project}. "
                         f"Create the file first.")
         elif kind == "port":
-            port = int(target)
+            port = int(target) if target.isdecimal() else 0
             if not 1024 <= port <= 65535:
                 return "Error: port must be in 1024-65535."
             backend_port = int(os.environ.get("PORT", "8080"))
@@ -2032,6 +2010,8 @@ def webapp_present(target: str, title: str = "", description: str = "",
                     f"(TensorBoard, http.server) work as-is; vite dev needs "
                     f"base:'./'.")
         else:
+            if not re.match(r"^https?://", target):
+                return "Error: a url must start with http:// or https://."
             meta["src"] = target
 
         now = _utcnow()
@@ -2295,15 +2275,8 @@ def dropbox_count(project: str) -> str:
             (project,),
         ).fetchone()
         if row is None:
-            available = sorted(
-                r[0] for r in db.execute(
-                    "SELECT name FROM projects WHERE archived = 0"
-                ).fetchall()
-            )
-            return (
-                f"Project `{project}` not found.\n"
-                f"Available: {', '.join(available)}"
-            )
+            return _project_not_found(project, (
+                r["name"] for r in db.execute("SELECT name FROM projects WHERE archived = 0")))
         proj_path = row["path"]
         folders_json = row["dropbox_folders"]
         ignore_text = row["dropbox_ignore"]

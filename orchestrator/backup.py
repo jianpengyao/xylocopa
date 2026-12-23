@@ -14,6 +14,7 @@ import zipfile
 from contextlib import suppress
 from datetime import datetime, timezone
 
+import env_file
 from config import BACKUP_DIR, BACKUP_ENABLED, BACKUP_INTERVAL_HOURS, DB_PATH, MAX_BACKUPS
 
 logger = logging.getLogger("orchestrator.backup")
@@ -429,21 +430,7 @@ def persist_env_config(enabled: bool, interval_hours: int, max_backups: int):
         logger.warning("Cannot persist backup config: .env not found")
         return
 
-    content = open(env_path, "r").read()
-
-    def _replace_or_add(text, key, value):
-        pattern = rf"^{re.escape(key)}=.*$"
-        replacement = f"{key}={value}"
-        if re.search(pattern, text, re.MULTILINE):
-            return re.sub(pattern, replacement, text, flags=re.MULTILINE)
-        # Add before the first blank line after === Backup === section
-        return text  # Key should already exist
-
-    content = _replace_or_add(content, "BACKUP_ENABLED", "1" if enabled else "0")
-    content = _replace_or_add(content, "BACKUP_INTERVAL_HOURS", str(interval_hours))
-    content = _replace_or_add(content, "MAX_BACKUPS", str(max_backups))
-
-    with open(env_path, "w") as f:
-        f.write(content)
-
+    for key, value in (("BACKUP_ENABLED", int(bool(enabled))), ("BACKUP_INTERVAL_HOURS", interval_hours),
+                       ("MAX_BACKUPS", max_backups)):
+        env_file.set_key(env_path, key, str(value))
     logger.info("Persisted backup config to .env")

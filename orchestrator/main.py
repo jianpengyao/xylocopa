@@ -68,44 +68,39 @@ def load_registry(db: Session):
         logger.warning("registry.yaml not found at %s", registry_path)
         return
 
-    projects = read_registry(registry_path)["projects"]
+    try:
+        projects = read_registry(registry_path)["projects"]
+    except Exception:
+        # The projects are in the database, too: start with these, so that the
+        # user can still reach the agents.
+        logger.exception("registry.yaml can't be read, nothing loaded from it")
+        return
     if not projects:
         logger.info("No projects in registry.yaml")
         return
 
-    _valid_name = re.compile(r"^[a-zA-Z0-9][a-zA-Z0-9._-]*$")
     for p in projects:
-        pname = p.get("name", "")
-        if not pname or not _valid_name.match(pname) or "/" in pname or "\\" in pname:
-            logger.warning("Skipping project with invalid name: %r", pname)
+        name = p.get("name") if isinstance(p, dict) else None
+        if not isinstance(name, str) or not re.fullmatch(r"[a-zA-Z0-9][a-zA-Z0-9._-]*", name):
+            logger.warning("Skipping project without a valid name: %r", p)
             continue
         # Validate model name — fall back to global default if invalid
-        raw_model = p.get("default_model", CC_MODEL)
-        if raw_model not in VALID_MODELS:
-            logger.warning(
-                "Project %r has invalid default_model %r, using %s",
-                pname, raw_model, CC_MODEL,
-            )
-            raw_model = CC_MODEL
+        model = p.get("default_model", CC_MODEL)
+        if model not in VALID_MODELS:
+            logger.warning("Project %r has invalid default_model %r, using %s", name, model, CC_MODEL)
+            model = CC_MODEL
 
-        existing = db.get(Project, p["name"])
-        if existing:
-            existing.display_name = p.get("display_name", p["name"])
-            existing.path = p.get("path", f'/projects/{p["name"]}')
-            existing.git_remote = p.get("git_remote")
-            existing.description = p.get("description")
-            existing.max_concurrent = p.get("max_concurrent", 8)
-            existing.default_model = raw_model
-        else:
-            db.add(Project(
-                name=p["name"],
-                display_name=p.get("display_name", p["name"]),
-                path=p.get("path", f'/projects/{p["name"]}'),
-                git_remote=p.get("git_remote"),
-                description=p.get("description"),
-                max_concurrent=p.get("max_concurrent", 8),
-                default_model=raw_model,
-            ))
+        project = db.get(Project, name)
+        if project is None:
+            project = Project(name=name)
+            db.add(project)
+        project.display_name = p.get("display_name") or name
+        project.path = p.get("path") or f"/projects/{name}"
+        project.git_remote = p.get("git_remote")
+        project.description = p.get("description")
+        project.max_concurrent = p.get("max_concurrent") or 8
+        project.default_model = model
+        db.flush()  # a second entry with this name changes the same row
     db.commit()
     logger.info("Loaded %d projects from registry.yaml", len(projects))
 
@@ -300,6 +295,13 @@ async def lifespan(app: FastAPI):
     except (OSError, _sp_init.TimeoutExpired) as e:
         logger.warning("tmux preflight failed (non-fatal): %s", e)
 
+    # One-time migration: rename legacy ~/.agenthive → ~/.xylocopa if needed.
+    # Before anything writes to the new folder: it only moves where there is none.
+    try:
+        _migrate_legacy_user_dirs()
+    except Exception:
+        logger.exception("Legacy path migration failed (non-fatal)")
+
     # Anonymous daily heartbeat (opt-out). See orchestrator/telemetry.py.
     try:
         import telemetry
@@ -308,12 +310,6 @@ async def lifespan(app: FastAPI):
         logger.debug("Telemetry heartbeat failed (non-fatal)", exc_info=True)
 
     _check_frontend_dist_staleness()
-
-    # One-time migration: rename legacy ~/.agenthive → ~/.xylocopa if needed
-    try:
-        _migrate_legacy_user_dirs()
-    except Exception:
-        logger.exception("Legacy path migration failed (non-fatal)")
 
     # Make the event loop available to routers that need it for background threads
     from routers import projects as _projects_router

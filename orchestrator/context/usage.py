@@ -104,7 +104,8 @@ def _last_assistant_usage(jsonl_path: str) -> dict[str, Any] | None:
         if not isinstance(d, dict) or d.get("type") != "assistant":
             continue
         msg = d.get("message")
-        if not isinstance(msg, dict):
+        # "<synthetic>": an error that Claude Code reports itself, with zero tokens
+        if not isinstance(msg, dict) or msg.get("model") == "<synthetic>":
             continue
         usage = msg.get("usage")
         if not isinstance(usage, dict):
