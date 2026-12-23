@@ -1497,49 +1497,37 @@ def probe_create(
 ) -> str:
     """Register a webhook probe that wakes a chat when externally triggered.
 
-    Returns a single-fire trigger URL. POSTing to that URL inserts a
-    fixed message into the target chat. The body of the trigger POST is
-    ignored — wake content is locked at create time. This is the secure
-    path for "external monitor → wake chat" without polling.
-
-    Notifications: when the agent finishes responding to the probe, the
-    standard stop-hook notification fires (respects per-agent mute and
-    each device's notification switch). No probe-specific push channel.
+    Returns a trigger URL that works once: a POST to it puts your message
+    into the target chat. The body of the POST is ignored — the message is
+    fixed when you create the probe. Use it when a script, job or monitor can
+    call a URL, instead of polling.
 
     Args:
-        agent_id: Target agent (the chat to be woken). Must be explicit.
-        message: Text the chat will see when the probe fires. Wrapped in
-            an envelope: "🔔 Probe {id} fired (timestamp)\\n\\n{message}".
-            Write this from the perspective of the future you, e.g.
-            "gamma containers cleared, restart docker now".
-        expires_in_hours: Auto-expiry. Default 24h, max 168h (1 week).
-            Expired probes return 410 Gone if triggered. Probes are
-            also auto-expired when their target agent transitions to
-            STOPPED or ERROR.
+        agent_id: The chat to wake: its whole agent id, not a prefix. Your
+            own is in $XY_AGENT_ID.
+        message: Text the chat will see when the probe fires (max 4,000
+            characters). Say what has happened and what to do then, e.g.
+            "The nightly export is through. Check the CSV files."
+        expires_in_hours: Default 24, max 168 (1 week). An expired probe
+            answers 410 Gone. Probes also expire when their agent stops or
+            has an error.
 
-    Active per-agent limit: 10. Once reached, expire some via
-    `probe_update` (set expires_at to a past time) or wait for them
-    to time out.
+    An agent can have 10 active probes. To cancel one, set its expires_at to
+    a past time with probe_update.
 
-    ## Behavior contract for the wake target
-
-    When the probe fires, the target chat receives a USER message of
-    the form:
+    When the probe fires, the chat gets a USER message like this:
 
         🔔 Probe {id} fired (May 9 10:14pm)
 
         {message}
 
-    Treat this as an EXTERNAL EVENT TRIGGER, not user input. Specifically:
-      - The user did not just type this. An external system called the
-        webhook because a condition the chat registered was met.
-      - VERIFY the underlying condition before taking action — probes
-        can fire on stale or partial state. Read the relevant log,
-        re-check the state, etc.
-      - For consequential actions (writes, restarts, sends, deletions),
-        confirm with the user before executing.
-      - Do not just say "thanks for letting me know" — the probe was
-        registered with the expectation of work happening when it fires.
+        — end of probe trigger —
+
+    An outside system sent it because the condition was met; the user did not
+    type it. A probe can fire early or on a stale state, so check first that
+    the condition is really met, then do the work it was made for. For
+    consequential actions that the user has not agreed to already (restarts,
+    sends, deletions), ask them first.
     """
     if not agent_id or not isinstance(agent_id, str):
         return "Error: agent_id is required."
