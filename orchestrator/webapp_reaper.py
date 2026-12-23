@@ -19,13 +19,9 @@ import threading
 import psutil
 
 import brand
-from config import PORT
+from other_install import protected_ports
 
 logger = logging.getLogger("orchestrator")
-
-# Never kill listeners on infrastructure ports, no matter what the
-# registry says: the orchestrator itself and the frontend server.
-_PROTECTED_PORTS = {PORT, brand.PORTS["page"]}
 
 _TERM_GRACE_SECONDS = 3
 
@@ -53,7 +49,7 @@ def _kill_port(port: int, agent_id: str) -> list[str]:
     """SIGTERM the agent's listeners on `port` (and their children); SIGKILL
     stragglers after a grace period from a daemon thread so callers never
     block. Returns a description per signalled listener."""
-    if port in _PROTECTED_PORTS:
+    if port in protected_ports():
         logger.warning("webapp reaper: refusing to touch protected port %d", port)
         return []
     me = os.getpid()

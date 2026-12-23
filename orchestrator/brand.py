@@ -18,6 +18,7 @@ class Brand:
         self.name = data["name"]
         self.slug = slug = data["slug"]
         self.env = data["env"]  # how its environment variables begin
+        self.ports = data.get("ports", {})  # defaults: page, backend, remote
         self.folder = f".{slug}"  # in the home folder, and in a project
         self.uploads = f".{slug}/uploads"
         self.projects_folder = f"{slug}-projects"
@@ -43,7 +44,7 @@ _data = _read("brand.json")
 NOW = Brand(_data)
 PREVIOUS = [Brand(data) for data in _data["previous"]]
 ALL = [NOW, *PREVIOUS]
-PORTS = _data["ports"]  # defaults: page, backend, remote
+PORTS = NOW.ports
 
 # There once the data of an installation with the last name was moved here:
 # {"root": its folder}. Its tmux sessions and its MCP server are ours from then

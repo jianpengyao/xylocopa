@@ -77,7 +77,7 @@ def test_when_nothing_can_be_found_out_it_stays(serve, reap, monkeypatch):
 
 def test_the_ports_of_tidier_itself_stay(serve, reap, monkeypatch):
     server, port = serve(TIDIER_AGENT_ID=AGENT)
-    monkeypatch.setattr(webapp_reaper, "_PROTECTED_PORTS", {port})
+    monkeypatch.setattr(webapp_reaper, "protected_ports", lambda: {port})
     assert reap() == []
     with pytest.raises(subprocess.TimeoutExpired):
         server.wait(timeout=0.3)

@@ -19,6 +19,7 @@ from sqlalchemy.exc import SQLAlchemyError
 from sqlalchemy.orm import Session
 
 import auth_store
+import other_install
 import ws_auth
 from auth import (
     LoopLocal,
@@ -147,6 +148,8 @@ def _seed_default_project(db: Session, request: Request) -> None:
     if db.get(Project, name):
         return
     projects_dir = PROJECTS_DIR or "/projects"
+    if other_install.refusal(os.path.join(projects_dir, name)):
+        return
     proj = Project(
         name=name,
         display_name=name,

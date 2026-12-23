@@ -20,6 +20,11 @@
         "XY"
       ],
       "short": "xy",
+      "ports": {
+        "page": 3000,
+        "backend": 8080,
+        "remote": 8092
+      },
       "internal_project": ".xylo-internal"
     },
     {
