@@ -456,9 +456,9 @@ function ProjectsPage({ theme, onToggleTheme, isActive = true }) {
     try {
       const result = await scanProjects();
       await load();
-      if (result.added?.length > 0) {
+      if (result.added?.length > 0 || result.refused) {
         setScanResult(result);
-        setTimeout(() => setScanResult(null), 4000);
+        setTimeout(() => setScanResult(null), result.refused ? 10000 : 4000);
       }
     } catch (err) {
       toast.error(err.message);
@@ -557,6 +557,7 @@ function ProjectsPage({ theme, onToggleTheme, isActive = true }) {
             : `Scanned ${scanResult.scanned} folders — no new projects`}
           {scanResult.skipped_archived?.length > 0 &&
             ` (${scanResult.skipped_archived.length} archived skipped)`}
+          {scanResult.refused && `. ${scanResult.refused}`}
         </div>
       )}
 
