@@ -28,8 +28,7 @@ from agent_dispatcher import (
     AgentDispatcher,
 )
 from jsonl_parser import (
-    _parse_agenthive_marker,
-    _AGENTHIVE_PROMPT_MARKER,
+    _parse_prompt_marker,
     _is_wrapped_prompt,
 )
 from utils import utcnow as _utcnow
@@ -215,9 +214,9 @@ class TestMarkerDedup:
         assert web_msg.jsonl_uuid == "jsonl-uuid-999"
 
     def test_parse_agenthive_marker_extracts_attrs(self):
-        """_parse_agenthive_marker extracts agent_id and msg_id."""
+        """_parse_prompt_marker extracts agent_id and msg_id."""
         text = "<!-- agenthive-prompt agent_id=abc123 msg_id=msg456 -->\nPrompt"
-        attrs = _parse_agenthive_marker(text)
+        attrs = _parse_prompt_marker(text)
         assert attrs is not None
         assert attrs["agent_id"] == "abc123"
         assert attrs["msg_id"] == "msg456"
@@ -225,13 +224,13 @@ class TestMarkerDedup:
     def test_parse_agenthive_marker_old_format(self):
         """Old-format markers (no attributes) return empty dict."""
         text = "<!-- agenthive-prompt -->\nPrompt"
-        attrs = _parse_agenthive_marker(text)
+        attrs = _parse_prompt_marker(text)
         assert attrs == {}
 
     def test_parse_agenthive_marker_no_match(self):
         """Text without a marker returns None."""
         text = "Just a normal message"
-        attrs = _parse_agenthive_marker(text)
+        attrs = _parse_prompt_marker(text)
         assert attrs is None
 
 

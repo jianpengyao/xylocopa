@@ -94,7 +94,7 @@ def test_inject_header_on_bundled_default():
     for hook in http:
         assert hook["headers"]["X-Xy-Hook-Nonce"] == "$XY_HOOK_NONCE"
         assert hook["headers"]["X-Agent-Id"] == "$XY_AGENT_ID"
-        assert hook["allowedEnvVars"] == ["XY_AGENT_ID", "AHIVE_AGENT_ID", "XY_HOOK_NONCE"]
+        assert hook["allowedEnvVars"] == ["XY_AGENT_ID", "XY_HOOK_NONCE"]
     # Command hooks and other fields untouched; idempotent.
     assert out["PreToolUse"][0] == before["PreToolUse"][0]
     perm = out["PreToolUse"][2]["hooks"][0]

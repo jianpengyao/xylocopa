@@ -13,6 +13,7 @@ from fastapi import APIRouter, Depends, HTTPException, Request
 from fastapi.responses import FileResponse
 from sqlalchemy.orm import Session
 
+import brand
 from config import UPLOADS_DIR
 from database import get_db
 from route_helpers import get_project_or_404
@@ -557,7 +558,7 @@ async def upload_file(request: Request, db: Session = Depends(get_db)):
 
     if project_name:
         proj = db.query(Project).filter(Project.name == str(project_name)).first()
-        folder = os.path.join(".xylocopa", "uploads")
+        folder = brand.NOW.uploads
         if proj and os.path.isdir(proj.path) and not link_out_of_project(proj.path, folder):
             dest_dir = os.path.join(proj.path, folder)
             os.makedirs(dest_dir, exist_ok=True)
@@ -604,9 +605,9 @@ async def upload_file(request: Request, db: Session = Depends(get_db)):
 def _find_upload(filename: str, db) -> str | None:
     """Locate an upload by its unique filename.
 
-    Looks in the global uploads dir first, then in every project's
-    ``.xylocopa/uploads`` — so links built from just the filename (older
-    bundles, cached pages) keep working for project-stored attachments.
+    Looks in the global uploads dir first, then in the uploads folders of
+    every project — so links built from just the filename (older bundles,
+    cached pages) keep working for project-stored attachments.
     """
     safe_name = os.path.basename(filename)
     if not safe_name:
@@ -615,9 +616,10 @@ def _find_upload(filename: str, db) -> str | None:
     if os.path.isfile(cand):
         return cand
     for proj in db.query(Project).all():
-        cand = os.path.join(proj.path, ".xylocopa", "uploads", safe_name)
-        if os.path.isfile(cand):
-            return cand
+        for b in brand.ALL:
+            cand = os.path.join(proj.path, b.uploads, safe_name)
+            if os.path.isfile(cand):
+                return cand
     return None
 
 

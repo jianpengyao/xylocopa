@@ -62,6 +62,7 @@ from mcp.server.fastmcp import FastMCP  # noqa: E402
 from mcp.server.transport_security import TransportSecuritySettings  # noqa: E402
 from mcp.types import ToolAnnotations  # noqa: E402
 
+import brand  # noqa: E402
 import card_text  # noqa: E402
 import mcp_server as base  # noqa: E402
 
@@ -73,8 +74,8 @@ STATE_DIR = (os.environ.get("XY_REMOTE_MCP_STATE_DIR")
              or os.path.join(base.XYLOCOPA_ROOT, "data", "remote_mcp"))
 LOG_DIR = os.path.join(base.XYLOCOPA_ROOT, os.environ.get("LOG_DIR", "logs"))  # as in log_config.py
 MCP_PATH = "/mcp"
-DEFAULT_PORT = 8092
-TOKEN_PREFIX = "xyr_"
+DEFAULT_PORT = brand.PORTS["remote"]
+TOKEN_PREFIX = brand.NOW.duet_token  # an older token stays valid, only its hash counts
 
 # Anthropic outbound ranges for connectors (platform.claude.com/docs/en/api/ip-addresses).
 ANTHROPIC_OUTBOUND_CIDRS = ("160.79.104.0/21", "153.61.208.0/20")
@@ -93,7 +94,7 @@ TIERS = ("read", "inbox", "dispatch", "act")
 # signed in with a dedicated session that shows up — and can be signed
 # out — in the web UI's session list like any other device.
 BACKEND_URL = (os.environ.get("XY_BACKEND_URL")
-               or f"http://127.0.0.1:{os.environ.get('PORT', '8080')}")
+               or f"http://127.0.0.1:{os.environ.get('PORT', brand.PORTS['backend'])}")
 BRIDGE_LABEL = "Claude Duet (remote MCP)"
 BRIDGE_USER_AGENT = "xylocopa-remote-mcp"
 SEND_PREFIX = "[via Claude Duet] "
@@ -418,7 +419,7 @@ class RemoteGuard:
             logger.warning("unauthorized ip=%s %s %s (%s)", ip, method, path,
                            "bad token" if token else "no token")
             return await self._reply(send, 401, {"error": "unauthorized"},
-                                     [(b"www-authenticate", b'Bearer realm="xylocopa"')])
+                                     [(b"www-authenticate", b'Bearer realm="%s"' % brand.NOW.slug.encode())])
 
         return await self._traced(scope, receive, send, ip, method, path)
 
@@ -935,7 +936,7 @@ def build_server(tier: str, public_host: str | None, port: int) -> FastMCP:
         hosts += [public_host, f"{public_host}:443"]
         origins.append(f"https://{public_host}")
     mcp = FastMCP(
-        "xylocopa",
+        brand.NOW.slug,
         instructions=_instructions(tier),
         host="127.0.0.1",
         port=port,

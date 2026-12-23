@@ -1,6 +1,6 @@
 """Server-side auth sessions, media tokens and WebSocket tickets.
 
-A login issues an opaque session token ("xys_" + 256 random bits); the DB
+A login issues an opaque session token (a prefix + 256 random bits); the DB
 keeps only its sha256 in auth_sessions, so a session can be revoked one at a
 time and idle-locked by the server:
 
@@ -45,13 +45,16 @@ from sqlalchemy import delete as sa_delete
 from sqlalchemy.exc import OperationalError, SQLAlchemyError
 from sqlalchemy.orm import DeclarativeBase, Mapped, mapped_column
 
+import brand
 import config
 from auth import create_token, get_config, get_jwt_secret, peek_token, set_config
 
 logger = logging.getLogger("orchestrator.auth")
 
-SESSION_TOKEN_PREFIX = "xys_"
-WS_TICKET_PREFIX = "xyt_"
+SESSION_TOKEN_PREFIX = brand.NOW.session_token
+# Signed in before the app was renamed: these stay valid.
+SESSION_TOKEN_PREFIXES = tuple(b.session_token for b in brand.ALL)
+WS_TICKET_PREFIX = brand.NOW.ws_ticket
 REVOKE_REASONS = ("logout", "revoked", "replaced", "password-change", "revoke-others", "reset")
 
 # A legacy JWT lived at most 24 h; one extra minute of slack for clock jitter.
@@ -166,7 +169,7 @@ def _ready(db):
 # ---------------------------------------------------------------------------
 
 def new_session_token() -> str:
-    """Opaque session token: "xys_" + 43 chars of base64url (256 bit)."""
+    """Opaque session token: SESSION_TOKEN_PREFIX + 43 chars of base64url (256 bit)."""
     return SESSION_TOKEN_PREFIX + secrets.token_urlsafe(32)
 
 
@@ -461,7 +464,7 @@ def authenticate(db, token: str | None, *, activity: bool = False,
     now = time.time() if now is None else now
     if not token:
         return _fail("missing")
-    if token.startswith(SESSION_TOKEN_PREFIX):
+    if token.startswith(SESSION_TOKEN_PREFIXES):
         _ready(db)
         th = hash_token(token)
         row = db.execute(
@@ -516,7 +519,7 @@ def session_state(db, session_id: str | None, now: float | None = None) -> str |
 
 def lookup_session_id(db, token: str | None) -> str | None:
     """Session id for an opaque token regardless of its state (or None)."""
-    if not token or not token.startswith(SESSION_TOKEN_PREFIX):
+    if not token or not token.startswith(SESSION_TOKEN_PREFIXES):
         return None
     _ready(db)
     return db.execute(
@@ -596,7 +599,7 @@ def retire_superseded(db, row, *, previous_token: str | None = None,
     now = time.time() if now is None else now
     _ready(db)
     exact: set[str] = set()
-    if previous_token and previous_token.startswith(SESSION_TOKEN_PREFIX):
+    if previous_token and previous_token.startswith(SESSION_TOKEN_PREFIXES):
         sid = db.execute(select(AuthSession.id).where(
             AuthSession.token_hash == hash_token(previous_token))).scalar_one_or_none()
         if sid and sid != row.id:

@@ -21,6 +21,7 @@ sys.path.insert(0, _SCRIPT_DIR)
 
 from mcp.server.fastmcp import FastMCP  # noqa: E402
 
+import brand  # noqa: E402
 from card_text import card_lines  # noqa: E402
 from jsonl_parser import (  # noqa: E402
     format_tool_summary,
@@ -32,10 +33,7 @@ from utils import truncate  # noqa: E402
 # ---------------------------------------------------------------------------
 # Configuration — all from env vars, no config.py import
 # ---------------------------------------------------------------------------
-XYLOCOPA_ROOT = os.environ.get(
-    "XYLOCOPA_ROOT",
-    os.environ.get("AGENTHIVE_ROOT", os.path.dirname(_SCRIPT_DIR)),  # legacy fallback
-)
+XYLOCOPA_ROOT = os.environ.get("XYLOCOPA_ROOT", os.path.dirname(_SCRIPT_DIR))
 DB_PATH = os.path.join(XYLOCOPA_ROOT, "data", "orchestrator.db")
 CLAUDE_HOME = os.path.expanduser(os.environ.get("CLAUDE_HOME", "~/.claude"))
 
@@ -117,7 +115,7 @@ def _project_not_found(name: str, names) -> str:
 # ---------------------------------------------------------------------------
 
 server = FastMCP(
-    "xylocopa",
+    brand.NOW.slug,
     # Every session starts with this text, the descriptions of the tools come only
     # when Claude looks for one. Claude Code cuts both after 4,096 characters
     # without a word (tests/test_mcp_texts.py).
@@ -1134,7 +1132,7 @@ def project_create(
 
     if not path:
         from config import PROJECTS_DIR
-        path = os.path.join(PROJECTS_DIR or "~/xylocopa-projects", name)
+        path = os.path.join(PROJECTS_DIR or f"~/{brand.NOW.projects_folder}", name)
     path = os.path.abspath(os.path.expanduser(path))
 
     from models import Project
@@ -1457,7 +1455,7 @@ def _probe_public_base() -> str:
     pub = os.environ.get("XYLOCOPA_PUBLIC_URL", "").strip().rstrip("/")
     if pub:
         return pub
-    port = os.environ.get("PORT", "8080").strip()
+    port = os.environ.get("PORT", str(brand.PORTS["backend"])).strip()
     return f"http://localhost:{port}"
 
 
@@ -1784,8 +1782,7 @@ def _webapp_resolve_agent(sess, agent_id: str = ""):
         a = sess.query(Agent).filter(Agent.tmux_pane == pane).first()
         if a is not None:
             return a, None
-    env_id = os.environ.get(
-        "XY_AGENT_ID", os.environ.get("AHIVE_AGENT_ID", "")).strip()
+    env_id = os.environ.get("XY_AGENT_ID", "").strip()
     if env_id:
         a = sess.get(Agent, env_id)
         if a is not None:
@@ -1813,7 +1810,7 @@ def _ping_emit_message(message_id: str) -> None:
     """Best-effort instant-refresh ping; the UI's 5s poll covers failures."""
     import urllib.request
 
-    port = os.environ.get("PORT", "8080").strip()
+    port = os.environ.get("PORT", str(brand.PORTS["backend"])).strip()
     req = urllib.request.Request(
         f"http://localhost:{port}/api/hooks/emit-message",
         data=json.dumps({"message_id": message_id}).encode(),
@@ -1932,7 +1929,7 @@ def webapp_present(target: str, title: str = "", description: str = "",
             port = int(target) if target.isdecimal() else 0
             if not 1024 <= port <= 65535:
                 return "Error: port must be in 1024-65535."
-            backend_port = int(os.environ.get("PORT", "8080"))
+            backend_port = int(os.environ.get("PORT", brand.PORTS["backend"]))
             if port == backend_port:
                 return "Error: cannot proxy the orchestrator's own port."
             src = f"/api/preview/p/{_port_proxy_sig(project, port)}/{quote(project)}/{port}/"

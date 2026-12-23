@@ -38,19 +38,20 @@ from sqlalchemy import delete as sa_delete
 from sqlalchemy.exc import SQLAlchemyError
 
 import auth_store
+import brand
 import config
 from auth import auth_disabled
 from auth_store import AgentHookNonce
 
 logger = logging.getLogger("orchestrator.auth")
 
-NONCE_ENV = "XY_HOOK_NONCE"
+NONCE_ENV = brand.NOW.var("HOOK_NONCE")
 NONCE_HEADER = "X-Xy-Hook-Nonce"
 MODES = ("enforce", "log", "off")
 
 # Header values that mean "no nonce": Claude Code sends "" for an unset or
 # non-allowed variable; the literal is what an uninterpolated header holds.
-_ABSENT = ("", "$XY_HOOK_NONCE", "${XY_HOOK_NONCE}")
+_ABSENT = ("", f"${NONCE_ENV}", f"${{{NONCE_ENV}}}")
 _CONSUME_TIMEOUT_S = 10.0
 _LOG_EVERY_S = 600.0
 _LOG_KEYS_MAX = 1024
@@ -79,11 +80,11 @@ def mode() -> str:
 
 
 def nonce_dir() -> str:
-    """0700 dir for nonce hand-off files: $XDG_RUNTIME_DIR/xylocopa, else
+    """0700 dir for nonce hand-off files: one in $XDG_RUNTIME_DIR, else
     <repo>/data/run. Refuses a dir that is a symlink or not ours."""
     runtime = os.environ.get("XDG_RUNTIME_DIR", "")
     if runtime and os.path.isdir(runtime):
-        path = os.path.join(runtime, "xylocopa")
+        path = os.path.join(runtime, brand.NOW.slug)
     else:
         path = os.path.join(_REPO_ROOT, "data", "run")
     os.makedirs(path, mode=0o700, exist_ok=True)
@@ -198,10 +199,7 @@ def inject_header(hooks: dict) -> dict:
                 headers = dict(hook.get("headers") or {})
                 headers[NONCE_HEADER] = f"${NONCE_ENV}"
                 hook["headers"] = headers
-                allowed = list(hook.get("allowedEnvVars") or [])
-                if NONCE_ENV not in allowed:
-                    allowed.append(NONCE_ENV)
-                hook["allowedEnvVars"] = allowed
+                hook["allowedEnvVars"] = list(dict.fromkeys([*(hook.get("allowedEnvVars") or []), NONCE_ENV]))
     return out
 
 

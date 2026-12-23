@@ -20,6 +20,7 @@ from starlette.responses import JSONResponse
 from sqlalchemy.exc import SQLAlchemyError
 from sqlalchemy.orm import Session
 
+import brand
 from config import BACKEND_HOST, CORS_ORIGINS, PORT, PROJECT_CONFIGS_PATH, CC_MODEL, VALID_MODELS, XY_ALLOWED_HOSTS
 from database import SessionLocal, init_db
 from log_config import LOG_DIR, setup_logging
@@ -176,8 +177,11 @@ def _migrate_pre_sent_legacy():
         db.close()
 
 
+TMUX_UNIT = f"{brand.NOW.slug}-tmux.service"  # run.sh installs it
+
+
 def _detect_tmux_oom_policy() -> str | None:
-    """Return the effective OOMPolicy of xylocopa-tmux.service.
+    """Return the effective OOMPolicy of TMUX_UNIT.
 
     Returns "continue", "stop", "kill" or None if not detected.
     The tmux service hosts all agent sessions — OOMPolicy=continue is
@@ -187,7 +191,7 @@ def _detect_tmux_oom_policy() -> str | None:
     try:
         import subprocess as _sp
         r = _sp.run(
-            ["systemctl", "--user", "show", "xylocopa-tmux.service",
+            ["systemctl", "--user", "show", TMUX_UNIT,
              "-p", "OOMPolicy", "--value"],
             capture_output=True, text=True, timeout=3,
         )
@@ -239,7 +243,7 @@ async def lifespan(app: FastAPI):
     # Root cause (confirmed May 2026): tmux servers forked from pm2's
     # systemd cgroup (system.slice/pm2-<user>.service) are killed by
     # systemd at cold boot.  The fix is a dedicated user service
-    # (xylocopa-tmux.service) that starts the tmux server with
+    # (TMUX_UNIT) that starts the tmux server with
     # exit-empty=off in the user slice, isolated from pm2's cgroup.
     # No keepalive session needed — the server stays alive with zero
     # sessions.
@@ -249,7 +253,7 @@ async def lifespan(app: FastAPI):
 
         # Activate the user service (tmux server lands in user.slice).
         _svc = _sp_init.run(
-            ["systemctl", "--user", "start", "xylocopa-tmux.service"],
+            ["systemctl", "--user", "start", TMUX_UNIT],
             capture_output=True, text=True, timeout=10,
         )
         if _svc.returncode != 0:
@@ -277,15 +281,15 @@ async def lifespan(app: FastAPI):
             oom_policy = _detect_tmux_oom_policy()
             if oom_policy == "stop":
                 logger.warning(
-                    "tmux preflight: xylocopa-tmux.service has OOMPolicy=stop "
+                    "tmux preflight: %s has OOMPolicy=stop "
                     "— a child-process OOM will cascade-kill the tmux server "
                     "and every running agent. Add OOMPolicy=continue to the "
-                    "[Service] section of xylocopa-tmux.service.",
+                    "[Service] section of %s.", TMUX_UNIT, TMUX_UNIT,
                 )
             else:
                 logger.info(
-                    "tmux preflight: server ready via xylocopa-tmux.service "
-                    "(OOMPolicy=%s)", oom_policy or "unknown",
+                    "tmux preflight: server ready via %s "
+                    "(OOMPolicy=%s)", TMUX_UNIT, oom_policy or "unknown",
                 )
         else:
             logger.warning(
@@ -294,13 +298,6 @@ async def lifespan(app: FastAPI):
             )
     except (OSError, _sp_init.TimeoutExpired) as e:
         logger.warning("tmux preflight failed (non-fatal): %s", e)
-
-    # One-time migration: rename legacy ~/.agenthive → ~/.xylocopa if needed.
-    # Before anything writes to the new folder: it only moves where there is none.
-    try:
-        _migrate_legacy_user_dirs()
-    except Exception:
-        logger.exception("Legacy path migration failed (non-fatal)")
 
     # Anonymous daily heartbeat (opt-out). See orchestrator/telemetry.py.
     try:
@@ -366,7 +363,7 @@ async def lifespan(app: FastAPI):
     db = SessionLocal()
     try:
         load_registry(db)
-        # Bootstrap the `.xylo-internal` placeholder project (host for AI
+        # Bootstrap the internal placeholder project (host for AI
         # triage and other meta-agents).  Idempotent — creates the dir,
         # writes a self-contained .mcp.json + CLAUDE.md, and ensures the
         # DB row.  Must run before any meta-agent dispatch path resolves
@@ -420,9 +417,9 @@ async def lifespan(app: FastAPI):
     app.state.agent_dispatcher = agent_dispatcher
     app.state.worker_manager = wm
     app.state.git_manager = gm
-    # One-time migration: pre-rebrand orchestrators wrote user.name=AgentHive
+    # One-time migration: under its former names, the app wrote its identity
     # into each managed repo's .git/config; rewrite to the current identity so
-    # agents stop committing as AgentHive. Idempotent, non-fatal.
+    # agents stop committing under the old one. Idempotent, non-fatal.
     try:
         _migrate_legacy_git_identity(gm)
     except Exception:
@@ -669,21 +666,8 @@ def _check_frontend_dist_staleness():
         )
 
 
-def _migrate_legacy_user_dirs():
-    """Rename legacy ~/.agenthive → ~/.xylocopa on startup.
-
-    Only runs if the new dir does not already exist. Safe to call repeatedly.
-    """
-    home = os.path.expanduser("~")
-    old = os.path.join(home, ".agenthive")
-    new = os.path.join(home, ".xylocopa")
-    if os.path.isdir(old) and not os.path.exists(new):
-        os.rename(old, new)
-        logger.info("Migrated legacy %s → %s", old, new)
-
-
 def _migrate_legacy_git_identity(gm) -> int:
-    """Rewrite the legacy ``AgentHive`` git identity in every managed repo.
+    """Rewrite the git identity of a former name of the app in every managed repo.
 
     Iterates all projects known to the DB (registry + filesystem-scanned),
     including archived ones — an archived project can be un-archived later

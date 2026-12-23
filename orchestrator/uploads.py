@@ -4,6 +4,8 @@ import logging
 import os
 import subprocess
 
+import brand
+
 logger = logging.getLogger("orchestrator")
 
 
@@ -36,7 +38,7 @@ def ensure_git_exclude(proj_path: str) -> None:
         exclude_path = os.path.normpath(exclude_path)
 
         # Read existing lines to check idempotency
-        line = ".xylocopa/"
+        line = f"{brand.NOW.folder}/"
         if os.path.isfile(exclude_path):
             with open(exclude_path, "r") as f:
                 existing = f.read()

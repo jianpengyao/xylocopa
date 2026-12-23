@@ -49,7 +49,7 @@ def world(db_session, db_engine, tmp_path, monkeypatch):
     monkeypatch.setattr("display_writer._pre_sent_index", {})
     monkeypatch.setattr("display_writer._pre_sent_index_ready", set())
     monkeypatch.setenv("PORT", "1")  # nobody listens there
-    for name in ("TMUX_PANE", "XY_AGENT_ID", "AHIVE_AGENT_ID", "XYLOCOPA_PUBLIC_URL"):
+    for name in ("TMUX_PANE", "XY_AGENT_ID", "XYLOCOPA_PUBLIC_URL"):
         monkeypatch.delenv(name, raising=False)
     for name in ("app", "web", "old", ".xylo-internal"):
         (tmp_path / name).mkdir()

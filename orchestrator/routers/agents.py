@@ -19,6 +19,7 @@ from sqlalchemy import func, or_
 from sqlalchemy.exc import IntegrityError
 from sqlalchemy.orm import Session
 
+import brand
 import card_text
 import hook_auth
 from asset_index import iso_utc
@@ -30,8 +31,10 @@ from models import (
 )
 from plat import platform as _platform
 from outside_changes import HOOK_ARGUMENTS
-from project_programs import AGENT_SETTINGS, require_allowed, settings_not_its_own
-from project_scaffolder import link_out_of_project
+from project_programs import (
+    AGENT_SETTINGS, is_former_server, is_own_repository, own_server, require_allowed, settings_not_its_own,
+)
+from project_scaffolder import link_out_of_project, load_template
 from settings_file import update_claude_settings, update_json
 from schemas import (
     AgentBrief, AgentCreate, AgentInsightSuggestionOut, AgentOut,
@@ -79,8 +82,7 @@ def _discover_session_id_from_pane(tmux_pane: str, project_path: str) -> str:
     """Discover the active session_id for a tmux pane.
 
     Strategy (in order):
-    1. Check /tmp/xy-pending-sessions/ (and legacy /tmp/ahive-pending-sessions/)
-       for an entry matching this pane
+    1. Check PENDING_SESSIONS_DIR for an entry matching this pane
     2. Scan open files for JSONL belonging to the pane's process tree
     3. Read Claude Code's session_id from its tasks dir (latest lock file)
     """
@@ -88,21 +90,18 @@ def _discover_session_id_from_pane(tmux_pane: str, project_path: str) -> str:
         return ""
 
     # Strategy 1: pending session files written by the SessionStart hook
-    from route_helpers import pending_sessions_dirs
-    for pending_dir in pending_sessions_dirs():
-        if not os.path.isdir(pending_dir):
+    from route_helpers import PENDING_SESSIONS_DIR
+    for fname in os.listdir(PENDING_SESSIONS_DIR) if os.path.isdir(PENDING_SESSIONS_DIR) else ():
+        if not fname.endswith(".json"):
             continue
-        for fname in os.listdir(pending_dir):
-            if not fname.endswith(".json"):
-                continue
-            try:
-                with open(os.path.join(pending_dir, fname)) as f:
-                    info = json.load(f)
-                if info.get("tmux_pane") == tmux_pane and info.get("session_id"):
-                    return info["session_id"]
-            except (OSError, json.JSONDecodeError):
-                logger.debug("Skipped pending session file: %s", fname)
-                continue
+        try:
+            with open(os.path.join(PENDING_SESSIONS_DIR, fname)) as f:
+                info = json.load(f)
+            if info.get("tmux_pane") == tmux_pane and info.get("session_id"):
+                return info["session_id"]
+        except (OSError, json.JSONDecodeError):
+            logger.debug("Skipped pending session file: %s", fname)
+            continue
 
     # Strategy 2: scan process tree's open files
     from session_cache import session_source_dir
@@ -163,8 +162,8 @@ def _generate_retry_summary_background(*args, **kwargs):
 # Hooks config helpers (called from lifespan too)
 # ---------------------------------------------------------------------------
 
-# Bundled fallback — identical structure to .xylo-internal/templates/agent-hooks.json
-# with {{BASE_URL}} and {{HOOK_SCRIPT}} as substitution placeholders.
+# Bundled fallback — identical structure to templates/agent-hooks.json in the
+# internal project, with {{BASE_URL}} and {{HOOK_SCRIPT}} as substitution placeholders.
 _DEFAULT_AGENT_HOOKS_JSON = """\
 {
   "PreToolUse": [
@@ -175,112 +174,80 @@ _DEFAULT_AGENT_HOOKS_JSON = """\
     {
       "hooks": [{"type": "http", "url": "{{BASE_URL}}/agent-tool-activity",
                  "headers": {"X-Agent-Id": "$XY_AGENT_ID"},
-                 "allowedEnvVars": ["XY_AGENT_ID", "AHIVE_AGENT_ID"]}]
+                 "allowedEnvVars": ["XY_AGENT_ID"]}]
     },
     {
       "hooks": [{"type": "http", "url": "{{BASE_URL}}/agent-permission",
                  "headers": {"X-Agent-Id": "$XY_AGENT_ID"},
-                 "allowedEnvVars": ["XY_AGENT_ID", "AHIVE_AGENT_ID"],
+                 "allowedEnvVars": ["XY_AGENT_ID"],
                  "timeout": 86400}]
     }
   ],
   "PostToolUse": [
     {"hooks": [{"type": "http", "url": "{{BASE_URL}}/agent-tool-activity",
                 "headers": {"X-Agent-Id": "$XY_AGENT_ID"},
-                "allowedEnvVars": ["XY_AGENT_ID", "AHIVE_AGENT_ID"]}]}
+                "allowedEnvVars": ["XY_AGENT_ID"]}]}
   ],
   "PostToolUseFailure": [
     {"hooks": [{"type": "http", "url": "{{BASE_URL}}/agent-tool-activity",
                 "headers": {"X-Agent-Id": "$XY_AGENT_ID"},
-                "allowedEnvVars": ["XY_AGENT_ID", "AHIVE_AGENT_ID"]}]}
+                "allowedEnvVars": ["XY_AGENT_ID"]}]}
   ],
   "SubagentStart": [
     {"hooks": [{"type": "http", "url": "{{BASE_URL}}/agent-tool-activity",
                 "headers": {"X-Agent-Id": "$XY_AGENT_ID"},
-                "allowedEnvVars": ["XY_AGENT_ID", "AHIVE_AGENT_ID"]}]}
+                "allowedEnvVars": ["XY_AGENT_ID"]}]}
   ],
   "SubagentStop": [
     {"hooks": [{"type": "http", "url": "{{BASE_URL}}/agent-tool-activity",
                 "headers": {"X-Agent-Id": "$XY_AGENT_ID"},
-                "allowedEnvVars": ["XY_AGENT_ID", "AHIVE_AGENT_ID"]}]}
+                "allowedEnvVars": ["XY_AGENT_ID"]}]}
   ],
   "PreCompact": [
     {"hooks": [{"type": "http", "url": "{{BASE_URL}}/agent-tool-activity",
                 "headers": {"X-Agent-Id": "$XY_AGENT_ID"},
-                "allowedEnvVars": ["XY_AGENT_ID", "AHIVE_AGENT_ID"]}]}
+                "allowedEnvVars": ["XY_AGENT_ID"]}]}
   ],
   "PostCompact": [
     {"hooks": [{"type": "http", "url": "{{BASE_URL}}/agent-post-compact",
                 "headers": {"X-Agent-Id": "$XY_AGENT_ID"},
-                "allowedEnvVars": ["XY_AGENT_ID", "AHIVE_AGENT_ID"]}]}
+                "allowedEnvVars": ["XY_AGENT_ID"]}]}
   ],
   "PermissionRequest": [
     {"hooks": [{"type": "http", "url": "{{BASE_URL}}/agent-permission-request",
                 "headers": {"X-Agent-Id": "$XY_AGENT_ID"},
-                "allowedEnvVars": ["XY_AGENT_ID", "AHIVE_AGENT_ID"],
+                "allowedEnvVars": ["XY_AGENT_ID"],
                 "timeout": 86400}]}
   ],
   "Stop": [
     {"hooks": [{"type": "http", "url": "{{BASE_URL}}/agent-stop",
                 "headers": {"X-Agent-Id": "$XY_AGENT_ID"},
-                "allowedEnvVars": ["XY_AGENT_ID", "AHIVE_AGENT_ID"]}]}
+                "allowedEnvVars": ["XY_AGENT_ID"]}]}
   ],
   "StopFailure": [
     {"hooks": [{"type": "http", "url": "{{BASE_URL}}/agent-stop",
                 "headers": {"X-Agent-Id": "$XY_AGENT_ID"},
-                "allowedEnvVars": ["XY_AGENT_ID", "AHIVE_AGENT_ID"]}]}
+                "allowedEnvVars": ["XY_AGENT_ID"]}]}
   ],
   "SessionEnd": [
     {"hooks": [{"type": "http", "url": "{{BASE_URL}}/agent-session-end",
                 "headers": {"X-Agent-Id": "$XY_AGENT_ID"},
-                "allowedEnvVars": ["XY_AGENT_ID", "AHIVE_AGENT_ID"]}]}
+                "allowedEnvVars": ["XY_AGENT_ID"]}]}
   ],
   "UserPromptSubmit": [
     {"hooks": [{"type": "http", "url": "{{BASE_URL}}/agent-user-prompt",
                 "headers": {"X-Agent-Id": "$XY_AGENT_ID"},
-                "allowedEnvVars": ["XY_AGENT_ID", "AHIVE_AGENT_ID"]}]}
+                "allowedEnvVars": ["XY_AGENT_ID"]}]}
   ]
 }
 """
 
 
 def _load_agent_hooks_template(base_url: str, hook_script: str) -> dict:
-    """Load the agent-hooks template from .xylo-internal/templates/agent-hooks.json,
-    substitute {{BASE_URL}} and {{HOOK_SCRIPT}} placeholders, and return the dict.
-
-    Falls back to _DEFAULT_AGENT_HOOKS_JSON if the file is missing or corrupt,
-    and self-heals by writing the bundled default to disk so subsequent reads
-    succeed without a fallback.
+    """Load the agent-hooks template (project_scaffolder.load_template), substitute
+    {{BASE_URL}} and {{HOOK_SCRIPT}} placeholders, and return the dict.
     """
-    from config import PROJECTS_DIR
-    # Hard-fail if PROJECTS_DIR is unset: os.path.join("", ...) returns a
-    # relative path, and the loader's self-heal would silently write the
-    # bundled template to whatever the process cwd happens to be (worktree
-    # subdir, /tmp, etc.) instead of the canonical
-    # `<PROJECTS_DIR>/.xylo-internal/templates/`.
-    assert PROJECTS_DIR, (
-        "PROJECTS_DIR is empty — cannot resolve .xylo-internal templates dir. "
-        "Ensure HOST_PROJECTS_DIR or PROJECTS_DIR is exported in the orchestrator "
-        "process env (run.sh handles this; manual python invocations need it set)."
-    )
-    template_path = os.path.join(
-        PROJECTS_DIR, ".xylo-internal", "templates", "agent-hooks.json",
-    )
-    raw: str | None = None
-    try:
-        with open(template_path) as f:
-            raw = f.read()
-        json.loads(raw)  # validate before substitution
-    except (FileNotFoundError, json.JSONDecodeError) as exc:
-        logger.warning("agent-hooks template unavailable (%s), using built-in default", exc)
-        raw = _DEFAULT_AGENT_HOOKS_JSON
-        try:
-            os.makedirs(os.path.dirname(template_path), exist_ok=True)
-            with open(template_path, "w") as f:
-                f.write(raw)
-            logger.info("agent-hooks template written to %s", template_path)
-        except OSError as write_exc:
-            logger.warning("Could not write agent-hooks template: %s", write_exc)
+    raw = load_template("agent-hooks.json", _DEFAULT_AGENT_HOOKS_JSON)
     substituted = raw.replace("{{BASE_URL}}", base_url).replace("{{HOOK_SCRIPT}}", hook_script)
     return json.loads(substituted)
 
@@ -340,41 +307,25 @@ def _write_agent_hooks_config(project_path: str, approve_mcp_servers: bool = Fal
 def _write_mcp_config(project_path: str):
     """Write .mcp.json to give agents access to the Xylocopa MCP server.
 
-    For the xylocopa project itself, we skip — the committed .mcp.json
+    For our own repository, we skip — the committed .mcp.json
     with a relative path is preferred.  For other projects, we write an
     absolute path so agents can call list_sessions / read_session.
 
-    Transparently migrates legacy "agenthive" key to "xylocopa" when it
-    points at our mcp_server.py.
+    An entry of ours under a former name of the app goes.
     """
-    xylocopa_root = os.path.dirname(
-        os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
-    )
-
-    # Skip if this IS the xylocopa project (committed .mcp.json handles it)
-    if os.path.realpath(project_path) == os.path.realpath(xylocopa_root):
-        return
-
-    mcp_server_path = os.path.join(xylocopa_root, "orchestrator", "mcp_server.py")
-    if not os.path.isfile(mcp_server_path):
+    # Skip if this IS our own repository, or the one before a move
+    if is_own_repository(project_path):
         return
 
     if link_out_of_project(project_path, ".mcp.json"):
         logger.warning("No MCP entry written in %s: .mcp.json is a link out of the project", project_path)
         return
 
-    own_entry = {"command": "python3", "args": [mcp_server_path]}
-
     def change(config: dict):
-        config["mcpServers"] = servers = config.get("mcpServers") or {}
-        legacy = servers.get("agenthive")
-        is_ours = isinstance(legacy, dict) and mcp_server_path in (legacy.get("args") or [])
-        if is_ours:
-            del servers["agenthive"]
-        if servers.get("xylocopa") == own_entry:
-            return is_ours
-        servers["xylocopa"] = own_entry
-        return True
+        before = config.get("mcpServers") or {}
+        others = {name: server for name, server in before.items() if not is_former_server(name, server)}
+        config["mcpServers"] = servers = {**others, brand.NOW.slug: own_server()}
+        return servers != before
 
     update_json(os.path.join(project_path, ".mcp.json"), change)
 
@@ -1460,7 +1411,7 @@ async def convert_and_adopt_unlinked_session(
       1. Look up the running claude PID by session_id.
       2. SIGTERM it (escalate to SIGKILL on timeout) — the user's terminal
          claude exits. JSONL is flushed by CC on signal.
-      3. Create a fresh xy-<new_agent_id> tmux session, resume the same
+      3. Create a fresh tmux session for the new agent, resume the same
          session_id inside it.
       4. Register the agent in DB + start sync.
 
@@ -1605,7 +1556,7 @@ async def convert_and_adopt_unlinked_session(
 
 
 # Where hooks/session-start.sh leaves its events while the backend doesn't run.
-PENDING_UNLINKED_DIR = "/tmp/xy-pending-unlinked"
+PENDING_UNLINKED_DIR = f"/tmp/{brand.NOW.prefix}pending-unlinked"
 
 
 def _do_replay_pending_unlinked(db: Session) -> dict:
@@ -2276,8 +2227,8 @@ async def permanently_delete_agent(agent_id: str, request: Request, db: Session 
     if agent.status not in (AgentStatus.STOPPED, AgentStatus.ERROR):
         raise HTTPException(status_code=400, detail="Agent must be stopped before deleting")
 
-    # 0. Kill tmux sessions if still alive (try both new xy- and legacy ah-
-    #    names; tmux_pane is cleared to None during stop, but sessions may linger)
+    # 0. Kill tmux sessions if still alive (tmux_pane is cleared to None during
+    #    stop, but sessions may linger)
     import subprocess as _sp
     for sess_name in tmux_session_candidates(agent.id):
         try:

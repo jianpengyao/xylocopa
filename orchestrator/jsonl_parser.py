@@ -13,11 +13,10 @@ Public API:
     strip_agent_preamble         — remove orchestrator preamble/postamble
     unwrap_pasted_content        — remove Claude Code's <pasted_content> paste wrapper
     format_tool_summary          — format tool_use as one-line markdown
-    parse_xylocopa_marker        — legacy marker parsing (also accepts old agenthive marker)
+    parse_prompt_marker          — legacy marker parsing
     derive_selected_index        — derive selection from answer text
 """
 
-import copy
 import copy
 import ctypes
 import hashlib
@@ -25,6 +24,7 @@ import json
 import logging
 import re
 
+import brand
 from growing_file import GrowingFile
 from skills import format_skill_summary, is_hidden_meta_entry, skill_turn_metadata
 from utils import is_interrupt_message
@@ -36,10 +36,9 @@ logger = logging.getLogger("orchestrator.jsonl_parser")
 # Constants
 # ---------------------------------------------------------------------------
 
-# Marker prefixes — new code writes XYLOCOPA, parser also accepts the legacy
-# agenthive prefix so old session JSONL files keep working unchanged.
-XYLOCOPA_PROMPT_MARKER = "<!-- xylocopa-prompt"
-AGENTHIVE_PROMPT_MARKER = "<!-- agenthive-prompt"  # legacy — still parsed for back-compat
+# Comment that prompts in old session JSONL files begin with, under the name
+# that the app had then. Nothing writes it any more.
+PROMPT_MARKERS = [f"<!-- {b.slug}-prompt" for b in brand.ALL]
 
 # Preamble prefix used to detect system-wrapped prompts in JSONL content.
 PREAMBLE_PREFIX = "You are working in project:"
@@ -52,7 +51,7 @@ _IMAGE_META_RE = re.compile(
 )
 
 _PREAMBLE_RE = re.compile(
-    r"^(?:<!-- (?:xylocopa|agenthive)-prompt[^>]*-->\n)?"  # optional marker line (new or legacy)
+    rf"^(?:(?:{'|'.join(PROMPT_MARKERS)})[^>]*-->\n)?"  # optional marker line
     r"You are working in project: .+?\n"
     r"Project path: .+?\n\n"
     r"First read the project's CLAUDE\.md to understand project conventions\.\n"
@@ -280,24 +279,17 @@ def merge_interactive_meta(db_meta_json: str | None, new_meta: dict | None) -> s
 # Prompt detection and stripping
 # ---------------------------------------------------------------------------
 
-def parse_xylocopa_marker(text: str) -> dict | None:
-    """Extract agent_id and msg_id from a xylocopa-prompt marker.
-
-    Also accepts the legacy ``<!-- agenthive-prompt`` prefix so JSONL
-    files written before the rename keep deduping correctly.
+def parse_prompt_marker(text: str) -> dict | None:
+    """Extract agent_id and msg_id from a prompt marker.
 
     Returns dict of attributes if marker found, None otherwise.
     Old-format markers (no attributes) return an empty dict.
     """
     head = text[:200]
-    pos = head.find(XYLOCOPA_PROMPT_MARKER)
-    if pos >= 0:
-        prefix = XYLOCOPA_PROMPT_MARKER
-    else:
-        pos = head.find(AGENTHIVE_PROMPT_MARKER)
-        if pos < 0:
-            return None
-        prefix = AGENTHIVE_PROMPT_MARKER
+    prefix = next((marker for marker in PROMPT_MARKERS if marker in head), None)
+    if prefix is None:
+        return None
+    pos = head.find(prefix)
     end = text.find("-->", pos)
     if end < 0:
         return {}
@@ -308,10 +300,6 @@ def parse_xylocopa_marker(text: str) -> dict | None:
             k, _, v = part.partition("=")
             attrs[k] = v
     return attrs
-
-
-# Legacy alias — pre-rename code/tests import this name
-parse_agenthive_marker = parse_xylocopa_marker
 
 
 def unwrap_pasted_content(content: str) -> str:
@@ -334,14 +322,13 @@ def is_wrapped_prompt(content: str) -> bool:
 
     Detects:
     - Agent preamble: ``You are working in project:``
-    - Marker: ``<!-- xylocopa-prompt`` (or legacy ``<!-- agenthive-prompt``)
+    - One of PROMPT_MARKERS
     - Task prompt header: ``# Task:`` (remains after strip_agent_preamble)
     """
     head = unwrap_pasted_content(content)[:80]
     return (
         PREAMBLE_PREFIX in head
-        or XYLOCOPA_PROMPT_MARKER in head
-        or AGENTHIVE_PROMPT_MARKER in head
+        or any(marker in head for marker in PROMPT_MARKERS)
         or head.startswith("# Task:")
     )
 
@@ -933,9 +920,6 @@ _merge_interactive_meta = merge_interactive_meta
 _strip_agent_preamble = strip_agent_preamble
 _unwrap_pasted_content = unwrap_pasted_content
 _format_tool_summary = format_tool_summary
-_parse_xylocopa_marker = parse_xylocopa_marker
-_parse_agenthive_marker = parse_agenthive_marker  # legacy alias
+_parse_prompt_marker = parse_prompt_marker
 _derive_selected_index = derive_selected_index
-_XYLOCOPA_PROMPT_MARKER = XYLOCOPA_PROMPT_MARKER
-_AGENTHIVE_PROMPT_MARKER = AGENTHIVE_PROMPT_MARKER  # legacy alias
 _PREAMBLE_PREFIX = PREAMBLE_PREFIX

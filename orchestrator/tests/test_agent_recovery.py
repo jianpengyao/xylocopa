@@ -76,7 +76,6 @@ IDLE, BUSY, STOPPED, ERROR = AgentStatus.IDLE, AgentStatus.EXECUTING, AgentStatu
 @pytest.mark.parametrize("before, session, after", [
     (IDLE, "xy-aaaa1111", IDLE),
     (BUSY, "xy-aaaa1111", BUSY),
-    (IDLE, "ah-aaaa1111", IDLE),  # from before the app was renamed
     (STOPPED, "xy-aaaa1111", IDLE),  # stopped by mistake
     (ERROR, "xy-aaaa1111", ERROR),
 ])

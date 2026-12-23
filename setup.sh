@@ -10,8 +10,7 @@ set -euo pipefail
 #   curl -fsSL https://raw.githubusercontent.com/jianpengyao/xylocopa/master/setup.sh | bash
 
 REPO="https://github.com/jianpengyao/xylocopa.git"
-# XYLOCOPA_DIR is the canonical override; AGENTHIVE_DIR is accepted as a legacy alias.
-INSTALL_DIR="${XYLOCOPA_DIR:-${AGENTHIVE_DIR:-$HOME/xylocopa-main}}"
+INSTALL_DIR="${XYLOCOPA_DIR:-$HOME/xylocopa-main}"
 
 # ── Ensure Node.js exists ────────────────────────────────────────────
 if ! command -v node >/dev/null 2>&1; then

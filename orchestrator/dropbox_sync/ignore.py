@@ -5,6 +5,8 @@ import os
 
 import pathspec
 
+import brand
+
 logger = logging.getLogger("orchestrator.dropbox.ignore")
 
 DEFAULT_IGNORE_RULES: list[str] = [
@@ -21,13 +23,14 @@ DEFAULT_IGNORE_RULES: list[str] = [
     ".thumbcache/",
     "wandb/",
     ".trash/",
-    ".xylo-internal/",
+    *(f"{b.internal_project}/" for b in brand.ALL),
     "*.pyc",
     ".DS_Store",
     "Thumbs.db",
 ]
 
-SYNCIGNORE_FILENAME = ".xylocopa-syncignore"
+SYNCIGNORE_FILENAMES = [f"{b.folder}-syncignore" for b in brand.ALL]
+SYNCIGNORE_FILENAME = SYNCIGNORE_FILENAMES[0]  # the others are read where it is missing
 
 ROOT_ENTRY = "."
 
@@ -79,8 +82,9 @@ class IgnoreRules:
             all_rules.extend(DEFAULT_IGNORE_RULES)
 
         if read_syncignore:
-            syncignore_path = os.path.join(project_path, SYNCIGNORE_FILENAME)
-            if os.path.isfile(syncignore_path):
+            paths = [os.path.join(project_path, name) for name in SYNCIGNORE_FILENAMES]
+            syncignore_path = next(filter(os.path.isfile, paths), None)
+            if syncignore_path:
                 try:
                     with open(syncignore_path, "r", encoding="utf-8") as f:
                         all_rules.extend(parse_rules(f.read()))

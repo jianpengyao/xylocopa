@@ -21,6 +21,7 @@ from datetime import datetime, timezone
 from fastapi import APIRouter, HTTPException, Request
 from fastapi.responses import JSONResponse
 
+import brand
 import env_file
 from auth import normalize_ip
 
@@ -28,16 +29,16 @@ logger = logging.getLogger("orchestrator")
 router = APIRouter(prefix="/api/remote-mcp", tags=["remote-mcp"])
 
 ROOT = os.path.dirname(os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
-PROCESS = "xylocopa-remote-mcp"  # in ecosystem.config.cjs
+PROCESS = f"{brand.NOW.slug}-remote-mcp"  # in ecosystem.config.cjs
 # As in mcp_remote.py, which takes 50 MB to import.
 TIERS = ("read", "inbox", "dispatch", "act")
 DEFAULT_TIER = "inbox"
-DEFAULT_PORT = 8092
+DEFAULT_PORT = brand.PORTS["remote"]
 STATE_DIR = os.environ.get("XY_REMOTE_MCP_STATE_DIR") or os.path.join(ROOT, "data", "remote_mcp")
 MAC_APP = "/Applications/Tailscale.app/Contents/MacOS/Tailscale"
 
 _HOST = re.compile(r"(?=.{4,253}$)([a-z0-9]([a-z0-9-]{0,61}[a-z0-9])?\.)+[a-z][a-z0-9-]*[a-z0-9]")
-_TOKEN = re.compile(r"\bxyr_[\w-]{20,}")
+_TOKEN = re.compile(rf"\b(?:{'|'.join(b.duet_token for b in brand.ALL)})[\w-]{{20,}}")
 _change = asyncio.Lock()
 
 

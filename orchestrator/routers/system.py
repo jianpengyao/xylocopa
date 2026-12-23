@@ -15,6 +15,7 @@ from fastapi import APIRouter, Depends, HTTPException, Query, Request
 from fastapi.responses import FileResponse, HTMLResponse, Response, StreamingResponse
 from sqlalchemy.orm import Session
 
+import brand
 from config import BACKUP_DIR, CLAUDE_HOME, DB_PATH, LOG_DIR, UPLOADS_DIR
 from plat import platform as _platform
 from database import SessionLocal, get_db
@@ -203,7 +204,7 @@ async def cert_regenerate(request: Request):
     # (it caches the cert in memory at startup via fs.readFileSync).
     try:
         subprocess.Popen(
-            ["pm2", "reload", "xylocopa-frontend"],
+            ["pm2", "reload", f"{brand.NOW.slug}-frontend"],
             stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL,
         )
     except Exception:
@@ -230,7 +231,7 @@ async def download_cert():
         return FileResponse(
             mkcert_root,
             media_type="application/x-x509-ca-cert",
-            filename="xylocopa-ca.crt",
+            filename=f"{brand.NOW.slug}-ca.crt",
         )
 
     # Fallback: serve the leaf cert directly
@@ -241,7 +242,7 @@ async def download_cert():
     return FileResponse(
         cert_path,
         media_type="application/x-x509-ca-cert",
-        filename="xylocopa.crt",
+        filename=f"{brand.NOW.slug}.crt",
     )
 
 
@@ -274,7 +275,7 @@ async def download_webclip(request: Request):
     # Determine the host the user actually connects to.
     # Explicit ?host= param takes priority (set by the frontend guide page),
     # then origin/referer, then fall back to the request hostname.
-    port = os.environ.get("FRONTEND_PORT", "3000")
+    port = os.environ.get("FRONTEND_PORT", brand.PORTS["page"])
     host = request.query_params.get("host")
     if not host:
         origin = request.headers.get("origin") or request.headers.get("referer") or ""
@@ -309,7 +310,7 @@ async def download_webclip(request: Request):
       <key>PayloadDisplayName</key>
       <string>Xylocopa Web Clip</string>
       <key>PayloadIdentifier</key>
-      <string>com.xylocopa.webclip.{payload_uuid}</string>
+      <string>com.{brand.NOW.slug}.webclip.{payload_uuid}</string>
       <key>PayloadType</key>
       <string>com.apple.webClip.managed</string>
       <key>PayloadUUID</key>
@@ -323,7 +324,7 @@ async def download_webclip(request: Request):
   <key>PayloadDisplayName</key>
   <string>Xylocopa</string>
   <key>PayloadIdentifier</key>
-  <string>com.xylocopa.profile.{profile_uuid}</string>
+  <string>com.{brand.NOW.slug}.profile.{profile_uuid}</string>
   <key>PayloadRemovalDisallowed</key>
   <false/>
   <key>PayloadType</key>
@@ -638,9 +639,6 @@ def system_stats():
         mem_mb = _platform.get_process_memory_mb(os.getpid())
         stats["xylocopa"] = {"mem_mb": round(mem_mb, 1), "cpu_pct": 0} if mem_mb else None
 
-    # Legacy alias for older frontends; remove once UI is fully migrated.
-    stats["agenthive"] = stats["xylocopa"]
-
     # xylo-managed chats — RSS of every active xylo agent's claude CLI
     # plus its descendants (MCP server, bash, etc.). These live under
     # the detached tmux server (NOT orchestrator), so the "Xylocopa"
@@ -779,15 +777,15 @@ async def system_storage():
         categories.append({"name": "Tmp Output", "size_bytes": tmp_total, "file_count": tmp_count, "color": "gray"})
 
         sz, cnt = _walk_size(UPLOADS_DIR)
-        # Include per-project upload dirs (<project>/.xylocopa/uploads)
+        # Include per-project upload dirs
         try:
             _pdb = SessionLocal()
             try:
                 for _proj in _pdb.query(Project).filter(Project.archived == False).all():
-                    proj_uploads = os.path.join(_proj.path, ".xylocopa", "uploads")
-                    _psz, _pcnt = _walk_size(proj_uploads)
-                    sz += _psz
-                    cnt += _pcnt
+                    for b in brand.ALL:
+                        _psz, _pcnt = _walk_size(os.path.join(_proj.path, b.uploads))
+                        sz += _psz
+                        cnt += _pcnt
             finally:
                 _pdb.close()
         except Exception:
@@ -1088,7 +1086,6 @@ async def system_restart():
             [sys.executable, "-c", "import main"],
             cwd=orchestrator_dir,
             capture_output=True, text=True, timeout=_IMPORT_CHECK_TIMEOUT,
-            env={**os.environ, "XYLOCOPA_IMPORT_CHECK": "1", "AGENTHIVE_IMPORT_CHECK": "1"},
         )
         if check.returncode != 0:
             # Extract the last meaningful error line
@@ -1143,7 +1140,8 @@ async def system_restart():
     # shell that has exited: PM2 stops a process together with its children,
     # and as one of ours this command would end halfway.
     _sp.run(
-        ["sh", "-c", '(pm2 delete xylocopa-remote-mcp; pm2 restart "$0" --update-env; pm2 save) &', ecosystem],
+        ["sh", "-c", '(pm2 delete "$1"; pm2 restart "$0" --update-env; pm2 save) &',
+         ecosystem, f"{brand.NOW.slug}-remote-mcp"],
         cwd=project_root,
         stdout=_sp.DEVNULL,
         stderr=_sp.DEVNULL,

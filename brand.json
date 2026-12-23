@@ -12,6 +12,7 @@
     "remote": 8092
   },
   "repo": "jianpengyao/xylocopa",
+  "internal_project": ".xylo-internal",
   "previous": [
     {
       "name": "AgentHive",

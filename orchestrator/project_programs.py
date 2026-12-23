@@ -40,6 +40,7 @@ import yaml
 from fastapi import HTTPException
 from sqlalchemy.orm import Session
 
+import brand
 from config import CLAUDE_HOME, PORT
 from models import Project
 from outside_changes import HOOK_ARGUMENTS
@@ -47,7 +48,7 @@ from project_scaffolder import link_out_of_project
 
 logger = logging.getLogger("orchestrator.project_programs")
 
-_ORCHESTRATOR = os.path.dirname(os.path.abspath(__file__))
+_SERVER = "orchestrator/mcp_server.py"
 
 # The file in a project that Xylocopa puts its hooks in.
 AGENT_SETTINGS = ".claude/settings.local.json"
@@ -245,10 +246,10 @@ class _Scan:
 
     def is_own_server(self, server) -> bool:
         """The entry that _write_mcp_config adds, or the one in our own repository."""
-        own = [os.path.join(_ORCHESTRATOR, "mcp_server.py")]
-        if os.path.realpath(self.project_path) == os.path.realpath(os.path.dirname(_ORCHESTRATOR)):
-            own.append("orchestrator/mcp_server.py")
-        return any(server == {"command": "python3", "args": [path]} for path in own)
+        own = [own_server(root) for root in brand.OWN_ROOTS]
+        if is_own_repository(self.project_path):
+            own.append(own_server(""))
+        return server in own
 
     def settings(self, file: str):
         for key, value in self.json(file).items():
@@ -337,6 +338,24 @@ class _FrontMatterLoader(yaml.BaseLoader):
         return super().compose_node(parent, index)
 
 
+def is_own_repository(path: str) -> bool:
+    return os.path.realpath(path) in [os.path.realpath(root) for root in brand.OWN_ROOTS]
+
+
+def own_server(root: str = brand.ROOT) -> dict:
+    """The entry of our MCP server in .mcp.json."""
+    return {"command": "python3", "args": [os.path.join(root, _SERVER)]}
+
+
+def is_former_server(name: str, server) -> bool:
+    """An entry of ours, or of an installation that is gone, under a former name of
+    the app. One that is still there may run beside this one, and keeps its entry."""
+    if name not in [b.slug for b in brand.PREVIOUS] or not isinstance(server, dict):
+        return False
+    path = next((str(arg) for arg in server.get("args") or [] if str(arg).endswith("/" + _SERVER)), None)
+    return path is not None and (path in [os.path.join(root, _SERVER) for root in brand.OWN_ROOTS] or not os.path.exists(path))
+
+
 def _what_runs(entry) -> str:
     """How a hook, server or helper starts, for people to read."""
     if not isinstance(entry, dict):
@@ -361,9 +380,9 @@ def _is_own_hook(hook) -> bool:
         return not hook
     if hook.get("type") == "http":
         return bool(re.fullmatch(rf"http://localhost:{PORT}/api/hooks/[\w-]+", str(hook.get("url"))))
-    script = os.path.join(_ORCHESTRATOR, "hooks", "pretooluse-safety.py")
+    scripts = [os.path.join(root, "orchestrator", "hooks", "pretooluse-safety.py") for root in brand.OWN_ROOTS]
     command = str(hook.get("command")).removesuffix(HOOK_ARGUMENTS)
-    return hook.get("type") == "command" and os.path.normpath(command) == script
+    return hook.get("type") == "command" and os.path.normpath(command) in scripts
 
 
 def _is_template_group(event: str, group) -> bool:

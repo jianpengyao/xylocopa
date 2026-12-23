@@ -31,11 +31,13 @@ from datetime import datetime, timezone
 from pathlib import Path
 from typing import Optional
 
+import brand
+
 logger = logging.getLogger("xylocopa.telemetry")
 
 # ---- Paths ----
 
-TELEMETRY_DIR = Path(os.path.expanduser("~/.xylocopa"))
+TELEMETRY_DIR = Path(os.path.expanduser(f"~/{brand.NOW.folder}"))
 INSTALL_ID_FILE = TELEMETRY_DIR / "install_id"
 CONFIG_FILE = TELEMETRY_DIR / "config.yaml"
 

@@ -37,7 +37,7 @@ def synced(db_session, tmp_path, launches, monkeypatch):
     monkeypatch.setattr("config.BACKUP_DIR", str(tmp_path / "backup"))
     monkeypatch.setattr("routers.agents.PENDING_UNLINKED_DIR", str(tmp_path / "stash"))
     monkeypatch.setattr("route_helpers.session_signal_path", lambda agent_id: str(tmp_path / "signals" / agent_id))
-    monkeypatch.setattr("route_helpers.pending_sessions_dirs", lambda: [str(tmp_path / "pending")])
+    monkeypatch.setattr("route_helpers.PENDING_SESSIONS_DIR", str(tmp_path / "pending"))
     followed, d = [], AgentDispatcher(MagicMock(spec=WorkerManager))
 
     def follow(agent, session, path, cwd=None):

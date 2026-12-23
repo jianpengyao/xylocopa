@@ -11,6 +11,7 @@ import time
 from fastapi import APIRouter, Depends, HTTPException, Request
 from sqlalchemy.orm import Session
 
+import brand
 import hook_auth
 import outside_changes
 from database import SessionLocal, get_db
@@ -415,7 +416,7 @@ async def _await_jsonl_flush(
 
 # Stop hook signal file directory.  The dispatcher reads (and deletes)
 # these when harvesting task completions.
-_HOOK_SIGNAL_DIR = os.path.join(tempfile.gettempdir(), "xy-hooks")
+_HOOK_SIGNAL_DIR = os.path.join(tempfile.gettempdir(), f"{brand.NOW.prefix}hooks")
 
 
 
@@ -1328,7 +1329,7 @@ async def _handle_ask_user_question(request, agent_id: str, tool_input: dict, to
     })
 
     # Block until user answers (reuse permission timeout)
-    _perm_timeout = int(os.getenv("XY_PERMISSION_TIMEOUT") or os.getenv("AHIVE_PERMISSION_TIMEOUT") or "7200")
+    _perm_timeout = int(os.getenv("XY_PERMISSION_TIMEOUT") or "7200")
     answered = asyncio.ensure_future(pm.wait_for_decision(req.id))
     gone = asyncio.ensure_future(request.receive())  # after the body comes "http.disconnect"
     try:
@@ -1594,7 +1595,7 @@ async def _ask_with_card(request: Request, pm, req, agent_name: str, agent_proje
     })
 
     # Block until user responds, with configurable timeout (default 2h)
-    _perm_timeout = int(os.getenv("XY_PERMISSION_TIMEOUT") or os.getenv("AHIVE_PERMISSION_TIMEOUT") or "7200")
+    _perm_timeout = int(os.getenv("XY_PERMISSION_TIMEOUT") or "7200")
     answered = asyncio.ensure_future(req.event.wait())
     gone = asyncio.ensure_future(request.receive())  # after the body comes "http.disconnect"
     try:
@@ -1899,6 +1900,7 @@ def _internal_worker_lineage(session_id: str) -> str | None:
     agent's own conversation onto a new id). Returns None when nothing
     internal is found (any /proc read race fails open to the old behavior).
     """
+    from route_helpers import agent_id_in_environ
     sid = session_id.strip()
     if not sid:
         return None
@@ -1942,10 +1944,9 @@ def _internal_worker_lineage(session_id: str) -> str | None:
     for _ in range(20):  # bounded ancestor walk
         try:
             with open(f"/proc/{pid}/environ", "rb") as f:
-                for entry in f.read().split(b"\0"):
-                    if entry.startswith(b"XY_AGENT_ID="):
-                        agent = entry[len(b"XY_AGENT_ID="):].decode("utf-8", "ignore").strip()
-                        return _result(f"managed-agent lineage via pid {start}", agent or None)
+                agent = agent_id_in_environ(f.read())
+            if agent is not None:
+                return _result(f"managed-agent lineage via pid {start}", agent or None)
         except OSError:
             pass
         try:

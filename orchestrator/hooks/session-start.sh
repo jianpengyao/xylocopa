@@ -9,8 +9,7 @@
 #
 # Tries HTTP POST first; falls back to local file when orchestrator is offline.
 #
-# Env vars: XY_PORT/XY_AGENT_ID (preferred), AHIVE_PORT/AHIVE_AGENT_ID (legacy).
-# Port resolution: env vars > repo .env > 8080.  Unmanaged (user-launched)
+# Port resolution: XY_PORT > repo .env > 8080.  Unmanaged (user-launched)
 # sessions don't inherit XY_PORT, so we fall back to reading PORT from the
 # orchestrator's .env file located relative to this script.
 
@@ -22,7 +21,7 @@ SUBAGENT=$(echo "$PAYLOAD" | python3 -c "import sys,json; print(json.load(sys.st
 [ -n "$SUBAGENT" ] && exit 0
 export SESSION_SOURCE=$(echo "$PAYLOAD" | python3 -c "import sys,json; print(json.load(sys.stdin).get('source',''))" 2>/dev/null)
 
-PORT="${XY_PORT:-${AHIVE_PORT:-}}"
+PORT="${XY_PORT:-}"
 if [ -z "$PORT" ]; then
   SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" 2>/dev/null && pwd)"
   ENV_FILE="${SCRIPT_DIR}/../../.env"
@@ -31,7 +30,7 @@ if [ -z "$PORT" ]; then
   fi
 fi
 PORT="${PORT:-8080}"
-AGENT_ID="${XY_AGENT_ID:-${AHIVE_AGENT_ID:-}}"
+AGENT_ID="${XY_AGENT_ID:-}"
 
 # Try HTTP POST to orchestrator. The hook nonce reaches curl on stdin
 # (-H @-), never in argv: /proc/<pid>/cmdline is world-readable. An empty

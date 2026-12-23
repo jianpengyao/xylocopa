@@ -13,6 +13,7 @@ const fs = require('fs');
 const path = require('path');
 const os = require('os');
 const readline = require('readline');
+const brand = require('./brand.json');
 
 // ── Styling ─────────────────────────────────────────────────────────
 
@@ -240,7 +241,7 @@ async function main() {
     info(`Running inside existing repo: ${ROOT}`);
   } else {
     step(0, 'Choose install location');
-    const defaultDir = path.join(os.homedir(), 'xylocopa');
+    const defaultDir = path.join(os.homedir(), brand.slug);
     const installDir = await ask('Install directory', defaultDir);
     ROOT = path.resolve(installDir);
 
@@ -252,7 +253,7 @@ async function main() {
         failWithInstallHint(['git']);
       }
       info(`Cloning Xylocopa to ${ROOT}...`);
-      run(`git clone https://github.com/jianpengyao/xylocopa.git "${ROOT}"`);
+      run(`git clone https://github.com/${brand.repo}.git "${ROOT}"`);
       info('Repository cloned');
     }
   }
@@ -344,7 +345,7 @@ async function main() {
     let envContent = fs.readFileSync(envExample, 'utf8');
 
     // Projects directory
-    const defaultProjectsDir = path.join(os.homedir(), 'xylocopa-projects');
+    const defaultProjectsDir = path.join(os.homedir(), `${brand.slug}-projects`);
     const projectsDir = await ask('Where should project repos live?', defaultProjectsDir);
     envContent = envContent.replace(/^HOST_PROJECTS_DIR=.*$/m, `HOST_PROJECTS_DIR=${projectsDir}`);
     fs.mkdirSync(projectsDir, { recursive: true });
@@ -367,8 +368,8 @@ async function main() {
     info(`Default model: ${model}`);
 
     // Ports
-    const port = await ask('Backend API port', '8080');
-    const fport = await ask('Frontend HTTPS port', '3000');
+    const port = await ask('Backend API port', String(brand.ports.backend));
+    const fport = await ask('Frontend HTTPS port', String(brand.ports.page));
     envContent = envContent.replace(/^PORT=.*$/m, `PORT=${port}`);
     envContent = envContent.replace(/^FRONTEND_PORT=.*$/m, `FRONTEND_PORT=${fport}`);
 
@@ -416,8 +417,8 @@ async function main() {
       `openssl req -x509 -nodes -days 365 -newkey rsa:2048 ` +
       `-keyout "${path.join(certsDir, 'selfsigned.key')}" ` +
       `-out "${path.join(certsDir, 'selfsigned.crt')}" ` +
-      `-subj "/CN=xylocopa" ` +
-      `-addext "subjectAltName=DNS:xylocopa,DNS:localhost,IP:127.0.0.1,IP:${certIp}"`,
+      `-subj "/CN=${brand.slug}" ` +
+      `-addext "subjectAltName=DNS:${brand.slug},DNS:localhost,IP:127.0.0.1,IP:${certIp}"`,
       { quiet: true }
     );
     info('Certificate generated');
@@ -425,7 +426,7 @@ async function main() {
     // Trust certificate
     if (await confirm('Trust certificate system-wide? (requires sudo password)')) {
       if (PLATFORM === 'linux' && fs.existsSync('/usr/local/share/ca-certificates')) {
-        run(`sudo cp "${path.join(certsDir, 'selfsigned.crt')}" /usr/local/share/ca-certificates/xylocopa.crt`, { allowFail: true });
+        run(`sudo cp "${path.join(certsDir, 'selfsigned.crt')}" /usr/local/share/ca-certificates/${brand.slug}.crt`, { allowFail: true });
         run('sudo update-ca-certificates 2>/dev/null', { allowFail: true, quiet: true });
         info('Certificate trusted (Linux)');
       } else if (PLATFORM === 'darwin') {
@@ -485,7 +486,7 @@ async function main() {
   // Step 11: Start?
   // ─────────────────────────────────────────────────────────────────
   // Read ports from .env
-  let port = '8080', fport = '3000';
+  let port = brand.ports.backend, fport = brand.ports.page;
   try {
     const env = fs.readFileSync(path.join(ROOT, '.env'), 'utf8');
     const pm = env.match(/^PORT=(.+)$/m);

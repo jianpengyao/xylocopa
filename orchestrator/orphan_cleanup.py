@@ -227,8 +227,8 @@ def delete_orphans(scan_result: dict) -> dict:
 # ---------------------------------------------------------------------------
 
 def _active_tmux_sessions() -> set[str] | None:
-    """Return set of active orchestrator-managed tmux session names
-    (new ``xy-`` and legacy ``ah-`` prefixes). None if tmux doesn't answer."""
+    """Return set of active orchestrator-managed tmux session names.
+    None if tmux doesn't answer."""
     from route_helpers import is_managed_tmux_session
     try:
         result = subprocess.run(
