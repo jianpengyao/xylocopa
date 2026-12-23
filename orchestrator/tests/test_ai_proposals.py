@@ -4,6 +4,9 @@
 a file "wait", and prints the answer of the test.
 """
 
+import subprocess
+import threading
+
 import pytest
 
 import routers.projects as rp
@@ -333,3 +336,63 @@ async def test_a_cancelled_run_ends_claude_and_leaves_nothing(client, app, claud
     assert process.returncode < 0
     assert insight_state(db_session) == ("generating", False, [])  # what "resume" sets is up to it
     assert rp.cancel_insight_run("a1") is False
+
+
+@pytest.mark.anyio
+async def test_a_new_run_right_after_a_cancelled_one(client, app, claude, db_session):
+    claude.says("1. First")
+    claude.waits()
+    await ask_for_insights(client)
+    await until(lambda: claude.runs)
+    rp.cancel_insight_run("a1")
+    db_session.get(Agent, "a1").insight_status = None  # resumed, and stopped again
+    db_session.commit()
+    await ask_for_insights(client)
+    await until(lambda: claude.runs == 2)
+    claude.waits(False)
+    await until(lambda: insight_state(db_session) == (None, True, ["First"]))
+
+
+@pytest.mark.anyio
+async def test_insights_that_take_too_long(client, app, claude, db_session, monkeypatch):
+    real = subprocess.Popen.communicate
+    monkeypatch.setattr(subprocess.Popen, "communicate",
+                        lambda self, input=None, timeout=None: real(self, input, timeout and 0.3))
+    claude.says("1. First")
+    claude.waits()
+    await ask_for_insights(client)
+    await until(lambda: insight_state(db_session) == ("failed", False, []))
+
+
+@pytest.mark.anyio
+async def test_insights_that_can_not_be_stored(client, app, claude, db_session, monkeypatch):
+    """The user can ask again; an agent that is "generating" can not be asked."""
+    claude.says("1. First")
+    with monkeypatch.context() as patch:
+        patch.setattr(rp, "_clip_summary", lambda text: 1 / 0)
+        await ask_for_insights(client)
+        await until(lambda: "a1" not in rp._INSIGHT_RUNS and claude.runs)
+        assert insight_state(db_session) == ("failed", False, [])
+    await ask_for_insights(client)
+    await until(lambda: insight_state(db_session) == (None, True, ["First"]))
+
+
+@pytest.mark.anyio
+async def test_no_insights_about_an_agent_that_goes_on(client, app, claude, db_session):
+    """Many agents were stopped at once, and the user goes on with one that still waits for its turn."""
+    busy = threading.Event()
+    others = [rp.INSIGHT_EXECUTOR.submit(busy.wait, 10) for _ in range(rp.INSIGHT_EXECUTOR._max_workers)]
+    claude.says("1. First")
+    try:
+        await ask_for_insights(client)
+        rp.cancel_insight_run("a1")  # as "resume" does
+        agent = db_session.get(Agent, "a1")
+        agent.status, agent.insight_status = AgentStatus.IDLE, None
+        db_session.commit()
+    finally:
+        busy.set()
+    assert all(other.result(10) for other in others)
+    rp.INSIGHT_EXECUTOR.submit(lambda: None).result(10)
+    await until(lambda: "a1" not in rp._INSIGHT_RUNS)
+    assert claude.runs == 0
+    assert insight_state(db_session) == (None, False, [])

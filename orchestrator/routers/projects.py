@@ -542,12 +542,6 @@ def cancel_insight_run(agent_id: str) -> bool:
     return True
 
 
-def _is_insight_cancelled(agent_id: str) -> bool:
-    with _INSIGHT_RUNS_LOCK:
-        entry = _INSIGHT_RUNS.get(agent_id)
-        return bool(entry and entry.get('cancelled'))
-
-
 _PROGRESS_RUNNING_TTL = 900  # 15 min — auto-expire stuck "running" jobs
 
 
@@ -713,26 +707,41 @@ def _run_agent_summary_background(agent_id: str, agent_name: str,
     mid-generation) can terminate the claude subprocess and flip a flag
     that suppresses any DB writes on the way out.
     """
+    run = {'proc': None, 'cancelled': False}
     with _INSIGHT_RUNS_LOCK:
-        _INSIGHT_RUNS[agent_id] = {'proc': None, 'cancelled': False}
-
+        _INSIGHT_RUNS[agent_id] = run
     try:
-        from config import CLAUDE_BIN
-
-        own_db = SessionLocal()
-        try:
-            context = _gather_agent_conversation_context(own_db, agent_id)
-        finally:
-            own_db.close()
-
-        if _is_insight_cancelled(agent_id):
-            return
-        if not context:
-            logger.info("No conversation context for agent %s — skipping summary", agent_id)
+        insights = _ask_for_insights(run, agent_id, agent_name, task_title)
+        if insights and not run['cancelled']:
+            _store_insight_suggestions(agent_id, insights, project_name)
+    except Exception as e:
+        if not run['cancelled']:
+            logger.warning("No insights from agent %s: %s", agent_id, e,
+                           exc_info=not isinstance(e, ClaudeFailed))
             _set_insight_status(agent_id, "failed", project_name)
-            return
+    finally:
+        with _INSIGHT_RUNS_LOCK:
+            if _INSIGHT_RUNS.get(agent_id) is run:  # and not the next one, after a cancel
+                del _INSIGHT_RUNS[agent_id]
 
-        prompt = f"""You are a project analyst. Read the following agent conversation and extract insights worth remembering for PROGRESS.md.
+
+def _ask_for_insights(run: dict, agent_id: str, agent_name: str, task_title: str) -> list[str] | None:
+    """What Claude finds worth remembering in the conversation of an agent, or
+    None if nobody wants to know any more. Raises ClaudeFailed if it finds nothing."""
+    from config import CLAUDE_BIN
+
+    own_db = SessionLocal()
+    try:
+        agent = own_db.get(Agent, agent_id)
+        if agent and agent.status in ACTIVE_STATUSES:
+            return None  # resumed while this run waited for its turn
+        context = _gather_agent_conversation_context(own_db, agent_id)
+    finally:
+        own_db.close()
+    if not context:
+        raise ClaudeFailed("no conversation")
+
+    prompt = f"""You are a project analyst. Read the following agent conversation and extract insights worth remembering for PROGRESS.md.
 
 ALWAYS respond in English regardless of the source language.
 
@@ -749,137 +758,84 @@ Agent: {agent_name} | Task: {task_title}
 
 {context}"""
 
-        try:
-            # Run from /tmp to avoid loading project hooks (PreToolUse permission
-            # hook returns {} for non-agent subprocesses, causing empty output).
-            # Popen (not run) so cancel_insight_run can terminate the proc mid-flight.
-            proc = subprocess.Popen(
-                [CLAUDE_BIN, "-p", "-", "--output-format", "text",
-                 "--no-session-persistence", "--model", SUMMARY_MODEL],
-                stdin=subprocess.PIPE, stdout=subprocess.PIPE,
-                stderr=subprocess.PIPE, text=True,
-                cwd="/tmp",
-                env=subprocess_clean_env(),
-            )
-            with _INSIGHT_RUNS_LOCK:
-                entry = _INSIGHT_RUNS.get(agent_id)
-                if entry is not None:
-                    if entry.get('cancelled'):
-                        try:
-                            proc.terminate()
-                        except OSError:
-                            pass
-                    else:
-                        entry['proc'] = proc
+    # Run from /tmp to avoid loading project hooks (PreToolUse permission
+    # hook returns {} for non-agent subprocesses, causing empty output).
+    # Popen (not run) so cancel_insight_run can terminate the proc mid-flight.
+    with _INSIGHT_RUNS_LOCK:  # so that a cancel comes before the start, or finds the process
+        if run['cancelled']:
+            return None
+        proc = run['proc'] = subprocess.Popen(
+            [CLAUDE_BIN, "-p", "-", "--output-format", "text",
+             "--no-session-persistence", "--model", SUMMARY_MODEL],
+            stdin=subprocess.PIPE, stdout=subprocess.PIPE,
+            stderr=subprocess.PIPE, text=True,
+            cwd="/tmp",
+            env=subprocess_clean_env(),
+        )
 
-            _t0 = _time.monotonic()
-            try:
-                stdout, stderr = proc.communicate(input=prompt, timeout=300)
-            except subprocess.TimeoutExpired:
-                proc.kill()
-                stdout, stderr = proc.communicate()
-                _log_claude_subproc("agent_insight_TIMEOUT", agent_id,
-                                    proc.returncode or -1, stdout, stderr,
-                                    _time.monotonic() - _t0)
-                if _is_insight_cancelled(agent_id):
-                    return
-                logger.warning("Agent summary timed out for %s", agent_id)
-                _set_insight_status(agent_id, "failed", project_name)
-                return
-            _log_claude_subproc("agent_insight", agent_id, proc.returncode,
-                                stdout, stderr, _time.monotonic() - _t0)
+    started = _time.monotonic()
+    timed_out = False
+    try:
+        stdout, stderr = proc.communicate(input=prompt, timeout=300)
+    except subprocess.TimeoutExpired:
+        timed_out = True
+        proc.kill()
+        stdout, stderr = proc.communicate()
+    _log_claude_subproc("agent_insight_TIMEOUT" if timed_out else "agent_insight", agent_id,
+                        proc.returncode, stdout, stderr, _time.monotonic() - started)
+    if timed_out:
+        raise ClaudeFailed("timed out")
+    if proc.returncode != 0:
+        raise ClaudeFailed(f"rc={proc.returncode}: {stderr[:500]}")
 
-            if _is_insight_cancelled(agent_id):
-                return
+    # Without a numbered line there is nothing to store: an empty answer, or
+    # "Execution error", which CC prints (rc=0) when the inner API call fails.
+    insights = re.findall(r"^\d+\.\s+(.+)", _strip_fences(stdout.strip()), re.MULTILINE)
+    if not insights:
+        raise ClaudeFailed("no insights in the answer")
+    return [content.strip() for content in insights]
 
-            if proc.returncode != 0:
-                logger.warning("Agent summary failed for %s (rc=%d): %s",
-                               agent_id, proc.returncode, stderr[:500])
-                _set_insight_status(agent_id, "failed", project_name)
-                return
 
-            raw_output = stdout.strip()
-        except FileNotFoundError:
-            if _is_insight_cancelled(agent_id):
-                return
-            logger.warning("Claude CLI not found for agent summary")
-            _set_insight_status(agent_id, "failed", project_name)
-            return
-        except Exception:
-            if _is_insight_cancelled(agent_id):
-                return
-            logger.exception("Unexpected error in agent summary for %s", agent_id)
-            _set_insight_status(agent_id, "failed", project_name)
-            return
-
-        if _is_insight_cancelled(agent_id):
-            return
-        # CC prints the literal string "Execution error" (rc=0) when the
-        # inner API call fails — that's a failure, not a summary.
-        if not raw_output or raw_output == "Execution error":
-            logger.info("Claude returned empty/error output for agent %s summary", agent_id)
-            _set_insight_status(agent_id, "failed", project_name)
-            return
-
-        # Strip markdown fences if LLM wrapped output
-        raw_output = _strip_fences(raw_output)
-
-        # Parse numbered insights
-        insight_items = re.findall(r"^\d+\.\s+(.+)", raw_output, re.MULTILINE)
-        if not insight_items:
-            logger.info("No insights parsed from agent %s summary", agent_id)
-            _set_insight_status(agent_id, "failed", project_name)
-            return
-
-        if _is_insight_cancelled(agent_id):
-            return
-
-        # Store as AgentInsightSuggestion rows
-        own_db = SessionLocal()
-        try:
-            for content in insight_items:
-                own_db.add(AgentInsightSuggestion(
-                    agent_id=agent_id,
-                    content=content.strip(),
+def _store_insight_suggestions(agent_id: str, insights: list[str], project_name: str):
+    """Offer the insights to the user, and tell the pages."""
+    own_db = SessionLocal()
+    try:
+        for content in insights:
+            own_db.add(AgentInsightSuggestion(agent_id=agent_id, content=content))
+        agent = own_db.get(Agent, agent_id)
+        if agent:
+            agent.has_pending_suggestions = True
+            agent.insight_status = None  # Clear — success
+            # Save combined insights as task agent_summary, if the task
+            # ended with this agent. After a redo the field belongs to the
+            # retry summary, which the next agent gets.
+            task = own_db.get(Task, agent.task_id) if agent.task_id else None
+            if task and task.agent_id == agent_id and task.status in COMPLETED_STATES:
+                task.agent_summary = _clip_summary("\n".join(
+                    f"{i}. {content}" for i, content in enumerate(insights, 1)
                 ))
-            agent = own_db.get(Agent, agent_id)
-            if agent:
-                agent.has_pending_suggestions = True
-                agent.insight_status = None  # Clear — success
-                # Save combined insights as task agent_summary, if the task
-                # ended with this agent. After a redo the field belongs to the
-                # retry summary, which the next agent gets.
-                if agent.task_id:
-                    _task = own_db.get(Task, agent.task_id)
-                    if _task and _task.agent_id == agent_id and _task.status in COMPLETED_STATES:
-                        _task.agent_summary = _clip_summary("\n".join(
-                            f"{i+1}. {c.strip()}" for i, c in enumerate(insight_items)
-                        ))
-            own_db.commit()
-            logger.info("Stored %d insight suggestions for agent %s", len(insight_items), agent_id)
-        finally:
-            own_db.close()
-
-        # Emit WS events (from background thread → use stored main event loop):
-        #   - progress_suggestions_ready: AgentChatPage shows the new card + toast
-        #   - agent_update: AgentsPage / ProjectDetailPage flip the badge from
-        #     "generating" to "insights" without waiting for the 5s poll
-        from websocket import emit_progress_suggestions_ready, emit_agent_update
-        loop = _main_event_loop
-        if loop and loop.is_running():
-            asyncio.run_coroutine_threadsafe(
-                emit_progress_suggestions_ready(agent_id, len(insight_items), project_name),
-                loop,
-            )
-            asyncio.run_coroutine_threadsafe(
-                emit_agent_update(agent_id, "STOPPED", project_name, insight_status=""),
-                loop,
-            )
-        else:
-            logger.debug("Main event loop not available for WS emit")
+        own_db.commit()
+        logger.info("Stored %d insight suggestions for agent %s", len(insights), agent_id)
     finally:
-        with _INSIGHT_RUNS_LOCK:
-            _INSIGHT_RUNS.pop(agent_id, None)
+        own_db.close()
+
+    # Emit WS events (from background thread → use stored main event loop):
+    #   - progress_suggestions_ready: AgentChatPage shows the new card + toast
+    #   - agent_update: AgentsPage / ProjectDetailPage flip the badge from
+    #     "generating" to "insights" without waiting for the 5s poll
+    from websocket import emit_progress_suggestions_ready, emit_agent_update
+    loop = _main_event_loop
+    if loop and loop.is_running():
+        asyncio.run_coroutine_threadsafe(
+            emit_progress_suggestions_ready(agent_id, len(insights), project_name),
+            loop,
+        )
+        asyncio.run_coroutine_threadsafe(
+            emit_agent_update(agent_id, "STOPPED", project_name, insight_status=""),
+            loop,
+        )
+    else:
+        logger.debug("Main event loop not available for WS emit")
 
 
 def _generate_retry_summary_background(agent_id: str, task_id: str,
