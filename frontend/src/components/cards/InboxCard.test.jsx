@@ -2,7 +2,7 @@ import { useCallback, useEffect, useState } from "react";
 import { describe, it, expect, vi, beforeAll, beforeEach, afterEach } from "vitest";
 import { act, fireEvent, render, screen, waitFor } from "@testing-library/react";
 import { ToastProvider } from "../../contexts/ToastContext";
-import { dispatchTask, updateTaskV2, uploadFile } from "../../lib/api";
+import { cancelTask, dispatchTask, updateTaskV2, uploadFile } from "../../lib/api";
 import useVoiceRecorder from "../../hooks/useVoiceRecorder";
 import InboxCard from "./InboxCard";
 
@@ -49,6 +49,12 @@ async function type(text) {
   await act(async () => fireEvent.input(editor()));
 }
 const leaveEditor = () => act(async () => fireEvent.blur(editor()));
+const title = () => document.querySelectorAll("[contenteditable]")[0];
+async function typeTitle(text) {
+  fireEvent.click(title());
+  title().innerText = text;
+  await act(async () => fireEvent.input(title()));
+}
 
 beforeAll(() => {
   // jsdom has no innerText.
@@ -69,6 +75,7 @@ beforeEach(() => {
   updateTaskV2.mockReset().mockImplementation(async (id, data) => (task = { ...task, ...data }));
   uploadFile.mockReset().mockImplementation(async (file) => ({ path: `/u/${file.name}` }));
   dispatchTask.mockReset().mockResolvedValue({});
+  cancelTask.mockReset().mockResolvedValue({});
   useVoiceRecorder.mockReset().mockReturnValue({ toggleRecording: vi.fn(), stopRecording: vi.fn() });
   vi.stubGlobal("confirm", vi.fn(() => true));
 });
@@ -344,6 +351,65 @@ describe("InboxCard worktree name", () => {
   });
 });
 
+describe("InboxCard title", () => {
+  it("starts the task with the title that was just typed", async () => {
+    await showList({ open: true });
+    await typeTitle("Login page");
+    let titleAtStart;
+    dispatchTask.mockImplementation(async () => { titleAtStart = task.title; });
+    await act(async () => fireEvent.click(screen.getByTitle("Start task"))); // on a phone the editor keeps the focus
+    expect(titleAtStart).toBe("Login page");
+  });
+
+  it("doesn't change the title under the user's hands", async () => {
+    await showList({ open: true });
+    await typeTitle("Login page");
+    task = { ...task, title: "Fix the login" }; // an agent has sorted the inbox
+    await refreshList();
+    expect(title().innerText).toBe("Login page");
+  });
+
+  it("asks before an unsaved title of an earlier visit replaces a newer one", async () => {
+    const first = await showList({ open: true });
+    await typeTitle("Login page");
+    first.unmount();
+    task = { ...task, title: "Sign-in" };
+
+    confirm.mockReturnValue(false);
+    await showList({ open: true });
+    expect(title().innerText).toBe("Sign-in");
+    fireEvent.click(title());
+    await act(async () => fireEvent.blur(title()));
+    expect(task.title).toBe("Sign-in");
+  });
+});
+
+describe("InboxCard start while something isn't in the text yet", () => {
+  // The card may wait, ask or take no tap; but the agent must not start without it.
+  beforeEach(() => confirm.mockReturnValue(false));
+
+  it("doesn't leave out a file that is still uploading", async () => {
+    let arrived;
+    uploadFile.mockImplementation((file) => new Promise((resolve) => { arrived = () => resolve({ path: `/u/${file.name}` }); }));
+    const started = [];
+    dispatchTask.mockImplementation(async () => { started.push(task.description); });
+    await showList({ open: true });
+    await attach("plan.pdf");
+    const start = screen.getByTitle("Start task");
+    await act(async () => fireEvent.click(start));
+    await act(async () => arrived());
+    if (!started.length) await act(async () => fireEvent.click(start));
+    expect(started).toEqual(["old text\n[Attached file: /u/plan.pdf]"]);
+  });
+
+  it.each(["recording", "voiceLoading", "refining"])("doesn't leave out a dictation (%s)", async (state) => {
+    useVoiceRecorder.mockReturnValue({ toggleRecording: vi.fn(), stopRecording: vi.fn(), [state]: true });
+    await showList({ open: true });
+    await act(async () => fireEvent.click(screen.getByTitle("Start task")));
+    expect(dispatchTask).not.toHaveBeenCalled();
+  });
+});
+
 describe("InboxCard errors", () => {
   it("says why a file is not attached, and attaches the others", async () => {
     uploadFile.mockImplementation(async (file) => {
@@ -376,6 +442,21 @@ describe("InboxCard errors", () => {
     await type("old text, longer");
     await leaveEditor();
     expect(task.description).toBe("old text, longer");
+  });
+
+  const click = (element) => act(async () => fireEvent.click(element));
+  it.each([
+    ["a title", async () => { await typeTitle("Login page"); await act(async () => fireEvent.blur(title())); }],
+    ["a reminder", async () => { await click(screen.getByTitle("Set notification time")); await click(screen.getByText("Tomorrow")); }],
+    ["another setting", async () => { await click(screen.getByText("Auto")); await click(await screen.findByText("Off")); }],
+    ["a file that is already uploaded", () => attach("a.png")],
+    ["the deletion", () => click(screen.getByTitle("Delete task"))],
+  ])("says why the server didn't take %s", async (what, change) => {
+    updateTaskV2.mockRejectedValue(new Error("Failed to fetch"));
+    cancelTask.mockRejectedValue(new Error("Failed to fetch"));
+    await showList({ open: true });
+    await change();
+    expect(screen.getByText(/Failed to fetch/)).toBeInTheDocument();
   });
 
   it("shows the message of a failed dictation", async () => {
