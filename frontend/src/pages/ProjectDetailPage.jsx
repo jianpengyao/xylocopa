@@ -553,12 +553,15 @@ export default function ProjectDetailPage({ theme, onToggleTheme }) {
   // owns the /api/projects fetch + 10s polling). Agents come from
   // AgentsContext. ProjectDetailPage owns nothing list-shaped — only the
   // per-project stats and bookmarks endpoints, which are scoped to `name`.
+  const shownName = useRef(name);
+  shownName.current = name;
   const loadData = useCallback(async () => {
     try {
       const [stats, bookmarkList] = await Promise.all([
         fetchTaskCounts(name).catch(() => null),
         fetchProjectBookmarks(name).catch(() => []),
       ]);
+      if (shownName.current !== name) return; // another project was opened meanwhile
       if (stats) setProjectStats(stats);
       const fresh = bookmarkList || [];
       setBookmarks(fresh);
@@ -903,7 +906,7 @@ export default function ProjectDetailPage({ theme, onToggleTheme }) {
     () => filtered.filter((a) => selected.has(a.id) && (a.status === "STOPPED" || a.status === "ERROR")),
     [filtered, selected],
   );
-  const allSelected = filtered.length > 0 && selected.size === filtered.length;
+  const allSelected = filtered.length > 0 && filtered.every((a) => selected.has(a.id));
   const selectAll = useCallback(() => setSelected(new Set(filtered.map((a) => a.id))), [filtered]);
   const deselectAll = useCallback(() => setSelected(new Set()), []);
 
@@ -1624,13 +1627,13 @@ export default function ProjectDetailPage({ theme, onToggleTheme }) {
           project={name}
           onClose={() => { setDiffData(null); setClaudeMdReady(false); discardClaudeMd(name).catch(() => {}); }}
           onApplied={(lines, error) => {
+            if (error) { // what the user has edited stays open
+              showToast("Apply failed: " + error, "error");
+              return;
+            }
             setDiffData(null);
             setClaudeMdReady(false);
-            if (error) {
-              showToast("Apply failed: " + error, "error");
-            } else {
-              showToast(`CLAUDE.md updated (${lines} lines)`);
-            }
+            showToast(`CLAUDE.md updated (${lines} lines)`);
           }}
         />
       )}

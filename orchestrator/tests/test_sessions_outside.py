@@ -8,6 +8,7 @@ import shutil
 import subprocess
 import time
 import uuid
+from pathlib import Path
 from types import SimpleNamespace
 from unittest.mock import MagicMock
 
@@ -378,3 +379,15 @@ async def test_replay_of_a_new_session_in_an_agents_pane(client, db_session, tmp
 async def test_replay_with_nothing_left_behind(client, tmp_path, synced):
     (tmp_path / "stash").rmdir()
     assert (await client.post("/api/unlinked-sessions/replay")).json()["replayed"] == 0
+
+
+def test_sessions_outside_tmux_are_all_kept_while_the_server_is_off(tmp_path):
+    """All had the same file, so only the last one was found at the next start."""
+    script = (Path(__file__).parents[1] / "hooks" / "session-start.sh").read_text()
+    (tmp_path / "hook.sh").write_text(script.replace("/tmp/xy-pending-unlinked", str(tmp_path / "stash")))
+    for session, pane in (("s-1", ""), ("s-2", ""), ("s-3", "%7"), ("s-4", "%7")):
+        env = {"PATH": os.environ["PATH"], "HOME": str(tmp_path), "XY_PORT": "1", "TMUX_TMPDIR": str(tmp_path)}
+        subprocess.run(["bash", str(tmp_path / "hook.sh")], input=json.dumps({"session_id": session, "source": "startup"}),
+                       env={**env, "TMUX_PANE": pane} if pane else env, cwd=tmp_path, text=True, timeout=20, check=True)
+    kept = [json.loads(file.read_text())["session_id"] for file in (tmp_path / "stash").iterdir()]
+    assert sorted(kept) == ["s-1", "s-2", "s-4"]

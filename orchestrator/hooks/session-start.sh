@@ -57,7 +57,8 @@ else
   # Unmanaged session: stash full event so backend can replay on refresh
   mkdir -p "/tmp/xy-pending-unlinked" 2>/dev/null
   export TMUX_SESSION_NAME=$(tmux display-message -t "${TMUX_PANE:-}" -p '#{session_name}' 2>/dev/null)
-  export PANE_KEY=$(printf '%s' "${TMUX_PANE:-unknown}" | tr -d '%/')
+  # Outside tmux there is no pane that tells the sessions apart
+  export PANE_KEY=$(printf '%s' "${TMUX_PANE:-$SESSION_ID}" | tr -d '%/')
   python3 -c '
 import json, os, time
 key = os.environ.get("PANE_KEY", "unknown")

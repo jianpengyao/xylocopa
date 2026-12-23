@@ -259,6 +259,16 @@ async def test_a_summary_is_added_to_the_file(client, app, claude, db_session, b
 
 
 @pytest.mark.anyio
+async def test_a_summary_leaves_the_rest_of_the_file_as_it_is(client, app, claude):
+    """A letter in an old encoding was replaced by a question mark."""
+    (app / "PROGRESS.md").write_bytes(b"caf\xe9\r\n\n")
+    claude.says(SECTION)
+    await propose(client, "summarize-progress")
+    assert (await client.post("/api/projects/app/apply-progress")).status_code == 200
+    assert (app / "PROGRESS.md").read_bytes() == b"caf\xe9\r\n\n" + f"{SECTION}\n".encode()
+
+
+@pytest.mark.anyio
 async def test_a_day_without_sessions(client, app, claude, db_session):
     db_session.query(Message).delete()
     db_session.commit()

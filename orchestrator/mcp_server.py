@@ -1182,7 +1182,8 @@ def project_create(
 
     Args:
         name: Project name (required, alphanumeric + . _ -).
-        path: Filesystem path. Defaults to ~/xylocopa-projects/{name}.
+        path: Filesystem path. Defaults to {name} in the projects folder,
+            ~/xylocopa-projects unless .env names another one.
         git_url: Optional git remote URL (recorded as metadata).
         description: Optional project description.
     """
@@ -1197,7 +1198,8 @@ def project_create(
         return f"Project name too long: {len(name)} chars (max 100)."
 
     if not path:
-        path = f"~/xylocopa-projects/{name}"
+        from config import PROJECTS_DIR
+        path = os.path.join(PROJECTS_DIR or "~/xylocopa-projects", name)
     path = os.path.abspath(os.path.expanduser(path))
 
     from models import Project

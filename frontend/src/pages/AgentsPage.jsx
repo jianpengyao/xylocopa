@@ -493,7 +493,7 @@ export default function AgentsPage({ theme, onToggleTheme, isActive = true }) {
     setSelected(new Set());
   };
 
-  const allSelected = filtered.length > 0 && selected.size === filtered.length;
+  const allSelected = filtered.length > 0 && filtered.every((a) => selected.has(a.id));
 
   const filterCounts = useMemo(() => ({
     ALL: agents.length,

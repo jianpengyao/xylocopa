@@ -58,9 +58,8 @@ def append_ended_session(
     """Append one session-ended record to the agent's history file.
 
     Called from `_rotate_agent_session` (compact/clear/manual rotate)
-    BEFORE the agent.session_id field is overwritten. Idempotent: a
-    duplicate session_id will just create a duplicate record (harmless,
-    aggregation is by-row not by-key).
+    BEFORE the agent.session_id field is overwritten. An agent that comes
+    back to a session ends it again: the last record of a session counts.
     """
     try:
         os.makedirs(HISTORY_DIR, exist_ok=True)
@@ -149,7 +148,8 @@ def sum_history_usage(agent_id: str) -> dict[str, int]:
     cum["turn_count"] = 0
     cum["cache_creation_5m_tokens"] = 0
     cum["cache_creation_1h_tokens"] = 0
-    for rec in read_history(agent_id):
+    sessions = {rec.get("session_id") or number: rec for number, rec in enumerate(read_history(agent_id))}
+    for rec in sessions.values():
         u = rec.get("usage", {}) or {}
         if not isinstance(u, dict):
             continue

@@ -2323,8 +2323,8 @@ async def apply_progress(name: str, db: Session = Depends(get_db)):
         existing = _read_file(progress_path)
         separator = "\n\n" if existing and not existing.endswith("\n\n") else ""
         final_content = existing + separator + new_section + "\n"
-        with open(progress_path, "w", encoding="utf-8") as f:
-            f.write(final_content)
+        with open(progress_path, "ab") as f:  # what is there may not be UTF-8
+            f.write(f"{separator}{new_section}\n".encode())
     except OSError as e:
         raise HTTPException(status_code=500, detail=str(e))
 

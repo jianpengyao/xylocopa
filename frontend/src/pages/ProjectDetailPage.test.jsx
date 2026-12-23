@@ -230,6 +230,20 @@ describe("the update of CLAUDE.md", () => {
     expect(button(/Review Updates/)).toBeEnabled();
   });
 
+  it("keeps the edited text open if it can't be applied", async () => {
+    server.routes["GET /api/projects/:name/refresh-claudemd/status"] = {
+      status: "complete", data: { current: "old", proposed: "new", hunks: [{ id: 0, header: "@@ -1 +1 @@", lines: [{ type: "removed", content: "old" }, { type: "added", content: "new" }] }], message: null, is_new: false },
+    };
+    server.routes["POST /api/projects/:name/apply-claudemd"] = () => { throw new Refused(409, "CLAUDE.md has changed"); };
+    await open();
+    await tap(button(/Review Updates/));
+    await tap(button(/Apply Selected/));
+    await type(screen.getByRole("textbox", { name: "" }), "my own words");
+    await tap(button("Apply"));
+    expect(screen.getByText(/Apply failed: CLAUDE.md has changed/)).toBeInTheDocument();
+    expect(screen.getByDisplayValue("my own words")).toBeInTheDocument();
+  });
+
   it("says why it failed and can be tried again", async () => {
     server.routes["POST /api/projects/:name/refresh-claudemd"] = { status: "running" };
     server.routes["GET /api/projects/:name/refresh-claudemd/status"] = { status: "error", message: "No credit left" };

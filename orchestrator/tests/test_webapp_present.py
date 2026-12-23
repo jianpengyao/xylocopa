@@ -14,6 +14,7 @@ PAGE = "webapps/viewer/index.html"
 @pytest.fixture()
 def present(db_session, db_engine, tmp_path, monkeypatch):
     monkeypatch.setattr(mcp_server, "_WriteSession", sessionmaker(bind=db_engine))
+    monkeypatch.setenv("PORT", "1")  # not the app that runs on this computer
     for page in (PAGE, ".claude/report.html", "index.html"):
         (tmp_path / "app" / page).parent.mkdir(parents=True, exist_ok=True)
         (tmp_path / "app" / page).write_text("<p>")

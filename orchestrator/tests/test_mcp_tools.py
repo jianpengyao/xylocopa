@@ -261,10 +261,11 @@ def _registry(world):
 @pytest.mark.parametrize("given, path", [
     ("{world}/new", "new"), ("sub/new", "sub/new"),
     # Made a folder named "~" in the project of the agent
-    ("~/new", "home/new"), ("", "home/xylocopa-projects/new"),
+    ("~/new", "home/new"), ("", "home/Work/new"),
 ])
 def test_create_a_project(world, db_session, monkeypatch, given, path):
     monkeypatch.setenv("HOME", str(world / "home"))
+    monkeypatch.setattr("config.PROJECTS_DIR", str(world / "home" / "Work"))
     path = str(world / path)
     answer = call("project_create", name="new", path=given.format(world=world), description="Mine")
     assert answer.startswith("Created project `new`") and db_session.get(Project, "new").path == path
