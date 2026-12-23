@@ -95,6 +95,20 @@ async def test_own_compaction_beside_a_working_subagent(client, compact_env):  #
     assert _bubbles(aid).count("compact_start") == 1
 
 
+@pytest.mark.anyio
+async def test_turn_that_ends_beside_a_compaction(client, compact_env):  # noqa: F811
+    """Claude Code can compute a summary while the turn goes on. The answer comes
+    after the Stop hook, so the sync has to wait for it there, too."""
+    aid = compact_env["mk_agent"](AgentStatus.EXECUTING)
+    await _pre_compact(client, "auto")
+    await _tool_hook(client, "PreToolUse", tool_name="Read", tool_input={"file_path": "x"}, **SUBAGENT)
+    assert compact_env["ad"]._sync_contexts[aid].compact_notified
+    await _stop(client)
+    await _settle()
+    assert not compact_env["ad"]._sync_contexts[aid].compact_notified
+    assert "_post_stop_sync" in compact_env["flush_calls"]
+
+
 @pytest.mark.parametrize("extra, sent", [({}, True), (SUBAGENT, False)])
 def test_session_start_script(tmp_path, extra, sent):
     """The endpoint would rotate the session."""

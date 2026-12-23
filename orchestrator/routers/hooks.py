@@ -694,14 +694,15 @@ async def hook_agent_stop(request: Request):
         if ctx:
             if ctx.compact_notified:
                 _reset_compact_abandoned(ad, agent_id, "sent Stop")
-            else:
-                async def _post_stop_sync(_aid):
-                    await _await_jsonl_flush(
-                        ad, _aid,
-                        wait_for=b'"subtype":"stop_hook_summary"',
-                    )
-                    ad.wake_sync(_aid)
-                asyncio.ensure_future(_post_stop_sync(agent_id))
+
+            # Also then: the end of the turn isn't in the transcript yet.
+            async def _post_stop_sync(_aid):
+                await _await_jsonl_flush(
+                    ad, _aid,
+                    wait_for=b'"subtype":"stop_hook_summary"',
+                )
+                ad.wake_sync(_aid)
+            asyncio.ensure_future(_post_stop_sync(agent_id))
         else:
             logger.debug(
                 "hook_agent_stop: no sync context for %s",

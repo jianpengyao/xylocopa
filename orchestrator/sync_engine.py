@@ -241,7 +241,8 @@ def _belongs_to_hook(ctx: SyncContext, turns) -> bool:
     - The last turn is text. More text would become part of it, but the import
       never goes back to a turn, so the rest would be missing in the chat.
     - A turn ended and the next one already runs: importing the end would set
-      a working agent to IDLE.
+      a working agent to IDLE. (That can't be seen for a turn that a task
+      notification started, until its first output.)
     In the last two cases the agent works, so its next hook is on the way.
     """
     if len(turns) < ctx.last_turn_count:

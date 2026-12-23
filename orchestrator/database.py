@@ -773,19 +773,17 @@ def init_db():
             "SELECT COUNT(*) FROM messages WHERE session_seq IS NULL"
         )).scalar()
         if _unfilled_seq:
-            conn.execute(text("""
-                UPDATE messages SET session_seq = sub.rn - 1
-                FROM (
-                    SELECT id,
-                           ROW_NUMBER() OVER (
-                               PARTITION BY agent_id
-                               ORDER BY COALESCE(delivered_at, '9999-12-31'), created_at
-                           ) AS rn
-                    FROM messages
-                    WHERE agent_id IN (SELECT agent_id FROM messages WHERE session_seq IS NULL)
-                ) sub
-                WHERE messages.id = sub.id
-            """))
+            # Not as UPDATE ... FROM, which SQLite before 3.33 doesn't know.
+            _numbers = conn.execute(text("""
+                SELECT ROW_NUMBER() OVER (
+                           PARTITION BY agent_id
+                           ORDER BY COALESCE(delivered_at, '9999-12-31'), created_at
+                       ) - 1 AS seq, id
+                FROM messages
+                WHERE agent_id IN (SELECT agent_id FROM messages WHERE session_seq IS NULL)
+            """)).fetchall()
+            conn.execute(text("UPDATE messages SET session_seq = :seq WHERE id = :id"),
+                         [{"seq": seq, "id": id_} for seq, id_ in _numbers])
             conn.commit()
             logger.info("Backfilled session_seq for %d messages", _unfilled_seq)
 
