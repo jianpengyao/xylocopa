@@ -101,7 +101,7 @@ Next steps:
   1. Edit CHANGELOG.md to fill in the new ${NEW} section
   2. git commit --amend --no-edit  (folds CHANGELOG edits into the release commit)
      git tag -f v${NEW}             (move tag to amended commit)
-  3. git push origin master
+  3. git push
      git push origin v${NEW}        (jsDelivr CDN won't serve icons until tag is pushed!)
   4. gh release create v${NEW} --notes "..."
   5. cd frontend && npx vite build && pm2 reload tidier-frontend
