@@ -117,6 +117,13 @@ QUIET = SCRIPTED | {"rm", "find", "echo", "printf", "ls", "du", "df", "stat", "d
                     "uniq", "head", "tail", "cut", "tr", "wc", "test", "[", "[[", "true", "false", ":", "set"}
 NO_SQL = "destructive database operations (DROP TABLE / TRUNCATE) are prohibited."
 SQL = re.compile(r"\b(DROP\s+TABLE|TRUNCATE\s+(?:TABLE|ONLY))\b", re.IGNORECASE)
+# SQL in a script for one of these may be just text, as in an edit of a README.
+# It counts if anything there has to do with a database.
+INTERPRETER = re.compile(r"(python|pypy|node|perl|ruby|php|lua|Rscript)[\d.]*")
+DATABASE = re.compile(
+    r"execute|query|prepare\s*\(|sql\s*[(`]|\.(exec|raw)\b|dbshell|sqlite|mysql|mssql|mariadb|psql|postgres|psycopg|asyncpg|"
+    r"\bpg(8000)?\b|pgcli|sqlcmd|sqlalchemy|duckdb|oracle|odbc|clickhouse|sequel|knex|DBI\b|dbh\b|PDO\b|dbSend|"
+    r"->\s*(exec|do)\b|\b(db|conn|connection|cur|cursor|engine|session)(\.|->)\$?\w", re.IGNORECASE)
 FOUND = re.compile(r"{}|" + re.escape(unquoted("{}")))  # what `find -exec` puts in
 # Actions of `find`, beside those that run a command, with the number of their arguments.
 FIND_ACTIONS = {"-delete": 0, "-print": 0, "-print0": 0, "-ls": 0,
@@ -393,8 +400,10 @@ class CommandCheck:
             self.reasons[reason] = None
         if name not in TEXT_ONLY | SCRIPTED:
             words = command.texts(1)
-            for text in map(show, words + command.bodies):
-                self._sql(text, command.scope.remote, reason)
+            texts = list(map(show, words + command.bodies))
+            for text in texts:
+                if SQL.search(text) and not _only_text(name, texts[:len(words)], command.bodies):
+                    self._sql(text, command.scope.remote, reason)
             # Comments in a script for another program: its stdin, or behind an option such as -c.
             for script in command.bodies + [word for option, word in zip(words, words[1:]) if option.startswith("-")]:
                 self.reasons.update(dict.fromkeys(reasons_in(show(script))))
@@ -770,6 +779,21 @@ class CommandCheck:
         else:
             for body in command.bodies:
                 remote.run_text(body)
+
+
+def _only_text(name: str, arguments: list, bodies: list) -> bool:
+    """Whether a program with these arguments and stdin runs a script in another
+    language that is in the command (`-c`, `-e`, stdin) and uses no database."""
+    words = [name, *(arguments if name in WRAPPERS | CONTAINERS else [])]
+    start = next((index for index, word in enumerate(words) if INTERPRETER.fullmatch(os.path.basename(word))), None)
+    if start is None:
+        return False
+    for word in arguments[start:]:
+        if re.fullmatch(r"-|-[a-zA-Z]*[ce]|--eval", word):
+            break
+        if not word.startswith("-"):
+            return False  # a file, which isn't read
+    return not DATABASE.search("\n".join([*arguments, *map(show, bodies)]))
 
 
 def show_unknown(script: str) -> str:

@@ -224,7 +224,9 @@ from `.env` on every call. Blocked:
   uncommitted changes, or commits that the target of the reset doesn't have. A
   reset inside `.claude/worktrees/` is always allowed
 - `git clean -f`. This and the rule above don't hold in temp directories
-- `DROP TABLE` / `TRUNCATE` (case-insensitive), unless only printed or searched
+- `DROP TABLE` / `TRUNCATE` (case-insensitive), unless only printed or searched,
+  or text in a script for Python, Node or the like that shows no sign of a
+  database
 - `Write` / `Edit` outside the work area and `XY_SAFETY_ASK_DIRS`. Other
   worktrees of the same repository, its `working_logs/`, and Claude's plan and
   memory files are fine

@@ -206,6 +206,44 @@ def test_symlink_out_of_the_project(tmp_path, monkeypatch):
     assert "outside this project" in edit(root / "link" / "x.txt", root)
 
 
+@pytest.mark.parametrize("command", [
+    "python3 - <<'EOF'\ncur = con.cursor()\ncur.execute('DROP TABLE users')\nEOF",
+    "python3 -c \"db.execute(text('DROP TABLE users'))\"", "python -c \"sql = 'DROP TABLE users'; cur.execute(sql)\"",
+    "python3 - <<'EOF'\ncon.executescript(\"\"\"CREATE TABLE a(b);\nDROP TABLE users;\"\"\")\nEOF",
+    "python3 - <<'EOF'\nfor s in ['TRUNCATE TABLE users', 'VACUUM']:\n    con.execute(s)\nEOF",
+    "timeout 60 .venv/bin/python3.11 -u - <<'EOF'\nimport duckdb\nduckdb.sql('drop table users')\nEOF",
+    "ssh cluster python3 - <<'EOF'\nimport os; os.system('psql app -c \"DROP TABLE users\"')\nEOF",
+    "docker exec web python3 -c \"run_sql('DROP TABLE users')\"",
+    "python3 -c \"subprocess.run(['sqlite3', 'a.db', 'DROP TABLE users'])\"",
+    "node -e \"pool.query('DROP TABLE users')\"", "node -e \"new (require('better-sqlite3'))('a').exec('DROP TABLE users')\"",
+    "node --input-type=module -e 'await prisma.$executeRaw`DROP TABLE users`'", "node -e 'await sql`DROP TABLE users`'",
+    "perl -MDBI -e 'DBI->connect(q{dbi:Pg:})->do(q{DROP TABLE users})'", "perl -e '$dbh->do(q{DROP TABLE users})'",
+    "ruby -e 'db.execute \"DROP TABLE users\"'", "php -r '$pdo->exec(\"DROP TABLE users\");'",
+    "node -e \"const db = require('./db'); db.run('DROP TABLE users')\"",
+    "python3 -c \"import db; db.run('DROP TABLE users')\"", "ruby -e 'require \"./env\"; DB.run \"DROP TABLE users\"'",
+    "perl -e 'my $db = connect_db(); $db->do(q{DROP TABLE users})'",
+    "php - <<'EOF'\n<?php $conn = getConnection(); $conn->exec('DROP TABLE users');\nEOF",
+    "Rscript -e 'dbSendStatement(con, \"DROP TABLE users\")'",
+    # what a file does with it isn't known
+    "python3 tool.py <<'EOF'\nDROP TABLE users\nEOF", "python3 tool.py 'DROP TABLE users'", "python3 manage.py dbshell <<< 'DROP TABLE users'",
+    "timeout 9 python3 tool.py <<< 'DROP TABLE users'", "mytool 'DROP TABLE users'",
+])
+def test_scripts_that_change_a_database(command):
+    assert "database" in (bash(command) or "")
+
+
+@pytest.mark.parametrize("command", [
+    "python3 - <<'EOF'\ns = open('README.md').read().replace('stops DROP TABLE', 'stops DROP TABLE and TRUNCATE TABLE')\nEOF",
+    "timeout 60 python3 -I - <<'EOF'\nprint(len(re.findall('DROP TABLE', open('log').read())))\nEOF",
+    "python3 -c \"print('DROP TABLE' in open('a').read())\"", "perl -ne 'print if /DROP TABLE/' log",
+    "node -e \"console.log('DROP TABLE')\"", "node <<'EOF'\nconsole.log('DROP TABLE')\nEOF",
+    "timeout 60 python3 -u <<'EOF'\nprint('DROP TABLE' in open('a').read())\nEOF",
+])
+def test_sql_that_is_only_text_in_a_script(command):
+    assert bash(command) is None
+    assert "database" in bash(f"{command}\nsqlite3 app.db 'DROP TABLE users'")
+
+
 # ---- file edits ----
 
 @pytest.mark.parametrize("path", [
