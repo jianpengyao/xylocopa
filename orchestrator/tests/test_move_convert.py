@@ -180,6 +180,6 @@ def test_templates_get_the_new_names():
 
 def test_git_exclude():
     text = convert.exclude("# comment\n/data\n*.tmp")
-    assert text == "# comment\n/data\n*.tmp\n/backups\n/certs\n/logs\n"
+    assert text == "# comment\n/data\n*.tmp\n/backups\n/certs\n/logs\n/ecosystem.config.cjs.moved\n"
     assert convert.exclude(text) == text
-    assert convert.exclude("") == "/data\n/backups\n/certs\n/logs\n"
+    assert convert.exclude("") == "/data\n/backups\n/certs\n/logs\n/ecosystem.config.cjs.moved\n"

@@ -115,6 +115,14 @@ _delete_own() {
     done
 }
 
+# ── Data that are half moved ─────────────────────────────────────────
+_no_half_move() {
+    if grep -qE '"state": "(running|going back)"' "$SCRIPT_DIR/.move/journal.json" 2>/dev/null; then
+        echo "The move of your data was broken off in the middle. ./tidier move check says how to go on." >&2
+        exit 1
+    fi
+}
+
 # ── Command dispatch ──────────────────────────────────────────────────
 CMD="${1:-restart}"
 
@@ -135,6 +143,7 @@ case "$CMD" in
         pm2 logs "/^$SLUG-/" --lines 50
         ;;
     startup)
+        _no_half_move
         "$SCRIPT_DIR/heal-venv.sh" || echo "heal-venv: continuing despite errors"
         # Only if it isn't running: pm2 would restart it
         curl -sf "http://localhost:${PORT}/api/health" >/dev/null 2>&1 || pm2 start "$ECOSYSTEM" 2>/dev/null || true
@@ -178,6 +187,7 @@ UNIT
         _build_frontend_if_stale
         ;;
     restart|start)
+        _no_half_move
         echo "Starting Tidier..."
         # Self-heal venv shebangs/activate paths if the project dir was moved
         "$SCRIPT_DIR/heal-venv.sh" || echo "heal-venv: continuing despite errors"

@@ -81,10 +81,25 @@ class Context:
 
     # ── what several steps need ──────────────────────────────────────
 
+    def answers(self) -> bool:
+        """The installation that runs on our ports answers, its page too."""
+        try:
+            health = json.loads(self.get(f"http://127.0.0.1:{self.ports['backend']}/api/health"))
+            page = f"127.0.0.1:{self.ports['page']}/"
+            try:
+                self.get(f"https://{page}")
+            except (OSError, ValueError):
+                self.get(f"http://{page}")
+        except (OSError, ValueError):
+            return False
+        return health.get("db") != "error"
+
     @property
     def database(self) -> str:
-        """The same file before and after the move: afterwards the path leads through the link."""
-        return os.path.join(self.old, "data", "orchestrator.db")
+        """The same file before and after the move: afterwards the path leads through the
+        link. Only between the two, after a power cut, there is no link yet."""
+        old, new = (os.path.join(root, "data", "orchestrator.db") for root in (self.old, self.new))
+        return new if os.path.exists(new) and not os.path.exists(old) else old
 
     def aside(self, path: str) -> str:
         return f"{path}.trial-{self.journal.data['stamp']}"
@@ -105,6 +120,19 @@ class Context:
         running = self.pm2()
         return [name for name in (f"{slug}-{part}" for part in PARTS)
                 if name in running and inside(running[name][1], root)]
+
+    @property
+    def boot_list(self) -> str:
+        return os.path.join(self.env.get("PM2_HOME") or os.path.join(self.home, ".pm2"), "dump.pm2")
+
+    def boots(self, slug: str, root: str) -> bool:
+        """pm2 starts this installation when the computer starts."""
+        try:
+            entries = json.loads(read(self.boot_list) or "[]")
+        except ValueError:
+            return False
+        return any(p.get("name") in [f"{slug}-{part}" for part in PARTS] and inside(p.get("pm_cwd") or "/", root)
+                   for p in entries)
 
     def trial_agents(self) -> list:
         """tmux sessions of agents that Tidier started."""
@@ -252,15 +280,37 @@ class Stop(Step):
         ctx.must(["pm2", "save", "--force"])
 
 
+class StopTrial(Stop):
+    """Not at the next boot either: after a power cut it would start on data that
+    are half moved. The old app would start too, and it can work with links."""
+
+    def done(self, ctx):
+        return super().done(ctx) and not ctx.boots(self.slug, self.root(ctx))
+
+    def do(self, ctx):
+        super().do(ctx)
+        ctx.must(["pm2", "save", "--force"])
+
+
 class Move(Step):
     """old/data becomes new/data, and old/data a link to it. A folder that is a
-    link already stays, and Tidier gets a link to the same place."""
+    link already stays, and Tidier gets a link to the same place.
+
+    For a moment there is no old/data. After a power cut right then the old app
+    starts with an empty one, so the journal knows which is the real one."""
 
     def __init__(self, name: str, old, new):
         self.name, self.text, self._old, self._new = f"move {name}", f"Move {name}", old, new
 
     def places(self, ctx):
         return self._old(ctx), self._new(ctx)
+
+    def identity(self, path) -> list:
+        info = os.stat(path)
+        return [self.name, info.st_dev, info.st_ino]
+
+    def is_real(self, ctx, path) -> bool:
+        return os.path.exists(path) and ctx.journal.data.get("on its way") == self.identity(path)
 
     def done(self, ctx):
         old, new = self.places(ctx)
@@ -270,7 +320,10 @@ class Move(Step):
 
     def do(self, ctx):
         old, new = self.places(ctx)
-        if os.path.lexists(old):
+        if self.is_real(ctx, new):
+            if os.path.lexists(old):
+                set_aside(ctx, old)
+        elif os.path.lexists(old):
             if os.path.islink(old) and not os.path.exists(old):
                 raise Trouble(f"{old} is a link that leads nowhere")
             if os.path.lexists(new):
@@ -278,6 +331,7 @@ class Move(Step):
             if os.path.islink(old):
                 os.symlink(os.path.realpath(old), new)
                 return
+            ctx.journal.set(**{"on its way": self.identity(old)})
             os.rename(old, new)
         os.symlink(new, old)
 
@@ -286,12 +340,15 @@ class Move(Step):
             return
         old, new = self.places(ctx)
         trial = ctx.aside(new)
-        if os.path.islink(new) and os.path.realpath(new) == os.path.realpath(old):
+        linked = os.path.realpath(old) == os.path.realpath(new)
+        if os.path.islink(new) and linked:
             os.remove(new)
-        elif os.path.exists(new) and (not os.path.lexists(old) or
-                                      os.path.islink(old) and os.path.realpath(old) == os.path.realpath(new)):
+        elif os.path.exists(new) and (self.is_real(ctx, new) or not os.path.lexists(old) or os.path.islink(old) and linked):
+            ctx.journal.set(**{"on its way": self.identity(new)})
             if os.path.islink(old):
                 os.remove(old)
+            elif os.path.lexists(old):
+                set_aside(ctx, old)
             os.rename(new, old)
         if os.path.lexists(trial) and not os.path.lexists(new):
             os.rename(trial, new)
@@ -463,42 +520,36 @@ class Nonces(Step):
 
 
 class OldStartFile(Step):
-    """Without it an old ./run.sh has nothing to start."""
+    """Without it an old ./run.sh has nothing to start. git is told that the file is
+    missing on purpose: else an agent that stashes its changes would bring it back."""
     name, text = "old start file", "Make sure that the old app isn't started by mistake"
 
     def places(self, ctx):
-        path = os.path.join(ctx.old, "ecosystem.config.cjs")
+        path = os.path.join(ctx.old, convert.START_FILE)
         return path, f"{path}.moved"
+
+    def tell_git(self, ctx, word: str):
+        ctx.run(["git", "-C", ctx.old, "update-index", word, convert.START_FILE])  # it need not be a repository
 
     def done(self, ctx):
         return not os.path.exists(self.places(ctx)[0])
 
     def do(self, ctx):
+        self.tell_git(ctx, "--skip-worktree")
         os.replace(*self.places(ctx))
 
     def undo(self, ctx):
         path, moved = self.places(ctx)
         if os.path.exists(moved) and not os.path.exists(path):
             os.rename(moved, path)
+        self.tell_git(ctx, "--no-skip-worktree")
 
 
 class Start(Step):
     name, text = "start", "Start Tidier with your data"
 
-    def answers(self, ctx) -> bool:
-        try:
-            health = json.loads(ctx.get(f"http://127.0.0.1:{ctx.ports['backend']}/api/health"))
-            page = f"127.0.0.1:{ctx.ports['page']}/"
-            try:
-                ctx.get(f"https://{page}")
-            except (OSError, ValueError):
-                ctx.get(f"http://{page}")
-        except (OSError, ValueError):
-            return False
-        return health.get("db") != "error"
-
     def done(self, ctx):
-        return ("structure" in ctx.journal.data and len(ctx.ours(NOW.slug, ctx.new)) >= 2 and self.answers(ctx))
+        return "structure" in ctx.journal.data and len(ctx.ours(NOW.slug, ctx.new)) >= 2 and ctx.answers()
 
     def do(self, ctx):
         before = count(ctx.database)
@@ -506,7 +557,7 @@ class Start(Step):
         for name in ctx.ours(NOW.slug, ctx.new):
             ctx.must(["pm2", "delete", name])
         ctx.must(["pm2", "start", os.path.join(ctx.new, "ecosystem.config.cjs")])
-        if not wait_until(lambda: self.answers(ctx), ctx.patience):
+        if not wait_until(ctx.answers, ctx.patience):
             raise Trouble("Tidier doesn't answer")
         after = count(ctx.database)
         for table in ("projects", "agents", "tasks"):
@@ -515,8 +566,12 @@ class Start(Step):
         ctx.journal.set(structure=structure(ctx.database))
 
     def undo(self, ctx):
-        for name in ctx.ours(NOW.slug, ctx.new):
+        """The old app runs only if somebody started it after a way back that was broken
+        off. It is started again when its data are back."""
+        for name in ctx.ours(NOW.slug, ctx.new) + ctx.ours(OLD.slug, ctx.old):
             ctx.must(["pm2", "delete", name])
+        if ctx.boots(NOW.slug, ctx.new):
+            ctx.must(["pm2", "save", "--force"])  # after a power cut it must not start on data that are half back
         wait_until(lambda: not ctx.port_in_use(ctx.ports["backend"]), 30)
 
 
@@ -525,16 +580,12 @@ class SavePm2(Step):
     name, text = "start at boot", "Start Tidier instead of the old app when the computer starts"
     soft = True
 
-    def path(self, ctx):
-        return os.path.join(ctx.env.get("PM2_HOME") or os.path.join(ctx.home, ".pm2"), "dump.pm2")
-
     def done(self, ctx):
-        names = [p.get("name", "") for p in json.loads(read(self.path(ctx)) or "[]")]
-        return f"{NOW.slug}-backend" in names and not any(f"{OLD.slug}-{part}" in names for part in PARTS)
+        return ctx.boots(NOW.slug, ctx.new) and not ctx.boots(OLD.slug, ctx.old)
 
     def do(self, ctx):
         ctx.must(["pm2", "save"])
-        os.chmod(self.path(ctx), 0o600)  # it holds the values of .env
+        os.chmod(ctx.boot_list, 0o600)  # it holds the values of .env
     # The way back saves the list again when it starts the old app.
 
 
@@ -589,7 +640,7 @@ MOVES = [
 STEPS = [
     Snapshot(),
     SaveFiles(),
-    Stop(NOW.slug, f"Stop the trial of {NOW.name}", lambda ctx: ctx.new, lambda ctx: []),
+    StopTrial(NOW.slug, f"Stop the trial of {NOW.name}", lambda ctx: ctx.new, lambda ctx: []),
     Stop(OLD.slug, f"Stop {OLD.name} (your agents go on)", lambda ctx: ctx.old,
          lambda ctx: [ctx.ports["backend"], ctx.ports["page"]]),
     Exclude(),
@@ -619,9 +670,9 @@ def obstacles(ctx) -> list:
     found = []
     for path, missing in ((".venv/bin/python", "Python packages are"), ("frontend/dist/index.html", "page is")):
         if not os.path.exists(os.path.join(ctx.new, path)):
-            found.append(f"{NOW.name} isn't fully installed yet: its {missing} missing. Start it once with ./run.sh.")
-    if not os.path.exists(os.path.join(ctx.old, "ecosystem.config.cjs")):
-        found.append(f"{ctx.old}/ecosystem.config.cjs is missing, so there would be no way back.")
+            found.append(f"{NOW.name} isn't fully installed yet: its {missing} missing. Start it once with ./tidier start.")
+    if not os.path.exists(os.path.join(ctx.old, convert.START_FILE)):
+        found.append(f"{ctx.old}/{convert.START_FILE} is missing, so there would be no way back.")
     if agents := ctx.trial_agents():
         found.append(f"Agents that you started in {NOW.name} are still running: {', '.join(agents)}. "
                      "Stop them first, because the data of the trial is set aside.")

@@ -2,6 +2,7 @@
 
 import json
 import os
+import random
 import shutil
 import socket
 import subprocess
@@ -48,10 +49,13 @@ def box(tmp_path):
 
 
 def free_ports(count: int) -> list[int]:
-    sockets = [socket.create_server(("127.0.0.1", 0)) for _ in range(count)]
-    ports = [s.getsockname()[1] for s in sockets]
-    for s in sockets:
-        s.close()
+    """Below those that the system hands out, so that no other test gets them meanwhile."""
+    ports = []
+    while len(ports) < count:
+        port = random.randrange(20000, 32000)
+        with socket.socket() as s:
+            if port not in ports and s.connect_ex(("127.0.0.1", port)):
+                ports.append(port)
     return ports
 
 
@@ -121,6 +125,18 @@ def test_a_port_in_use_is_named_with_its_program(box):
         done = box("./tidier", "start")
     assert done.returncode == 1 and f"Port {port} is in use by: " in done.stderr and f"(process {os.getpid()})" in done.stderr
     assert not (box.home / "pm2.env").exists()
+
+
+@pytest.mark.parametrize("state", ["running", "going back", "moved"])
+def test_no_start_while_the_data_are_half_moved(box, state):
+    (box.app / ".move").mkdir()
+    (box.app / ".move" / "journal.json").write_text(json.dumps({"stamp": "x", "state": state}, indent=2))
+    page, backend = free_ports(2)
+    (box.app / ".env").write_text(f"PORT={backend}\nFRONTEND_PORT={page}\n")
+    for command in ("start", "restart", "startup"):
+        done = box("./tidier", command)
+        assert ("broken off in the middle" in done.stderr) == (state != "moved")
+    assert (box.home / "pm2.env").exists() == (state == "moved")
 
 
 def test_move_is_handed_on_with_its_words(box):

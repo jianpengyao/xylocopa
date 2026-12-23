@@ -23,6 +23,7 @@ SETTINGS = {
     "TELEMETRY", "TELEMETRY_ENDPOINT", "WS_AUTH_RECHECK_S",
 }
 FOLDERS = ("data", "backups", "certs", "logs")  # they move, and a link stays behind
+START_FILE = "ecosystem.config.cjs"  # without it nobody starts the old app by mistake
 
 _OLD_NAME = re.compile(rf"\b(?:{'|'.join(OLD.env)})_([A-Z][A-Z0-9_]*)\b")
 _SETTING = re.compile(r"(\s*(?:export\s+)?)([A-Za-z_]\w*)(\s*=)(.*)", re.DOTALL)
@@ -222,7 +223,7 @@ def template(text: str) -> str:
 def exclude(text: str) -> str:
     """.git/info/exclude of the old repository: .gitignore has "data/", which does not
     cover a link, and git clean would remove the links."""
-    lines = [f"/{name}" for name in FOLDERS if f"/{name}" not in text.splitlines()]
+    lines = [f"/{name}" for name in (*FOLDERS, f"{START_FILE}.moved") if f"/{name}" not in text.splitlines()]
     if not lines:
         return text
     return text + ("" if not text or text.endswith("\n") else "\n") + "".join(f"{line}\n" for line in lines)

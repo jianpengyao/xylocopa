@@ -138,6 +138,10 @@ def go_back(ctx):
         ctx.log(f"\nThe way back stopped: {e if isinstance(e, steps.Trouble) else repr(e)}\n"
                 f"Nothing is lost. ./tidier move back tries again. The log is in {ctx.journal.folder}.")
         raise SystemExit(1) from None
+    if ctx.journal.data.get(f"{OLD.slug} ran") and not steps.wait_until(ctx.answers, ctx.patience):
+        ctx.log(f"\nEverything is where it was, and {OLD.name} was started, but it doesn't answer yet. "
+                f"pm2 logs {OLD.slug}-backend shows why.")
+        raise SystemExit(1)
     ctx.log(f"\n{OLD.name} is back, with everything that was done meanwhile.")
 
 
@@ -162,10 +166,7 @@ def back(ctx, options) -> int:
 def remove_old(ctx, options) -> int:
     if ctx.journal.load().get("state") != journal.MOVED:
         return refuse(f"Your data is still in {OLD.name}. First comes ./tidier move run.")
-    try:
-        import remove_old as removal
-    except ImportError:
-        return refuse("This command doesn't exist yet. Please don't delete the old folder by hand.")
+    import remove_old as removal
     return removal.main(ctx, options)
 
 

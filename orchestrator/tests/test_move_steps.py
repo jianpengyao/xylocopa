@@ -7,8 +7,10 @@ import os
 import re
 import shutil
 import sqlite3
+import subprocess
 import sys
 from subprocess import CompletedProcess
+from types import SimpleNamespace
 
 import pytest
 
@@ -38,6 +40,7 @@ class World:
         self.sessions = [AGENT, "xylocopa-shell"]
         self.enabled = {"xylocopa-tmux.service"}
         self.commands = []
+        self.saved = []  # what pm2 would have started at the next boot, one entry for each time it was saved
         self.broken = False  # Tidier starts, but does not answer
         self.build()
         self.start(self.old)
@@ -109,7 +112,19 @@ class World:
         assert os.path.exists(f"{root}/data/orchestrator.db")
 
     def save(self):
+        self.saved.append(sorted(self.processes))
         self.write(".pm2/dump.pm2", json.dumps([{"name": n, "pm_cwd": p[1]} for n, p in self.processes.items()]))
+
+    def boot(self):
+        """The computer starts after a power cut: pm2 starts what was saved last, and an
+        app without its database makes an empty one."""
+        self.processes = {p["name"]: ("online", p["pm_cwd"]) for p in json.loads(text(self, ".pm2/dump.pm2"))}
+        for root in {os.path.dirname(folder) for _, folder in self.processes.values()}:
+            if not os.path.exists(f"{root}/data/orchestrator.db"):
+                os.makedirs(f"{root}/data")
+                self.database(root, [], 0)
+        both = {"xylocopa-backend", "tidier-backend"} <= set(self.processes)
+        assert not both or os.path.realpath(f"{self.old}/data") != os.path.realpath(f"{self.new}/data")
 
     def run(self, command):
         self.commands.append(" ".join(command).replace(self.home, "~"))
@@ -127,6 +142,8 @@ class World:
         elif program == "tmux":
             assert words[0] == "list-sessions"  # nothing else touches tmux
             out = "\n".join(self.sessions)
+        elif program == "git":
+            assert words[2] == "update-index"  # nothing else changes a repository
         elif words[1] == "is-enabled":
             out = "enabled\n" if words[2] in self.enabled else "disabled\n"
         elif words[1] in ("enable", "disable"):
@@ -137,12 +154,12 @@ class World:
         return CompletedProcess(command, 0, out, "")
 
     def get(self, url):
-        slug = "tidier" if "tidier-backend" in self.processes else "xylocopa"
-        if self.broken and slug == "tidier" or f"{slug}-backend" not in self.processes:
-            raise OSError("no answer")
-        env = open(f"{self.home}/{slug}/.env").read()
-        assert "PORT=8080\n" in env and "FRONTEND_PORT=3000\n" in env
-        return '{"status": "ok", "db": "ok"}'
+        port = re.search(r":(\d+)/", url)[1]
+        for slug, ports in (("xylocopa", ["8080", "3000"]), ("tidier", ["8440", "8439"])):
+            ports = re.findall(r"^(?:FRONTEND_)?PORT=(\d+)$", text(self, f"{slug}/.env"), re.M) or ports
+            if f"{slug}-backend" in self.processes and port in ports and not (self.broken and slug == "tidier"):
+                return '{"status": "ok", "db": "ok"}'
+        raise OSError("no answer")
 
     # --- what the tests compare ---
 
@@ -194,6 +211,18 @@ def without_exclude(state):
     """The lines for git stay after the way back."""
     files, *rest = state
     return {path: value for path, value in files.items() if path != "xylocopa/.git/info/exclude"}, *rest
+
+
+def as_before(world, before, where):
+    """What a move that was cut off may leave behind: the file that it was writing, its
+    tmux service, and the empty database that an app made in between."""
+    files, *rest = without_exclude(world.state())
+    files.pop(".config/systemd/user/tidier-tmux.service", None)
+    files = {path: value for path, value in files.items() if not path.endswith(".move-tmp")}
+    empty = [path for path in files if re.match(r"xylocopa/data\.trial-", path)]
+    assert {files.pop(path) for path in empty} <= {"[]"}, where
+    expected, *expected_rest = without_exclude(before)
+    assert (files, rest) == (expected, expected_rest), where
 
 
 def test_run_moves_everything_and_leaves_links(world):
@@ -269,8 +298,9 @@ def test_goes_back_by_itself_when_tidier_does_not_answer(world, capsys):
     assert move(world, "run", "--yes") == 1
     assert without_exclude(world.state()) == without_exclude(before)
     assert "Tidier doesn't answer" in capsys.readouterr().out
-    # Until Tidier answers, the list for the next boot still has the old app.
-    assert world.commands.index("pm2 save --force") > world.commands.index("pm2 start ~/xylocopa/ecosystem.config.cjs")
+    # Until Tidier answers, the next boot starts the old app, and never both on data that are half moved.
+    assert [("xylocopa-backend" in names, "tidier-backend" in names) for names in world.saved] == [
+        (True, True), (True, False), (True, False), (True, True)]
 
 
 CHANGES = [(os, name) for name in ("rename", "replace", "symlink", "remove")]
@@ -320,9 +350,13 @@ def crash_points(monkeypatch, tmp_path, command, check):
         number += 1
 
 
+@pytest.mark.parametrize("boot", [False, True])
 @pytest.mark.parametrize("then", ["run", "back"])
-def test_a_run_that_is_cut_off_anywhere(world, tmp_path, monkeypatch, then):
+def test_a_run_that_is_cut_off_anywhere(world, tmp_path, monkeypatch, then, boot):
     def check(world, before, where):
+        if boot:
+            world.boot()
+            assert "xylocopa-backend" in world.processes or os.path.exists(f"{world.new}/.move/journal.json"), where
         if not os.path.exists(f"{world.new}/.move/journal.json"):
             assert world.state() == before, where
             return
@@ -332,26 +366,88 @@ def test_a_run_that_is_cut_off_anywhere(world, tmp_path, monkeypatch, then):
             assert os.path.islink(f"{world.old}/data"), where
             assert sorted(world.processes) == ["tidier-backend", "tidier-frontend"], where
             assert move(world, "back", "--yes") == 0, where
-        files, *rest = without_exclude(world.state())
-        files.pop(".config/systemd/user/tidier-tmux.service", None)
-        expected, *expected_rest = without_exclude(before)
-        files = {path: value for path, value in files.items() if not path.endswith(".move-tmp")}
-        assert (files, rest) == (expected, expected_rest), where
+        as_before(world, before, where)
 
     assert crash_points(monkeypatch, tmp_path, "run", check) > 40
 
 
-def test_a_way_back_that_is_cut_off_anywhere(world, tmp_path, monkeypatch):
+@pytest.mark.parametrize("boot", [False, True])
+def test_a_way_back_that_is_cut_off_anywhere(world, tmp_path, monkeypatch, boot):
     def check(world, before, where):
+        if boot:
+            world.boot()
         if os.path.exists(f"{world.new}/.move/journal.json"):
             assert move(world, "back", "--yes") == 0, where
-        files, *rest = without_exclude(world.state())
-        files.pop(".config/systemd/user/tidier-tmux.service", None)
-        expected, *expected_rest = without_exclude(before)
-        files = {path: value for path, value in files.items() if not path.endswith(".move-tmp")}
-        assert (files, rest) == (expected, expected_rest), where
+        as_before(world, before, where)
 
     assert crash_points(monkeypatch, tmp_path, "back", check) > 40
+
+
+def test_a_start_by_hand_in_the_middle_of_the_way_back(world, monkeypatch):
+    """The old folder has its start file again, but its data not yet: it begins with an empty database."""
+    before = world.state()
+    assert move(world, "run", "--yes") == 0
+    rename = os.rename
+
+    def cut(source, target):
+        if target == f"{world.old}/data":
+            raise Crash
+        rename(source, target)
+
+    with monkeypatch.context() as patch:
+        patch.setattr(os, "rename", cut)
+        with pytest.raises(Crash):
+            move(world, "back", "--yes")
+    assert not os.path.lexists(f"{world.old}/data")
+    world.boot()
+    assert not world.processes  # neither of the two starts on data that are half back
+    os.makedirs(f"{world.old}/data")
+    world.database(world.old, [], 0)
+    world.start(world.old)
+    assert move(world, "back", "--yes") == 0
+    as_before(world, before, "after a start by hand")
+
+
+def test_back_says_when_the_old_app_does_not_answer(world, monkeypatch, capsys):
+    before = world.state()
+    assert move(world, "run", "--yes") == 0
+    monkeypatch.setattr(steps.Context, "get", lambda ctx, url: open("/nowhere"))
+    with pytest.raises(SystemExit):
+        move(world, "back", "--yes")
+    assert "Xylocopa was started, but it doesn't answer yet" in capsys.readouterr().out
+    as_before(world, before, "")
+    assert move(world, "check") == 0  # the way back is over
+
+
+def test_git_does_not_bring_the_old_start_file_back(tmp_path):
+    old, file = tmp_path / "old", tmp_path / "old" / "ecosystem.config.cjs"
+
+    def run(command):
+        return subprocess.run(command, capture_output=True, text=True, check=True, env={
+            "PATH": os.environ["PATH"], "HOME": str(tmp_path), "GIT_AUTHOR_NAME": "a", "GIT_AUTHOR_EMAIL": "a@example.com",
+            "GIT_COMMITTER_NAME": "a", "GIT_COMMITTER_EMAIL": "a@example.com"}).stdout
+
+    def git(*words):
+        return run(["git", "-C", str(old), *words])
+
+    run(["git", "init", "-q", str(old)])
+    file.write_text("start")
+    (old / "code.py").write_text("1")
+    git("add", "-A")
+    git("commit", "-qm", "first")
+    exclude = old / ".git" / "info" / "exclude"
+    exclude.write_text(steps.convert.exclude(""))
+    ctx = SimpleNamespace(old=str(old), run=run)
+    step = steps.OldStartFile()
+    step.do(ctx)
+    assert step.done(ctx) and git("status", "--porcelain") == ""
+    (old / "code.py").write_text("2")
+    git("stash", "-u")
+    git("stash", "pop")
+    git("commit", "-qam", "second")
+    assert step.done(ctx) and "ecosystem" not in git("show", "--stat")
+    step.undo(ctx)
+    assert file.read_text() == "start" and git("status", "--porcelain") == "" and git("ls-files", "-v").startswith("H code.py\nH eco")
 
 
 def test_check_changes_nothing(world, capsys):

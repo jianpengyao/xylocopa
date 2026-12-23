@@ -92,6 +92,8 @@ class Journal:
 
     def step(self, name: str, state: str):
         self.data["steps"][name] = state
+        if state != "begun" and self.data.get("on its way", [None])[0] == name:
+            del self.data["on its way"]  # see steps.Move
         self.save()
 
     def finish_back(self):
@@ -121,10 +123,11 @@ def forward(ctx, steps):
 
 
 def backward(ctx, steps):
+    """All of it once more if it was broken off: Tidier may have been started since."""
     journal = ctx.journal
     journal.set(state=GOING_BACK)
     for step in reversed(steps):
-        if journal.data["steps"].get(step.name) in ("begun", "done"):
+        if step.name in journal.data["steps"]:
             ctx.log(f"  Back: {step.text}")
             step.undo(ctx)
             journal.step(step.name, "undone")
