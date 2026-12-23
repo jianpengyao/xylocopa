@@ -31,6 +31,7 @@ from schemas import (
     ProgramsAllow, ProjectCreate, ProjectOut, ProjectRename, ProjectWithStats,
     SessionSummary, TaskOut,
 )
+from task_state import COMPLETED_STATES
 from route_helpers import (
     resolve_project_path, check_project_capacity, compute_successor_id,
     enrich_agent_briefs, get_project_or_404,
@@ -445,6 +446,9 @@ _INSIGHT_RUNS_LOCK = threading.Lock()
 # stop is a major OOM vector.
 INSIGHT_EXECUTOR = ThreadPoolExecutor(max_workers=2, thread_name_prefix="insight")
 
+# Longest Task.agent_summary. The model writes 2600-4500 characters.
+SUMMARY_MAX_CHARS = 8000
+
 
 def _log_claude_subproc(label: str, key: str, rc: int, stdout: str | bytes,
                         stderr: str | bytes, elapsed_s: float) -> None:
@@ -638,23 +642,38 @@ def _gather_agent_conversation_context(db, agent_id: str) -> str:
         return ""
 
     parts = []
-    total = 0
     max_msg = 4000  # per-message truncation (tool outputs can be huge)
-    max_total = 200_000
 
     for msg in messages:
         role = msg.role.value
         content = _strip_agent_preamble(msg.content or "")
         if len(content) > max_msg:
             content = content[:max_msg] + "\n...(truncated)"
-        line = f"[{role}] {content}"
-        total += len(line)
-        if total > max_total:
-            parts.append("...(remaining messages omitted)")
-            break
-        parts.append(line)
+        parts.append(f"[{role}] {content}")
 
-    return "\n".join(parts)
+    return _drop_middle(parts, first=40_000, last=160_000)
+
+
+def _drop_middle(parts: list[str], first: int, last: int) -> str:
+    """Join messages. If they are too long, keep the first ones (what was asked)
+    and the last ones (how it ended), up to this many characters each."""
+    if sum(map(len, parts)) <= first + last:
+        return "\n".join(parts)
+    start, end = 0, len(parts)
+    while len(parts[start]) <= first:
+        first -= len(parts[start])
+        start += 1
+    while len(parts[end - 1]) <= last:
+        last -= len(parts[end - 1])
+        end -= 1
+    return "\n".join([*parts[:start], f"...({end - start} messages omitted)", *parts[end:]])
+
+
+def _clip_summary(summary: str) -> str:
+    """Cut a summary that is far too long, at the end of a line."""
+    if len(summary) <= SUMMARY_MAX_CHARS:
+        return summary
+    return summary[:SUMMARY_MAX_CHARS].rpartition("\n")[0] or summary[:SUMMARY_MAX_CHARS]
 
 
 def _set_insight_status(agent_id: str, status: str | None, project_name: str = ""):
@@ -830,14 +849,15 @@ Agent: {agent_name} | Task: {task_title}
             if agent:
                 agent.has_pending_suggestions = True
                 agent.insight_status = None  # Clear — success
-                # Save combined insights as task agent_summary (replaces the
-                # quick last_message_preview saved at stop time)
+                # Save combined insights as task agent_summary, if the task
+                # ended with this agent. After a redo the field belongs to the
+                # retry summary, which the next agent gets.
                 if agent.task_id:
                     _task = own_db.get(Task, agent.task_id)
-                    if _task:
-                        _task.agent_summary = "\n".join(
+                    if _task and _task.agent_id == agent_id and _task.status in COMPLETED_STATES:
+                        _task.agent_summary = _clip_summary("\n".join(
                             f"{i+1}. {c.strip()}" for i, c in enumerate(insight_items)
-                        )[:2000]
+                        ))
             own_db.commit()
             logger.info("Stored %d insight suggestions for agent %s", len(insight_items), agent_id)
         finally:
@@ -871,8 +891,13 @@ def _generate_retry_summary_background(agent_id: str, task_id: str,
                                        incomplete_reason: str | None):
     """Generate a concise retry summary via claude -p: what the agent tried,
     user feedback, and why the task failed."""
-    _generate_retry_summary_impl(agent_id, task_id, task_title,
-                                 project_name, project_path, incomplete_reason)
+    try:
+        _generate_retry_summary_impl(agent_id, task_id, task_title,
+                                     project_name, project_path, incomplete_reason)
+    except Exception:
+        logger.exception("Unexpected error in retry summary for task %s", task_id)
+    finally:
+        _clear_generating_marker(task_id)  # does nothing once there is a summary
 
 
 def _generate_retry_summary_impl(agent_id: str, task_id: str,
@@ -927,29 +952,28 @@ Task: {task_title}{reason_line}
         if result.returncode != 0:
             logger.warning("Retry summary failed for task %s (rc=%d): %s",
                            task_id, result.returncode, result.stderr[:300])
-            _clear_generating_marker(task_id)
             return
-        summary = result.stdout.strip()[:2000]
+        summary = _clip_summary(result.stdout.strip())
     except subprocess.TimeoutExpired:
         logger.warning("Retry summary timed out for task %s", task_id)
-        _clear_generating_marker(task_id)
         return
 
     # CC prints the literal string "Execution error" (rc=0) when the inner
     # API call fails — don't save it as the summary.
     if not summary or summary == "Execution error":
         logger.warning("Retry summary returned empty/error output for task %s", task_id)
-        _clear_generating_marker(task_id)
         return
 
     # Save summary and notify frontend
     own_db = SessionLocal()
     try:
         task = own_db.get(Task, task_id)
-        if task:
-            task.agent_summary = summary
-            own_db.commit()
-            logger.info("Saved retry summary for task %s (%d chars)", task_id, len(summary))
+        if not task or task.agent_summary != ":::generating:::":
+            logger.info("Retry summary for task %s is no longer needed", task_id)
+            return
+        task.agent_summary = summary
+        own_db.commit()
+        logger.info("Saved retry summary for task %s (%d chars)", task_id, len(summary))
     finally:
         own_db.close()
 

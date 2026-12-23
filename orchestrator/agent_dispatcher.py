@@ -3090,6 +3090,7 @@ Here are the day's conversations (with timestamps):
     def _build_task_prompt(
         self, task: Task, db: Session | None = None,
         insights_list: list[str] | None = None,
+        previous_agent_id: str | None = None,
     ) -> tuple[str, list[str]]:
         """Build the full prompt for a task agent.
 
@@ -3113,10 +3114,18 @@ Here are the day's conversations (with timestamps):
                 )
                 parts.append(task.retry_context)
 
-            # AI summary of what was tried
-            if task.agent_summary and task.agent_summary != ":::generating:::":
+            # AI summary of what was tried, and where to read more
+            summary = task.agent_summary if task.agent_summary != ":::generating:::" else None
+            if summary or previous_agent_id:
                 parts.append(f"\n## What Was Tried (attempt #{task.attempt_number - 1})")
-                parts.append(task.agent_summary)
+                parts.append(summary or "There is no summary of the previous attempt yet.")
+            if previous_agent_id:
+                parts.append(
+                    "\nThe conversation of that attempt: xylocopa MCP tool "
+                    f'`session_read(session_id="{previous_agent_id}")`. '
+                    + ("Look there for details that the summary leaves out."
+                       if summary else "Read it before you start.")
+                )
 
             # Original task description as background context
             if task.description:
@@ -3472,8 +3481,16 @@ Here are the day's conversations (with timestamps):
         new instruction.
         """
         if task and self._is_first_user_message(db, agent.id):
+            previous = (
+                db.query(Agent.id)
+                .filter(Agent.task_id == task.id, Agent.id != agent.id,
+                        Agent.is_subagent == False)  # noqa: E712
+                .order_by(Agent.created_at.desc())
+                .first()
+            )
             task_body, _ = self._build_task_prompt(
                 task, db=None, insights_list=insights_list,
+                previous_agent_id=previous.id if previous else None,
             )
             # insights_list=[] — _build_task_prompt already inlined them.
             return self._build_agent_prompt(

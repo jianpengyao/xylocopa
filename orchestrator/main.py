@@ -358,7 +358,10 @@ async def lifespan(app: FastAPI):
         for _a in _stuck:
             _a.insight_status = "failed"
             logger.info("Marked interrupted insight generation as failed for agent %s", _a.id)
-        if _stuck:
+        # Retry summaries: back to the "Generate summary" button
+        _unfinished = _startup_db.query(Task).filter(Task.agent_summary == ":::generating:::").update(
+            {Task.agent_summary: None}, synchronize_session=False)
+        if _stuck or _unfinished:
             _startup_db.commit()
         _startup_db.close()
     except Exception:
