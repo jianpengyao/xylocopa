@@ -576,9 +576,15 @@ async def auth_diag(request: Request):
     return {"ok": True}
 
 
+# (time, CPU seconds of the server and its child processes) of the last request
+_cpu_seen: tuple[float, float] | None = None
+
+
 @router.get("/api/system/stats")
-async def system_stats(request: Request):
+# Sync on purpose, see token_usage: it starts nvidia-smi and tmux.
+def system_stats():
     """System resource usage — CPU, memory, disk, and optional GPU."""
+    global _cpu_seen
     import shutil
     import subprocess
 
@@ -609,18 +615,21 @@ async def system_stats(request: Request):
     try:
         import psutil
         proc = psutil.Process(os.getpid())
-        mem_mb = proc.memory_info().rss / (1024 * 1024)
-        cpu = proc.cpu_percent(interval=0)
-        # Include child processes (worker threads, etc.)
-        for child in proc.children(recursive=True):
+        rss = cpu = 0
+        for p in [proc, *proc.children(recursive=True)]:
             try:
-                mem_mb += child.memory_info().rss / (1024 * 1024)
-                cpu += child.cpu_percent(interval=0)
+                rss += p.memory_info().rss
+                times = p.cpu_times()
+                cpu += times.user + times.system
             except (psutil.NoSuchProcess, psutil.AccessDenied):
                 pass
+        # Since the last request. cpu_percent() of a new Process is always 0.
+        now = time.time()
+        then, cpu_then = _cpu_seen or (proc.create_time(), 0)
+        _cpu_seen = (now, cpu)
         stats["xylocopa"] = {
-            "mem_mb": round(mem_mb, 1),
-            "cpu_pct": round(cpu, 1),
+            "mem_mb": round(rss / (1024 * 1024), 1),
+            "cpu_pct": round(max(0, cpu - cpu_then) / max(now - then, 0.001) * 100, 1),
         }
     except ImportError:
         # Fallback: use platform layer for process memory
@@ -1158,7 +1167,9 @@ _TOKEN_USAGE_TTL = 120  # seconds — avoid rate-limiting from Anthropic
 
 
 @router.get("/api/system/token-usage")
-async def token_usage():
+# Sync on purpose: it waits for Anthropic, and FastAPI runs a plain `def` in a
+# threadpool. As `async def` all other requests waited, too.
+def token_usage():
     """Query Claude API token usage via OAuth credentials."""
     import time
     import json as _json
