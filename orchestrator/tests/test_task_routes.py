@@ -28,6 +28,16 @@ def no_dispatcher(monkeypatch):
     monkeypatch.setattr("main.app.state.agent_dispatcher", None, raising=False)
 
 
+def at(now, monkeypatch):
+    class Clock(datetime):
+        @classmethod
+        def now(cls, tz=None):
+            return datetime.fromisoformat(now).astimezone(tz)
+
+    monkeypatch.setattr("routers.tasks.datetime", Clock)
+    monkeypatch.setattr("routers.projects.datetime", Clock)
+
+
 # ---- Lists and counts ----
 
 @pytest.mark.anyio
@@ -90,6 +100,30 @@ async def test_the_queue(client, db_session, add):
     assert [t["id"] for t in queue["pending"]] == ["waits"]
     assert [t["id"] for t in queue["today_done"]] == ["done"]
     assert set(queue["capacity"]) == {"app"}
+
+
+@pytest.mark.anyio
+@pytest.mark.parametrize("offset, done, day", [
+    (0, "2026-12-22T11:00", "2026-12-22"),
+    (-480, "2026-12-22T11:00", "2026-12-22"),    # UTC+8, 19:00
+    (-330, "2026-12-21T18:45", "2026-12-22"),    # India, 0:15
+    (-345, "2026-12-21T18:00", "2026-12-21"),    # Nepal, 23:45
+    (210, "2026-12-22T03:15", "2026-12-21"),     # Newfoundland, 23:45
+    (-480, "2026-12-15T17:00", "2026-12-16"),    # the first of the seven days, 1:00
+    (480, "2026-12-15T06:00", None),             # more than a week ago
+])
+async def test_the_week_is_counted_in_the_time_of_the_user(client, add, monkeypatch, tmp_path, offset, done, day):
+    """Half an hour was cut from the time zone, and the week began earlier or later by its hours."""
+    at("2026-12-22T12:00+00:00", monkeypatch)
+    monkeypatch.setattr("config.PROJECTS_DIR", str(tmp_path))
+    (tmp_path / "app").mkdir()
+    add("t1", status=TaskStatus.COMPLETE, completed_at=datetime.fromisoformat(done))
+    counts = (await client.get(f"/api/v2/tasks/counts?tz_offset={offset}")).json()
+    assert len(counts["daily"]) == 7
+    assert [d["date"] for d in counts["daily"] if d["total"]] == ([day] if day else [])
+    assert counts["weekly_total"] == (1 if day else 0)
+    [folder] = (await client.get(f"/api/projects/folders?tz_offset={offset}")).json()
+    assert (folder["weekly_total"], folder["weekly_success_pct"]) == ((1, 100) if day else (0, 0))
 
 
 @pytest.mark.anyio

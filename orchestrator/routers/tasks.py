@@ -375,10 +375,10 @@ def task_counts(
 
     # Weekly stats — tasks that reached a terminal state this week
     # Shift dates to client local time (tz_offset is JS getTimezoneOffset: -480 for UTC+8)
-    tz_hours = -tz_offset / 60  # e.g. -(-480)/60 = +8
-    tz_mod = f"{'+' if tz_hours >= 0 else ''}{int(tz_hours)} hours"
-    now_local = datetime.now(timezone.utc) + timedelta(hours=tz_hours)
-    week_ago = now_local - timedelta(days=7)
+    tz_mod = f"{-tz_offset:+d} minutes"
+    now = datetime.now(timezone.utc)
+    now_local = now - timedelta(minutes=tz_offset)
+    week_ago = now - timedelta(days=7)  # completed_at is in UTC
 
     terminal = [TaskStatus.COMPLETE, TaskStatus.FAILED, TaskStatus.TIMEOUT,
                 TaskStatus.REJECTED, TaskStatus.CANCELLED]

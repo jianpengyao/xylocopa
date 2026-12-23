@@ -1445,10 +1445,10 @@ def list_all_folders(
             )
             # Weekly stats for task ring (timezone-aware)
             from datetime import timedelta as _td
-            _tz_hours = -tz_offset / 60
-            _tz_mod = f"{'+' if _tz_hours >= 0 else ''}{int(_tz_hours)} hours"
-            _now_local = datetime.now(timezone.utc) + _td(hours=_tz_hours)
-            _week_ago = _now_local - _td(days=7)
+            _tz_mod = f"{-tz_offset:+d} minutes"
+            _now = datetime.now(timezone.utc)
+            _now_local = _now - _td(minutes=tz_offset)
+            _week_ago = _now - _td(days=7)  # completed_at is in UTC
             _w_terminal = [TaskStatus.COMPLETE, TaskStatus.FAILED, TaskStatus.TIMEOUT,
                            TaskStatus.REJECTED, TaskStatus.CANCELLED]
             _w_rows = (
