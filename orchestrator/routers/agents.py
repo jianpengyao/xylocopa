@@ -2169,8 +2169,10 @@ async def apply_agent_suggestions(agent_id: str, body: _ApplySuggestionsBody,
             f"## {today} — {task.title if task else agent.name}",
             *(f"{i}. {content}" for i, content in enumerate(accepted_contents, 1)),
         ])
+        from routers.projects import _path_to_write
+        progress_path = _path_to_write(project.path, "PROGRESS.md")
         try:
-            with open(os.path.join(project.path, "PROGRESS.md"), "ab+") as f:
+            with open(progress_path, "ab+") as f:
                 f.seek(0)
                 before = f.read()
                 gap = "" if not before or before.endswith(b"\n\n") else "\n" if before.endswith(b"\n") else "\n\n"

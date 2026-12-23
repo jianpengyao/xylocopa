@@ -140,6 +140,20 @@ def link_out_of_project(project_path: str, *names: str) -> str | None:
     return None
 
 
+def _may_write(project_path: str, name: str) -> bool:
+    """Whether the scaffolder may write this file. Not if it is somebody else's
+    behind a link: outside the project, or the README.md itself."""
+    path, readme = os.path.join(project_path, name), os.path.join(project_path, "README.md")
+    if link_out_of_project(project_path, name):
+        reason = "a link out of the project"
+    elif name != "README.md" and os.path.exists(path) and os.path.exists(readme) and os.path.samefile(path, readme):
+        reason = "a link to README.md"
+    else:
+        return True
+    logger.warning("%s in %s is %s, not written", name, project_path, reason)
+    return False
+
+
 def _read(filepath: str) -> str:
     """The text of a project file. Nothing if it is missing or can't be read;
     what isn't UTF-8 becomes a replacement character."""
@@ -381,6 +395,8 @@ def _overflow_to_readme(project_path: str, project_name: str, overflow: str) -> 
     Everything that is there stays as it is, also rules that were moved before.
     Returns whether the content is in README.md now.
     """
+    if not _may_write(project_path, "README.md"):
+        return False
     readme_path = os.path.join(project_path, "README.md")
     marker = "<!-- AUTO-GENERATED: Project details from CLAUDE.md scaffold -->"
     existing = _read(readme_path)
@@ -408,6 +424,8 @@ def _ensure_working_logs_ignored(project_path: str) -> None:
     committed — they can contain internal paths and in-flight notes.
     Creates .gitignore if the project doesn't have one.
     """
+    if not _may_write(project_path, ".gitignore"):
+        return
     gi_path = os.path.join(project_path, ".gitignore")
     try:
         content = _read(gi_path)
@@ -439,19 +457,13 @@ def scaffold_project(project_name: str, project_path: str,
 
     result = {"claude_md": False, "progress_md": False}
 
-    # All or nothing: long rules move from CLAUDE.md to README.md.
-    if link := link_out_of_project(project_path, "CLAUDE.md", "PROGRESS.md", "README.md", ".gitignore"):
-        logger.warning("No files generated in %s: %s is a link out of the project", project_path, link)
-        return result
-
     _ensure_working_logs_ignored(project_path)
 
     claude_path = os.path.join(project_path, "CLAUDE.md")
     progress_path = os.path.join(project_path, "PROGRESS.md")
 
     # --- CLAUDE.md ---
-    needs = _needs_scaffold(claude_path) or force
-    if needs:
+    if (force or _needs_scaffold(claude_path)) and _may_write(project_path, "CLAUDE.md"):
         tech_stack = _detect_tech_stack(project_path)
         top_dirs = _top_dirs(project_path)
         key_paths = _detect_key_paths(project_path)
@@ -519,7 +531,7 @@ def scaffold_project(project_name: str, project_path: str,
             logger.error("Failed to write CLAUDE.md for '%s': %s", project_name, e)
 
     # --- PROGRESS.md ---
-    if _needs_scaffold(progress_path):
+    if _needs_scaffold(progress_path) and _may_write(project_path, "PROGRESS.md"):
         existing_progress = _read_existing_content(progress_path)
         existing_entries = ""
         if existing_progress:

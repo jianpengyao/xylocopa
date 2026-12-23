@@ -193,6 +193,16 @@ async def test_insights_that_can_not_be_written_down_stay(client, db_session, ag
 
 
 @pytest.mark.anyio
+async def test_insights_are_not_written_through_a_link_out_of_the_project(client, insights, tmp_path):
+    (tmp_path / "bashrc").write_text("mine")
+    (tmp_path / "app" / "PROGRESS.md").symlink_to("../bashrc")
+    answer = await client.post(f"{AGENT}/apply-suggestions", json={"accepted": [{"id": 1}]})
+    assert answer.status_code == 400 and "outside the project" in answer.json()["detail"]
+    assert (tmp_path / "bashrc").read_text() == "mine"
+    assert await _listed(client, "pending") == [1, 2, 3]
+
+
+@pytest.mark.anyio
 async def test_insights_leave_the_rest_of_the_file_as_it_is(client, insights, tmp_path):
     """A letter in an old encoding was replaced by a question mark."""
     file = tmp_path / "app" / "PROGRESS.md"

@@ -17,6 +17,7 @@ from config import UPLOADS_DIR
 from database import get_db
 from route_helpers import get_project_or_404
 from models import Project
+from project_scaffolder import link_out_of_project
 from thumbnails import new_file_for
 
 logger = logging.getLogger("orchestrator")
@@ -556,8 +557,9 @@ async def upload_file(request: Request, db: Session = Depends(get_db)):
 
     if project_name:
         proj = db.query(Project).filter(Project.name == str(project_name)).first()
-        if proj and os.path.isdir(proj.path):
-            dest_dir = os.path.join(proj.path, ".xylocopa", "uploads")
+        folder = os.path.join(".xylocopa", "uploads")
+        if proj and os.path.isdir(proj.path) and not link_out_of_project(proj.path, folder):
+            dest_dir = os.path.join(proj.path, folder)
             os.makedirs(dest_dir, exist_ok=True)
             storage = "project"
             resolved_project = proj.name
@@ -569,7 +571,7 @@ async def upload_file(request: Request, db: Session = Depends(get_db)):
                 await asyncio.to_thread(ensure_git_exclude, proj_path)
             asyncio.ensure_future(_exclude())
         else:
-            logger.debug("upload: project %r not found or path gone, using global dir", project_name)
+            logger.debug("upload: project %r not found, gone or linked elsewhere, using global dir", project_name)
 
     if storage == "global":
         dest_dir = UPLOADS_DIR
