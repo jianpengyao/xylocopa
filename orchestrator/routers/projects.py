@@ -1912,9 +1912,8 @@ async def archive_project(name: str, request: Request, db: Session = Depends(get
         .all()
     )
     for t in orphan_tasks:
-        # Statuses that only make sense while a project+agent is present → reset to INBOX
-        if t.status not in (TaskStatus.INBOX, TaskStatus.PENDING):
-            t.status = TaskStatus.INBOX
+        # All other statuses only make sense while a project+agent is present
+        t.status = TaskStatus.INBOX
         t.project_name = None
         t.project = ""  # legacy v1 column (NOT NULL)
         t.agent_id = None

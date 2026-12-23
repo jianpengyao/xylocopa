@@ -422,3 +422,4 @@ class HealthResponse(BaseModel):
     service: str = "xylocopa"
     db: str = "ok"
     claude_cli: str = "unknown"
+    dispatcher: str = "ok"

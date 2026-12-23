@@ -253,7 +253,7 @@ def _http(method: str, path: str, body: dict | None, token: str):
 def _backend_down() -> str:
     """What to say if the backend doesn't answer, else "". Most tools here read
     the database, so without this nothing shows that it is down. Any answer will
-    do; /api/health would block the backend for seconds."""
+    do; /api/health can take seconds."""
     try:
         urllib.request.urlopen(f"{BACKEND_URL}/api/auth/check", data=b"", timeout=5).close()
     except urllib.error.HTTPError:

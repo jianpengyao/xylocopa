@@ -38,6 +38,8 @@ from task_state_machine import InvalidTransitionError, can_transition, validate_
 from utils import utcnow as _utcnow
 from worker_manager import WorkerManager
 
+pytestmark = pytest.mark.usefixtures("launches")
+
 
 # ---------------------------------------------------------------------------
 # Fixtures
@@ -84,13 +86,14 @@ def inbox_task(db_session, proj):
 
 
 @pytest.fixture()
-def dispatcher(db_session):
+def dispatcher(db_session, monkeypatch):
     """Create an AgentDispatcher with a mocked WorkerManager."""
     from agent_dispatcher import AgentDispatcher
     mock_wm = MagicMock(spec=WorkerManager)
     d = AgentDispatcher(mock_wm)
     # Suppress websocket emits in tests
     d._emit = MagicMock()
+    monkeypatch.setattr("agent_dispatcher._query_insights_threadsafe", lambda *args: [])
     return d
 
 
@@ -305,38 +308,58 @@ async def test_auto_dispatch_invalid_project(client):
 # 3. _dispatch_pending_tasks (unit tests)
 # ---------------------------------------------------------------------------
 
-def test_dispatch_picks_up_pending_tasks(db_session, proj, dispatcher):
+def test_dispatch_picks_up_pending_tasks(db_session, proj, dispatcher, launches):
     """_dispatch_pending_tasks should pick up PENDING tasks and create tmux agents."""
-    t = Task(title="Test dispatch", project_name=proj.name, status=TaskStatus.PENDING)
+    t = Task(title="Test dispatch", project_name=proj.name, status=TaskStatus.PENDING, error_message="Not yet")
     db_session.add(t)
     db_session.commit()
 
-    # Create a real agent so FK constraint is satisfied
-    agent = Agent(id="aabbccdd1122", project=proj.name, name="Test Agent", status=AgentStatus.IDLE)
-    db_session.add(agent)
-    db_session.commit()
-
-    with patch("routers.tasks._dispatch_task_tmux", new_callable=AsyncMock, return_value="aabbccdd1122"):
-        _run_dispatch_pending(dispatcher, db_session)
+    _run_dispatch_pending(dispatcher, db_session)
 
     db_session.refresh(t)
-    assert t.status == TaskStatus.EXECUTING
-    assert t.agent_id == "aabbccdd1122"
+    agent = db_session.query(Agent).one()
+    assert (t.status, t.agent_id, t.error_message) == (TaskStatus.EXECUTING, agent.id, None)
     assert t.started_at is not None
+    assert (agent.status, agent.task_id, agent.worktree) == (AgentStatus.STARTING, t.id, t.worktree_name)
+    assert launches.sessions() == [f"xy-{agent.id[:8]}"]
 
 
-def test_dispatch_skips_missing_project(db_session, dispatcher):
-    """Tasks with a NULL project_name should be skipped (no matching project)."""
-    t = Task(title="Orphan task", project_name=None, status=TaskStatus.PENDING)
-    db_session.add(t)
+@pytest.fixture()
+def pushes(monkeypatch):
+    sent = []
+    monkeypatch.setattr("notify.notify", lambda channel, agent, title, body, url: sent.append((title, body, url)))
+    return sent
+
+
+def test_tasks_without_a_project_make_way_for_the_others(db_session, proj, dispatcher, launches, pushes):
+    """Five of them stopped the whole queue, and nobody could edit them."""
+    lost = [Task(id=f"lost{i}", title=f"Lost {i}", project_name=None, status=TaskStatus.PENDING,
+                 created_at=_utcnow() - timedelta(hours=1)) for i in range(5)]
+    good = Task(title="Good", project_name=proj.name, status=TaskStatus.PENDING)
+    db_session.add_all([*lost, good])
     db_session.commit()
 
-    with patch("routers.tasks._dispatch_task_tmux", new_callable=AsyncMock) as mock_tmux:
+    for _ in range(2):
         _run_dispatch_pending(dispatcher, db_session)
-        mock_tmux.assert_not_called()
 
-    db_session.refresh(t)
-    assert t.status == TaskStatus.PENDING  # stays pending
+    db_session.expire_all()
+    assert good.status == TaskStatus.EXECUTING
+    assert {(t.status, t.error_message) for t in lost} == {(TaskStatus.INBOX, "Not started: choose a project first.")}
+    assert sorted(pushes) == [
+        (f"Lost {i}", "Not started: choose a project first.", f"/tasks/lost{i}") for i in range(5)]
+
+
+@pytest.mark.anyio
+async def test_archiving_a_project_takes_its_tasks_out_of_the_queue(client, db_session, proj, pending_task, monkeypatch):
+    monkeypatch.setattr("routers.projects._remove_from_registry", lambda name: None)
+    assert (await client.post(f"/api/projects/{proj.name}/archive")).status_code == 200
+
+    db_session.refresh(pending_task)
+    assert (pending_task.status, pending_task.project_name) == (TaskStatus.INBOX, None)
+    db_session.add(Project(name="other", display_name="Other", path="/tmp/other"))
+    db_session.commit()
+    answer = await client.put(f"/api/v2/tasks/{pending_task.id}", json={"project_name": "other"})
+    assert answer.status_code == 200
 
 
 def test_dispatch_ignores_concurrency_limits(db_session, proj, dispatcher):
@@ -354,10 +377,7 @@ def test_dispatch_ignores_concurrency_limits(db_session, proj, dispatcher):
     db_session.add(t)
     db_session.commit()
 
-    with patch("routers.tasks._dispatch_task_tmux", new_callable=AsyncMock, return_value="exec0000000099"):
-        db_session.add(Agent(id="exec0000000099", project=proj.name, name="New Agent", status=AgentStatus.IDLE))
-        db_session.commit()
-        _run_dispatch_pending(dispatcher, db_session)
+    _run_dispatch_pending(dispatcher, db_session)
 
     db_session.refresh(t)
     assert t.status == TaskStatus.EXECUTING
@@ -367,15 +387,13 @@ def test_dispatch_idle_agents_dont_count(db_session, proj, dispatcher):
     """IDLE/STOPPED agents should not count toward capacity."""
     db_session.add(Agent(id="idle00000001", project=proj.name, name="Idle", status=AgentStatus.IDLE))
     db_session.add(Agent(id="stop00000001", project=proj.name, name="Stopped", status=AgentStatus.STOPPED))
-    db_session.add(Agent(id="new000000001", project=proj.name, name="New", status=AgentStatus.IDLE))
     db_session.commit()
 
     t = Task(title="Should dispatch", project_name=proj.name, status=TaskStatus.PENDING)
     db_session.add(t)
     db_session.commit()
 
-    with patch("routers.tasks._dispatch_task_tmux", new_callable=AsyncMock, return_value="new000000001"):
-        _run_dispatch_pending(dispatcher, db_session)
+    _run_dispatch_pending(dispatcher, db_session)
 
     db_session.refresh(t)
     assert t.status == TaskStatus.EXECUTING
@@ -410,21 +428,38 @@ def test_dispatch_ordering_by_created_at(db_session, proj, dispatcher):
     assert dispatched_order[1] == "Second task"
 
 
-def test_dispatch_handles_tmux_failure(db_session, proj, dispatcher):
-    """If _dispatch_task_tmux raises, task should remain PENDING."""
-    t = Task(title="Fail create", project_name=proj.name, status=TaskStatus.PENDING)
-    db_session.add(t)
-    db_session.commit()
+def test_a_launch_that_fails_is_tried_again(db_session, dispatcher, pending_task, launches, pushes):
+    launches.before = MagicMock(side_effect=Exception("tmux launch failed"))
+    _run_dispatch_pending(dispatcher, db_session)
 
-    with patch("routers.tasks._dispatch_task_tmux", new_callable=AsyncMock, side_effect=Exception("tmux launch failed")):
-        _run_dispatch_pending(dispatcher, db_session)
+    db_session.refresh(pending_task)
+    assert (pending_task.status, pending_task.agent_id) == (TaskStatus.PENDING, None)
 
-    db_session.refresh(t)
-    assert t.status == TaskStatus.PENDING
+    launches.before = lambda: None
+    _run_dispatch_pending(dispatcher, db_session)
+    db_session.refresh(pending_task)
+    assert pending_task.status == TaskStatus.EXECUTING and pushes == []
+
+
+def test_a_launch_that_keeps_failing_ends_with_the_reason(db_session, dispatcher, pending_task, launches, pushes):
+    """It was tried every two seconds without end, each time with a new tmux
+    session, and the user was never told."""
+    for round_ in (1, 2):
+        launches.before = MagicMock(side_effect=Exception("no space left\nDetails"))
+        for _ in range(5):
+            _run_dispatch_pending(dispatcher, db_session)
+
+        assert launches.before.call_count == 3
+        db_session.refresh(pending_task)
+        assert (pending_task.status, pending_task.error_message) == (TaskStatus.INBOX, "Not started: no space left")
+        assert pushes == [("Build feature A", "Not started: no space left", f"/tasks/{pending_task.id}")] * round_
+
+        pending_task.status = TaskStatus.PENDING  # the user queues it again
+        db_session.commit()
 
 
 def test_dispatch_tmux_returns_none(db_session, proj, dispatcher):
-    """If _dispatch_task_tmux returns None, task stays PENDING."""
+    """None means that somebody else has the task: leave it alone."""
     t = Task(title="Null agent", project_name=proj.name, status=TaskStatus.PENDING)
     db_session.add(t)
     db_session.commit()

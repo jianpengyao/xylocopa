@@ -9,7 +9,7 @@ import re
 import time as _time
 from datetime import datetime, timedelta, timezone
 
-from sqlalchemy import text
+from sqlalchemy import or_, text
 from sqlalchemy.exc import IntegrityError, OperationalError
 from sqlalchemy.orm import Session
 
@@ -1671,14 +1671,16 @@ class AgentDispatcher:
         # by _launch_tmux_background once it consumes the result.
         self._launch_session_futures: dict[str, asyncio.Future[str]] = {}
 
+        self._last_good_tick = _time.monotonic()
+        self._started_at = _utcnow().replace(tzinfo=None)  # as the database gives it
+        self._attention_pass: asyncio.Task | None = None
+
         # CLI auto-detect tick counter (run every ~30s, not every 2s tick)
         self._cli_detect_counter = 0
         self._cli_detect_interval = 15  # ticks (15 * 2s = 30s)
 
-        # Track consecutive project-ready failures per project to avoid
-        # silently retrying forever.
-        self._project_ready_failures: dict[str, int] = {}
-        self._max_project_ready_failures = 10  # ~20s of failures → ERROR
+        # Queued tasks whose launch failed: task_id -> how often in a row
+        self._failed_launches: dict[str, int] = {}
 
         # Cache: tmux pane_id -> True if a human client is attached
         self._pane_attached: dict[str, bool] = {}
@@ -1969,10 +1971,9 @@ class AgentDispatcher:
     async def run(self):
         """Start the agent dispatcher loop."""
         self.running = True
-        _consecutive_failures = 0
+        recovered = False
+        failed_ticks = 0
         logger.info("Agent dispatcher started")
-
-        self._recover_agents()
 
         # Generate thumbnails for existing videos in background
         from thumbnails import backfill_thumbnails
@@ -1985,7 +1986,11 @@ class AgentDispatcher:
 
         while self.running:
             try:
-                if not self.worker_mgr.ping():
+                if not recovered:
+                    self._recover_agents()
+                    recovered = True
+
+                if not await self.worker_mgr.claude_answers():
                     await asyncio.sleep(5)
                     continue
 
@@ -1998,22 +2003,24 @@ class AgentDispatcher:
                     pass
                 finally:
                     db.close()
-                _consecutive_failures = 0
+                failed_ticks = 0
+                self._last_good_tick = _time.monotonic()
             except Exception:
-                _consecutive_failures += 1
+                failed_ticks += 1
                 logger.exception(
                     "Agent dispatcher tick failed (%d consecutive failures)",
-                    _consecutive_failures,
+                    failed_ticks,
                 )
-                if _consecutive_failures >= 10:
-                    logger.critical(
-                        "Agent dispatcher: %d consecutive failures — stopping to avoid silent corruption",
-                        _consecutive_failures,
-                    )
-                    break
-            await asyncio.sleep(2)
+            # Never give up: a full disk or a locked database is over some time,
+            # and nothing else starts the queued tasks. Each tick has its own
+            # session, so a failed one leaves nothing half-written.
+            await asyncio.sleep(min(2 + 2 * failed_ticks, 60))
 
         logger.info("Agent dispatcher stopped")
+
+    def is_ticking(self) -> bool:
+        """False if no tick has succeeded for two minutes."""
+        return _time.monotonic() - self._last_good_tick < 120
 
     def stop(self):
         self.running = False
@@ -2320,6 +2327,78 @@ Here are the day's conversations (with timestamps):
                 continue
         return imported
 
+    def _end_agent(
+        self, db: Session, agent: Agent, status: AgentStatus, reason: str, *,
+        kill_tmux: bool, emit: bool, add_message: bool, fail_executing: bool,
+        cancel_tasks: bool, fail_reason: str | None = None,
+    ) -> bool:
+        """The steps that stop_agent_cleanup and error_agent_cleanup share. See
+        there for the arguments. False if the agent has ended already."""
+        if agent.status in (AgentStatus.STOPPED, AgentStatus.ERROR):
+            return False
+
+        # Kill tmux + clear pane
+        self._clear_agent_pane(db, agent, kill_tmux=kill_tmux)
+
+        # Clear generating state — _cancel_sync_task pops the task before
+        # cancel, so the sync loop's finally block skips _stop_generating.
+        # _stop_generating handles DB status → IDLE + generating_msg_id clear.
+        if agent.id in self._generating_agents:
+            self._stop_generating(agent.id)
+
+        agent.status = status
+
+        # Port web apps die with their presenting agent (one live instance
+        # per agent by design — see webapp_reaper module docstring).
+        try:
+            from webapp_reaper import reap_agent_webapps
+            reap_agent_webapps(db, agent.id)
+        except Exception:
+            logger.exception("webapp reaper failed for agent %s", agent.id[:8])
+
+        if fail_executing:
+            executing_msgs = db.query(Message).filter(
+                Message.agent_id == agent.id,
+                Message.status == MessageStatus.EXECUTING,
+            ).all()
+            for m in executing_msgs:
+                self._fail_message(m, fail_reason or reason)
+
+        # Pre-delivery entries (queued / scheduled / cancelled in file)
+        # will never be dispatched any more — tombstone them.
+        self._fail_all_pre_sent(agent.id, reason=reason or "agent_stopped")
+
+        if add_message:
+            self._add_system_message(db, agent.id, reason)
+
+        if cancel_tasks:
+            self._cancel_sync_task(agent.id)
+            self._cancel_launch_task(agent.id)
+            self._stale_session_retries.pop(agent.id, None)
+            self._idle_no_pane_retries.pop(agent.id, None)
+            self._known_subagents.pop(agent.id, None)
+            self._generation_ids.pop(agent.id, None)
+            # GHOST_DELIVERED instrumentation: clear ack-tracking entries
+            # for this agent so they don't accumulate forever after stop.
+            for _short in self._promote_ack_by_agent.pop(agent.id, []):
+                self._promote_ack_pending.pop(_short, None)
+            # Clean up hook signal files (both new and legacy paths)
+            from route_helpers import unlink_session_signals
+            unlink_session_signals(agent.id)
+
+            # Clear pending permission requests for this agent
+            from main import app as _app
+            pm = getattr(_app.state, "permission_manager", None)
+            if pm:
+                pm.clear_agent(agent.id)
+
+        if emit:
+            from websocket import emit_agent_update
+            self._emit(emit_agent_update(agent.id, status.value, agent.project))
+
+        # The display file stays, so that the chat can still be read.
+        return True
+
     def stop_agent_cleanup(
         self,
         db: Session,
@@ -2356,67 +2435,13 @@ Here are the day's conversations (with timestamps):
             skip_task_transition: Skip auto-transitioning the linked task
                                   (caller will handle it, e.g. user-initiated stop).
         """
-        if agent.status in (AgentStatus.STOPPED, AgentStatus.ERROR):
+        if not self._end_agent(
+            db, agent, AgentStatus.STOPPED, reason,
+            kill_tmux=kill_tmux, emit=emit, add_message=add_message,
+            fail_executing=fail_executing, fail_reason=fail_reason,
+            cancel_tasks=cancel_tasks,
+        ):
             return False
-
-        # Kill tmux + clear pane
-        self._clear_agent_pane(db, agent, kill_tmux=kill_tmux)
-
-        # Clear generating state — _cancel_sync_task pops the task before
-        # cancel, so the sync loop's finally block skips _stop_generating.
-        # _stop_generating handles DB status → IDLE + generating_msg_id clear.
-        if agent.id in self._generating_agents:
-            self._stop_generating(agent.id)
-
-        agent.status = AgentStatus.STOPPED
-
-        # Port web apps die with their presenting agent (one live instance
-        # per agent by design — see webapp_reaper module docstring).
-        try:
-            from webapp_reaper import reap_agent_webapps
-            reap_agent_webapps(db, agent.id)
-        except Exception:
-            logger.exception("webapp reaper failed for agent %s", agent.id[:8])
-
-        if fail_executing:
-            executing_msgs = db.query(Message).filter(
-                Message.agent_id == agent.id,
-                Message.status == MessageStatus.EXECUTING,
-            ).all()
-            for m in executing_msgs:
-                self._fail_message(m, fail_reason or reason)
-
-        # Pre-delivery entries (queued / scheduled / cancelled in file)
-        # will never be dispatched for a stopped agent — tombstone them.
-        self._fail_all_pre_sent(agent.id, reason=reason or "agent_stopped")
-
-        if add_message:
-            self._add_system_message(db, agent.id, reason)
-
-        if cancel_tasks:
-            self._cancel_sync_task(agent.id)
-            self._cancel_launch_task(agent.id)
-            self._stale_session_retries.pop(agent.id, None)
-            self._idle_no_pane_retries.pop(agent.id, None)
-            self._known_subagents.pop(agent.id, None)
-            self._generation_ids.pop(agent.id, None)
-            # GHOST_DELIVERED instrumentation: clear ack-tracking entries
-            # for this agent so they don't accumulate forever after stop.
-            for _short in self._promote_ack_by_agent.pop(agent.id, []):
-                self._promote_ack_pending.pop(_short, None)
-            # Clean up hook signal files (both new and legacy paths)
-            from route_helpers import unlink_session_signals
-            unlink_session_signals(agent.id)
-
-            # Clear pending permission requests for this agent
-            from main import app as _app
-            pm = getattr(_app.state, "permission_manager", None)
-            if pm:
-                pm.clear_agent(agent.id)
-
-        if emit:
-            from websocket import emit_agent_update
-            self._emit(emit_agent_update(agent.id, "STOPPED", agent.project))
 
         if cascade_subagents:
             child_subs = db.query(Agent).filter(
@@ -2431,8 +2456,6 @@ Here are the day's conversations (with timestamps):
                     fail_executing=fail_executing, fail_reason=fail_reason,
                     cancel_tasks=True, cascade_subagents=False,
                 )
-
-        # Keep display file for stopped agents so chat history remains viewable
 
         if not skip_task_transition:
             self._transition_linked_task(db, agent)
@@ -2467,54 +2490,12 @@ Here are the day's conversations (with timestamps):
             cancel_tasks: Cancel dispatcher sync/launch tasks and clear
                           retry state for this agent.
         """
-        if agent.status in (AgentStatus.STOPPED, AgentStatus.ERROR):
+        if not self._end_agent(
+            db, agent, AgentStatus.ERROR, reason,
+            kill_tmux=kill_tmux, emit=emit, add_message=add_message,
+            fail_executing=fail_executing, cancel_tasks=cancel_tasks,
+        ):
             return False
-
-        self._clear_agent_pane(db, agent, kill_tmux=kill_tmux)
-
-        agent.status = AgentStatus.ERROR
-
-        # Port web apps die with their presenting agent (see webapp_reaper).
-        try:
-            from webapp_reaper import reap_agent_webapps
-            reap_agent_webapps(db, agent.id)
-        except Exception:
-            logger.exception("webapp reaper failed for agent %s", agent.id[:8])
-
-        if fail_executing:
-            for m in db.query(Message).filter(
-                Message.agent_id == agent.id,
-                Message.status == MessageStatus.EXECUTING,
-            ).all():
-                self._fail_message(m, reason)
-
-        # Tombstone any pre-sent entries — they won't be dispatched now.
-        self._fail_all_pre_sent(agent.id, reason=reason or "agent_error")
-
-        if add_message:
-            db.add(Message(
-                agent_id=agent.id,
-                role=MessageRole.SYSTEM,
-                content=reason,
-                status=MessageStatus.COMPLETED,
-                delivered_at=_utcnow(),
-            ))
-
-        if cancel_tasks:
-            self._cancel_sync_task(agent.id)
-            self._cancel_launch_task(agent.id)
-            self._stale_session_retries.pop(agent.id, None)
-            self._idle_no_pane_retries.pop(agent.id, None)
-            self._known_subagents.pop(agent.id, None)
-            self._generation_ids.pop(agent.id, None)
-            for _short in self._promote_ack_by_agent.pop(agent.id, []):
-                self._promote_ack_pending.pop(_short, None)
-
-        if emit:
-            from websocket import emit_agent_update
-            self._emit(emit_agent_update(agent.id, "ERROR", agent.project))
-
-        # Keep display file for errored agents so chat history remains viewable
 
         self._transition_linked_task(db, agent, TaskStatus.FAILED)
 
@@ -3016,15 +2997,38 @@ Here are the day's conversations (with timestamps):
         }
         for task in notify_tasks:
             task.notify_at = None
+        # Before the pushes: if this fails, the next tick would send them again.
+        db.commit()
+        for task in notify_tasks:
             action = _ACTION_TEXT.get(task.status, "Reminder")
             from notify import notify
             notify("notify_at", "", action, task.title or "Untitled task", url=f"/tasks/{task.id}")
 
+    def _return_to_inbox(self, db: Session, task: Task, reason: str):
+        """Take a task that can't start out of the queue and tell the user why."""
+        rows = (
+            db.query(Task)
+            .filter(Task.id == task.id, Task.status == TaskStatus.PENDING)
+            .update({"status": TaskStatus.INBOX, "error_message": reason},
+                    synchronize_session="fetch")
+        )
+        db.commit()
+        if not rows:
+            return
+        logger.warning("Task %s: back to the inbox: %s", task.id, reason)
+        from websocket import emit_task_update
+        self._emit(emit_task_update(
+            task.id, TaskStatus.INBOX.value, task.project_name or "",
+            title=task.title,
+        ))
+        try:
+            from notify import notify
+            notify("notify_at", "", task.title or "Untitled task", reason, url=f"/tasks/{task.id}")
+        except Exception:  # the other tasks still have to start
+            logger.exception("Task %s: push failed", task.id)
+
     async def _dispatch_pending_tasks(self, db: Session):
         """Pick up PENDING v2 tasks and create tmux agents for them."""
-        import secrets
-        import subprocess
-
         tasks = (
             db.query(Task)
             .filter(Task.status == TaskStatus.PENDING)
@@ -3038,7 +3042,7 @@ Here are the day's conversations (with timestamps):
         for task in tasks:
             proj = db.query(Project).filter(Project.name == task.project_name).first()
             if not proj:
-                logger.warning("Task %s: project %s not found, skipping", task.id, task.project_name)
+                self._return_to_inbox(db, task, "Not started: choose a project first.")
                 continue
 
             # max_concurrent enforcement removed — all tasks dispatch immediately
@@ -3049,54 +3053,30 @@ Here are the day's conversations (with timestamps):
             try:
                 agent_id = await _dispatch_task_tmux(db, task, proj, self)
             except ProgramsNotAllowed as e:
-                # Only the user can allow them, and nobody is watching here:
-                # hand the task back with the reason.
-                rows = (
-                    db.query(Task)
-                    .filter(Task.id == task.id, Task.status == TaskStatus.PENDING)
-                    .update({"status": TaskStatus.INBOX, "error_message": e.message},
-                            synchronize_session="fetch")
-                )
-                db.commit()
-                if rows:
-                    from websocket import emit_task_update
-                    self._emit(emit_task_update(
-                        task.id, TaskStatus.INBOX.value, task.project_name or "",
-                        title=task.title,
-                    ))
-                    try:
-                        from notify import notify
-                        notify("notify_at", "", task.title or "Untitled task", e.message, url=f"/tasks/{task.id}")
-                    except Exception:  # the other tasks still have to start
-                        logger.exception("Task %s: push failed", task.id)
+                # Only the user can allow them, and nobody is watching here
+                self._return_to_inbox(db, task, e.message)
                 continue
-            except Exception:
+            except Exception as e:
                 logger.exception("Task %s: tmux dispatch failed", task.id)
+                db.rollback()
+                failures = self._failed_launches.pop(task.id, 0) + 1
+                if failures < 3:
+                    self._failed_launches[task.id] = failures
+                else:
+                    reason = (str(e) or repr(e)).splitlines()[0][:300]
+                    self._return_to_inbox(db, task, f"Not started: {reason}")
                 continue
-            if agent_id:
-                # Atomic CAS: only update if task is still PENDING
-                rows = (
-                    db.query(Task)
-                    .filter(Task.id == task.id, Task.status == TaskStatus.PENDING)
-                    .update({
-                        "status": TaskStatus.EXECUTING,
-                        "agent_id": agent_id,
-                        "started_at": _utcnow(),
-                        "error_message": None,
-                    }, synchronize_session="fetch")
-                )
-                if rows == 0:
-                    db.rollback()
-                    logger.warning("Task %s: status changed concurrently, skipping", task.id)
-                    continue
-                db.commit()
-                from websocket import emit_task_update, emit_agent_update
-                self._emit(emit_task_update(
-                    task.id, task.status.value, task.project_name or "",
-                    title=task.title, agent_id=agent_id,
-                ))
-                self._emit(emit_agent_update(agent_id, AgentStatus.STARTING.value, proj.name))
-                logger.info("Task %s dispatched to tmux agent %s", task.id, agent_id)
+            self._failed_launches.pop(task.id, None)
+            if not agent_id:
+                logger.info("Task %s: started or cancelled elsewhere, skipping", task.id)
+                continue
+            from websocket import emit_task_update, emit_agent_update
+            self._emit(emit_task_update(
+                task.id, task.status.value, task.project_name or "",
+                title=task.title, agent_id=agent_id,
+            ))
+            self._emit(emit_agent_update(agent_id, AgentStatus.STARTING.value, proj.name))
+            logger.info("Task %s dispatched to tmux agent %s", task.id, agent_id)
 
     def _build_task_prompt(
         self, task: Task, db: Session | None = None,
@@ -3227,12 +3207,22 @@ Here are the day's conversations (with timestamps):
             len(expired_agents), len(expired_tasks),
         )
 
+    async def _run_attention_jobs(self):
+        from attention.scheduler import tick
+        db = SessionLocal()
+        try:
+            await tick(db)
+        except Exception:
+            logger.exception("Attention jobs failed — the next tick tries again")
+        finally:
+            db.close()
+
     async def _tick(self, db: Session):
         # Invalidate per-tick tmux map cache
         self._tmux_map_cache = None
 
         # Refresh tmux pane-attached cache for notification suppression
-        self._refresh_pane_attached()
+        await asyncio.to_thread(self._refresh_pane_attached)
 
         # 0pre. Sweep expired defers — clears deferred_to and emits WS so
         # the UI's Deferred section flushes within ≤2s of expiry.
@@ -3244,9 +3234,10 @@ Here are the day's conversations (with timestamps):
         # 0pre. Attention-assistant jobs. The whole feature couples to the
         # tick through this one call: the scheduler queries an indexed
         # next_run_at and dispatches through the trigger/action registries,
-        # so new capabilities never touch this file. Never raises.
-        from attention.scheduler import tick as _attention_tick
-        await _attention_tick(db)
+        # so new capabilities never touch this file. On its own, because a
+        # job may ask Claude, which takes minutes.
+        if self._attention_pass is None or self._attention_pass.done():
+            self._attention_pass = asyncio.ensure_future(self._run_attention_jobs())
 
         # 0a. Dispatch PENDING v2 tasks → create execution agents
         await self._dispatch_pending_tasks(db)
@@ -3495,7 +3486,9 @@ Here are the day's conversations (with timestamps):
             previous = (
                 db.query(Agent.id)
                 .filter(Agent.task_id == task.id, Agent.id != agent.id,
-                        Agent.is_subagent == False)  # noqa: E712
+                        Agent.is_subagent == False,  # noqa: E712
+                        # A launch that failed has no conversation
+                        or_(Agent.status != AgentStatus.ERROR, Agent.session_id.is_not(None)))
                 .order_by(Agent.created_at.desc())
                 .first()
             )
@@ -4849,7 +4842,7 @@ Here are the day's conversations (with timestamps):
             # Each agent launched via tmux has session name `xy-{id[:8]}` (or
             # legacy `ah-{id[:8]}`), so we can resolve pane→agent without
             # fragile CWD heuristics.
-            from route_helpers import tmux_session_candidates
+            from route_helpers import graceful_kill_tmux_agent, tmux_session_candidates
             pane_map = _build_tmux_claude_map()
             # session_name → pane_id for quick lookup
             session_name_to_pane: dict[str, str] = {
@@ -4866,13 +4859,20 @@ Here are the day's conversations (with timestamps):
                 return None
 
             for agent in agents:
-                if agent.status == AgentStatus.STARTING:
+                if not agent.session_id and agent.status == AgentStatus.STARTING:
+                    # Its launch ended with the old process, and nobody knows
+                    # whether Claude got the prompt. A younger agent is one of
+                    # this process: the recovery is tried again if it fails.
+                    if agent.created_at < self._started_at:
+                        graceful_kill_tmux_agent(None, agent.id)
+                        self.error_agent_cleanup(
+                            db, agent, "Xylocopa was restarted while this agent was starting",
+                            emit=False, cancel_tasks=False,
+                        )
                     continue
 
                 # Check if this agent has an active session
-                if agent.session_id and agent.status in (
-                    AgentStatus.IDLE, AgentStatus.EXECUTING,
-                ):
+                if agent.session_id:
                     project = db.get(Project, agent.project)
                     if project:
                         import time as _time

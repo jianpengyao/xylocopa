@@ -3,6 +3,7 @@
 import asyncio
 import logging
 import os
+import shlex
 import subprocess as _sp
 import tempfile
 
@@ -16,6 +17,7 @@ import re
 import env_file
 import hook_auth
 from agent_dispatcher import ACTIVE_STATUSES
+from config import CLAUDE_BIN
 from models import Agent, Project, StarredSession, Task
 from schemas import AgentBrief
 
@@ -205,6 +207,41 @@ def compute_successor_id(agent_id: str, db: Session) -> str | None:
         Agent.is_subagent == False,
     ).order_by(Agent.created_at.desc()).first()
     return successor.id if successor else None
+
+
+_MODEL_TO_ALIAS = {
+    "claude-opus-4-6": "opus",
+    "claude-sonnet-5": "sonnet",
+}
+
+
+def _model_for_cli(model: str) -> str:
+    """Use alias for 1M-capable models so ANTHROPIC_DEFAULT_*_MODEL env var takes effect."""
+    return _MODEL_TO_ALIAS.get(model, model)
+
+
+def claude_command(
+    *, model: str | None, effort: str | None = None, worktree: str | None = None,
+    skip_permissions: bool = True, session_id: str | None = None, resume: str | None = None,
+) -> str:
+    """The shell command of every agent: Claude in interactive mode, so that the
+    user can attach to its tmux pane. *session_id* names a new session,
+    *resume* the one to go on with."""
+    words = [CLAUDE_BIN]
+    if session_id:
+        words += ["--session-id", session_id]
+    words += ["--output-format", "stream-json", "--verbose"]
+    if skip_permissions:
+        words.append("--dangerously-skip-permissions")
+    if model:
+        words += ["--model", _model_for_cli(model)]
+    if effort:
+        words += ["--effort", effort]
+    if worktree:
+        words += ["--worktree", worktree]
+    if resume:
+        words += ["--resume", resume]
+    return shlex.join(words)
 
 
 def create_tmux_claude_session(

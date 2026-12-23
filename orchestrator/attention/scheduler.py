@@ -1,4 +1,5 @@
-"""The scheduler — one coroutine called from the dispatcher's 2s tick.
+"""The scheduler — one coroutine started from the dispatcher's 2s tick, unless
+the last one still runs.
 
 It knows nothing about reminders, watchers or digests. Its whole job:
 
@@ -21,6 +22,7 @@ from __future__ import annotations
 
 import logging
 
+from sqlalchemy.exc import OperationalError
 from sqlalchemy.orm import Session
 
 from models import AttentionJob
@@ -44,8 +46,8 @@ def _naive(dt):
 async def tick(db: Session) -> int:
     """Run one scheduling pass. Returns the number of jobs fired.
 
-    Never raises: the dispatcher's tick has a consecutive-failure breaker at
-    10, and a single malformed job must not count against it.
+    A malformed job is parked. Raises only if the database can't be written:
+    then the jobs stay due for the next pass.
     """
     now = _naive(_utcnow())
 
@@ -73,6 +75,8 @@ async def tick(db: Session) -> int:
         try:
             if await _process(job, now, db):
                 fired += 1
+        except OperationalError:
+            raise
         except Exception:
             logger.exception("attention: job %s failed unexpectedly", job.id)
             job.last_error = "internal error — see orchestrator log"
@@ -80,10 +84,9 @@ async def tick(db: Session) -> int:
             # 2s forever and flood the log.
             job.status = AttentionJob.STATUS_ERROR
             job.next_run_at = None
-
-    # The dispatcher's _tick commits at the end of the pass; flush now so a
-    # later step in the same tick sees our writes.
-    db.flush()
+        # Per job: the next one may take minutes, and what this one has
+        # written would keep everybody else from writing.
+        db.commit()
     return fired
 
 
@@ -156,6 +159,10 @@ async def _process(job: AttentionJob, now, db: Session) -> bool:
             return False
 
     # ---- fire ----
+    # Saved first: if the database takes nothing, the job is due again on the
+    # next pass, and must not have told the user anything by then.
+    job.last_fired_at = now
+    db.commit()
     ran = False
     try:
         outcome = await action.run(job, db)
@@ -168,7 +175,6 @@ async def _process(job: AttentionJob, now, db: Session) -> bool:
         logger.warning("attention: job %s action %s failed: %s",
                        job.id, action.name, exc)
 
-    job.last_fired_at = now
     if ran:
         job.fire_count = (job.fire_count or 0) + 1
 

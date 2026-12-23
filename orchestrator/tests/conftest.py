@@ -207,3 +207,44 @@ def sample_message(db_session, sample_agent):
     return msg
 
 
+
+
+class Launches:
+    """What was started instead of Claude: tmux sessions with a `sleep` in them."""
+
+    def __init__(self):
+        self.commands = []            # the claude command of each launch
+        self.prompts = []             # the prompts that Claude would have got
+        self.before = lambda: None    # called in the launching thread before tmux starts
+
+    def _create(self, session_name, project_path, claude_cmd, agent_id=None):
+        self.commands.append(claude_cmd)
+        self.before()
+        made = subprocess.run(
+            ["tmux", "new-session", "-d", "-P", "-F", "#{pane_id}", "-s", session_name, "sleep 100"],
+            check=True, capture_output=True, text=True)
+        return made.stdout.strip()
+
+    async def _background(self, ad, agent_id, pane_id, prompt, project_path, pre_session_id=None):
+        self.prompts.append(await prompt)
+
+    def sessions(self):
+        """The names of the tmux sessions that run."""
+        listed = subprocess.run(["tmux", "list-sessions", "-F", "#{session_name}"], capture_output=True, text=True)
+        return listed.stdout.split()
+
+
+@pytest.fixture()
+def launches(monkeypatch, tmp_path):
+    """Launch agents without Claude, and without a trace in the user's ~/.claude."""
+    made = Launches()
+    monkeypatch.setattr("session_cache.CLAUDE_HOME", str(tmp_path / "claude"))
+    monkeypatch.setattr("routers.agents._preflight_claude_project", lambda path: None)
+    monkeypatch.setattr("routers.agents._launch_tmux_background", made._background)
+    monkeypatch.setattr("routers.agents._create_tmux_claude_session", made._create)
+    monkeypatch.setattr("routers.agents.create_tmux_claude_session", made._create)
+    monkeypatch.setattr("routers.tasks.create_tmux_claude_session", made._create)
+    monkeypatch.setattr("route_helpers.create_tmux_claude_session", made._create)
+    yield made
+    for session in made.sessions():
+        subprocess.run(["tmux", "kill-session", "-t", session], capture_output=True)

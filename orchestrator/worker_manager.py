@@ -1,9 +1,11 @@
 """Worker Manager — host subprocess lifecycle for CC workers and agents."""
 
+import asyncio
 import logging
 import os
 import shutil
 import subprocess
+import time
 
 from config import CLAUDE_BIN, PROJECTS_DIR
 from models import Project
@@ -16,6 +18,9 @@ class WorkerManager:
 
     def __init__(self):
         self._verify_claude()
+        self._ping_lock = asyncio.Lock()
+        self._ping_answer = False
+        self._ping_again_at = float("-inf")
 
     def _verify_claude(self):
         """Check that the claude CLI is available."""
@@ -97,8 +102,17 @@ class WorkerManager:
         project_path = self._default_project_path(project_name)
         os.makedirs(project_path, exist_ok=True)
 
+    async def claude_answers(self) -> bool:
+        """ping() without stopping the server, and not more often than needed:
+        a good answer holds for a minute, a bad one for five seconds."""
+        async with self._ping_lock:
+            if time.monotonic() >= self._ping_again_at:
+                self._ping_answer = await asyncio.to_thread(self.ping)
+                self._ping_again_at = time.monotonic() + (60 if self._ping_answer else 5)
+            return self._ping_answer
+
     def ping(self) -> bool:
-        """Check if claude CLI is reachable."""
+        """Check if claude CLI is reachable. Can take 10 seconds."""
         try:
             result = subprocess.run(
                 [CLAUDE_BIN, "--version"],
