@@ -82,15 +82,18 @@ def _ensure_shell_session() -> str:
 
     The shell starts in $HOME. Like the agent sessions, it gets the tmux
     server's environment, not the orchestrator's, and no settings.
+
+    One that still runs under a former name of ours goes on.
     """
-    def _alive() -> bool:
+    def _alive(name: str = SHELL_SESSION) -> bool:
         return subprocess.run(
-            ["tmux", "has-session", "-t", f"={SHELL_SESSION}"],
+            ["tmux", "has-session", "-t", f"={name}"],
             capture_output=True, timeout=5,
         ).returncode == 0
 
-    if _alive():
-        return SHELL_SESSION
+    for name in (f"{b.slug}-shell" for b in brand.OWN):
+        if _alive(name):
+            return name
     r = new_tmux_session(SHELL_SESSION, os.path.expanduser("~"))
     # A concurrent connect may have created it first ("duplicate session").
     if r.returncode != 0 and not _alive():

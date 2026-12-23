@@ -38,7 +38,7 @@ STATE_DIR = os.environ.get("TIDIER_REMOTE_MCP_STATE_DIR") or os.path.join(ROOT, 
 MAC_APP = "/Applications/Tailscale.app/Contents/MacOS/Tailscale"
 
 _HOST = re.compile(r"(?=.{4,253}$)([a-z0-9]([a-z0-9-]{0,61}[a-z0-9])?\.)+[a-z][a-z0-9-]*[a-z0-9]")
-_TOKEN = re.compile(rf"\b(?:{'|'.join(b.duet_token for b in brand.ALL)})[\w-]{{20,}}")
+_TOKEN = re.compile(rf"\b{brand.NOW.duet_token}[\w-]{{20,}}")
 _change = asyncio.Lock()
 
 

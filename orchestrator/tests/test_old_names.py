@@ -35,10 +35,12 @@ AGENT = "aaaa11112222"
 @pytest.fixture
 def moved(monkeypatch, tmp_path):
     """The data of an installation of Xylocopa was moved here. Returns its folder."""
-    root = str(tmp_path / "xylocopa")
+    root = tmp_path / "xylocopa"
+    (root / "orchestrator").mkdir(parents=True)
+    (root / "orchestrator" / "mcp_server.py").touch()
     monkeypatch.setattr(brand, "OWN", brand.ALL[:2])
-    monkeypatch.setattr(brand, "OWN_ROOTS", [brand.ROOT, root])
-    return root
+    monkeypatch.setattr(brand, "OWN_ROOTS", [brand.ROOT, str(root)])
+    return str(root)
 
 
 # ---- Logins and tokens ----
@@ -178,6 +180,11 @@ def test_an_installation_that_runs_beside_this_one_keeps_its_mcp_entry(tmp_path)
     assert mcp_entries(tmp_path, {"xylocopa": theirs}) == {"xylocopa": theirs, "tidier": mcp_entry(brand.ROOT)}
 
 
+def test_the_old_repository_keeps_the_mcp_entry_that_it_was_published_with(moved):
+    published = {"xylocopa": {"command": "python3", "args": ["orchestrator/mcp_server.py"]}}
+    assert mcp_entries(Path(moved), published) == published
+
+
 def test_what_xylocopa_wrote_needs_no_permission(tmp_path, moved):
     """After a move, the first launch in a project comes before the new entries are written."""
     hook = {"type": "command", "command": f"{moved}/orchestrator/routers/../hooks/pretooluse-safety.py"}
@@ -190,6 +197,20 @@ def test_what_xylocopa_wrote_needs_no_permission(tmp_path, moved):
 def test_before_a_move_it_needs_permission(tmp_path):
     (tmp_path / ".mcp.json").write_text(json.dumps({"mcpServers": {"xylocopa": mcp_entry("/srv/xylocopa")}}))
     assert [p.title for p in project_programs.find_programs(str(tmp_path))] == ["MCP server xylocopa"]
+
+
+@pytest.mark.parametrize("after_a_move", [False, True])
+def test_the_session_hook_of_xylocopa(request, tmp_path, monkeypatch, after_a_move):
+    if after_a_move:
+        request.getfixturevalue("moved")
+    monkeypatch.setattr("config.CLAUDE_HOME", str(tmp_path))
+    theirs, others = ({"hooks": [{"type": "command", "command": f"{tmp_path}/{script}"}]} for script in (
+        "xylocopa/orchestrator/routers/../hooks/session-start.sh", "copy/orchestrator/hooks/session-start.sh"))
+    (tmp_path / "settings.json").write_text(json.dumps({"hooks": {"SessionStart": [theirs, others]}}))
+    agents._write_global_session_hook()
+    *left, own = json.loads((tmp_path / "settings.json").read_text())["hooks"]["SessionStart"]
+    assert own["hooks"][0]["command"].endswith("/tidier-session-start.sh")
+    assert left == ([others] if after_a_move else [theirs, others])
 
 
 @pytest.mark.parametrize("folder", [".xylo-internal", ".agenthive-internal", ".tidier-internal"])
@@ -280,6 +301,22 @@ def test_after_a_move_its_agents_are_ours(db_session, moved):
     assert route_helpers.tmux_session_candidates(AGENT) == ["td-aaaa1111", "xy-aaaa1111"]
     assert route_helpers.tmux_session_to_agent_prefix("xy-aaaa1111") == "aaaa1111"
     assert AgentDispatcher._runs_in_its_pane(db_session, agent, pane("xy-aaaa1111"))
+
+
+@pytest.mark.parametrize("after_a_move", [False, True])
+def test_the_web_terminal_that_is_still_open(request, monkeypatch, after_a_move):
+    if after_a_move:
+        request.getfixturevalue("moved")
+    running = {"=xylocopa-shell"}
+
+    def tmux(command, **options):
+        if command[1] == "new-session":
+            running.add("=" + command[command.index("-s") + 1])
+        return subprocess.CompletedProcess(command, 0 if command[1] == "new-session" or command[-1] in running else 1, "", "")
+
+    monkeypatch.setattr("subprocess.run", tmux)
+    for _ in range(2):
+        assert terminal._ensure_shell_session() == ("xylocopa-shell" if after_a_move else "tidier-shell")
 
 
 @pytest.mark.parametrize("after_a_move", [False, True])

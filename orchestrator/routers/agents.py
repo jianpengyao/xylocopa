@@ -332,9 +332,12 @@ def _write_mcp_config(project_path: str):
 
 def _without_own_session_hook(groups: list) -> list:
     """The SessionStart hooks that the user or another program added."""
+    # The name of the script before the app got its present one.
+    former = [os.path.join(root, "orchestrator", "hooks", "session-start.sh") for root in brand.OWN_ROOTS]
+
     def is_own(hook):
         path = os.path.normpath(str(hook.get("command")))
-        return path.endswith("/orchestrator/hooks/tidier-session-start.sh")
+        return path.endswith("/orchestrator/hooks/tidier-session-start.sh") or path in former
 
     return [group for group in groups if not any(is_own(hook) for hook in group.get("hooks", []))]
 
