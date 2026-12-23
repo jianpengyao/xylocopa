@@ -1682,7 +1682,7 @@ function ChatBubbleImpl({ message, project, onCancelMessage, onUpdateMessage, on
                   type="button"
                   onClick={handleBookmark}
                   title={bookmarkActive ? "Bookmarked" : "Bookmark"}
-                  className="px-3 py-2 text-amber-500 hover:bg-amber-600/10 transition-colors"
+                  className="px-3 py-2 icon-gold text-amber-500 hover:bg-amber-600/10 transition-colors"
                 >
                   <svg className="w-4 h-4" fill={bookmarkActive ? "currentColor" : "none"} stroke="currentColor" strokeWidth={2} viewBox="0 0 24 24">
                     <path strokeLinecap="round" strokeLinejoin="round" d="M5 5a2 2 0 012-2h10a2 2 0 012 2v16l-7-3.5L5 21V5z" />
@@ -4639,7 +4639,7 @@ function AgentChat({ id, embedded, onClose, onNavigateAgent }) {
                 className="w-7 h-7 flex items-center justify-center rounded-lg hover:bg-input transition-colors disabled:opacity-50"
               >
                 {starred ? (
-                  <svg className="w-4 h-4 text-amber-400" fill="currentColor" viewBox="0 0 24 24">
+                  <svg className="w-4 h-4 icon-gold text-amber-400" fill="currentColor" viewBox="0 0 24 24">
                     <path d="M12 2l3.09 6.26L22 9.27l-5 4.87 1.18 6.88L12 17.77l-6.18 3.25L7 14.14 2 9.27l6.91-1.01L12 2z" />
                   </svg>
                 ) : (
