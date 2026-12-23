@@ -7,8 +7,11 @@ fail when a name is missing there. So a rename must not change this file.
 import hashlib
 import json
 import os
+import re
+import shutil
 import subprocess
 import sys
+import tempfile
 import time
 from pathlib import Path
 from unittest.mock import MagicMock
@@ -17,12 +20,14 @@ import pytest
 
 import auth_store
 import brand
+import env_file
 import mcp_remote
+import own_env
 import project_programs
 import project_scaffolder
 import route_helpers
 from models import Agent, AgentStatus, Project
-from routers import agents, projects
+from routers import agents, projects, terminal
 
 AGENT = "aaaa11112222"
 
@@ -319,3 +324,208 @@ def test_what_says_that_the_data_was_moved(tmp_path, after_a_move):
                           capture_output=True, text=True, check=True)
     assert done.stdout.split() == (
         [str(tmp_path), "/srv/xylocopa", "tidier", "xylocopa"] if after_a_move else [str(tmp_path), "tidier"])
+
+
+# ---- Beside an installation of Xylocopa: no setting of it comes over ----
+
+def its_settings(root):
+    """What Xylocopa's backend leaves in the environment of the tmux server it starts."""
+    return {"PORT": "8080", "FRONTEND_PORT": "3000", "BACKEND_HOST": "0.0.0.0", "HOST_PROJECTS_DIR": f"{root}-projects",
+            "PROJECTS_DIR": f"{root}-projects", "DB_PATH": f"{root}/data/orchestrator.db", "LOG_DIR": f"{root}/logs",
+            "BACKUP_DIR": f"{root}/backups", "PROJECT_CONFIGS_PATH": f"{root}/project-configs",
+            "DISPLAY_DIR": f"{root}/data/display", "UPLOADS_DIR": f"{root}/uploads", "CORS_ORIGINS": "https://localhost:3000",
+            "DROPBOX_SYNC_DIR": f"{root}/data/dropbox", "XYLOCOPA_REMOTE_MCP_STATE_DIR": f"{root}/data/remote_mcp",
+            "XY_PORT": "8080", "XY_AGENT_ID": "bbbb11112222", "XY_HOOK_NONCE": "n"}
+
+
+def clean_environ(**more):
+    return {**{name: os.environ[name] for name in ("PATH", "HOME")}, **more}
+
+
+@pytest.fixture
+def its_tmux_server(tmp_path, monkeypatch):
+    """A tmux server that Xylocopa started, with one of its agents. Returns what is in it."""
+    settings = its_settings(tmp_path / "xylocopa")
+    folder = tempfile.mkdtemp(prefix="td-tmux-", dir="/tmp")
+    monkeypatch.setenv("TMUX_TMPDIR", folder)
+    monkeypatch.setenv("SHELL", "/bin/sh")
+    subprocess.run(["tmux", "new-session", "-d", "-s", "xy-bbbb1111", "sleep 100"], check=True, timeout=10,
+                   env=clean_environ(TMUX_TMPDIR=folder, SHELL="/bin/sh", HF_TOKEN="users-own", **settings))
+    yield settings
+    subprocess.run(["tmux", "-S", f"{folder}/tmux-{os.getuid()}/default", "kill-server"], capture_output=True, timeout=10)
+    shutil.rmtree(folder, ignore_errors=True)
+
+
+def server_env():
+    shown = subprocess.run(["tmux", "show-environment", "-g"], capture_output=True, text=True, check=True, timeout=10)
+    return dict(line.split("=", 1) for line in shown.stdout.splitlines())
+
+
+def env_in(pane, out):
+    """The environment that a program gets in this pane."""
+    subprocess.run(["tmux", "send-keys", "-t", pane, f"env > {out}.part && mv {out}.part {out}", "Enter"], check=True, timeout=10)
+    deadline = time.time() + 15
+    while not out.exists() and time.time() < deadline:
+        time.sleep(0.05)
+    return dict(line.split("=", 1) for line in out.read_text().splitlines() if "=" in line)
+
+
+needs_tmux = pytest.mark.skipif(shutil.which("tmux") is None, reason="needs tmux")
+
+
+@needs_tmux
+def test_an_agent_and_the_shell_get_none_of_its_settings(its_tmux_server, tmp_path):
+    before = server_env()
+    pane = route_helpers.create_tmux_claude_session("td-aaaa1111", str(tmp_path), "true", agent_id=AGENT)
+    shell = terminal._ensure_shell_session()
+    # The user opens another window in the session of the agent.
+    window = subprocess.run(["tmux", "new-window", "-dP", "-F", "#{pane_id}", "-t", "td-aaaa1111:"],
+                            capture_output=True, text=True, check=True, timeout=10).stdout.strip()
+    for name, target in (("agent", pane), ("shell", f"{shell}:"), ("window", window)):
+        env = env_in(target, tmp_path / f"env-{name}")
+        assert not its_tmux_server.keys() & env.keys(), name
+        assert env["HF_TOKEN"] == "users-own"
+        assert env.get("TIDIER_AGENT_ID") == (AGENT if name == "agent" else None)
+        assert name != "agent" or env["PWD"] == str(tmp_path)
+    # Its own agents still get what it left there, and nothing of ours.
+    assert server_env() == before
+
+
+@needs_tmux
+def test_a_second_start_of_the_shell_leaves_the_running_one_alone(its_tmux_server, tmp_path):
+    def pid():
+        return subprocess.run(["tmux", "display-message", "-p", "-t", "tidier-shell:", "#{pane_pid}"],
+                              capture_output=True, text=True, check=True, timeout=10).stdout
+    terminal._ensure_shell_session()
+    first = pid()
+    assert route_helpers.new_tmux_session(terminal.SHELL_SESSION, str(tmp_path)).returncode != 0
+    assert pid() == first
+
+
+@needs_tmux
+def test_startup_takes_only_our_own_out_of_the_server(its_tmux_server, monkeypatch):
+    monkeypatch.setenv("LOG_DIR", "/srv/tidier/logs")
+    monkeypatch.setenv("DISPLAY_DIR", "/srv/tidier/data/display")
+    for name, value in (("DISPLAY_DIR", "/srv/tidier/data/display"), ("TIDIER_AGENT_ID", AGENT)):
+        subprocess.run(["tmux", "set-environment", "-g", name, value], check=True, timeout=10)
+    route_helpers.clean_tmux_server_env()
+    left = server_env()
+    assert {name: left.get(name) for name in its_tmux_server} == {**its_tmux_server, "DISPLAY_DIR": None}
+    assert "TIDIER_AGENT_ID" not in left
+
+
+@needs_tmux
+def test_a_tmux_server_that_we_start_has_nothing_of_ours_for_its_agents(tmp_path, monkeypatch):
+    folder = tempfile.mkdtemp(prefix="td-tmux-", dir="/tmp")
+    ours = {**{name: "/srv/tidier" for name in its_settings("") if not name.startswith("XY")}, "TIDIER_PUBLIC_URL": "u",
+            "TIDIER_AGENT_ID": AGENT, "TIDIER_HOOK_NONCE_MODE": "log", "NODE_CHANNEL_FD": "3", "MALLOC_ARENA_MAX": "2",
+            "CC_MODEL": "m", "ANTHROPIC_BASE_URL": "it's $HOME \"x\""}
+    (tmp_path / "dot-env").write_text("CC_MODEL=\nANTHROPIC_BASE_URL=\n")
+    monkeypatch.setattr(env_file, "ENV_PATH", str(tmp_path / "dot-env"))
+    for name, value in {**ours, "TMUX_TMPDIR": folder}.items():
+        monkeypatch.setenv(name, value)
+    try:
+        pane = route_helpers.create_tmux_claude_session("td-aaaa1111", str(tmp_path), "true", agent_id=AGENT)
+        assert not ours.keys() & server_env().keys()
+        # Our own agents get what .env has for them.
+        env = env_in(pane, tmp_path / "env")
+        assert {name: ours[name] for name in ours.keys() & env.keys()} == {
+            name: env[name] for name in ("CC_MODEL", "ANTHROPIC_BASE_URL", "TIDIER_AGENT_ID")}
+    finally:
+        subprocess.run(["tmux", "-S", f"{folder}/tmux-{os.getuid()}/default", "kill-server"], capture_output=True, timeout=10)
+        shutil.rmtree(folder, ignore_errors=True)
+
+
+def test_a_question_to_claude_gets_none_of_its_settings(tmp_path, monkeypatch):
+    settings = its_settings(tmp_path)
+    for name, value in settings.items():
+        monkeypatch.setenv(name, value)
+    assert not settings.keys() & route_helpers.subprocess_clean_env().keys()
+
+
+SHOW = """
+import json, sys
+sys.path.insert(0, "orchestrator")
+import {module} as m
+import config
+print(json.dumps({{**{{n: getattr(config, n) for n in ("PORT", "BACKEND_HOST", "DB_PATH", "LOG_DIR", "BACKUP_DIR",
+    "PROJECTS_DIR", "PROJECT_CONFIGS_PATH", "DISPLAY_DIR", "UPLOADS_DIR", "DROPBOX_SYNC_DIR", "CORS_ORIGINS")}}, **({more})}}))
+"""
+
+
+@pytest.fixture
+def our_folder(tmp_path):
+    """An installation of Tidier with a .env of its own."""
+    root = tmp_path / "tidier"
+    root.mkdir()
+    for name in ("orchestrator", "brand.json"):
+        (root / name).symlink_to(Path(brand.ROOT, name))
+    (root / ".env").write_text(f"PORT=18440\nHOST_PROJECTS_DIR={tmp_path}/tidier-projects\nTIDIER_PUBLIC_URL=\n")
+    return root
+
+
+@pytest.mark.parametrize("module, more", [
+    ("config", "{}"),
+    ("mcp_server", "{'MCP_DB': m.DB_PATH, 'PROBE': m._probe_public_base(), 'DROPBOX': m._dropbox_sync_dir()}"),
+    ("mcp_remote", "{'MCP_LOGS': m.LOG_DIR, 'STATE': m.STATE_DIR}"),
+])
+def test_scripts_and_the_mcp_server_in_a_pane_of_xylocopa_use_our_own(our_folder, tmp_path, module, more):
+    env = clean_environ(**its_settings(tmp_path / "xylocopa"))
+    done = subprocess.run([sys.executable, "-c", SHOW.format(module=module, more=more)], cwd=our_folder, env=env,
+                          capture_output=True, text=True, timeout=60)
+    assert done.returncode == 0, done.stderr[-2000:]
+    got = json.loads(done.stdout.splitlines()[-1])
+    assert "xylocopa" not in done.stdout and got["PORT"] == 18440 and got["BACKEND_HOST"] == "127.0.0.1"
+    assert got["DB_PATH"] == f"{our_folder}/data/orchestrator.db" and got["PROJECTS_DIR"] == f"{tmp_path}/tidier-projects"
+    if module == "mcp_server":
+        assert got["MCP_DB"] == got["DB_PATH"] and got["PROBE"] == "http://localhost:18440"
+
+
+def test_settings_of_the_same_installation_or_set_by_hand_count():
+    by_hand = {"DB_PATH": "/srv/copy.db", "PORT": "9000"}
+    ours = {"DB_PATH": f"{brand.ROOT}/data/orchestrator.db", "PROJECT_CONFIGS_PATH": f"{brand.ROOT}/project-configs", "PORT": "9000"}
+    for environ in (by_hand, ours):
+        kept = dict(environ)
+        own_env.drop_foreign(kept)
+        assert kept == environ
+    its = {**its_settings("/home/me/xylocopa"), "TIDIER_AGENT_ID": AGENT, "TIDIER_HOOK_NONCE": "n", "HF_TOKEN": "users-own"}
+    own_env.drop_foreign(its)
+    assert its.keys() == {"XY_AGENT_ID", "XY_HOOK_NONCE", "TIDIER_AGENT_ID", "TIDIER_HOOK_NONCE", "HF_TOKEN"}
+
+
+@pytest.mark.skipif(shutil.which("node") is None, reason="needs node")
+def test_pm2_hands_none_of_its_settings_on(tmp_path):
+    for name in ("ecosystem.config.cjs", "brand.json"):
+        shutil.copy(Path(brand.ROOT, name), tmp_path)
+    (tmp_path / ".env").write_text("PORT=18440\nTIDIER_PUBLIC_URL=u\n")
+    settings = its_settings(tmp_path / "xylocopa")
+    script = "const {apps} = require('./ecosystem.config.cjs'); console.log(JSON.stringify({env: process.env, apps}))"
+    done = subprocess.run(["node", "-e", script], cwd=tmp_path, capture_output=True, text=True, timeout=30, check=True,
+                          env=clean_environ(HF_TOKEN="users-own", TIDIER_PUBLIC_URL="another", **settings))
+    got = json.loads(done.stdout)
+    # pm2 joins its own environment, which is this one, and that of the app.
+    assert {name: got["env"][name] for name in (settings.keys() | {"TIDIER_PUBLIC_URL"}) & got["env"].keys()} == {
+        "PORT": "18440", "TIDIER_PUBLIC_URL": "u"}
+    assert got["env"]["HF_TOKEN"] == "users-own" and "xylocopa" not in json.dumps(got["apps"])
+    assert "--port 18440" in got["apps"][0]["args"] and got["apps"][1]["args"].endswith("--port 8439")
+
+
+def test_pm2_and_the_backend_know_the_same_places():
+    text = Path(brand.ROOT, "ecosystem.config.cjs").read_text()
+    assert set(re.findall(r"'(\w+)'", text.split("const PLACES = [")[1].split("]")[0])) == own_env.PLACES
+
+
+@needs_tmux
+def test_a_launch_puts_our_session_hook_back(its_tmux_server, tmp_path):
+    """Xylocopa 0.21.0 puts its own list in place of the whole one when it starts."""
+    settings = Path(os.environ["CLAUDE_HOME"], "settings.json")
+    its_hook = {"hooks": [{"type": "command", "command": "/home/me/xylocopa/orchestrator/hooks/session-start.sh"}]}
+    users = {"matcher": "startup", "hooks": [{"type": "command", "command": "/home/me/hello.sh"}]}
+    settings.write_text(json.dumps({"model": "opus", "hooks": {"SessionStart": [its_hook, users], "Stop": [users]}}))
+    for _ in range(2):  # the second time nothing changes
+        route_helpers.create_tmux_claude_session("td-aaaa1111", str(tmp_path), "true", agent_id=AGENT)
+        now = json.loads(settings.read_text())
+        assert now["model"] == "opus" and now["hooks"]["Stop"] == [users]
+        assert now["hooks"]["SessionStart"][:2] == [its_hook, users]
+        (own,), = (group["hooks"] for group in now["hooks"]["SessionStart"][2:])
+        assert os.path.basename(own["command"]) == "tidier-session-start.sh"

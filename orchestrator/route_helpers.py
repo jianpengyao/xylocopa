@@ -17,6 +17,7 @@ import re
 import brand
 import env_file
 import hook_auth
+import own_env
 from agent_dispatcher import ACTIVE_STATUSES
 from config import CLAUDE_BIN
 from models import Agent, Project, StarredSession, Task
@@ -72,34 +73,81 @@ _CLAUDE_SESSION_VARS = {
     "CLAUDE_CODE_MESSAGING_SOCKET", "CLAUDE_CODE_MESSAGING_TOKEN",
     "CLAUDE_CODE_STARTER_READS_FOLDER_SETTINGS", "CLAUDE_EFFORT", "CLAUDE_PID",
 }
+# pm2 talks to the backend over a file that its children don't have: node ends at
+# once when it finds the number of it. The other one is for the backend's memory.
+_PM2_VARS = {"NODE_CHANNEL_FD", "NODE_CHANNEL_SERIALIZATION_MODE", "MALLOC_ARENA_MAX"}
 _SECRET_NAME = re.compile(r"KEY|TOKEN|SECRET|PASSW|PRIVATE|CREDENTIAL|PROBE_URL")
 _CLAUDE_LOGIN = ("ANTHROPIC_", "CLAUDE_", "AWS_", "GOOGLE_", "AZURE_")
 
 
 def private_env_vars() -> set[str]:
     """Names agents and `claude -p` helpers must not inherit from the backend:
-    per-session variables and the secrets in .env (OpenAI, push keys, ...).
-    What Claude Code itself logs in with stays."""
+    per-session variables, the places of an installation (own_env.py) and the
+    secrets in .env (OpenAI, push keys, ...). What Claude Code itself logs in
+    with stays."""
     secrets = {name for name in dotenv_values(env_file.ENV_PATH)
                if _SECRET_NAME.search(name) and not name.startswith(_CLAUDE_LOGIN)}
-    return SUBPROCESS_STRIP_VARS | _CLAUDE_SESSION_VARS | secrets
+    return SUBPROCESS_STRIP_VARS | _CLAUDE_SESSION_VARS | _PM2_VARS | own_env.PLACES | secrets
 
 
 def subprocess_clean_env() -> dict[str, str]:
-    """os.environ without private_env_vars()."""
+    """os.environ without private_env_vars() and any other setting."""
     private = private_env_vars()
-    return {k: v for k, v in os.environ.items() if k not in private}
+    return {k: v for k, v in os.environ.items() if k not in private and not own_env.is_setting(k)}
+
+
+def _agents_settings() -> dict[str, str]:
+    """What agents get from .env: above all what Claude Code logs in with."""
+    clean = subprocess_clean_env()
+    return {name: clean[name] for name in dotenv_values(env_file.ENV_PATH) if name in clean}
+
+
+def tmux_start_env() -> dict[str, str]:
+    """For a command that may start the tmux server. Nothing from .env, because the
+    agents of another installation inherit it, too."""
+    ours = _agents_settings()
+    return {k: v for k, v in subprocess_clean_env().items() if k not in ours}
+
+
+def _tmux_server_env() -> dict[str, str]:
+    """What every new pane inherits. Empty if no server runs."""
+    shown = _sp.run(["tmux", "show-environment", "-g"], capture_output=True, text=True, timeout=TMUX_CMD_TIMEOUT)
+    return dict(line.split("=", 1) for line in shown.stdout.splitlines() if "=" in line)
 
 
 def clean_tmux_server_env() -> None:
-    """Drop private_env_vars() from the running tmux server's environment.
+    """Drop what is ours and private from the running tmux server's environment.
 
-    Every new pane inherits the environment the server was started with, and
-    an earlier backend may have started it with all of its own. Panes that
-    already exist keep what they have. Called at startup; from then on a
-    server is only ever started with subprocess_clean_env()."""
-    drop = [arg for name in sorted(private_env_vars()) for arg in ("set-environment", "-gu", name, ";")]
-    _sp.run(["tmux", *drop[:-1]], capture_output=True, timeout=TMUX_CMD_TIMEOUT)
+    An earlier backend may have started the server with all of its own, and
+    the agents of an installation beside this one inherit it. What that one
+    left there is not ours: new_tmux_session keeps it out of our sessions.
+    Called at startup; from then on a server is only ever started with
+    tmux_start_env()."""
+    private = private_env_vars()
+    names = [name for name, value in _tmux_server_env().items()
+             if name.startswith(tuple(f"{prefix}_" for prefix in brand.NOW.env))
+             or (name in private and value == os.environ.get(name))]
+    if names:
+        drop = [arg for name in names for arg in ("set-environment", "-gu", name, ";")]
+        _sp.run(["tmux", *drop[:-1]], capture_output=True, timeout=TMUX_CMD_TIMEOUT)
+
+
+def new_tmux_session(name: str, folder: str, check: bool = False) -> _sp.CompletedProcess:
+    """Start a detached session with a shell, for an agent or the web terminal.
+
+    The server's environment belongs to everybody, so what must not get in is
+    taken out of this session alone, and what agents get from .env is set in it,
+    over stdin: everybody can read a command line. That counts for processes
+    started after it, hence the second start of the shell, at once."""
+    ours = "".join(f"set-environment -t ={name} {var} '" + value.replace("'", "'\\''") + "'\n"
+                   for var, value in _agents_settings().items())
+    unset = private_env_vars() | {n for n in _tmux_server_env() if own_env.is_setting(n)}
+    return _sp.run(
+        ["tmux", "new-session", "-d", "-s", name, "-c", folder,
+         *(arg for var in sorted(unset) for arg in (";", "set-environment", "-t", f"={name}", "-r", var)),
+         *([";", "source-file", "-"] if ours else []),
+         ";", "respawn-pane", "-k", "-t", f"={name}:", "-c", folder],
+        input=ours, check=check, capture_output=True, text=True, timeout=TMUX_CMD_TIMEOUT, env=tmux_start_env())
 
 
 def session_signal_path(agent_id: str) -> str:
@@ -233,12 +281,14 @@ def create_tmux_claude_session(
     # tmux would start in the home folder instead, without a word.
     if not os.path.isdir(project_path):
         raise HTTPException(status_code=409, detail=f"Project folder not found: {project_path}")
+    # Another installation may have written its own list over ours.
+    from routers.agents import _write_global_session_hook
+    _write_global_session_hook()
     # Kill any stale session with same name
     _sp.run(["tmux", "kill-session", "-t", session_name],
             capture_output=True, timeout=TMUX_CMD_TIMEOUT)
     # Create new detached session.
-    _sp.run(["tmux", "new-session", "-d", "-s", session_name, "-c", project_path],
-            check=True, capture_output=True, timeout=TMUX_CMD_TIMEOUT, env=subprocess_clean_env())
+    new_tmux_session(session_name, project_path, check=True)
     # Get pane ID. If display-message fails or returns empty (e.g. a
     # concurrent kill-session wiped the new session between create and
     # query), raise a clean error so callers don't blindly run

@@ -22,6 +22,8 @@ sys.path.insert(0, _SCRIPT_DIR)
 from mcp.server.fastmcp import FastMCP  # noqa: E402
 
 import brand  # noqa: E402
+import env_file  # noqa: E402
+import own_env  # noqa: E402
 from card_text import card_lines  # noqa: E402
 from jsonl_parser import (  # noqa: E402
     format_tool_summary,
@@ -31,14 +33,24 @@ from jsonl_parser import (  # noqa: E402
 from utils import truncate  # noqa: E402
 
 # ---------------------------------------------------------------------------
-# Configuration — all from env vars, no config.py import
+# Configuration — from env vars and .env, no config.py import
 # ---------------------------------------------------------------------------
+own_env.drop_foreign()
 TIDIER_ROOT = os.environ.get("TIDIER_ROOT", os.path.dirname(_SCRIPT_DIR))
 DB_PATH = os.path.join(TIDIER_ROOT, "data", "orchestrator.db")
 CLAUDE_HOME = os.path.expanduser(os.environ.get("CLAUDE_HOME", "~/.claude"))
 
 # Max chars of one message/turn in MCP read outputs before truncation
 TURN_CONTENT_MAX_CHARS = 3000
+
+
+def _setting(name: str) -> str:
+    """From .env, because agents don't inherit the settings (own_env.py)."""
+    return (env_file.read_key(env_file.ENV_PATH, name) or "").strip()
+
+
+# As in ecosystem.config.cjs. A PORT in the environment is somebody else's.
+BACKEND_PORT = int(_setting("PORT") or brand.PORTS["backend"])
 
 # Said by task_dispatch; mcp_remote.py takes it out while the backend is down
 STARTS_SOON = "The orchestrator will spawn an agent within a few seconds."
@@ -1452,11 +1464,8 @@ def _probe_public_base() -> str:
     behind a reverse proxy); otherwise falls back to the local backend
     PORT. Trailing slash is stripped.
     """
-    pub = os.environ.get("TIDIER_PUBLIC_URL", "").strip().rstrip("/")
-    if pub:
-        return pub
-    port = os.environ.get("PORT", str(brand.PORTS["backend"])).strip()
-    return f"http://localhost:{port}"
+    pub = (os.environ.get("TIDIER_PUBLIC_URL", "").strip() or _setting("TIDIER_PUBLIC_URL")).rstrip("/")
+    return pub or f"http://localhost:{BACKEND_PORT}"
 
 
 @server.tool()
@@ -1810,9 +1819,8 @@ def _ping_emit_message(message_id: str) -> None:
     """Best-effort instant-refresh ping; the UI's 5s poll covers failures."""
     import urllib.request
 
-    port = os.environ.get("PORT", str(brand.PORTS["backend"])).strip()
     req = urllib.request.Request(
-        f"http://localhost:{port}/api/hooks/emit-message",
+        f"http://localhost:{BACKEND_PORT}/api/hooks/emit-message",
         data=json.dumps({"message_id": message_id}).encode(),
         headers={"Content-Type": "application/json"},
         method="POST",
@@ -1929,8 +1937,7 @@ def webapp_present(target: str, title: str = "", description: str = "",
             port = int(target) if target.isdecimal() else 0
             if not 1024 <= port <= 65535:
                 return "Error: port must be in 1024-65535."
-            backend_port = int(os.environ.get("PORT", brand.PORTS["backend"]))
-            if port == backend_port:
+            if port == BACKEND_PORT:
                 return "Error: cannot proxy the orchestrator's own port."
             src = f"/api/preview/p/{_port_proxy_sig(project, port)}/{quote(project)}/{port}/"
             meta["src"] = src
@@ -2037,10 +2044,8 @@ def webapp_list(project: str = "") -> str:
 
 def _dropbox_sync_dir() -> str:
     """Resolve the Dropbox sync data directory."""
-    return os.environ.get(
-        "DROPBOX_SYNC_DIR",
-        os.path.join(TIDIER_ROOT, "data", "dropbox"),
-    )
+    # As config.py does: a relative path starts at the project root.
+    return os.path.join(TIDIER_ROOT, os.environ.get("DROPBOX_SYNC_DIR") or _setting("DROPBOX_SYNC_DIR") or "data/dropbox")
 
 
 def _format_bytes(n: int) -> str:

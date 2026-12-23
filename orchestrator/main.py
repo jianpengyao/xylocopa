@@ -261,7 +261,7 @@ async def lifespan(app: FastAPI):
     # sessions.
     try:
         import subprocess as _sp_init
-        from route_helpers import clean_tmux_server_env, subprocess_clean_env
+        from route_helpers import clean_tmux_server_env, tmux_start_env
 
         # Activate the user service (tmux server lands in user.slice).
         _svc = _sp_init.run(
@@ -278,7 +278,7 @@ async def lifespan(app: FastAPI):
                 ["tmux", "start-server", ";", "set-option", "-g",
                  "exit-empty", "off"],
                 capture_output=True, text=True, timeout=5,
-                env=subprocess_clean_env(),  # every pane inherits it
+                env=tmux_start_env(),  # every pane inherits it
             )
 
         clean_tmux_server_env()

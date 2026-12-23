@@ -112,6 +112,8 @@ class _FakeTmux:
         self.calls.append((cmd, kwargs))
         if cmd[1] == "has-session":
             return subprocess.CompletedProcess(cmd, 0 if self.alive else 1, b"", b"")
+        if cmd[1] == "show-environment":
+            return subprocess.CompletedProcess(cmd, 0, "", "")
         if cmd[1] == "new-session":
             if self.create_rc == 0 or self.appears_anyway:
                 self.alive = True
@@ -132,8 +134,8 @@ def test_ensure_shell_session_starts_one_in_home(monkeypatch):
     monkeypatch.setattr(terminal.subprocess, "run", tmux)
     monkeypatch.setenv("TMUX", "/tmp/tmux-1000/default,1,0")
     assert terminal._ensure_shell_session() == "tidier-shell"
-    cmd, kwargs = tmux.calls[1]
-    assert cmd == ["tmux", "new-session", "-d", "-s", "tidier-shell", "-c", os.path.expanduser("~")]
+    cmd, kwargs = tmux.calls[-1]
+    assert cmd[:7] == ["tmux", "new-session", "-d", "-s", "tidier-shell", "-c", os.path.expanduser("~")]
     assert "TMUX" not in kwargs["env"]
 
 

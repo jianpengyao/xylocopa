@@ -19,6 +19,8 @@ ECOSYSTEM="$SCRIPT_DIR/ecosystem.config.cjs"
 mkdir -p "$SCRIPT_DIR/data" "$SCRIPT_DIR/logs" "$SCRIPT_DIR/backups" "$SCRIPT_DIR/project-configs"
 
 # ── Load .env for variable resolution ─────────────────────────────────
+# A tmux pane can have the ports of another installation.
+unset PORT FRONTEND_PORT
 if [ -f "$SCRIPT_DIR/.env" ]; then
     set -a; source "$SCRIPT_DIR/.env"; set +a
 fi
