@@ -86,7 +86,7 @@ describe("AuthGuard boot check", () => {
     vi.useFakeTimers();
     checkQueue = [hang, hang, () => res(200, AUTHED())];
     renderGuard();
-    expect(screen.getByText("Loading...")).toBeInTheDocument();
+    expect(screen.getByText("Loading…")).toBeInTheDocument();
     expect(screen.queryByRole("button", { name: "Retry" })).toBeNull();
 
     await act(async () => { await vi.advanceTimersByTimeAsync(7999); });
@@ -192,7 +192,7 @@ describe("AuthGuard boot check", () => {
     localStorage.setItem("cc-auth-token", "tds_a");
     checkQueue = [() => res(503, { detail: "Auth store unavailable" })];
     renderGuard();
-    expect(await screen.findByText("Reconnecting to server...")).toBeInTheDocument();
+    expect(await screen.findByText("Reconnecting to server…")).toBeInTheDocument();
     expect(localStorage.getItem("cc-auth-token")).toBe("tds_a");
     expect(mockNavigate).not.toHaveBeenCalled();
   });
@@ -235,7 +235,7 @@ describe("AuthGuard server-down probe", () => {
     checkQueue = [() => { throw new TypeError("Failed to fetch"); }, hang, hang];
     renderGuard();
     await act(async () => { await vi.advanceTimersByTimeAsync(0); });
-    expect(screen.getByText("Reconnecting to server...")).toBeInTheDocument();
+    expect(screen.getByText("Reconnecting to server…")).toBeInTheDocument();
 
     await act(async () => { await vi.advanceTimersByTimeAsync(2000); });
     expect(checks).toHaveLength(2);
@@ -256,7 +256,7 @@ describe("AuthGuard server-down probe", () => {
     checkQueue = [() => { throw new TypeError("Failed to fetch"); }, () => res(200, AUTHED()), () => res(200, AUTHED())];
     renderGuard();
     await act(async () => { await vi.advanceTimersByTimeAsync(0); });
-    expect(screen.getByText("Reconnecting to server...")).toBeInTheDocument();
+    expect(screen.getByText("Reconnecting to server…")).toBeInTheDocument();
     await act(async () => { await vi.advanceTimersByTimeAsync(2000); });
     expect(screen.getByText("app content")).toBeInTheDocument();
     expect(checks).toHaveLength(3);

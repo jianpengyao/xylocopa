@@ -18,7 +18,7 @@ export default function NewPage({ theme, onToggleTheme }) {
 
   return (
     <div className="h-full flex flex-col">
-      <PageHeader title="Create Project" theme={theme} onToggleTheme={onToggleTheme} />
+      <PageHeader title="New project" theme={theme} onToggleTheme={onToggleTheme} />
       <div className="flex-1 overflow-y-auto overflow-x-hidden">
         <div className="pb-24 p-4 max-w-xl mx-auto w-full">
           <NewProjectForm showToast={showToast} navigate={navigate} />
@@ -106,7 +106,7 @@ function NewProjectForm({ showToast, navigate }) {
             : "bg-accent hover:opacity-90 text-accent-ink shadow-md"
         }`}
       >
-        {submitting ? "Creating Project..." : "Create Project"}
+        {submitting ? "Creating…" : "Create project"}
       </button>
     </form>
   );

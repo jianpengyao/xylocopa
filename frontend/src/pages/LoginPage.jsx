@@ -123,7 +123,7 @@ export default function LoginPage() {
       setAuthSession(res);
       navigate("/", { replace: true });
     } catch (err) {
-      setError(err.message || "Login failed");
+      setError(err.message || "Couldn't sign in");
       triggerShake();
     } finally {
       setSubmitting(false);
@@ -138,7 +138,7 @@ export default function LoginPage() {
   if (loading) {
     return (
       <div className="fixed inset-0 z-50 bg-page/80 backdrop-blur-xl flex items-center justify-center">
-        <div className="animate-pulse text-dim">Loading...</div>
+        <div className="animate-pulse text-dim">Loading…</div>
       </div>
     );
   }
@@ -169,11 +169,11 @@ export default function LoginPage() {
           <div className="flex-1 min-w-0">
             <h1 className="text-base font-semibold text-heading leading-tight">{APP_NAME}</h1>
             <p className="text-xs text-dim mb-3">
-              {needsSetup ? "Set a password to get started" : lockedSubtitle(reason, idleMinutes)}
+              {needsSetup ? "Pick a password. You'll need it on every device." : lockedSubtitle(reason, idleMinutes)}
             </p>
             {checkSlow && (
               <p className="text-xs text-dim mb-2">
-                Server is slow to respond.{" "}
+                The server is slow to answer.{" "}
                 <button type="button" onClick={runCheck} className="text-accent hover:underline">
                   Retry
                 </button>
@@ -231,7 +231,7 @@ export default function LoginPage() {
                 {submitting
                   ? "..."
                   : needsSetup
-                    ? "Set Password"
+                    ? "Set password"
                     : "Unlock"}
               </button>
             </form>
@@ -245,7 +245,7 @@ export default function LoginPage() {
             href="/cert-guide"
             className="text-accent hover:underline"
           >
-            Install CA certificate
+            Set it up
           </a>
         </p>
       </div>

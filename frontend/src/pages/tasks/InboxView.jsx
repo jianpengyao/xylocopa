@@ -139,7 +139,7 @@ export default function InboxView({ tasks, loading, selecting, selected, onToggl
     // Persist to server in background, then refresh
     reorderTasks(newIds).then(() => onRefresh?.(), (err) => {
       setOptimisticIds(null);
-      toast.error(`Failed to save the order: ${err.message}`);
+      toast.error(`Couldn't save the order: ${err.message}`);
     });
   }, [sorted, selecting, selected, onRefresh, toast]);
 
@@ -151,8 +151,8 @@ export default function InboxView({ tasks, loading, selecting, selected, onToggl
         <svg className="w-10 h-10 mb-2" fill="none" stroke="currentColor" strokeWidth={1.5} viewBox="0 0 24 24">
           <path strokeLinecap="round" strokeLinejoin="round" d="M20 13V6a2 2 0 00-2-2H6a2 2 0 00-2 2v7m16 0v5a2 2 0 01-2 2H6a2 2 0 01-2-2v-5m16 0h-2.586a1 1 0 00-.707.293l-2.414 2.414a1 1 0 01-.707.293h-3.172a1 1 0 01-.707-.293l-2.414-2.414A1 1 0 006.586 13H4" />
         </svg>
-        <p className="text-sm font-medium">Inbox zero</p>
-        <p className="text-xs mt-1">Tap + to create a new task</p>
+        <p className="text-sm font-medium">Nothing saved</p>
+        <p className="text-xs mt-1">Got an idea? Tap + and save it for later.</p>
       </div>
     );
   }
@@ -170,7 +170,7 @@ export default function InboxView({ tasks, loading, selecting, selected, onToggl
           <svg className={`absolute right-full top-1/2 -translate-y-1/2 mr-1.5 w-3.5 h-3.5 transition-transform ${showDeferred ? "rotate-90" : ""}`} fill="none" stroke="currentColor" strokeWidth={2} viewBox="0 0 24 24">
             <path strokeLinecap="round" strokeLinejoin="round" d="M9 5l7 7-7 7" />
           </svg>
-          Deferred ({deferredTasks.length})
+          Set aside ({deferredTasks.length})
         </span>
       </button>
       {showDeferred && (

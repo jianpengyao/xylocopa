@@ -58,7 +58,7 @@ function MergeDropdown({ branchName, currentName, isMerging, disabled, onMerge }
           <circle className="opacity-25" cx="12" cy="12" r="10" stroke="currentColor" strokeWidth="4" />
           <path className="opacity-75" fill="currentColor" d="M4 12a8 8 0 018-8V0C5.373 0 0 5.373 0 12h4z" />
         </svg>
-        Merging...
+        Merging…
       </span>
     );
   }
@@ -286,7 +286,7 @@ export default function GitPage({ theme, onToggleTheme, isActive = true }) {
         });
         navigate(`/agents/${agent.id}`, { state: forwardState(location) });
       } catch (err) {
-        addToast(`Merge error: ${err.message}`, "error");
+        addToast(`Couldn't merge: ${err.message}`, "error");
       } finally {
         setMergingBranch(null);
       }
@@ -310,7 +310,7 @@ export default function GitPage({ theme, onToggleTheme, isActive = true }) {
         setBranches(branchRes.status === "fulfilled" ? branchRes.value : []);
         setStatus(statusRes.status === "fulfilled" ? statusRes.value : null);
       } catch (err) {
-        addToast(`Checkout error: ${err.message}`, "error");
+        addToast(`Couldn't switch: ${err.message}`, "error");
       } finally {
         setCheckingOut(null);
       }
@@ -338,7 +338,7 @@ export default function GitPage({ theme, onToggleTheme, isActive = true }) {
       });
       navigate(`/agents/${agent.id}`, { state: forwardState(location) });
     } catch (err) {
-      addToast(`Push error: ${err.message}`, "error");
+      addToast(`Couldn't push: ${err.message}`, "error");
     } finally {
       setPushing(false);
     }
@@ -358,13 +358,13 @@ export default function GitPage({ theme, onToggleTheme, isActive = true }) {
       setStatus(statusRes.status === "fulfilled" ? statusRes.value : null);
       setCommits(commitRes.status === "fulfilled" ? commitRes.value : []);
     } catch (err) {
-      addToast(`Push error: ${err.message}`, "error");
+      addToast(`Couldn't push: ${err.message}`, "error");
     } finally {
       setPushing(false);
     }
   }, [selectedProject, pushing, addToast]);
 
-  // --- Merge All worktrees handler ---
+  // --- Merge all worktrees handler ---
   const handleMergeAll = useCallback(async () => {
     if (!selectedProject || mergingAll) return;
     const nonMainWt = worktrees.filter((_, i) => i !== 0);
@@ -393,7 +393,7 @@ export default function GitPage({ theme, onToggleTheme, isActive = true }) {
       });
       navigate(`/agents/${agent.id}`, { state: forwardState(location) });
     } catch (err) {
-      addToast(`Merge All error: ${err.message}`, "error");
+      addToast(`Couldn't merge all: ${err.message}`, "error");
     } finally {
       setMergingAll(false);
     }
@@ -437,7 +437,7 @@ export default function GitPage({ theme, onToggleTheme, isActive = true }) {
       });
       navigate(`/agents/${agent.id}`, { state: forwardState(location) });
     } catch (err) {
-      addToast(`Cleanup error: ${err.message}`, "error");
+      addToast(`Couldn't clean up: ${err.message}`, "error");
     } finally {
       setCleaning(false);
       setCleanupMode(false);
@@ -495,7 +495,7 @@ export default function GitPage({ theme, onToggleTheme, isActive = true }) {
       {/* No projects message */}
       {!loadingProjects && projects.length === 0 && (
         <div className="rounded-xl bg-surface shadow-card p-4 text-label text-sm">
-          No projects registered. Add a project to view its git history.
+          No projects yet. Add one to see its git history.
         </div>
       )}
 
@@ -522,10 +522,10 @@ export default function GitPage({ theme, onToggleTheme, isActive = true }) {
                       <circle className="opacity-25" cx="12" cy="12" r="10" stroke="currentColor" strokeWidth="4" />
                       <path className="opacity-75" fill="currentColor" d="M4 12a8 8 0 018-8V0C5.373 0 0 5.373 0 12h4z" />
                     </svg>
-                    Creating...
+                    Creating…
                   </span>
                 ) : (
-                  "Merge All"
+                  "Merge all"
                 )}
               </button>
             )}
@@ -533,7 +533,7 @@ export default function GitPage({ theme, onToggleTheme, isActive = true }) {
           {loadingWorktrees ? (
             <div className="min-h-[2rem]" />
           ) : worktrees.length <= 1 ? (
-            <p className="text-sm text-dim">No additional worktrees.</p>
+            <p className="text-sm text-dim">No worktrees.</p>
           ) : (
             <div className="space-y-1.5">
               {worktrees.map((wt, idx) => {
@@ -598,7 +598,7 @@ export default function GitPage({ theme, onToggleTheme, isActive = true }) {
                           <circle className="opacity-25" cx="12" cy="12" r="10" stroke="currentColor" strokeWidth="4" />
                           <path className="opacity-75" fill="currentColor" d="M4 12a8 8 0 018-8V0C5.373 0 0 5.373 0 12h4z" />
                         </svg>
-                        Creating...
+                        Creating…
                       </span>
                     ) : (
                       `Confirm (${selectedCleanup.size})`
@@ -622,7 +622,7 @@ export default function GitPage({ theme, onToggleTheme, isActive = true }) {
           {loadingBranches ? (
             <div className="min-h-[2rem]" />
           ) : branches.length === 0 ? (
-            <p className="text-sm text-dim">No branches found.</p>
+            <p className="text-sm text-dim">No branches.</p>
           ) : (
             <div className="space-y-1.5">
               {branches.map((branch) => {
@@ -645,7 +645,7 @@ export default function GitPage({ theme, onToggleTheme, isActive = true }) {
                             ? "bg-input border-edge text-heading cursor-pointer hover:danger-edge-40"
                             : "bg-input border-edge text-heading cursor-pointer hover:accent-edge-60 "
                     }`}
-                    title={cleanupMode ? (isCurrent ? "Current branch (cannot clean)" : "Click to select for cleanup") : (isCurrent ? "Current branch" : "Double-click to checkout")}
+                    title={cleanupMode ? (isCurrent ? "Current branch, can't be cleaned" : "Tap to select for cleanup") : (isCurrent ? "Current branch" : "Double-tap to switch to it")}
                   >
                     {/* Checkbox in cleanup mode, branch icon otherwise */}
                     {cleanupMode ? (
@@ -695,7 +695,7 @@ export default function GitPage({ theme, onToggleTheme, isActive = true }) {
                           <circle className="opacity-25" cx="12" cy="12" r="10" stroke="currentColor" strokeWidth="4" />
                           <path className="opacity-75" fill="currentColor" d="M4 12a8 8 0 018-8V0C5.373 0 0 5.373 0 12h4z" />
                         </svg>
-                        Switching...
+                        Switching…
                       </span>
                     )}
 
@@ -744,9 +744,9 @@ export default function GitPage({ theme, onToggleTheme, isActive = true }) {
                   </svg>
                 )}
                 {pushing
-                  ? (status.clean ? "Pushing..." : "Creating...")
+                  ? (status.clean ? "Pushing…" : "Creating…")
                   : (!status.clean
-                    ? "Commit & Push"
+                    ? "Commit & push"
                     : `Push \u2191${status.ahead}`)}
               </button>
             )}
@@ -754,14 +754,14 @@ export default function GitPage({ theme, onToggleTheme, isActive = true }) {
           {loadingStatus ? (
             <div className="min-h-[1.5rem]" />
           ) : !status ? (
-            <p className="text-sm text-dim">Could not fetch status.</p>
+            <p className="text-sm text-dim">Couldn't load the status.</p>
           ) : (
             <div className="space-y-2">
               {/* Working tree line */}
               <div className="flex items-center gap-2">
                 <span className={`inline-block w-2 h-2 rounded-full ${status.clean ? "bg-ok" : "bg-amber-500"}`} />
                 <span className={`text-sm ${status.clean ? "text-ok" : "text-amber-600 dark:text-amber-400"}`}>
-                  {status.clean ? "Working tree clean" : "Uncommitted changes"}
+                  {status.clean ? "Nothing to commit" : "Uncommitted changes"}
                 </span>
                 <span className="text-xs text-dim ml-1">on {status.branch}</span>
               </div>
@@ -837,12 +837,12 @@ export default function GitPage({ theme, onToggleTheme, isActive = true }) {
       {selectedProject && (
         <div className="rounded-xl bg-surface shadow-card p-4 space-y-3">
           <h2 className="text-sm font-semibold text-body uppercase tracking-wide">
-            Commit Log
+            Commits
           </h2>
           {loadingCommits ? (
             <div className="min-h-[6rem]" />
           ) : commits.length === 0 ? (
-            <p className="text-sm text-dim">No commits found.</p>
+            <p className="text-sm text-dim">No commits yet.</p>
           ) : (
             <div className="space-y-1 max-h-[60vh] overflow-y-auto -mx-1 px-1 scrollbar-thin">
               {commits.map((commit, idx) => (

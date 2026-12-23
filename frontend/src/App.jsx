@@ -538,7 +538,7 @@ export default function App() {
       <div className="flex flex-col h-screen bg-page text-heading min-w-[320px] overflow-x-hidden">
         <main className="flex-1 min-h-0 flex flex-col items-center justify-center gap-2 px-4">
           {swState === 'checking' ? (
-            <p className="text-dim text-sm animate-pulse">Loading...</p>
+            <p className="text-dim text-sm animate-pulse">Loading…</p>
           ) : (
             <>
               <p className="text-label text-sm animate-pulse">Updating to latest version…</p>

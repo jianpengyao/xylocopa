@@ -259,7 +259,7 @@ export default function AuthGuard({ children }) {
   if (!checked) {
     return (
       <div className="flex flex-col items-center justify-center h-full bg-page gap-4">
-        <div className="animate-pulse text-dim">{slow ? "Still connecting…" : "Loading..."}</div>
+        <div className="animate-pulse text-dim">{slow ? "Still connecting…" : "Loading…"}</div>
         {slow && (
           <>
             <button
@@ -285,7 +285,7 @@ export default function AuthGuard({ children }) {
   if (serverDown) {
     return (
       <div className="flex flex-col items-center justify-center h-full bg-page gap-4">
-        <p className="text-label text-sm animate-pulse">Reconnecting to server...</p>
+        <p className="text-label text-sm animate-pulse">Reconnecting to server…</p>
         <button
           type="button"
           onClick={() => retryNowRef.current?.()}

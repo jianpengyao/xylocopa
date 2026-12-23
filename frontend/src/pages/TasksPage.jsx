@@ -5,6 +5,7 @@ import { dispatchTask, cancelTask, batchProcessTasks, clog } from "../lib/api";
 import PageHeader from "../components/PageHeader";
 import useWebSocket, { registerViewingTasks, unregisterViewingTasks } from "../hooks/useWebSocket";
 import { useToast } from "../contexts/ToastContext";
+import { worktreeLoss } from "../lib/constants";
 import { useInboxTasks, useInboxTasksActions } from "../contexts/InboxTasksContext";
 import InboxView from "./tasks/InboxView";
 import { CardSwipeContext } from "../components/cards/CardShell";
@@ -123,7 +124,9 @@ export default function TasksPage({ theme, onToggleTheme, isActive = true }) {
   const handleBulkStart = () => runBulk(dispatchable, dispatchTask, "Started");
 
   const handleBulkDelete = () => {
-    if (!confirm(`Delete ${selected.size} task${selected.size > 1 ? "s" : ""}?`)) return;
+    const loss = tasks.some((t) => selected.has(t.id) && worktreeLoss(t))
+      ? " Their worktrees and branches are deleted, too, unless there are uncommitted changes." : "";
+    if (!confirm(`Delete ${selected.size} task${selected.size > 1 ? "s" : ""}?${loss}`)) return;
     runBulk([...selected], cancelTask, "Deleted");
   };
 
@@ -139,10 +142,10 @@ export default function TasksPage({ theme, onToggleTheme, isActive = true }) {
         if (selecting) exitSelectMode();
         navigate(`/agents/${res.agent_id}`, { state: forwardState(location) });
       } else {
-        showToast(res.message || "No tasks to process");
+        showToast(res.message || "Nothing to tidy up");
       }
     } catch (err) {
-      showToast(`Batch process failed: ${err.message}`, "error");
+      showToast(`Couldn't tidy up: ${err.message}`, "error");
     } finally {
       setBatchProcessing(false);
     }
@@ -210,7 +213,7 @@ export default function TasksPage({ theme, onToggleTheme, isActive = true }) {
             type="button"
             onClick={() => handleBatchProcess()}
             disabled={batchProcessing}
-            title="AI batch process — refine prompts & assign projects"
+            title="An agent sorts your Inbox. It asks before it changes anything."
             className={`h-7 px-2.5 flex items-center gap-1.5 rounded-full text-[11px] font-semibold transition-colors ${
               batchProcessing
                 ? "bg-accent text-accent-ink animate-pulse"
@@ -218,7 +221,7 @@ export default function TasksPage({ theme, onToggleTheme, isActive = true }) {
             }`}
           >
             <Sparkles className="w-3.5 h-3.5" />
-            AI
+            Tidy up
           </button>
         ) : undefined}
       >
@@ -229,7 +232,7 @@ export default function TasksPage({ theme, onToggleTheme, isActive = true }) {
               onClick={allSelected ? deselectAll : selectAll}
               className="justify-self-start text-sm font-medium text-accent hover:opacity-80 transition-colors px-2 py-1"
             >
-              {allSelected ? "Deselect All" : "Select All"}
+              {allSelected ? "Deselect all" : "Select all"}
             </button>
             <span className="justify-self-center text-sm text-label">
               {selected.size > 0 ? `${selected.size} selected` : "Select items"}
@@ -290,7 +293,7 @@ export default function TasksPage({ theme, onToggleTheme, isActive = true }) {
               }`}
             >
               <Sparkles className="w-4 h-4" />
-              AI {selected.size}
+              Tidy {selected.size}
             </button>
             {/* Start */}
             <button

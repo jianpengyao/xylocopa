@@ -55,7 +55,7 @@ import ProjectDetailSkeleton from "../components/skeletons/ProjectDetailSkeleton
 const AGENT_TABS = [
   { key: "all", label: "All" },
   { key: "active", label: "Active" },
-  { key: "insights", label: "Insights" },
+  { key: "insights", label: "Lessons" },
   { key: "stopped", label: "Stopped" },
   { key: "graph", label: "Graph" },
   { key: "assets", label: "Assets" },
@@ -102,10 +102,10 @@ function ProjectStatsPopover({ stats, onClose, containerRef }) {
   const ringColor = wTotal === 0 ? "#9ca3af" : wPct >= 80 ? "var(--chart-good)" : wPct >= 50 ? "var(--chart-mid)" : "var(--chart-bad)";
 
   const rows = [
-    { label: "Completed", count: wCompleted, color: "var(--chart-good)" },
-    { label: "Retries",   count: wRetries,   color: "var(--chart-retry)" },
+    { label: "Done", count: wCompleted, color: "var(--chart-good)" },
+    { label: "Redone",    count: wRetries,   color: "var(--chart-retry)" },
     { label: "Failed",    count: wFailed,    color: "var(--chart-bad)" },
-    { label: "Timeout",   count: wTimeout,   color: "var(--chart-timeout)" },
+    { label: "Timed out", count: wTimeout,   color: "var(--chart-timeout)" },
     { label: "Dropped",   count: wCancelled, color: "#9ca3af" },
     { label: "Rejected",  count: wRejected,  color: "var(--chart-rejected)" },
   ].filter(r => r.count > 0);
@@ -126,7 +126,7 @@ function ProjectStatsPopover({ stats, onClose, containerRef }) {
             fill={ringColor} style={{ fontSize: "12px", fontWeight: 700 }}>{wPct}</text>
         </svg>
         <div>
-          <div className="text-heading text-sm font-semibold">Weekly Success Rate</div>
+          <div className="text-heading text-sm font-semibold">Weekly success rate</div>
           <div className="text-dim text-xs mt-0.5">{wTotal} tasks{wRetries > 0 ? ` · ${wRetries} retries` : ""}</div>
         </div>
       </div>
@@ -136,7 +136,7 @@ function ProjectStatsPopover({ stats, onClose, containerRef }) {
       {/* Breakdown */}
       <div className="px-4 py-2.5 space-y-1.5">
         {rows.length === 0 ? (
-          <div className="text-dim text-xs py-1">No completed tasks this week</div>
+          <div className="text-dim text-xs py-1">No tasks done this week</div>
         ) : rows.map(r => (
           <div key={r.label} className="flex items-center justify-between text-xs">
             <div className="flex items-center gap-2">
@@ -182,7 +182,7 @@ function ProjectStatsPopover({ stats, onClose, containerRef }) {
 
         return (
           <div className="border-t border-divider px-4 py-2.5">
-            <div className="text-faint text-[10px] uppercase tracking-wider font-medium mb-1.5">Daily Success Rate</div>
+            <div className="text-faint text-[10px] uppercase tracking-wider font-medium mb-1.5">Daily success rate</div>
             <svg width={W} height={H + 14} viewBox={`0 0 ${W} ${H + 14}`} className="w-full" style={{ maxWidth: W }}>
               <defs>
                 <linearGradient id="projSparkFill" x1="0" y1="0" x2="0" y2="1">
@@ -478,7 +478,7 @@ export default function ProjectDetailPage({ theme, onToggleTheme }) {
   const confirmRename = async () => {
     const slug = deriveSlug(nameDraft);
     if (!slug) {
-      showToast("Invalid project name", "error");
+      showToast("Pick another name: letters, numbers, dots, - and _", "error");
       setShowRenameConfirm(false);
       return;
     }
@@ -537,12 +537,12 @@ export default function ProjectDetailPage({ theme, onToggleTheme }) {
       window.dispatchEvent(new CustomEvent("projects-data-changed"));
       window.dispatchEvent(new CustomEvent("agents-data-changed"));
 
-      showToast("Project renamed!");
+      showToast("Renamed");
       setShowRenameConfirm(false);
 
       navigate(`/projects/${encodeURIComponent(slug)}`, { replace: true });
     } catch (err) {
-      showToast("Rename failed: " + err.message, "error");
+      showToast("Couldn't rename: " + err.message, "error");
       setShowRenameConfirm(false);
     } finally {
       setRenaming(false);
@@ -572,8 +572,8 @@ export default function ProjectDetailPage({ theme, onToggleTheme }) {
         bookmarks: fresh,
       });
     } catch (err) {
-      console.error("Failed to load project data:", err);
-      setLoadError(err.message || "Failed to load project data");
+      console.error("Couldn't load the project:", err);
+      setLoadError(err.message || "Couldn't load the project");
     } finally {
       setLoading(false);
     }
@@ -629,13 +629,13 @@ export default function ProjectDetailPage({ theme, onToggleTheme }) {
         } else if (res.status === "error") {
           stopPolling();
           setRefreshingClaudeMd(false);
-          showToast(res.message || "Failed to analyze project — try again", "error");
+          showToast(res.message || "Couldn't read the project. Try again.", "error");
         }
       } catch (err) {
         console.error("CLAUDE.md refresh poll failed:", err);
         stopPolling();
         setRefreshingClaudeMd(false);
-        showToast("Failed to check refresh status", "error");
+        showToast("Couldn't check the update", "error");
       }
     }, 2000);
   }, [name, stopPolling, showToast]);
@@ -658,7 +658,7 @@ export default function ProjectDetailPage({ theme, onToggleTheme }) {
       startPolling();
     } catch (err) {
       setRefreshingClaudeMd(false);
-      showToast(err.message || "Failed to analyze project — try again", "error");
+      showToast(err.message || "Couldn't read the project. Try again.", "error");
     }
   }, [name, showToast, startPolling]);
 
@@ -668,11 +668,11 @@ export default function ProjectDetailPage({ theme, onToggleTheme }) {
       if (res.status === "complete") {
         setDiffData(res.data);
       } else {
-        showToast("Update expired — run refresh again", "error");
+        showToast("These changes are too old. Tap Update again.", "error");
         setClaudeMdReady(false);
       }
     } catch {
-      showToast("Failed to load updates", "error");
+      showToast("Couldn't load the changes", "error");
     }
   }, [name, showToast]);
 
@@ -695,13 +695,13 @@ export default function ProjectDetailPage({ theme, onToggleTheme }) {
         } else if (res.status === "error") {
           stopProgressPolling();
           setSummarizingProgress(false);
-          showToast(res.message || "Failed to summarize — try again", "error");
+          showToast(res.message || "Couldn't summarize. Try again.", "error");
         }
       } catch (err) {
         console.error("PROGRESS.md summary poll failed:", err);
         stopProgressPolling();
         setSummarizingProgress(false);
-        showToast("Failed to check summary status", "error");
+        showToast("Couldn't check the summary", "error");
       }
     }, 2000);
   }, [name, stopProgressPolling, showToast]);
@@ -723,7 +723,7 @@ export default function ProjectDetailPage({ theme, onToggleTheme }) {
       startProgressPolling();
     } catch (err) {
       setSummarizingProgress(false);
-      showToast(err.message || "Failed to start summary — try again", "error");
+      showToast(err.message || "Couldn't start the summary. Try again.", "error");
     }
   }, [name, showToast, startProgressPolling]);
 
@@ -733,11 +733,11 @@ export default function ProjectDetailPage({ theme, onToggleTheme }) {
       if (res.status === "complete") {
         setProgressDiffData(res.data);
       } else {
-        showToast("Summary expired — run again", "error");
+        showToast("This summary is too old. Make a new one.", "error");
         setProgressReady(false);
       }
     } catch {
-      showToast("Failed to load summary", "error");
+      showToast("Couldn't load the summary", "error");
     }
   }, [name, showToast]);
 
@@ -745,9 +745,9 @@ export default function ProjectDetailPage({ theme, onToggleTheme }) {
     try {
       const updated = await updateProjectSettings(name, { auto_progress_summary: enabled });
       setProject((prev) => prev ? { ...prev, auto_progress_summary: updated.auto_progress_summary } : prev);
-      showToast(enabled ? "Daily auto-summary enabled" : "Daily auto-summary disabled");
+      showToast(enabled ? "Daily summary is on" : "Daily summary is off");
     } catch (err) {
-      showToast(err.message || "Failed to update setting", "error");
+      showToast(err.message || "Couldn't change the setting", "error");
     }
   }, [name, showToast]);
 
@@ -757,7 +757,7 @@ export default function ProjectDetailPage({ theme, onToggleTheme }) {
       setProject((prev) => prev ? { ...prev, ai_insights: updated.ai_insights } : prev);
       showToast(enabled ? "AI-filtered insights enabled" : "AI-filtered insights disabled");
     } catch (err) {
-      showToast(err.message || "Failed to update setting", "error");
+      showToast(err.message || "Couldn't change the setting", "error");
     }
   }, [name, showToast]);
 
@@ -769,7 +769,7 @@ export default function ProjectDetailPage({ theme, onToggleTheme }) {
       showToast(char ? `Icon updated to ${char}` : "Icon reset to default");
       window.dispatchEvent(new CustomEvent("projects-data-changed"));
     } catch (err) {
-      showToast(err.message || "Failed to save icon", "error");
+      showToast(err.message || "Couldn't save the icon", "error");
     }
   }, [name, showToast]);
 
@@ -786,9 +786,9 @@ export default function ProjectDetailPage({ theme, onToggleTheme }) {
     setRebuildingInsights(true);
     try {
       const res = await rebuildInsights(name);
-      showToast(`Rebuilt insights: ${res.purged} purged, ${res.imported} imported`);
+      showToast(`Lessons: ${res.purged} removed, ${res.imported} read`);
     } catch (err) {
-      showToast(err.message || "Failed to rebuild insights", "error");
+      showToast(err.message || "Couldn't read the lessons", "error");
     } finally {
       setRebuildingInsights(false);
     }
@@ -923,7 +923,7 @@ export default function ProjectDetailPage({ theme, onToggleTheme }) {
     }
     setBulkBusy(false);
     if (failed > 0) toast.error(`Marked ${ok} read, failed ${failed}`);
-    else toast.success(`Marked ${ok} agent${ok !== 1 ? "s" : ""} as read`);
+    else toast.success(`Marked ${ok} chat${ok !== 1 ? "s" : ""} as read`);
     exitSelectMode();
     window.dispatchEvent(new CustomEvent("agents-data-changed"));
   }, [unreadSelected, bulkBusy, toast, exitSelectMode]);
@@ -937,14 +937,14 @@ export default function ProjectDetailPage({ theme, onToggleTheme }) {
     }
     setBulkBusy(false);
     if (failed > 0) toast.error(`Stopped ${ok}, failed ${failed}`);
-    else toast.success(`Stopped ${ok} agent${ok !== 1 ? "s" : ""}`);
+    else toast.success(`Stopped ${ok} chat${ok !== 1 ? "s" : ""}`);
     exitSelectMode();
     window.dispatchEvent(new CustomEvent("agents-data-changed"));
   }, [stoppableSelected, bulkBusy, toast, exitSelectMode]);
 
   const handleBulkDelete = useCallback(async () => {
     if (deletableSelected.length === 0 || bulkBusy) return;
-    if (!confirm(`Permanently delete ${deletableSelected.length} agent${deletableSelected.length !== 1 ? "s" : ""}? This cannot be undone.`)) return;
+    if (!confirm(`Permanently delete ${deletableSelected.length} chat${deletableSelected.length !== 1 ? "s" : ""}? This cannot be undone.`)) return;
     setBulkBusy(true);
     let ok = 0, failed = 0;
     for (const a of deletableSelected) {
@@ -952,7 +952,7 @@ export default function ProjectDetailPage({ theme, onToggleTheme }) {
     }
     setBulkBusy(false);
     if (failed > 0) toast.error(`Deleted ${ok}, failed ${failed}`);
-    else toast.success(`Deleted ${ok} agent${ok !== 1 ? "s" : ""}`);
+    else toast.success(`Deleted ${ok} chat${ok !== 1 ? "s" : ""}`);
     exitSelectMode();
     window.dispatchEvent(new CustomEvent("agents-data-changed"));
   }, [deletableSelected, bulkBusy, toast, exitSelectMode]);
@@ -970,10 +970,10 @@ export default function ProjectDetailPage({ theme, onToggleTheme }) {
     setActivating(true);
     try {
       await createProject({ name });
-      showToast("Project activated!");
+      showToast("Project is back");
       await refetchFolders();
     } catch (err) {
-      showToast("Activate failed: " + err.message, "error");
+      showToast("Couldn't unarchive: " + err.message, "error");
     } finally {
       setActivating(false);
     }
@@ -987,7 +987,7 @@ export default function ProjectDetailPage({ theme, onToggleTheme }) {
       showToast("Project archived");
       await refetchFolders();
     } catch (err) {
-      showToast("Archive failed: " + err.message, "error");
+      showToast("Couldn't archive: " + err.message, "error");
     } finally {
       setArchiving(false);
     }
@@ -1003,7 +1003,7 @@ export default function ProjectDetailPage({ theme, onToggleTheme }) {
       window.dispatchEvent(new CustomEvent("agents-data-changed"));
       navigate("/projects", { replace: true });
     } catch (err) {
-      showToast("Delete failed: " + err.message, "error");
+      showToast("Couldn't delete: " + err.message, "error");
     } finally {
       setDeleting(false);
       setShowDelete(false);
@@ -1021,7 +1021,7 @@ export default function ProjectDetailPage({ theme, onToggleTheme }) {
     return (
       <div className="px-4 py-10">
         <div className="bg-red-950/40 border border-red-800 rounded-xl p-4">
-          <p className="text-danger text-sm">Failed to load project: {loadError}</p>
+          <p className="text-danger text-sm">Couldn't load the project: {loadError}</p>
           <button type="button" onClick={loadData} className="mt-2 text-xs text-red-300 underline hover:text-red-200">
             Retry
           </button>
@@ -1089,7 +1089,7 @@ export default function ProjectDetailPage({ theme, onToggleTheme }) {
                 {project.active ? (
                   <span className="shrink-0 px-2 py-0.5 text-[10px] font-bold uppercase rounded-full bg-emerald-500/15 text-emerald-400 tracking-wide">Active</span>
                 ) : (
-                  <span className="shrink-0 px-2 py-0.5 text-[10px] font-bold uppercase rounded-full bg-zinc-500/15 text-zinc-400 tracking-wide">Inactive</span>
+                  <span className="shrink-0 px-2 py-0.5 text-[10px] font-bold uppercase rounded-full bg-zinc-500/15 text-zinc-400 tracking-wide">Archived</span>
                 )}
                 <div className="ml-auto flex items-center gap-1">
                   {(project.task_total || 0) > 0 && (
@@ -1102,7 +1102,7 @@ export default function ProjectDetailPage({ theme, onToggleTheme }) {
                           }
                           setShowStats(v => !v);
                         }}
-                        title={`Weekly: ${projectStats?.weekly_completed ?? (project.task_completed || 0)}/${projectStats?.weekly_total ?? project.task_total} tasks completed`}
+                        title={`This week: ${projectStats?.weekly_completed ?? (project.task_completed || 0)}/${projectStats?.weekly_total ?? project.task_total} tasks done`}
                         className="shrink-0 flex items-center justify-center rounded-md hover:bg-white/5 transition-colors p-0.5"
                       >
                         <TaskRing total={projectStats?.weekly_total ?? project.task_total} completed={projectStats?.weekly_completed ?? (project.task_completed || 0)} pct={projectStats?.weekly_success_pct} size={24} />
@@ -1180,7 +1180,7 @@ export default function ProjectDetailPage({ theme, onToggleTheme }) {
           autoComplete="off"
           value={search}
           onChange={(e) => setSearch(e.target.value)}
-          placeholder="Search agents, messages & files..."
+          placeholder="Search chats and files"
           className="w-full h-9 pl-9 pr-8 rounded-lg bg-surface border border-divider text-sm text-body placeholder-hint focus:outline-none focus:ring-1 focus:ring-accent"
         />
         {search && (
@@ -1202,7 +1202,7 @@ export default function ProjectDetailPage({ theme, onToggleTheme }) {
         <div className="space-y-3">
           {/* Messages */}
           {messageSearchLoading && (
-            <p className="text-xs text-dim animate-pulse">Searching messages...</p>
+            <p className="text-xs text-dim animate-pulse">Searching messages…</p>
           )}
           {messageResults && messageResults.results && messageResults.results.length > 0 && (
             <div className="space-y-1">
@@ -1259,7 +1259,7 @@ export default function ProjectDetailPage({ theme, onToggleTheme }) {
 
           {/* Files */}
           {fileSearchLoading && (
-            <p className="text-xs text-dim animate-pulse">Searching files...</p>
+            <p className="text-xs text-dim animate-pulse">Searching files…</p>
           )}
           {fileResults && (fileResults.name_matches?.length > 0 || fileResults.content_matches?.length > 0) && (
             <div className="space-y-1">
@@ -1330,8 +1330,8 @@ export default function ProjectDetailPage({ theme, onToggleTheme }) {
       {!project.active && (
         <div className="rounded-xl bg-amber-500/10 border border-amber-500/20 p-4 flex items-center justify-between gap-3">
           <div>
-            <p className="text-sm font-medium text-amber-300">This project is inactive</p>
-            <p className="text-xs text-amber-400/70 mt-0.5">Activate to create new agents and run tasks</p>
+            <p className="text-sm font-medium text-amber-300">This project is archived</p>
+            <p className="text-xs text-amber-400/70 mt-0.5">Unarchive it to start new agents</p>
           </div>
           <button
             type="button"
@@ -1339,7 +1339,7 @@ export default function ProjectDetailPage({ theme, onToggleTheme }) {
             onClick={handleActivate}
             className="shrink-0 px-4 py-2 rounded-lg bg-accent text-accent-ink text-sm font-semibold hover:bg-accent disabled:opacity-50 transition-colors"
           >
-            {activating ? "Activating..." : "Activate"}
+            {activating ? "Unarchiving…" : "Unarchive"}
           </button>
         </div>
       )}
@@ -1353,7 +1353,7 @@ export default function ProjectDetailPage({ theme, onToggleTheme }) {
             <div className="min-h-[8rem]" />
           ) : filtered.length === 0 ? (
             <div className="text-center py-8 text-faint text-sm">
-              No {agentTab === "all" ? "" : agentTab + " "}agents
+              No {agentTab === "all" ? "" : agentTab + " "}chats
             </div>
           ) : (
             <div className="space-y-3">
@@ -1364,10 +1364,10 @@ export default function ProjectDetailPage({ theme, onToggleTheme }) {
                     onClick={allSelected ? deselectAll : selectAll}
                     className="justify-self-start text-sm font-medium text-accent hover:opacity-80 transition-colors px-2 py-1"
                   >
-                    {allSelected ? "Deselect All" : "Select All"}
+                    {allSelected ? "Deselect all" : "Select all"}
                   </button>
                   <span className="justify-self-center text-sm text-label">
-                    {selected.size > 0 ? `${selected.size} selected` : "Select agents"}
+                    {selected.size > 0 ? `${selected.size} selected` : "Select chats"}
                   </span>
                   <button
                     type="button"
@@ -1421,8 +1421,8 @@ export default function ProjectDetailPage({ theme, onToggleTheme }) {
         <h2 className="text-sm font-semibold text-label uppercase tracking-wider">Settings</h2>
         <div className="flex items-center justify-between gap-3">
           <div className="min-w-0">
-            <p className="text-sm text-body">Refresh CLAUDE.md</p>
-            <p className="text-xs text-dim">AI-analyze project and propose updates</p>
+            <p className="text-sm text-body">Update CLAUDE.md</p>
+            <p className="text-xs text-dim">An agent reads the project and suggests changes. You decide.</p>
           </div>
           {claudeMdReady ? (
             <button
@@ -1434,7 +1434,7 @@ export default function ProjectDetailPage({ theme, onToggleTheme }) {
                 <span className="animate-ping absolute inline-flex h-full w-full rounded-full bg-amber-500 opacity-75 dark:bg-amber-400" />
                 <span className="relative inline-flex rounded-full h-2 w-2 bg-amber-500 dark:bg-amber-400" />
               </span>
-              Review Updates
+              See changes
             </button>
           ) : (
             <button
@@ -1446,12 +1446,12 @@ export default function ProjectDetailPage({ theme, onToggleTheme }) {
               {refreshingClaudeMd ? (
                 <>
                   <svg className="w-3.5 h-3.5 animate-spin" viewBox="0 0 24 24" fill="none"><circle cx="12" cy="12" r="10" stroke="currentColor" strokeWidth="3" strokeDasharray="31.4" strokeLinecap="round" /></svg>
-                  Analyzing...
+                  Analyzing…
                 </>
               ) : (
                 <>
                   <svg className="w-3.5 h-3.5" viewBox="0 0 20 20" fill="currentColor"><path fillRule="evenodd" d="M4 2a1 1 0 011 1v2.101a7.002 7.002 0 0111.601 2.566 1 1 0 11-1.885.666A5.002 5.002 0 005.999 7H9a1 1 0 010 2H4a1 1 0 01-1-1V3a1 1 0 011-1zm.008 9.057a1 1 0 011.276.61A5.002 5.002 0 0014.001 13H11a1 1 0 110-2h5a1 1 0 011 1v5a1 1 0 11-2 0v-2.101a7.002 7.002 0 01-11.601-2.566 1 1 0 01.61-1.276z" clipRule="evenodd" /></svg>
-                  Refresh CLAUDE.md
+                  Update
                 </>
               )}
             </button>
@@ -1460,8 +1460,8 @@ export default function ProjectDetailPage({ theme, onToggleTheme }) {
         {/* Daily summary settings hidden — per-agent insights still available */}
         <div className="flex items-center justify-between gap-3">
           <div className="min-w-0">
-            <p className="text-sm text-body">Rebuild Insights DB</p>
-            <p className="text-xs text-dim">Re-import all insights from PROGRESS.md</p>
+            <p className="text-sm text-body">Read lessons again</p>
+            <p className="text-xs text-dim">Do this after you edit PROGRESS.md by hand</p>
           </div>
           <button
             type="button"
@@ -1469,7 +1469,7 @@ export default function ProjectDetailPage({ theme, onToggleTheme }) {
             onClick={handleRebuildInsights}
             className="shrink-0 px-3 py-1 rounded-full text-xs font-medium transition-colors accent-tint-15 text-accent hover:accent-tint-25 disabled:opacity-50 disabled:cursor-not-allowed"
           >
-            {rebuildingInsights ? "Rebuilding..." : "Rebuild"}
+            {rebuildingInsights ? "Reading…" : "Read"}
           </button>
         </div>
         {project.active && (
@@ -1481,8 +1481,8 @@ export default function ProjectDetailPage({ theme, onToggleTheme }) {
         {project.active ? (
           <div className="flex items-center justify-between gap-3">
             <div className="min-w-0">
-              <p className="text-sm text-body">Archive Project</p>
-              <p className="text-xs text-dim">Deactivate — code and history stay, re-activate anytime</p>
+              <p className="text-sm text-body">Archive project</p>
+              <p className="text-xs text-dim">Files and chats stay. Open tasks lose their project.</p>
             </div>
             <button
               type="button"
@@ -1490,14 +1490,14 @@ export default function ProjectDetailPage({ theme, onToggleTheme }) {
               onClick={handleArchive}
               className="shrink-0 px-3 py-1 rounded-full text-xs font-medium transition-colors bg-amber-500/15 text-amber-600 hover:bg-amber-500/25 active:bg-amber-500/30 dark:bg-amber-500/10 dark:text-amber-400 dark:hover:bg-amber-500/20 dark:active:bg-amber-500/25 disabled:opacity-50 disabled:cursor-not-allowed"
             >
-              {archiving ? "Archiving..." : "Archive"}
+              {archiving ? "Archiving…" : "Archive"}
             </button>
           </div>
         ) : (
           <div className="flex items-center justify-between gap-3">
             <div className="min-w-0">
-              <p className="text-sm text-body">Activate Project</p>
-              <p className="text-xs text-dim">Register this folder to create agents and run tasks</p>
+              <p className="text-sm text-body">Unarchive project</p>
+              <p className="text-xs text-dim">Then you can start agents here again</p>
             </div>
             <button
               type="button"
@@ -1505,14 +1505,14 @@ export default function ProjectDetailPage({ theme, onToggleTheme }) {
               onClick={handleActivate}
               className="shrink-0 px-3 py-1 rounded-full text-xs font-medium transition-colors accent-tint-15 text-accent hover:accent-tint-25 disabled:opacity-50 disabled:cursor-not-allowed"
             >
-              {activating ? "Activating..." : "Activate"}
+              {activating ? "Unarchiving…" : "Unarchive"}
             </button>
           </div>
         )}
         <div className="flex items-center justify-between gap-3">
           <div className="min-w-0">
-            <p className="text-sm text-body">Delete Project</p>
-            <p className="text-xs text-dim">Move files to .trash</p>
+            <p className="text-sm text-body">Delete project</p>
+            <p className="text-xs text-dim">Deletes its chats and tasks. The files go to Trash.</p>
           </div>
           <button
             type="button"
@@ -1529,13 +1529,13 @@ export default function ProjectDetailPage({ theme, onToggleTheme }) {
       {showRenameConfirm && (
         <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/60 p-4">
           <div className="bg-surface rounded-2xl p-6 max-w-sm w-full space-y-4 shadow-card">
-            <h3 className="text-lg font-bold text-heading">Rename Project?</h3>
+            <h3 className="text-lg font-bold text-heading">Rename project?</h3>
             <p className="text-sm text-label">
               This will rename <span className="font-semibold text-heading">"{name}"</span> to{" "}
               <span className="font-semibold text-heading">"{deriveSlug(nameDraft)}"</span>.
             </p>
             <p className="text-xs text-dim">
-              All agents, tasks, session references, and local files will be updated. This cannot be undone.
+              The folder on your computer gets the new name, too. Chats and tasks stay.
             </p>
             <div className="flex gap-3">
               <button
@@ -1544,7 +1544,7 @@ export default function ProjectDetailPage({ theme, onToggleTheme }) {
                 onClick={confirmRename}
                 className="flex-1 min-h-[44px] rounded-lg bg-accent hover:opacity-90 text-accent-ink font-semibold text-sm transition-colors disabled:opacity-50"
               >
-                {renaming ? "Renaming..." : "Rename"}
+                {renaming ? "Renaming…" : "Rename"}
               </button>
               <button
                 type="button"
@@ -1564,7 +1564,7 @@ export default function ProjectDetailPage({ theme, onToggleTheme }) {
           <div className="bg-surface rounded-2xl p-6 max-w-sm w-full space-y-4 shadow-card">
             <h3 className="text-lg font-bold text-heading">Delete "{project.display_name}"?</h3>
             <p className="text-sm text-label">
-              Its agents, chats and tasks are deleted for good. The project folder goes to the trash.
+              Its chats and tasks are gone for good. The files go to Trash, where you can get them back.
             </p>
             <div className="flex gap-3">
               <button
@@ -1573,7 +1573,7 @@ export default function ProjectDetailPage({ theme, onToggleTheme }) {
                 onClick={handleDelete}
                 className="flex-1 min-h-[44px] rounded-lg bg-red-600 hover:bg-red-500 text-white font-semibold text-sm transition-colors disabled:opacity-50"
               >
-                {deleting ? "Deleting..." : "Delete"}
+                {deleting ? "Deleting…" : "Delete"}
               </button>
               <button
                 type="button"
@@ -1641,7 +1641,7 @@ export default function ProjectDetailPage({ theme, onToggleTheme }) {
         <div className="fixed inset-0 z-50 bg-black/60 flex items-center justify-center p-4">
           <div className="bg-surface rounded-xl shadow-2xl max-w-2xl w-full max-h-[80vh] flex flex-col">
             <div className="flex items-center justify-between px-4 py-3 border-b border-border">
-              <h3 className="text-sm font-semibold text-label">PROGRESS.md Summary</h3>
+              <h3 className="text-sm font-semibold text-label">Summary of PROGRESS.md</h3>
               <button type="button" onClick={() => { setProgressDiffData(null); setProgressReady(false); }} className="text-dim hover:text-body">
                 <svg className="w-4 h-4" fill="none" stroke="currentColor" strokeWidth={2} viewBox="0 0 24 24">
                   <path strokeLinecap="round" strokeLinejoin="round" d="M6 18L18 6M6 6l12 12" />

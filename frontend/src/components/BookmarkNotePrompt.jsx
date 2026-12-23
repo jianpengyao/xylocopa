@@ -54,7 +54,7 @@ export default function BookmarkNotePrompt({ project, messageId, onClose }) {
       toast.success("Note saved");
       onClose?.();
     } catch (err) {
-      toast.error(err?.message || "Failed to save note");
+      toast.error(err?.message || "Couldn't save the note");
       setSaving(false);
     }
   };
@@ -92,7 +92,7 @@ export default function BookmarkNotePrompt({ project, messageId, onClose }) {
               </svg>
               Add a note
             </p>
-            <span className="bookmark-note-hint">AI summary fills in if you skip</span>
+            <span className="bookmark-note-hint">Skip it and a summary goes here</span>
           </div>
           <textarea
             ref={taRef}

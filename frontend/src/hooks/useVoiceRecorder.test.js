@@ -100,7 +100,7 @@ describe("useVoiceRecorder", () => {
     await tap(hook);
     expect(heard).toEqual(["four minutes of talking"]);
     expect(recorded).toBe(1);
-    expect(errors).toEqual(["Transcription failed — tap the microphone to send the recording again."]);
+    expect(errors).toEqual(["Couldn't turn that into text. Tap the microphone to try again."]);
     expect(transcribeVoice.mock.calls[1]).toEqual(transcribeVoice.mock.calls[0]);
 
     await speak(hook);
@@ -113,7 +113,7 @@ describe("useVoiceRecorder", () => {
     const hook = await open();
     await speak(hook);
     await tap(hook);
-    expect(errors.at(-1)).toBe("Transcription failed again — the next tap makes a new recording.");
+    expect(errors.at(-1)).toBe("That didn't work again. The next tap makes a new recording.");
     expect(jobs.get(KEY).audioBlob).toBeTruthy(); // for the next visit
     transcribeVoice.mockResolvedValue({ text: "the short version" });
     await speak(hook);

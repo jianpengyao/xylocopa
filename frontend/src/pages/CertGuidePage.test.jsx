@@ -32,7 +32,7 @@ async function regenerate(ip = "100.64.0.10") {
   render(<CertGuidePage />);
   // The first textbox is the IP to add to the certificate.
   fireEvent.change(screen.getAllByRole("textbox")[0], { target: { value: ip } });
-  fireEvent.click(await screen.findByRole("button", { name: "Regenerate" }));
+  fireEvent.click(await screen.findByRole("button", { name: "Make it" }));
 }
 const regenCall = () => calls.find((c) => c.url === "/api/cert/regenerate");
 
@@ -41,7 +41,7 @@ describe("CertGuidePage regenerate", () => {
     localStorage.setItem("cc-auth-token", "tds_me");
     regenAnswer = () => res(200, { skipped: true });
     await regenerate();
-    expect(await screen.findByText("Already covered — no regen needed.")).toBeInTheDocument();
+    expect(await screen.findByText("This address is in the certificate already. Nothing to do.")).toBeInTheDocument();
     const call = regenCall();
     expect(call.opts.method).toBe("POST");
     expect(call.opts.headers.Authorization).toBe("Bearer tds_me");
@@ -55,7 +55,7 @@ describe("CertGuidePage regenerate", () => {
     window.addEventListener("auth-expired", expired);
     regenAnswer = () => res(401, { detail: "Not authenticated" });
     await regenerate();
-    expect(await screen.findByText(/Sign in first to regenerate the certificate/)).toBeInTheDocument();
+    expect(await screen.findByText(/Sign in first to make a new certificate/)).toBeInTheDocument();
     expect(screen.getByRole("link", { name: "Sign in" })).toHaveAttribute("href", "/login");
     expect(localStorage.getItem("cc-auth-token")).toBe("tds_stale");
     expect(expired).not.toHaveBeenCalled();
@@ -68,7 +68,7 @@ describe("CertGuidePage regenerate", () => {
     window.addEventListener("auth-expired", expired);
     regenAnswer = () => res(401, { detail: "Session revoked" }, { "X-Auth-Reason": "revoked" });
     await regenerate();
-    expect(await screen.findByText(/Sign in first to regenerate the certificate/)).toBeInTheDocument();
+    expect(await screen.findByText(/Sign in first to make a new certificate/)).toBeInTheDocument();
     expect(localStorage.getItem("cc-auth-token")).toBe("tds_revoked");
     expect(expired).not.toHaveBeenCalled();
     window.removeEventListener("auth-expired", expired);
@@ -79,7 +79,7 @@ describe("CertGuidePage regenerate", () => {
     await regenerate();
     await waitFor(() => expect(regenCall()).toBeTruthy());
     expect(regenCall().opts.headers.Authorization).toBeUndefined();
-    expect(await screen.findByText("Already covered — no regen needed.")).toBeInTheDocument();
+    expect(await screen.findByText("This address is in the certificate already. Nothing to do.")).toBeInTheDocument();
   });
 
   it("other errors show the server's detail", async () => {

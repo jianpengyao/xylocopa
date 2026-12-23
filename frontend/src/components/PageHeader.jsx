@@ -57,10 +57,10 @@ function TaskStatsPopover({ taskStats, onClose, containerRef }) {
   const ringColor = wTotal === 0 ? "#9ca3af" : wPct >= 80 ? "var(--chart-good)" : wPct >= 50 ? "var(--chart-mid)" : "var(--chart-bad)";
 
   const rows = [
-    { label: "Completed", count: wCompleted, color: "var(--chart-good)" },
-    { label: "Retries",   count: wRetries,   color: "var(--chart-retry)" },
+    { label: "Done", count: wCompleted, color: "var(--chart-good)" },
+    { label: "Redone",    count: wRetries,   color: "var(--chart-retry)" },
     { label: "Failed",    count: wFailed,    color: "var(--chart-bad)" },
-    { label: "Timeout",   count: wTimeout,   color: "var(--chart-timeout)" },
+    { label: "Timed out", count: wTimeout,   color: "var(--chart-timeout)" },
     { label: "Dropped",   count: wCancelled, color: "#9ca3af" },
     { label: "Rejected",  count: wRejected,  color: "var(--chart-rejected)" },
   ].filter(r => r.count > 0);
@@ -83,7 +83,7 @@ function TaskStatsPopover({ taskStats, onClose, containerRef }) {
           </text>
         </svg>
         <div>
-          <div className="text-heading text-sm font-semibold">Weekly Success Rate</div>
+          <div className="text-heading text-sm font-semibold">Weekly success rate</div>
           <div className="text-dim text-xs mt-0.5">{wTotal} tasks{wRetries > 0 ? ` · ${wRetries} retries` : ""}</div>
         </div>
       </div>
@@ -94,7 +94,7 @@ function TaskStatsPopover({ taskStats, onClose, containerRef }) {
       {/* Breakdown rows */}
       <div className="px-4 py-2.5 space-y-1.5">
         {rows.length === 0 ? (
-          <div className="text-dim text-xs py-1">No completed tasks this week</div>
+          <div className="text-dim text-xs py-1">No tasks done this week</div>
         ) : rows.map(r => (
           <div key={r.label} className="flex items-center justify-between text-xs">
             <div className="flex items-center gap-2">
@@ -123,10 +123,10 @@ function TaskStatsPopover({ taskStats, onClose, containerRef }) {
         );
       })()}
 
-      {/* First-attempt success rate */}
+      {/* Done at the first try rate */}
       {wCompleted > 0 && (
         <div className="border-t border-divider px-4 py-2.5 flex items-center justify-between">
-          <div className="text-xs text-dim">First-attempt success</div>
+          <div className="text-xs text-dim">Done at the first try</div>
           <div className="text-xs font-medium tabular-nums" style={{ color: wFirstAttemptPct >= 80 ? "var(--chart-good)" : wFirstAttemptPct >= 50 ? "var(--chart-mid)" : "var(--chart-bad)" }}>
             {wFirstAttempt}/{wCompleted} ({wFirstAttemptPct}%)
           </div>
@@ -168,7 +168,7 @@ function TaskStatsPopover({ taskStats, onClose, containerRef }) {
 
         return (
           <div className="border-t border-divider px-4 py-2.5">
-            <div className="text-faint text-[10px] uppercase tracking-wider font-medium mb-1.5">Daily Success Rate</div>
+            <div className="text-faint text-[10px] uppercase tracking-wider font-medium mb-1.5">Daily success rate</div>
             <svg width={W} height={H + 14} viewBox={`0 0 ${W} ${H + 14}`} className="w-full" style={{ maxWidth: W }}>
               <defs>
                 <linearGradient id="sparkFill" x1="0" y1="0" x2="0" y2="1">
@@ -258,7 +258,7 @@ function ModeToggle({ mode, onModeChange }) {
 }
 
 function WeekView({ week, mode, onModeChange }) {
-  if (!week) return <div className="px-4 py-6 text-center text-dim text-xs animate-pulse">Loading...</div>;
+  if (!week) return <div className="px-4 py-6 text-center text-dim text-xs animate-pulse">Loading…</div>;
   const days = week.days || [];
   const weekProjects = week.projects || [];
   const weekTotal = week.total_seconds || 0;
@@ -275,7 +275,7 @@ function WeekView({ week, mode, onModeChange }) {
   const isDay = mode === "day";
   const projects = isDay ? todayProjects : weekProjects;
   const total = isDay ? todayTotal : weekTotal;
-  const title = isDay ? "Today" : "This Week";
+  const title = isDay ? "Today" : "This week";
 
   const accent = "var(--chart-line)";
 
@@ -336,7 +336,7 @@ function WeekView({ week, mode, onModeChange }) {
       {/* Per-project ranking */}
       {projects.length > 0 && (
         <div className="border-t border-divider px-4 py-2.5">
-          <div className="text-faint text-[10px] uppercase tracking-wider font-medium mb-1.5">By Project</div>
+          <div className="text-faint text-[10px] uppercase tracking-wider font-medium mb-1.5">By project</div>
           <ProjectList projects={projects} totalSecs={Math.max(1, projects[0].seconds)} />
         </div>
       )}
@@ -453,27 +453,27 @@ export default function PageHeader({ title, theme, onToggleTheme, actions, selec
     chipCls = "bg-gray-500/15 text-gray-400";
     dotColor = "bg-gray-400";
     chipLabel = "...";
-    chipTitle = "Checking system health...";
+    chipTitle = "Checking…";
   } else if (!isHealthy) {
     chipCls = "bg-red-500/15 text-red-400";
     dotColor = "bg-danger";
-    chipLabel = "Error";
-    chipTitle = "System issue detected";
+    chipLabel = "Problem";
+    chipTitle = "Something is wrong. Tap to see what.";
   } else if (memHigh) {
     chipCls = "bg-red-500/15 text-red-400";
     dotColor = "bg-danger";
     chipLabel = `Mem ${memLabel}`;
-    chipTitle = `High memory: orchestrator using ${memLabel} (steady state ~200 MB). Likely leak — check logs.`;
+    chipTitle = `Uses ${memLabel} of memory. About 200 MB is normal. A restart helps.`;
   } else if (memWarn) {
     chipCls = "bg-amber-500/15 text-amber-500";
     dotColor = "bg-amber-500";
     chipLabel = `Mem ${memLabel}`;
-    chipTitle = `Elevated memory: orchestrator using ${memLabel} (steady state ~200 MB).`;
+    chipTitle = `Uses ${memLabel} of memory. About 200 MB is normal.`;
   } else {
     chipCls = "ok-tint-15 text-ok";
     dotColor = "bg-ok";
     chipLabel = "OK";
-    chipTitle = "System healthy";
+    chipTitle = "All good";
   }
   const chipPulse = (!isHealthy && health !== null) || memHigh;
 
@@ -562,7 +562,7 @@ export default function PageHeader({ title, theme, onToggleTheme, actions, selec
           title={`Restart ${APP_NAME}`}
           disabled={restarting}
           onClick={async () => {
-            if (!confirm(`Restart ${APP_NAME} server?`)) return;
+            if (!confirm(`Restart ${APP_NAME}?`)) return;
             setRestarting(true);
             if (pollRef.current) clearInterval(pollRef.current);
             if (abortRef.current) abortRef.current.abort();
@@ -583,7 +583,7 @@ export default function PageHeader({ title, theme, onToggleTheme, actions, selec
                   clearInterval(pollRef.current);
                   pollRef.current = null;
                   setRestarting(false);
-                  alert("Server did not restart after 60s. Check logs.");
+                  alert("It hasn't come back after a minute. Look into logs/server.log.");
                   return;
                 }
                 try {

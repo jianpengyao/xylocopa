@@ -141,7 +141,7 @@ describe("the project itself", () => {
     await open();
     await rename("New");
     await tap(button("Rename"));
-    expect(screen.getByText("Rename failed: Stop its agents first")).toBeInTheDocument();
+    expect(screen.getByText("Couldn't rename: Stop its agents first")).toBeInTheDocument();
     expect(where()).toBe("/projects/demo");
     expect(heading()).toHaveTextContent("demo");
   });
@@ -150,7 +150,7 @@ describe("the project itself", () => {
     const icon = () => button("Change project icon").querySelector("[title]")?.title;
     const choose = async () => {
       await tap(button("Change project icon"));
-      await type([...document.querySelectorAll("input[placeholder='Search...']")].at(-1), "rocket"); // the lists have one, too
+      await type([...document.querySelectorAll("input[placeholder='Search…']")].at(-1), "rocket"); // the lists have one, too
       await tap(button(ROCKET));
     };
     setFolder("demo", { emoji: null });
@@ -172,8 +172,8 @@ describe("the project itself", () => {
   it("shows at once that it is archived or active again", async () => {
     await open();
     await tap(button("Archive"));
-    expect(badge()).toBe("Inactive");
-    await tap(visibleButtons("Activate")[0]);
+    expect(badge()).toBe("Archived");
+    await tap(visibleButtons("Unarchive")[0]);
     expect(badge()).toBe("Active");
     expect(button("Archive")).toBeInTheDocument();
   });
@@ -195,7 +195,7 @@ describe("the project itself", () => {
     await open();
     await tap(button("Delete"));
     await tap(lastButton("Delete"));
-    expect(screen.getByText("Delete failed: 1 agent is running")).toBeInTheDocument();
+    expect(screen.getByText("Couldn't delete: 1 agent is running")).toBeInTheDocument();
     expect(where()).toBe("/projects/demo");
   });
 });
@@ -222,12 +222,12 @@ describe("the update of CLAUDE.md", () => {
     server.routes["GET /api/projects/:name/refresh-claudemd/status"] = () => status;
     server.routes["POST /api/projects/:name/refresh-claudemd"] = () => { status = { status: "running" }; };
     await open();
-    await tap(button("Refresh CLAUDE.md"));
+    await tap(button("Update"));
     await settle(2000);
-    expect(button("Analyzing...")).toBeDisabled();
+    expect(button("Analyzing…")).toBeDisabled();
     status = { status: "complete", data: {} };
     await settle(2000);
-    expect(button(/Review Updates/)).toBeEnabled();
+    expect(button(/See changes/)).toBeEnabled();
   });
 
   it("keeps the edited text open if it can't be applied", async () => {
@@ -236,8 +236,8 @@ describe("the update of CLAUDE.md", () => {
     };
     server.routes["POST /api/projects/:name/apply-claudemd"] = () => { throw new Refused(409, "CLAUDE.md has changed"); };
     await open();
-    await tap(button(/Review Updates/));
-    await tap(button(/Apply Selected/));
+    await tap(button(/See changes/));
+    await tap(button(/Apply selected/));
     await type(screen.getByRole("textbox", { name: "" }), "my own words");
     await tap(button("Apply"));
     expect(screen.getByText(/Apply failed: CLAUDE.md has changed/)).toBeInTheDocument();
@@ -248,9 +248,9 @@ describe("the update of CLAUDE.md", () => {
     server.routes["POST /api/projects/:name/refresh-claudemd"] = { status: "running" };
     server.routes["GET /api/projects/:name/refresh-claudemd/status"] = { status: "error", message: "No credit left" };
     await open();
-    await tap(button("Refresh CLAUDE.md"));
+    await tap(button("Update"));
     await settle(2000);
     expect(screen.getByText("No credit left")).toBeInTheDocument();
-    expect(button("Refresh CLAUDE.md")).toBeEnabled();
+    expect(button("Update")).toBeEnabled();
   });
 });

@@ -151,7 +151,7 @@ function PaneShell({ theme, onToggleTheme, onPathChange, navigateRef }) {
   return (
     <div className="relative h-full bg-page text-heading overflow-hidden">
       <main className="h-full overflow-hidden">
-        <Suspense fallback={<div className="flex items-center justify-center h-full text-dim text-sm animate-pulse">Loading...</div>}>
+        <Suspense fallback={<div className="flex items-center justify-center h-full text-dim text-sm animate-pulse">Loading…</div>}>
           <Routes location={bgLocation || location}>
             <Route path="/" element={<Navigate to="/agents" replace />} />
             <Route path="/projects" element={<ProjectsPage {...themeProps} />} />

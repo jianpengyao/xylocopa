@@ -153,7 +153,7 @@ export default function FileShareSheet({ url, filename, onClose }) {
         else setPhase("ready");
       } catch (err) {
         if (ctl.signal.aborted) return;
-        setError(err?.message || "Could not load the file.");
+        setError(err?.message || "Couldn't load the file.");
         setPhase("error");
       }
     })();

@@ -143,7 +143,7 @@ export default function ProjectFileModal({ project, filename, onClose }) {
                   disabled={saving || !hasChanges}
                   className="px-3 py-1.5 text-xs font-medium rounded-lg accent-tint-15 text-accent hover:accent-tint-25 transition-colors disabled:opacity-40"
                 >
-                  {saving ? "Saving..." : "Save"}
+                  {saving ? "Saving…" : "Save"}
                 </button>
               </>
             ) : (
@@ -162,7 +162,7 @@ export default function ProjectFileModal({ project, filename, onClose }) {
       {/* Body */}
       <div className="flex-1 overflow-y-auto">
         {loading ? (
-          <div className="flex items-center justify-center h-40 text-label text-sm">Loading...</div>
+          <div className="flex items-center justify-center h-40 text-label text-sm">Loading…</div>
         ) : error ? (
           <div className="p-4 text-red-400 text-sm">{error}</div>
         ) : (<>
@@ -199,7 +199,7 @@ export default function ProjectFileModal({ project, filename, onClose }) {
               disabled={saving}
               className="px-4 py-2 text-sm font-medium rounded-lg accent-tint-15 text-accent hover:accent-tint-25 transition-colors disabled:opacity-40"
             >
-              {saving ? "Generating..." : `Generate ${filename}`}
+              {saving ? "Generating…" : `Generate ${filename}`}
             </button>
           </div>
         ) : editing ? (

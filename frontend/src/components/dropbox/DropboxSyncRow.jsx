@@ -11,7 +11,7 @@ import DropboxLinkModal from "./DropboxLinkModal";
 import DropboxFolderPicker from "./DropboxFolderPicker";
 
 /**
- * Settings row for Dropbox Sync on ProjectDetailPage.
+ * Settings row for Dropbox sync on ProjectDetailPage.
  * Polls per-project dropbox status, shows toggle + inline controls.
  */
 export default function DropboxSyncRow({ project, onProjectChange }) {
@@ -63,7 +63,7 @@ export default function DropboxSyncRow({ project, onProjectChange }) {
     returnHandled.current = true;
 
     // Capture message before stripping
-    const dbxMessage = params.get("dropbox_message") || "Dropbox authorization failed";
+    const dbxMessage = params.get("dropbox_message") || "Couldn't connect to Dropbox";
 
     // Strip dropbox params from URL
     params.delete("dropbox");
@@ -132,7 +132,7 @@ export default function DropboxSyncRow({ project, onProjectChange }) {
         onProjectChange(updated);
         await fetchStatus();
       } catch (err) {
-        setError(err.message || "Failed to disable sync");
+        setError(err.message || "Couldn't turn off sync");
       } finally {
         setOverride(null);
         setBusy(false);
@@ -186,17 +186,17 @@ export default function DropboxSyncRow({ project, onProjectChange }) {
 
   // Build subtitle
   const subtitle = (() => {
-    if (!status) return "Loading...";
+    if (!status) return "Loading…";
 
     // Syncing progress
     if (isOn && status.current) {
       const done = status.current.files_done || 0;
       const total = status.current.files_total || 0;
-      return `Syncing... ${done}/${total} files`;
+      return `Syncing… ${done}/${total} files`;
     }
 
-    if (!status.linked) return "Off — back up this project to Dropbox";
-    if (!isOn) return `Off — linked as ${status.account_email || "unknown"}`;
+    if (!status.linked) return "Off. Back up this project to Dropbox.";
+    if (!isOn) return `Off. Linked as ${status.account_email || "unknown"}`;
 
     // On: build stats line
     const parts = [];
@@ -244,7 +244,7 @@ export default function DropboxSyncRow({ project, onProjectChange }) {
       <div className="space-y-2">
         <div className="flex items-center justify-between gap-3">
           <div className="min-w-0">
-            <p className="text-sm text-body">Dropbox Sync</p>
+            <p className="text-sm text-body">Dropbox sync</p>
             <p className="text-xs text-dim">{subtitle}</p>
           </div>
           <button
@@ -287,7 +287,7 @@ export default function DropboxSyncRow({ project, onProjectChange }) {
               onClick={handleOpenFolders}
               className="shrink-0 px-3 py-1 rounded-full text-xs font-medium transition-colors accent-tint-15 text-accent hover:accent-tint-25"
             >
-              Folders...
+              Folders…
             </button>
             <button
               type="button"
@@ -295,7 +295,7 @@ export default function DropboxSyncRow({ project, onProjectChange }) {
               onClick={handleSyncNow}
               className="shrink-0 px-3 py-1 rounded-full text-xs font-medium transition-colors accent-tint-15 text-accent hover:accent-tint-25 disabled:opacity-50 disabled:cursor-not-allowed"
             >
-              {isPaused ? "Paused" : syncBusy || isRunning ? "Syncing..." : "Sync now"}
+              {isPaused ? "Paused" : syncBusy || isRunning ? "Syncing…" : "Sync now"}
             </button>
           </div>
         )}
