@@ -18,6 +18,7 @@ import difflib
 import functools
 import glob
 import importlib.util
+import itertools
 import os
 import stat
 import subprocess
@@ -275,7 +276,8 @@ def review(command: str, changes: list) -> dict:
     "note" or "size" and "changed"}], "more"}].
     show_command: whether they don't tell everything, because it does more or
     finds its targets when it runs."""
-    shown = [change for change in changes if change.kind != "run" or change.reason]
+    shown = list(dict.fromkeys(
+        found for change in changes if change.kind != "run" or change.reason for found in _behind_links(change)))
     found = _measure([change for change in shown if change.kind == "delete"])
     reasons = dict.fromkeys(change.reason for change in shown)
     groups = [_group(reason, [change for change in shown if change.reason == reason], found) for reason in reasons]
@@ -296,7 +298,7 @@ def review(command: str, changes: list) -> dict:
     return {
         "header": "Needs your OK" if others else "Delete", "title": title, "summary": summary, "groups": groups,
         "command": _cut(command, _MAX_COMMAND),
-        "show_command": len(changes) > len(found) or any(map(_found_later, found)),
+        "show_command": any(change.kind != "delete" or _found_later(change) for change in changes),
     }
 
 
@@ -342,9 +344,22 @@ def _deletes(changes: list) -> set:
 def still_there(changes: list, since: float) -> list:
     """After a command that the user allowed at `since`: which of its deletes on
     this machine left something."""
-    paths = [change.path for change in changes if change.kind == "delete" and not change.host]
-    return [_short(path) for path in paths
-            if _any_older([path] if os.path.lexists(path) else glob.glob(path), since)][:_MAX_TARGETS]
+    left = [_place(change) for change in changes
+            if change.kind == "delete" and not change.host and _any_older(_left_by(change), since)]
+    return list(dict.fromkeys(left))[:_MAX_TARGETS]
+
+
+def _left_by(change) -> list:
+    """What is there now where the delete was. `rm -r link/` leaves the link and the
+    folder behind it, so there it is what is in the folder."""
+    paths = []
+    for path in _hits(change):
+        if _is_link(path):
+            with contextlib.suppress(OSError):
+                paths += [entry.path for entry in itertools.islice(os.scandir(path), _MAX_TARGETS)]
+        else:
+            paths.append(path)
+    return paths
 
 
 def _any_older(paths: list, since: float) -> bool:
@@ -372,7 +387,7 @@ def _name_in(path: str) -> str:
 
 
 def _place(change) -> str:
-    return f"{change.host}:{change.path}" if change.host else _short(change.path)
+    return f"{change.host}:{change.path}" if change.host else _short(change.path.rstrip("/") or "/")
 
 
 def _common_folder(places: list) -> str:
@@ -408,14 +423,36 @@ def _found_later(change) -> bool:
     return "$?" in change.path or "{}" in change.path
 
 
+def _hits(change) -> list:
+    """What a delete finds on this machine. A pattern that finds nothing stands for itself."""
+    return glob.glob(change.pattern or change.path) or [path for path in [change.path] if os.path.lexists(path)]
+
+
+def _is_link(path: str) -> bool:
+    """Whether this path with a slash at the end leads behind a link."""
+    return path.endswith("/") and os.path.islink(path.rstrip("/"))
+
+
+def _behind_links(change) -> list:
+    """The deletes to list for one. `rm -r x*/` empties the folders behind the links
+    that x* finds, so these are listed, and the pattern only if it finds others."""
+    if change.kind != "delete" or change.host or _found_later(change):
+        return [change]
+    change, paths = change._replace(pattern=change.pattern or change.path), _hits(change)
+    folders = [os.path.realpath(path) for path in paths if _is_link(path)]
+    others = [change] if len(folders) < len(paths) or not paths else []
+    return others + [change._replace(path=folder, pattern=glob.escape(folder)) for folder in folders]
+
+
 def _find(change, deadline: float) -> _Found:
     if change.host:
         return _Found("on another machine, contents not checked", known=False)
     if _found_later(change):
         return _Found("depends on what the command finds when it runs", known=False)
-    paths = [change.path] if os.path.lexists(change.path) else glob.glob(change.path)
+    paths = _hits(change)
     if not paths:
         return _Found("doesn't exist")
+    paths = [path for path in paths if not _is_link(path)]  # what is behind these is listed, too
     if all(os.path.islink(path) for path in paths):
         return _Found("only a link, what it points to stays")
     return _count(paths, deadline)

@@ -606,6 +606,60 @@ def test_review_of_a_link(world):
     assert (target["path"], target["size"]) == (f"{world.path}/runs/a", "1 file, 1.5 KB")
 
 
+def listed(shown):
+    return [(t["path"], t.get("size") or t["note"]) for group in shown["groups"] for t in group["targets"]]
+
+
+def test_review_of_links_that_a_glob_finds(world):
+    """`rm -r x*/` empties the folders behind the links, so these are what the card names."""
+    runs, other = world.path / "runs", world.path / "other"
+    (other / "x").write_text("x" * 1500)
+    (runs / "old_1").symlink_to(other)
+    shown = review(world, bash(f"rm -rf {runs}/old_*/"))
+    assert (shown["title"], shown["summary"]) == (f"Delete other in {world.path}?", f"Delete other in {world.path} (1 file, 1.5 KB)?")
+    assert listed(shown) == [(str(other), "1 file, 1.5 KB")]
+    assert listed(review(world, bash(f"rm -rf {runs}/old_*"))) == [(f"{runs}/old_*", "only a link, what it points to stays")]
+    # together with a real folder, and each only once
+    (runs / "old_2").mkdir()
+    (runs / "old_2/x").write_text("x" * 100)
+    (runs / "old_3").symlink_to(other)
+    shown = review(world, bash(f"rm -rf {runs}/old_*/ {runs}/old_1/ {other}; make"))
+    assert shown["title"] == f"Delete 2 items in {world.path} (2 files, 1.6 KB)?"
+    assert [(path.rpartition("/")[2], size) for path, size in listed(shown)] == [("old_*", "1 file, 100 B"), ("other", "1 file, 1.5 KB")]
+    assert shown["show_command"]
+
+
+@pytest.mark.parametrize("target", ["link/", "lin*/", "link*/"])
+def test_an_emptied_link_leaves_nothing(world, target):
+    """The link and the folder behind it stay, as they should."""
+    runs, other = world.path / "runs", world.path / "other"
+    (runs / "link").symlink_to(other)
+    (other / "x").write_text("")
+    changes = []
+    assert not outside_changes._rules().problem_with(*bash(f"rm -rf {runs}/{target}"), str(world.path), changes)
+    assert len(outside_changes.still_there(changes, time.time() + 1)) == 1
+    (other / "x").unlink()
+    assert outside_changes.still_there(changes, time.time() + 1) == []
+
+
+def test_review_of_names_with_brackets(world):
+    """Quoted, they aren't a pattern."""
+    runs = world.path / "runs"
+    for folder, size in (("run[1]", 1500), ("run1", 100)):
+        (runs / folder).mkdir()
+        (runs / folder / "ckpt_1").write_text("x" * size)
+    for command, size in ((f"rm -rf '{runs}/run[1]'/ckpt_*", "1.5 KB"), (f"rm -rf '{runs}/run[1]'", "1.5 KB"),
+                          (f"rm -rf {runs}/run[1]/ckpt_*", "100 B"), (f"rm -rf {runs}/run[1]", "100 B")):
+        changes = []
+        assert not outside_changes._rules().problem_with(*bash(command), str(world.path), changes)
+        shown = outside_changes.review(command, changes)
+        assert [found[1] for found in listed(shown)] == [f"1 file, {size}"], command
+        assert outside_changes.still_there(changes, time.time() + 1) == [listed(shown)[0][0]]
+        assert "run[1]" in shown["title"]
+    shutil.rmtree(runs / "run1")
+    assert listed(review(world, bash(f"rm -rf {runs}/run[1]"))) == [(f"{runs}/run[1]", "1 file, 1.5 KB")]  # as in the shell
+
+
 def test_command_is_shown_if_the_list_does_not_tell_everything(world):
     delete = f"rm -rfv {world.path}/runs/a"
     assert not review(world, bash(f"{delete} | tail -1 && find {world.path}/runs -type f | sort && du -sh ."))["show_command"]

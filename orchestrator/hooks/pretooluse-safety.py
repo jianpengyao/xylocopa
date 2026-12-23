@@ -132,7 +132,9 @@ class Blocked(Exception):
 #            it, so it may contain a glob, "$?" (a variable) or "{}" (what find
 #            finds). For a git operation the directory it runs in.
 #   reason   the agent's, from `# ask user:`
-Change = namedtuple("Change", "kind path host reason", defaults=("", "", ""))
+#   pattern  what `glob` finds a delete on this machine with, if not with `path`:
+#            that has a literal [, or it is the folder behind a link
+Change = namedtuple("Change", "kind path host reason pattern", defaults=("", "", "", ""))
 # A delete that needs the user's consent if it hits something that isn't the
 # agent's own work. `places`: what may be deleted, as absolute paths with the
 # markers of shell_parse; `problem`: what to say then; `hits`: in the project,
@@ -221,10 +223,11 @@ class WorkArea:
         target_repo, top = _git_repo(os.path.dirname(real))
         return top if repo and target_repo == repo else None
 
-    def delete_problem(self, target: str, whole_dir: bool, written: str, reason: str | None = None) -> str | None:
+    def delete_problem(self, target: str, whole_dir: bool, written: str, reason: str | None = None,
+                       pattern: str = "") -> str | None:
         """Why `target` (absolute) may not be deleted, or None.
         whole_dir: follow a symlink at the end (`link/`, `link/*`).
-        written: the target as the user should see it.
+        written, pattern: the target as the user should see it, and as `glob` finds it.
         reason: the agent's. With one, the user decides about all but the first few."""
         name = os.path.basename(target)
         if whole_dir or name in ("", ".", ".."):
@@ -250,7 +253,7 @@ class WorkArea:
             return f"that is a whole directory from Xylocopa's settings, not something in it. {ASK_USER}"
         listed = self._ask_dir(real, top)
         if reason:
-            self.ask("delete", written, "", reason)
+            self.ask("delete", written, "", reason, pattern)
             return None
         if listed:
             return HOW_TO_ASK
@@ -554,10 +557,14 @@ class CommandCheck:
             whole = path.endswith("/")
         path = _normal(path, scope.remote)
         written = _normal(os.path.join(directory or "/", shown), scope.remote)
-        if target.endswith("/") and not scope.remote and os.path.islink(written):
-            written = os.path.realpath(written)  # `rm -r link/` empties the folder behind the link
+        pattern = ""
+        if not scope.remote and UNKNOWN not in target and unquoted("{") not in target:  # {1..9}: `glob` can't
+            pattern = _pattern(_normal(os.path.join(directory or "/", target)))
+        if target.endswith("/") and not scope.remote and (glob or os.path.islink(written)):
+            # `rm -r link/` empties the folder behind the link
+            written, pattern = written + "/" if glob else os.path.realpath(written), pattern and pattern + "/"
         problem = (self.area.remote_delete_problem(scope.remote, path, written, scope.reason) if scope.remote
-                   else self.area.delete_problem(path, whole, written, scope.reason))
+                   else self.area.delete_problem(path, whole, written, scope.reason, pattern if pattern != written else ""))
         if not problem:
             return
         if HOW_TO_ASK not in problem and only_files:
@@ -876,6 +883,7 @@ def ask_user(data: dict, changes: list) -> str:
     import socket
     from urllib.parse import urlsplit
 
+    changes = [change if change.pattern else change[:-1] for change in changes]
     url, body = urlsplit(sys.argv[2]), json.dumps({**data, "changes": changes})
     headers = {
         "Content-Type": "application/json",
