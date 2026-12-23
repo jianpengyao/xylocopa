@@ -1222,7 +1222,7 @@ def project_create(
         f"Created project `{name}`.\n"
         f"Path: {path}\n"
         f"Git: {git_url or '(local)'}\n"
-        f"Scaffolded CLAUDE.md and PROGRESS.md if missing."
+        f"CLAUDE.md and PROGRESS.md are set up; look at them if the project had its own."
     )
 
 
@@ -1261,9 +1261,9 @@ def project_scaffold(name: str) -> str:
 
     parts = []
     if result.get("claude_md"):
-        parts.append("CLAUDE.md created")
+        parts.append("CLAUDE.md written")
     if result.get("progress_md"):
-        parts.append("PROGRESS.md created")
+        parts.append("PROGRESS.md written")
     if not parts:
         parts.append("no changes (files already present)")
     return f"Project `{name}`: {', '.join(parts)}."
@@ -1308,7 +1308,7 @@ def project_regenerate_claude_md(name: str) -> str:
         return f"Regenerate failed for `{name}`: {e}"
 
     if result.get("claude_md"):
-        return f"Regenerated CLAUDE.md for `{name}` (project-specific rules preserved)."
+        return f"Regenerated CLAUDE.md for `{name}` (kept only the text under Project-Specific Rules)."
     return f"Project `{name}`: no changes (scaffolder reported no update)."
 
 
