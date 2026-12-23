@@ -112,8 +112,8 @@ def renamed_brand(text: str) -> str:
     brand = json.loads(text)
     if brand["slug"] == NEW["slug"]:
         return text
-    last = {key: value for key, value in brand.items() if key not in ("repo", "previous")}
-    new = {**NEW, "repo": brand["repo"], "previous": [last, *brand["previous"]]}
+    last = {key: value for key, value in brand.items() if key not in ("repo", "branch", "previous")}
+    new = {**NEW, "repo": brand["repo"], "branch": "main", "previous": [last, *brand["previous"]]}
     return json.dumps(new, indent=2, ensure_ascii=False) + "\n"
 
 

@@ -1,7 +1,7 @@
 {
   "name": "create-tidier",
   "version": "1.0.0",
-  "description": "One-command installer for Tidier — multi-agent Claude Code dashboard",
+  "description": "Installs Tidier: your Claude Code agents, on your phone",
   "bin": {
     "create-tidier": "./install.js"
   },
@@ -24,6 +24,6 @@
     "url": "https://github.com/jianpengyao/xylocopa.git"
   },
   "engines": {
-    "node": ">=18"
+    "node": ">=22.12"
   }
 }

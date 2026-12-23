@@ -1,4 +1,4 @@
-// Tidier — pm2 process configuration
+// Tidier's processes in pm2
 // Usage:  pm2 start ecosystem.config.cjs
 //         pm2 stop   ecosystem.config.cjs
 //         pm2 logs
@@ -66,6 +66,7 @@ module.exports = {
       interpreter: 'none',
       env: {
         ...dotenv,
+        PORT: port,
         PROJECTS_DIR: dotenv.HOST_PROJECTS_DIR || path.join(require('os').homedir(), `${brand.slug}-projects`),
         DB_PATH: path.join(ROOT, 'data', 'orchestrator.db'),
         LOG_DIR: path.join(ROOT, 'logs'),

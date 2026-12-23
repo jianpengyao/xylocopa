@@ -1,6 +1,6 @@
 #!/usr/bin/env bash
-# Tidier — upgrade to latest version
-# Usage:  ./upgrade.sh
+# Gets the newest version of Tidier and restarts it.
+# Usage:  ./upgrade.sh, or ./tidier update
 
 set -euo pipefail
 
@@ -11,7 +11,7 @@ B='\033[1m'; GREEN='\033[32m'; YELLOW='\033[33m'; R='\033[0m'
 info()  { echo -e "  ${GREEN}+${R} $1"; }
 warn()  { echo -e "  ${YELLOW}!${R} $1"; }
 
-echo -e "\n  ${B}Tidier Upgrade${R}\n"
+echo -e "\n  ${B}Update Tidier${R}\n"
 
 # ── Follow the renamed GitHub account ───────────────────────────────
 # GitHub redirects the old address only until somebody else takes that name.
@@ -22,29 +22,28 @@ if [ "$new_origin" != "$old_origin" ] && git remote set-url origin "$new_origin"
 fi
 
 # ── Pull latest code ────────────────────────────────────────────────
-info "Pulling latest code..."
-git pull --ff-only || { warn "git pull failed — resolve conflicts manually"; exit 1; }
+info "Getting the newest version…"
+git pull --ff-only || { warn "Couldn't update. The lines above say why."; exit 1; }
 
 # ── Update Python dependencies ──────────────────────────────────────
 if [ -f "$SCRIPT_DIR/.venv/bin/pip" ]; then
-    info "Updating Python dependencies..."
+    info "Python packages…"
     "$SCRIPT_DIR/.venv/bin/pip" install -q -r "$SCRIPT_DIR/orchestrator/requirements.txt"
 else
-    warn "No .venv found — skipping Python deps (run ./setup.sh first)"
+    warn "Run ./setup.sh first."; exit 1
 fi
 
 # ── Update frontend dependencies ────────────────────────────────────
 if [ -f "$SCRIPT_DIR/frontend/package.json" ]; then
-    info "Updating frontend dependencies..."
+    info "Packages of the app…"
     (cd "$SCRIPT_DIR/frontend" && npm install --silent)
 fi
 
 # ── Restart services ────────────────────────────────────────────────
 if command -v pm2 >/dev/null 2>&1; then
-    info "Restarting Tidier..."
     "$SCRIPT_DIR/run.sh" restart
 else
-    warn "pm2 not found — start manually with ./run.sh"
+    warn "Start it with ./run.sh."
 fi
 
-echo -e "\n  ${GREEN}${B}Upgrade complete!${R}\n"
+echo -e "\n  ${GREEN}${B}Done.${R}\n"
