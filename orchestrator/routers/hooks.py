@@ -1729,6 +1729,7 @@ async def hook_agent_outside_change(request: Request):
         ]}],
     })
     if decision != "allow":
+        pm.outside.deny(agent_id, changes)
         return {"allow": False, "reason": (
             f"{reason or 'The user said no'}. Nothing was changed. Don't do it in another way; go on without it, or "
             "tell the user why it is needed. If they say what should stay, run the command again without that.")}

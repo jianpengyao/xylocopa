@@ -279,7 +279,9 @@ only deletes some of the same paths (`_Allowed.covers`). A path counts as gone o
 a call that deletes it has succeeded, also if it is made again, as in `rm -rf x &&
 mkdir x`. The agent has to ask again for what may hit something else the next time,
 a `git reset --hard`, a path with a variable in it or a delete in a container, and
-after the user has interrupted it. An agent without Auto always asks.
+after the user has interrupted it. A "Deny" takes back earlier answers for the paths
+on its card, unless that command does more than delete them: the no may be about the
+rest. An agent without Auto always asks.
 
 - Everything but `{"allow": true}` blocks the call: no answer, an error, a
   session that Xylocopa doesn't manage, a hook entry without `--ask`. While

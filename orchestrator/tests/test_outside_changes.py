@@ -321,6 +321,29 @@ async def test_what_an_answer_does_not_cover(world, monkeypatch):
     assert (await ask(world, bash(f"rm -rf {runs}/a", "new session"), "deny"))[0]["allow"] is False
 
 
+@pytest.mark.anyio
+@pytest.mark.parametrize("decision", ["deny", "no answer"])
+async def test_the_latest_answer_counts(world, monkeypatch, decision):
+    """An earlier one no longer holds for the paths on a card that the user has denied."""
+    runs = world.path / "runs"
+    for command in (f"rm -rf {runs}/a {runs}/b", f"rm -rf {runs}/b {runs}/c"):  # the agent checks its lists
+        await before_call(world, bash(command))
+    await ask(world, bash(f"rm -rf {runs}/a {runs}/b"), "allow")
+    await after_call(world, bash(f"rm -rf {runs}/a {runs}/b"), "PostToolUseFailure")
+    if decision == "deny":
+        assert (await ask(world, bash(f"rm -rf {runs}/b {runs}/c"), "deny"))[0]["allow"] is False
+    else:
+        with monkeypatch.context() as patch:
+            patch.setenv("XY_PERMISSION_TIMEOUT", "0")
+            assert (await before_call(world, bash(f"rm -rf {runs}/b {runs}/c")))["allow"] is False
+    assert await before_call(world, bash(f"rm -rf {runs}/a")) == ALLOWED
+    for command in (f"rm -rf {runs}/b", f"rm -rf {runs}/a {runs}/b"):
+        assert (await ask(world, bash(command, call=2), "deny"))[0]["allow"] is False
+    # and a new yes counts more than that no
+    await ask(world, bash(f"rm -rf {runs}/b", call=3), "allow")
+    assert await before_call(world, bash(f"rm -rf {runs}/b", call=4)) == ALLOWED
+
+
 async def press_stop(world, monkeypatch):
     monkeypatch.setattr("agent_dispatcher.verify_tmux_pane", lambda pane: True)
     monkeypatch.setattr("agent_dispatcher.send_tmux_keys", lambda *a, **k: True)

@@ -175,6 +175,12 @@ class Record:
         for allowed in self._allowed.get(agent_id, []):
             allowed.ended |= _deletes(changes)
 
+    def deny(self, agent_id: str, changes: list):
+        """The user has denied this call, which counts more than an earlier answer for
+        the same paths. If it does something else, too, the no may be about that."""
+        if all(change.kind == "delete" and "$?" not in change.path for change in changes):
+            self.end_answers(agent_id, changes)
+
     def take_back(self, agent_id: str):
         """The user has interrupted the agent, so it has to ask again."""
         self._allowed.pop(agent_id, None)
