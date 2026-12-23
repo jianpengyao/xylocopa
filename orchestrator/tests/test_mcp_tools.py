@@ -8,16 +8,21 @@ import sys
 import threading
 from datetime import datetime, timedelta
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
+from unittest.mock import MagicMock
 
 import pytest
 import yaml
 from mcp.server.fastmcp.exceptions import ToolError
+from sqlalchemy.orm import sessionmaker
 
 import mcp_server
+from agent_dispatcher import AgentDispatcher
 from auth import get_jwt_secret
 from display_writer import pre_sent_cancel, pre_sent_create, pre_sent_tombstone
 from dropbox_sync.state import SyncState
 from models import Agent, AgentStatus, Message, Probe, Project, Task, TaskStatus, WebApp
+from tests.background import until
+from worker_manager import WorkerManager
 
 APP, WEB = "aaaa11112222", "bbbb11112222"  # an agent in the project "app", and one in "web"
 PAST = datetime(2026, 1, 1)
@@ -188,6 +193,24 @@ def test_dispatch_never_restarts_what_runs_or_is_done(world, db_session, status,
     db_session.refresh(task)
     assert task.status == after
     assert ("queued for dispatch" in answer) == (status != after)
+
+
+@pytest.mark.anyio
+async def test_a_second_attempt_knows_of_the_first(world, db_session, db_engine, launches, monkeypatch):
+    """Like after a click on Redo: this agent got the bare task, as if nobody had tried it."""
+    session = sessionmaker(bind=db_engine, autoflush=False, expire_on_commit=False)
+    monkeypatch.setattr("agent_dispatcher.SessionLocal", session)
+    monkeypatch.setattr("agent_dispatcher._query_insights_threadsafe", lambda *args: [])
+    task = _task(db_session, status=TaskStatus.TIMEOUT, agent_summary="The cache was not the reason", completed_at=PAST)
+    assert "queued" in await asyncio.to_thread(call, "task_dispatch", task_id=task.id)
+    db_session.refresh(task)
+    assert (task.attempt_number, task.completed_at) == (2, None)
+
+    dispatcher = AgentDispatcher(MagicMock(spec=WorkerManager))
+    monkeypatch.setattr(dispatcher, "_emit", lambda message: message.close())
+    await dispatcher._dispatch_pending_tasks(db_session)
+    await until(lambda: launches.prompts)
+    assert "The cache was not the reason" in launches.prompts[0] and "attempt #2" in launches.prompts[0]
 
 
 @pytest.mark.parametrize("fields, says", [({"project_name": None}, "no project_name"), ({"title": ""}, "no title")])

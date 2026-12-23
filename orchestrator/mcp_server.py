@@ -762,6 +762,7 @@ def task_dispatch(task_id: str) -> str:
     """
     # Lazy imports so read-only callers don't pay the cost
     from models import Task, TaskStatus
+    from task_service import next_attempt
     from task_state_machine import can_transition
 
     with _get_write_session() as db:
@@ -789,7 +790,7 @@ def task_dispatch(task_id: str) -> str:
         rows = (
             db.query(Task)
             .filter(Task.id == task_id, Task.status == current_status)
-            .update({"status": TaskStatus.PENDING}, synchronize_session="fetch")
+            .update({"status": TaskStatus.PENDING, **next_attempt(task)}, synchronize_session="fetch")
         )
         if rows == 0:
             return f"Task {task_id} status changed concurrently; retry."
