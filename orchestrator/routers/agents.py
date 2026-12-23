@@ -905,7 +905,7 @@ async def _launch_tmux_background(
         process_detected = False
         for _ in range(_TUI_STARTUP_TIMEOUT * 5):
             await asyncio.sleep(0.2)
-            pane_map = _build_tmux_claude_map()
+            pane_map = await asyncio.to_thread(_build_tmux_claude_map)
             if pane_id in pane_map and not pane_map[pane_id]["is_orchestrator"]:
                 process_detected = True
                 break
@@ -931,7 +931,7 @@ async def _launch_tmux_background(
         trust_dialog_handled = False
         for _ in range(_TUI_STARTUP_TIMEOUT * 5):
             await asyncio.sleep(0.2)
-            pane_text = capture_tmux_pane(pane_id)
+            pane_text = await asyncio.to_thread(capture_tmux_pane, pane_id)
             if pane_text is None:
                 continue
 

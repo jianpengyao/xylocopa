@@ -3231,7 +3231,7 @@ Here are the day's conversations (with timestamps):
         self._tmux_map_cache = None
 
         # Refresh tmux pane-attached cache for notification suppression
-        self._refresh_pane_attached()
+        await asyncio.to_thread(self._refresh_pane_attached)
 
         # 0pre. Sweep expired defers — clears deferred_to and emits WS so
         # the UI's Deferred section flushes within ≤2s of expiry.
