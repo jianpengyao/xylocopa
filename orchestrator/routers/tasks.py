@@ -287,6 +287,11 @@ async def _launch_task_agent(db: Session, agent: Agent, proj: Project, prompt: s
 
 # ---- Routes ----
 
+def _check_project(db: Session, name: str | None) -> None:
+    if name and not db.get(Project, name):
+        raise HTTPException(400, f"Project not found: {name}")
+
+
 @router.post("/api/v2/tasks", response_model=TaskOut, status_code=201)
 async def create_task_v2(body: TaskCreate, db: Session = Depends(get_db)):
     """Create a new task. Starts as INBOX unless auto_dispatch is set."""
@@ -316,12 +321,8 @@ async def create_task_v2(body: TaskCreate, db: Session = Depends(get_db)):
         and ("\n" in desc_raw or len(desc_raw) > 50)
     )
 
-    initial_status = TaskStatus.INBOX
-    if body.auto_dispatch and body.project_name:
-        proj = db.query(Project).filter(Project.name == body.project_name).first()
-        if not proj:
-            raise HTTPException(400, f"Project not found: {body.project_name}")
-        initial_status = TaskStatus.PENDING
+    _check_project(db, body.project_name)
+    initial_status = TaskStatus.PENDING if body.auto_dispatch and body.project_name else TaskStatus.INBOX
 
     task = build_task(body, status=initial_status, title=title)
     db.add(task)
@@ -664,9 +665,8 @@ async def batch_process_tasks(request: Request, db: Session = Depends(get_db)):
     if task_ids:
         query = query.filter(Task.id.in_(task_ids))
     # Exclude deferred tasks (deferred_to in the future)
-    now = datetime.utcnow()
     query = query.filter(
-        (Task.deferred_to == None) | (Task.deferred_to <= now)  # noqa: E711
+        (Task.deferred_to == None) | (Task.deferred_to <= datetime.now(timezone.utc))  # noqa: E711
     )
     inbox_tasks = query.order_by(Task.sort_order, Task.created_at.desc()).all()
     if not inbox_tasks:
@@ -720,7 +720,7 @@ AVAILABLE PROJECTS:
 {json.dumps(project_list, ensure_ascii=False, indent=2)}
 
 INBOX TASKS:
-{json.dumps(tasks_data, ensure_ascii=False, indent=2)}
+{json.dumps(tasks_data, ensure_ascii=False, indent=2, default=str)}
 
 TOOLS TO USE:
 - `mcp__xylocopa__update_task` — update a task's fields. Pass the task id plus the fields you want to change (title, description, project_name, etc.). Preserve every field shown in the task's `config` object verbatim — the task owner already configured those.
@@ -801,6 +801,7 @@ async def update_task_v2(task_id: str, body: TaskUpdate, db: Session = Depends(g
             TaskStateMachine.transition(task, new_status)
         except (ValueError, InvalidTransitionError) as exc:
             raise HTTPException(409, str(exc))
+    _check_project(db, body.project_name)
     for field in ("title", "project_name", "model", "effort", "priority"):
         val = getattr(body, field, None)
         if val is not None:
