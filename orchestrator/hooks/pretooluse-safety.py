@@ -20,8 +20,9 @@ Work area:
 
 The user is asked as little as possible: only before something gets lost that
 isn't the agent's own work. That is
-  - a delete in XY_SAFETY_ASK_DIRS or outside the work area, unless the agent
-    made all of it in this session (CommandCheck.check_unsure)
+  - a delete in XY_SAFETY_ASK_DIRS or outside the work area, and one of more
+    than 10 GB in the project, unless the agent made all of it in this session
+    (CommandCheck.check_unsure)
   - `git reset --hard` and the like if it discards uncommitted changes or
     commits, `git clean -f`, `DROP TABLE`
 Such a command is blocked, and the agent is told to put a comment `# ask user:
@@ -47,6 +48,7 @@ import json
 import os
 import re
 import shlex
+import stat
 import subprocess
 import sys
 import time
@@ -83,6 +85,9 @@ and runs if they agree"""
 HOW_TO_CONFIRM = """If it is really needed, run it again below a comment that tells the user, in their language, why:
 # ask user: <reason>
 They get a card, and it runs if they agree."""
+LARGE = 10 * 10**9  # bytes that one command may delete in the project, whoever made them
+IF_LARGE = f"""with this, the command deletes more than 10 GB of the project, or it can't be told. Where a path has a \
+variable, everything counts that it could stand for. {HOW_TO_ASK}"""
 # Has to end before the timeout of the hook entry (routers/agents.py), a day:
 # Claude Code runs the call when a hook times out.
 WAIT_SECONDS = 86_400 - 600
@@ -128,10 +133,11 @@ class Blocked(Exception):
 #            finds). For a git operation the directory it runs in.
 #   reason   the agent's, from `# ask user:`
 Change = namedtuple("Change", "kind path host reason", defaults=("", "", ""))
-# A delete outside the work area. `places`: what may be deleted, as absolute
-# paths with the markers of shell_parse; `problem`: what to say if it isn't the
-# agent's own work.
-Unsure = namedtuple("Unsure", "host places problem")
+# A delete that needs the user's consent if it hits something that isn't the
+# agent's own work. `places`: what may be deleted, as absolute paths with the
+# markers of shell_parse; `problem`: what to say then; `hits`: in the project,
+# where only large ones matter, the files and folders that are there now.
+Unsure = namedtuple("Unsure", "host places problem hits", defaults=(None,))
 
 
 def _inside(path: str, root: str) -> bool:
@@ -248,8 +254,10 @@ class WorkArea:
             return None
         if listed:
             return HOW_TO_ASK
-        if top or any(_inside(real, t) for t in self.temp) or any(_two_levels_below(real, d) for d in self.allowed):
+        if any(_inside(real, t) for t in self.temp) or any(_two_levels_below(real, d) for d in self.allowed):
             return None
+        if top:
+            return IF_LARGE
         for root in self.allowed:
             if _inside(real, root):
                 return f"without asking, only folders at least two levels below {root} may be removed. {HOW_TO_ASK}"
@@ -340,6 +348,7 @@ class CommandCheck:
         self.programs: set = set()  # that run, without the wrappers of commands checked here
         self.reasons: dict = {}  # those given in the command, in its order
         self.moves: list = []  # what `mv` did so far: (host, targets, sources)
+        self.finds: dict = {}  # "ROOT/{}" -> a `find` command that lists what the one in the script deletes there
         self.unsure: list = []
         self.hosts: dict = {}  # other machines it reaches: name -> ssh and its arguments up to the host
 
@@ -431,20 +440,32 @@ class CommandCheck:
             return ""
 
     def check_unsure(self):
-        """An agent may delete what it made itself. That is the case if the thing,
-        or a folder around it, has nothing in it that is older than its first
-        mention in the session: what an agent finds, by `ls` or in a message, was
-        there before that. What doesn't exist is fine, too.
+        """An agent may delete what it made itself, and in the project also what
+        others made, if one command doesn't delete more than LARGE of that."""
+        elsewhere = [delete for delete in self.unsure if delete.hits is None]
+        in_project = [delete for delete in self.unsure if delete.hits is not None]
+        blocked = next(self._not_own(elsewhere), None)
+        if not blocked and _large(in_project):
+            others = list(self._not_own(in_project))
+            blocked = others[0] if others == in_project or _large(others) else None
+        if blocked:
+            raise Blocked(blocked.problem)
+
+    def _not_own(self, unsure: list):
+        """Those of these deletes that hit something which the agent didn't make
+        itself. It did if the thing, or a folder around it, has nothing in it that
+        is older than its first mention in the session: what an agent finds, by
+        `ls` or in a message, was there before that. What doesn't exist is fine, too.
 
         Older means last changed: not every file system tells when a file was
         made, and `chmod -R` renews the ctime of old ones. If it does tell, the
         thing itself must have been made since then, too. Edit replaces files, so
         a folder with one edited file has nothing old in it."""
-        around = {(unsure.host, place): self.area.folders_around(place.rstrip("/"), unsure.host)
-                  for unsure in self.unsure for place in unsure.places}
+        around = {(delete.host, place): self.area.folders_around(place.rstrip("/"), delete.host)
+                  for delete in unsure for place in delete.places}
         mentioned = self.area.first_mentioned({folder for folders in around.values() for folder in folders}) if around else {}
-        for host in {unsure.host for unsure in self.unsure}:
-            deletes = [unsure for unsure in self.unsure if unsure.host == host]
+        for host in {delete.host for delete in unsure}:
+            deletes = [delete for delete in unsure if delete.host == host]
             script = ['there() { [ -e "$1" ] || [ -L "$1" ]; }',
                       'link() { for path; do [ ! -L "$path" ] || return 0; done; return 1; }',
                       'new() { from=$1 since=$2; shift 2; [ -z "$(stat -c %W "$@" 2>/dev/null | '
@@ -464,7 +485,7 @@ class CommandCheck:
             seen = self._look("\n".join([*script, "echo end"]), host).splitlines()
             for index, delete in enumerate(deletes):
                 if f"old {index}" in seen or "end" not in seen:
-                    raise Blocked(delete.problem)
+                    yield delete
 
     def _loses_work(self, checkouts: list, host: str, target: str = "HEAD") -> bool:
         """Whether one of these repositories may have uncommitted changes, or
@@ -503,7 +524,7 @@ class CommandCheck:
 
     def _delete(self, verb: str, target: str, directory: str | None, scope: Scope, only_files: bool = False):
         """only_files: a plain `rm`, which can't remove a folder. In the project
-        it is always fine (.git/index.lock), elsewhere it depends on the age."""
+        only the size matters then (.git/index.lock is fine), elsewhere the age."""
         shown = show(target)
         # An unknown part may turn out empty: judge what would be deleted then.
         path = target.replace(UNKNOWN, "")
@@ -540,9 +561,7 @@ class CommandCheck:
         if not problem:
             return
         if HOW_TO_ASK not in problem and only_files:
-            if _inside(os.path.realpath(written), self.area.root):
-                return
-            problem = HOW_TO_ASK
+            problem = IF_LARGE if _inside(os.path.realpath(written), self.area.root) else HOW_TO_ASK
         message = f"{verb} {shown}{'' if os.path.isabs(target) else f' (in {directory})'}: {problem}."
         if HOW_TO_ASK not in problem:
             unset = " and ".join(f"${name}" for name, values in scope.variables.items() if "" in values[1:])
@@ -556,11 +575,26 @@ class CommandCheck:
                       for p in dict.fromkeys([full, full.replace(UNKNOWN, "")])]
             if by_find:  # the root of `find` and what it finds in there
                 places += [place + "/" for place in places]
+        moved = len(places)
         for place in places:  # mv data old; rm -rf old
             for host, moved_to, sources in self.moves:
                 if host == scope.remote and any(_may_overlap(place, to) for to in moved_to):
                     places += [source for source in sources if source not in places]
-        self.unsure.append(Unsure(scope.remote, places, message))
+        hits = self._hits(target, directory, verb.startswith("rm -r"), places[moved:]) if problem == IF_LARGE else None
+        self.unsure.append(Unsure(scope.remote, places, message, hits))
+
+    def _hits(self, target: str, directory: str | None, trees: bool, moved: list) -> list:
+        """The files and folders on this machine that a delete hits. `trees`: folders
+        go with what is in them. `moved`: what `mv` puts there before."""
+        base, (root, by_find, _) = directory or "/", target.partition("/{}")
+        search = self.finds.get(root + by_find)
+        *found, end = self._look(f"cd {shlex.quote(base)} && {search}; echo end", "").split("\0") if search else [""]
+        if end.strip() != "end":  # all that `find` could find
+            found, trees = glob.glob(_pattern(os.path.join(base, root))), trees or bool(by_find)
+        found = [os.path.join(base, path) for path in found]
+        if not trees:
+            found = [path for path in found if os.path.islink(path) or not os.path.isdir(path)]
+        return found + [path for source in moved if source != "/" for path in glob.glob(_pattern(source))]
 
     def _mv(self, command):
         words = command.texts(1)
@@ -576,17 +610,26 @@ class CommandCheck:
         """`find ROOT... -exec COMMAND {} +` and `-delete` work on things below its roots."""
         words = command.texts(1)
         first = next((i for i, w in enumerate(words) if w[0] in "-(!" and w not in ("-H", "-L", "-P")), len(words))
-        roots = [w for w in words[:first] if w[0] != "-"]
+        links, roots = ([w for w in words[:first] if (w[0] == "-") is option] for option in (True, False))
         deletes, runs, rest = False, [], iter(words[first:])
+        listing, known = [], True  # the same expression, but it does nothing with what it finds
         for word in rest:
             if word in ("-exec", "-execdir", "-ok", "-okdir"):
                 runs.append(list(itertools.takewhile(lambda w: w not in (";", "+"), rest)))
+                listing.append("-print0")
+                if any(re.match(r"-[a-zA-Z]*[rR]|--recursive", w) for w in runs[-1]):
+                    listing.append("-prune")  # what is in a folder that `rm -r` removes isn't listed again
             elif word in FIND_ACTIONS:
                 deletes |= word == "-delete"
+                listing.append("-print0" if word == "-delete" else "-true")
                 for _ in range(FIND_ACTIONS[word]):
                     next(rest, None)
+            else:
+                known &= UNKNOWN not in word
+                listing.append(shlex.quote(show(word)))
         for root in roots or ["."]:
             found = os.path.join(root, "{}")
+            self.finds[found] = " ".join(["find", *links, _for_shell(root), *listing]) if known else ""
             if deletes:
                 for directory in command.scope.directories:
                     self._delete("find -delete", found, directory, command.scope)
@@ -727,22 +770,42 @@ def _normal(path: str, remote: str = "") -> str:
     return place
 
 
+def _large(deletes: list) -> bool:
+    """Whether these hit more than LARGE, or too many files to add up in time."""
+    end, size = time.monotonic() + LOOK_SECONDS, 0
+    paths = list(dict.fromkeys(path for delete in deletes for path in delete.hits))
+    while paths:
+        path = paths.pop()
+        with contextlib.suppress(OSError):
+            status = os.lstat(path)
+            if stat.S_ISDIR(status.st_mode):
+                paths += [entry.path for entry in os.scandir(path)]
+            else:
+                size += status.st_size
+        if size > LARGE or time.monotonic() > end:
+            return True
+    return False
+
+
 def _behind_links(path: str) -> list:
     """The places behind symlinks to which a path leads whose folders aren't all
     known: other/x for */x if there is a link to other/."""
     folder, _, name = path.rpartition("/")
-    pieces = re.split(f"({WILD.pattern})", folder)
-    known = pieces[0].rpartition("/")[0]
+    known = WILD.split(folder)[0].rpartition("/")[0]
     really = os.path.realpath(known or "/").rstrip("/")
-    # Every second piece is a wild one.
-    pattern = "".join((show(piece) if re.match(r"[*?[][^$]*$", show(piece)) else "*") if index % 2 else glob.escape(piece)
-                      for index, piece in enumerate(pieces))
     found = []
-    for match in glob.iglob(pattern) if len(pieces) > 1 else ():
+    for match in glob.iglob(_pattern(folder)) if WILD.search(folder) else ():
         real = os.path.realpath(match)
         if real != really + match[len(known):] and os.path.isdir(real):
             found.append(os.path.join(real, name))
     return found
+
+
+def _pattern(path: str) -> str:
+    """A path with markers as a pattern for `glob` that matches at least the same."""
+    # Every second piece is a wild one.
+    return "".join((show(piece) if re.match(r"[*?[][^$]*$", show(piece)) else "*") if index % 2 else glob.escape(piece)
+                   for index, piece in enumerate(re.split(f"({WILD.pattern})", path)))
 
 
 def _for_shell(path: str) -> str:

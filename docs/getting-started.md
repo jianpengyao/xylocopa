@@ -147,12 +147,13 @@ There are two granularities. ⭐ **Starred** in the chat header pins the whole s
 The **Auto** toggle launches the agent with `claude --dangerously-skip-permissions`, so it doesn't pause to ask before each tool call. Regardless of Auto mode, the deterministic [safety hook](../README.md#safety-guardrails) steps in before something is lost that isn't the agent's own work:
 
 - **Deletions outside the project**, also on other machines over ssh, of anything that was there before the agent first mentioned it. What the agent made itself, it deletes without asking, and so it does with everything in temp directories.
+- **More than 10 GB inside the project** in one command, if the agent didn't make it. Smaller things there it can delete: it is told to ask you first about what it didn't make, but the hook doesn't enforce it.
 - **`git reset --hard`, `git checkout -- .`, and `git restore .`** if uncommitted changes or commits would be lost, **`git clean -f`**, **`DROP TABLE`**, and **`TRUNCATE`**.
 - **A forced push**, which stays blocked.
 
-For the first two you get a card in the chat with **Allow** and **Deny**. A card that you don't answer within two hours counts as denied.
+For all but the last you get a card in the chat with **Allow** and **Deny**. A card that you don't answer within two hours counts as denied.
 
-Ask an agent to clean up, and you get one such card instead of a series of questions. The agent collects everything it wants to delete. Xylocopa sends that list back once, with sizes and dates, so that the agent checks each item again. Then the card shows it to you, grouped by the reason why the files can go, and **Allow** approves all of it. If the deletion stops halfway, the agent can finish it within a day without asking again, unless you interrupted it. If something should stay, tap **Deny** and say so in the chat; the agent comes back with a shorter list. Inside the project, agents are told to ask before they delete what they didn't make, but the hook doesn't enforce it.
+Ask an agent to clean up, and you get one such card instead of a series of questions. The agent collects everything it wants to delete. Xylocopa sends that list back once, with sizes and dates, so that the agent checks each item again. Then the card shows it to you, grouped by the reason why the files can go, and **Allow** approves all of it. If the deletion stops halfway, the agent can finish it within a day without asking again, unless you interrupted it. If something should stay, tap **Deny** and say so in the chat; the agent comes back with a shorter list.
 
 An agent edits files in its project and in temp directories. For other directories, `.env` has two lists. In those under `XY_SAFETY_ALLOW_DIRS` it may edit and delete. In those under `XY_SAFETY_ASK_DIRS`, for example `~/.claude/skills`, it may edit, but deletions follow the rule above, and a card in the chat shows what it has changed.
 

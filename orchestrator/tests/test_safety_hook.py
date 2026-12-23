@@ -525,6 +525,89 @@ def test_without_a_transcript_nothing_is_its_own(own):
         assert own.problem(f"rm -rf {own.runs}/gone", transcript) is None
 
 
+@pytest.fixture
+def large(own):
+    """The project of `own` with 12 GB that were there before the session (old/),
+    6 GB in a subfolder (deep/), and 12 GB that the agent made (mine/)."""
+    project, now = own.path / "proj", time.time()
+    for name, hours, size in (("old/a.pt", 30, 6), ("old/b.pt", 30, 6), ("old/log", 30, 0), ("deep/x/y/c.pt", 30, 6),
+                              ("mine/ckpt/1.pt", 0.5, 12), ("old1.pt", 30, 6), ("old2.pt", 30, 6)):
+        file = project / name
+        file.parent.mkdir(parents=True, exist_ok=True)
+        with open(file, "w") as f:
+            f.truncate(size * 10**9)  # no space is used
+        for path in (file, *file.parents):
+            if path != project and project in path.parents:
+                os.utime(path, (now - hours * HOUR,) * 2)
+    own.said(1, "cd proj && mkdir mine")
+    (project / "link").symlink_to("old")
+    return own
+
+
+@pytest.mark.parametrize("command", [
+    "rm -rf old", "rm -r old/", "rm -rf old/*", "rm -rf ./o*", "rm -rf link/", "bash -c 'rm -rf old'", "cd old && rm *",
+    "rm old/*.pt", "rm old?.pt", "rm *",
+    # only together
+    "rm old/a.pt old/b.pt", "rm old/a.pt; rm -rf old/b.pt", "rm -rf deep\nrm old1.pt",
+    # a variable counts as everything that it could stand for
+    "rm -rf old/$NAME", "find old -name $NAME -delete",
+    "mv old new && rm -rf new", "mkdir trash; mv old1.pt old2.pt trash/; rm -rf trash",
+    "find old -delete", "find old -exec rm -f {} ';'", "find old -name '*.pt' -delete", "find . -path './old/*.pt' -print -delete",
+    "find old -name '*.pt' -fprintf log '%p' -exec ls {} + -delete", "find . -name '*.pt' -mmin +900 -exec rm {} +",
+    "find . -maxdepth 1 -name old -exec rm -rf {} +", "find deep old1.pt -name '*.pt' -exec rm $FLAGS {} ';'",
+])
+def test_more_than_10_gb_in_the_project(large, command):
+    problem = large.problem(command) or ""
+    assert "more than 10 GB of the project" in problem and "# ask user:" in problem
+
+
+@pytest.mark.parametrize("command", [
+    "rm -rf mine", "rm -rf mine/ckpt/*", "rm -rf mine old1.pt",  # only 6 GB aren't its own
+    "rm old/a.pt", "rm -rf deep", "rm -rf old1.pt gone", "rm -rf old1.pt old1.pt", "rm -rf old/$NAME/x",
+    "rm *", "rm old/l*", "rm -rf link", "rm -rf *.txt",
+    "find deep -delete", "find deep -exec rm -rf {} +", "find . -name a.pt -delete", "find . -name '*.log' -delete",
+    "find old -name '*.pt' -newermt 2000-01-01 -name 'a*' -delete", "find . -name $NAME -exec echo {} +",
+])
+def test_less_than_10_gb_in_the_project(large, command):
+    if command == "rm *":  # plain, so all folders stay
+        (large.path / "proj/old2.pt").unlink()
+    assert large.problem(command) is None
+
+
+def test_where_more_than_10_gb_may_be_deleted(large, monkeypatch):
+    """In temp and allowed directories, also if the project is in one of them."""
+    (large.path / "env").write_text(f"XY_SAFETY_ALLOW_DIRS={large.path}\n")
+    assert large.problem("rm -rf old") is None
+    (large.path / "env").write_text(f"XY_SAFETY_ALLOW_DIRS={large.path}/runs\n")
+    assert large.problem("rm -rf old")
+    monkeypatch.setattr(hook, "TEMP_DIRS", (f"{large.path}/proj",))
+    assert large.problem("rm -rf old") is None
+
+
+def test_too_much_to_add_up(large, monkeypatch):
+    """What can't be measured in time counts as large, unless the agent made it."""
+    assert large.problem("rm -rf old/log") is None
+    monkeypatch.setattr(hook, "_large", bool)
+    assert large.problem("rm -rf old/log") and large.problem("find old -name log -delete")
+    assert large.problem("rm -rf mine") is None and large.problem("rm -rf gone") is None
+
+
+def test_time_to_add_up(large, monkeypatch):
+    delete = hook.Unsure("", [], "", [str(large.path / "proj/deep")])
+    assert not hook._large([delete])
+    monkeypatch.setattr(hook, "LOOK_SECONDS", -1)
+    assert hook._large([delete])
+
+
+def test_more_than_10_gb_with_a_reason(large):
+    """The user gets a card, as for everything below such a comment."""
+    changes = []
+    assert hook.problem_with("Bash", {"command": "# ask user: old runs\nrm -rf old"}, str(large.path / "proj"),
+                             changes, str(large.path / "proj")) is None
+    assert [(change.kind, change.path, change.reason) for change in changes] == [
+        ("delete", f"{large.path}/proj/old", "old runs")]
+
+
 @pytest.mark.parametrize("actions", ["-exec ls -l {} ';' -delete", "-exec grep -q x {} ';' -exec rm -rf {} ';'",
                                      "-exec echo {} + -exec rm {} +", "-print -exec true ';' -execdir rm -r {} ';'"])
 def test_every_action_of_find_counts(own, actions):

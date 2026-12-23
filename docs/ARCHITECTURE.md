@@ -213,6 +213,8 @@ from `.env` on every call. Blocked:
   the work area or in `XY_SAFETY_ASK_DIRS`, unless the agent made all of it
   itself. In an `XY_SAFETY_ALLOW_DIRS` directory that also holds for the folders
   directly in it
+- A command that deletes more than 10 GB of the project (or of another worktree
+  of the same repository) which the agent didn't make itself
 - Deleting the project itself, its `.git`, a `.claude/worktrees/` entry, or a
   path that starts with a variable whose value the command doesn't show
 - `git push --force` / `-f` / `+ref`
@@ -241,6 +243,13 @@ there before that.
   edited would look new otherwise
 - So files unpacked with their old dates aren't the agent's, while a single file
   that it edited and what others put into its folder later are
+
+In the project the size decides first (`_large`), as nearly every delete there is
+small: all deletes of the command are added up from what is on the disk at that
+moment, which stops at 10 GB. For `find` with `-delete` or `-exec rm` the hook
+runs the same `find` with its actions replaced by `-print0`. Where a path has a
+variable, everything counts that it could stand for, and what takes longer than a
+minute counts as large.
 
 It parses the command line (`shell_parse.py`) rather than matching its text, and
 follows `cd`, variables, links, `bash -c`, `ssh`, `xargs` and `find -exec`. It
