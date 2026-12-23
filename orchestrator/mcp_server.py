@@ -21,6 +21,7 @@ sys.path.insert(0, _SCRIPT_DIR)
 
 from mcp.server.fastmcp import FastMCP  # noqa: E402
 
+from card_text import card_lines  # noqa: E402
 from jsonl_parser import (  # noqa: E402
     format_tool_summary,
     parse_session_turns,
@@ -368,7 +369,8 @@ def _read_from_display(
     for entry in entries:
         role = role_map.get(entry.get("role", ""), entry.get("role", ""))
         ts = (entry.get("created_at") or "")[:19]
-        content = entry.get("content") or ""
+        cards = (entry.get("metadata") or {}).get("interactive") or []
+        content = "\n".join(filter(None, [entry.get("content"), *(line for card in cards for line in card_lines(card))]))
 
         content = truncate(content, TURN_CONTENT_MAX_CHARS)
 

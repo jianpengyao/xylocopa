@@ -21,6 +21,7 @@ from starlette.testclient import TestClient
 import env_file
 import mcp_remote
 import mcp_server
+import outside_changes
 from models import (Agent, AgentMode, AgentStatus, Base, Message, MessageRole, MessageStatus,
                     Project, Task, TaskStatus)
 
@@ -259,6 +260,75 @@ def test_attention_lists_open_question_cards(token, remote_db):
     assert "1. No" in waiting
     assert "toolu_done" not in text      # answered
     assert "toolu_stale" not in text     # agent stopped
+
+
+def _add_card(remote_db, item):
+    """An unanswered permission card in busy-agent's chat (routers/hooks.py, _ask_with_card)."""
+    engine = create_engine(f"sqlite:///{remote_db}")
+    with sessionmaker(bind=engine)() as s:
+        s.add(Message(agent_id="a2running0001", role=MessageRole.AGENT, content="", status=MessageStatus.COMPLETED,
+                      tool_use_id="hookperm-1", created_at=datetime.now(timezone.utc).replace(tzinfo=None),
+                      meta_json=json.dumps({"interactive": [{
+                          "type": "permission_prompt", "tool_use_id": "hookperm-1", "answer": None, **item}]})))
+        s.commit()
+    engine.dispose()
+
+
+def _waiting(client, token):
+    text = _call(client, token, "attention_summary")
+    return text.split("## Waiting for your answer")[1].split("\n## ")[0]
+
+
+def _review(folder, names, command="rm -r"):
+    change = outside_changes._rules().Change
+    return outside_changes.review(command, [change("delete", f"{folder}/{name}", "", "old checkpoints") for name in names])
+
+
+def test_approval_card_is_read_out_but_cannot_be_answered(token, remote_db, backend, tmp_path):
+    """Everything that the user sees on the card. In a chat the answer would come
+    from Claude, and what it just read might have talked it into that."""
+    for name in ("ckpt_1", "ckpt_2"):
+        (tmp_path / name).write_text("x" * 2000)
+    review = _review(tmp_path, ["ckpt_1", "ckpt_2"])
+    _add_card(remote_db, {"tool_name": "Bash", "summary": review["summary"], "review": review})
+    with _client("act") as c:
+        waiting = _waiting(c, token)
+        reply = _call(c, token, "agent_answer", {
+            "agent_id": "a2running0001", "tool_use_id": "hookperm-1", "choices": [0]})
+    assert f"""
+  approval card: Delete 2 items in {tmp_path} (2 files, 4.0 KB)?
+  old checkpoints (2 items in {tmp_path}, 2 files, 4.0 KB)
+    ckpt_1: 1 file, 2.0 KB, last changed just now
+    ckpt_2: 1 file, 2.0 KB, last changed just now
+  Only the user can answer this card, with Allow or Deny in the Xylocopa web UI
+""" in waiting
+    assert reply.startswith("Only the user can answer this card") and backend == []
+
+
+def test_command_on_an_approval_card(token, remote_db, tmp_path):
+    """If the list doesn't tell everything, the card shows the command, too."""
+    review = _review(tmp_path, ["run_$?"], "for r in $OLD; do\n  rm -r run_$r\ndone")
+    _add_card(remote_db, {"tool_name": "Bash", "review": review})
+    with _client("read") as c:
+        waiting = _waiting(c, token)
+    assert "  The whole command:\n    for r in $OLD; do\n      rm -r run_$r\n    done\n" in waiting
+
+
+def test_long_approval_card_is_cut(token, remote_db, tmp_path):
+    names = [f"checkpoint_of_a_run_with_a_long_name_{i:03}" for i in range(180)]
+    review = _review(tmp_path, names)
+    _add_card(remote_db, {"tool_name": "Bash", "review": review})
+    with _client("read") as c:
+        waiting = _waiting(c, token)
+    assert "Delete 180 items" in waiting and names[0] in waiting and names[-1] not in waiting
+    assert "… the rest is on the card\n  Only the user can answer this card" in waiting
+    assert len(waiting) < mcp_remote.MAX_CARD_CHARS + 1500
+
+
+def test_question_of_a_supervised_agent(token, remote_db):
+    _add_card(remote_db, {"tool_name": "Bash", "summary": "npm install\n&& npm test"})
+    with _client("read") as c:
+        assert "  approval card: Bash: npm install && npm test\n" in _waiting(c, token)
 
 
 # -- act tools ---------------------------------------------------------------

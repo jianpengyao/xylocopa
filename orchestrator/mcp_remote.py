@@ -62,6 +62,7 @@ from mcp.server.fastmcp import FastMCP  # noqa: E402
 from mcp.server.transport_security import TransportSecuritySettings  # noqa: E402
 from mcp.types import ToolAnnotations  # noqa: E402
 
+import card_text  # noqa: E402
 import mcp_server as base  # noqa: E402
 
 # ---------------------------------------------------------------------------
@@ -97,6 +98,7 @@ BRIDGE_LABEL = "Claude Duet (remote MCP)"
 BRIDGE_USER_AGENT = "xylocopa-remote-mcp"
 SEND_PREFIX = "[via Claude Duet] "
 MAX_SEND_CHARS = 4000
+MAX_CARD_CHARS = 6000  # of an approval card; the web UI shows all of it
 
 logger = logging.getLogger("xylocopa.mcp_remote")
 
@@ -507,19 +509,28 @@ def _card_lines(card: dict) -> list[str]:
         return lines
     if card["type"] == "exit_plan_mode":
         return [head, "  wants its plan approved — approve in the Xylocopa web UI"]
-    tool = it.get("tool_name") or "a tool"
-    return [head, f"  permission prompt for {tool} — answer in the Xylocopa web UI"]
+    review = it.get("review") or {}
+    asked = review.get("title") or ": ".join(filter(None, [it.get("tool_name") or "a tool", it.get("summary")]))
+    asked = " ".join(asked.split())
+    lines = card_text.listed(review)
+    if review.get("show_command"):
+        lines += ["The whole command:", *(f"  {line}" for line in review["command"].splitlines())]
+    text = "\n".join(f"  {line}" for line in [f"approval card: {asked}", *lines])
+    if len(text) > MAX_CARD_CHARS:
+        text = f"{text[:MAX_CARD_CHARS]}\n  … the rest is on the card"
+    return [head, text, "  Only the user can answer this card, with Allow or Deny in the Xylocopa web UI"]
 
 
 def attention_summary(project: str = "") -> str:
     """What needs the user's attention in Xylocopa right now.
 
-    Lists agents waiting for an answer (with each question and its
-    numbered options), live agents (finished with unread replies first,
-    then running), agents that errored in the last 24h, and tasks waiting
-    on the user (REVIEW, CONFLICT, FAILED, TIMEOUT in the last 7 days),
-    plus INBOX / queued counts. Start here, then use session_tail on an
-    agent to read what it said.
+    Lists agents waiting for an answer (each question with its numbered
+    options, each approval card with what would be deleted and why), live
+    agents (finished with unread replies first, then running), agents that
+    errored in the last 24h, and tasks waiting on the user (REVIEW,
+    CONFLICT, FAILED, TIMEOUT in the last 7 days), plus INBOX / queued
+    counts. Start here, then use session_tail on an agent to read what it
+    said. Approval cards can only be answered by the user, in Xylocopa.
 
     Args:
         project: Limit to one project (optional).
@@ -714,8 +725,8 @@ def agent_answer(agent_id: str, tool_use_id: str, choices: list[int]) -> str:
 
     attention_summary lists pending cards with their tool_use_id, questions
     and numbered options. Pass one 0-based option number per question, in
-    question order. Multi-select questions and plan approvals are answered
-    in the Xylocopa web UI.
+    question order. Multi-select questions, plans and approval cards are
+    answered by the user in the Xylocopa web UI.
 
     Args:
         agent_id: Agent id (or a unique prefix of 6+ characters).
@@ -738,7 +749,8 @@ def agent_answer(agent_id: str, tool_use_id: str, choices: list[int]) -> str:
                 "already be answered. Check attention_summary.")
     card = cards[0]
     if card["type"] != "ask_user_question":
-        return "This card is not a multiple-choice question; answer it in the Xylocopa web UI."
+        return ("Only the user can answer this card, in the Xylocopa web UI. "
+                "Telling the agent that they agree doesn't answer it either.")
     questions = card["item"].get("questions") or []
     if not isinstance(choices, list) or len(choices) != len(questions):
         return f"This card has {len(questions)} question(s); pass exactly that many choices."
@@ -824,8 +836,10 @@ def _instructions(tier: str) -> str:
         "tasks are queued work that Xylocopa turns into agents. Start with "
         "attention_summary to see what needs the user (finished agents with unread "
         "replies, failed or review tasks); use agent_get or session_tail to read what "
-        "an agent said. " + write_note + " No tool here can delete, stop or archive "
-        "anything; for those, the user uses the Xylocopa web UI."
+        "an agent said. " + write_note + " An approval card asks whether an agent may "
+        "delete something: tell the user what it lists and why, and that only they can "
+        "answer it, in the Xylocopa web UI. No tool here can delete, stop or archive "
+        "anything; for those, the user uses the Xylocopa web UI, too."
     )
 
 
@@ -869,20 +883,6 @@ def build_app(tier: str = "inbox", public_host: str | None = None,
 # CLI
 # ---------------------------------------------------------------------------
 
-def _setup_logging() -> None:
-    fmt = logging.Formatter("%(asctime)s %(levelname)s %(message)s")
-    logger.setLevel(logging.INFO)
-    logger.propagate = False
-    os.makedirs(LOG_DIR, exist_ok=True)
-    fh = logging.handlers.RotatingFileHandler(
-        os.path.join(LOG_DIR, "mcp-remote.log"), maxBytes=5_000_000, backupCount=3)
-    fh.setFormatter(fmt)
-    sh = logging.StreamHandler(sys.stdout)
-    sh.setFormatter(fmt)
-    logger.addHandler(fh)
-    logger.addHandler(sh)
-
-
 _NO_SECRETS = "XY_REMOTE_MCP_NO_SECRETS"  # set in the environment made below
 
 
@@ -898,6 +898,20 @@ def _without_secrets() -> dict[str, str]:
     private = private_env_vars()
     kept = {k: v for k, v in os.environ.items() if k not in private and not _SECRET_NAME.search(k)}
     return {**kept, **{k: "" for k in dotenv_values(env_file.ENV_PATH) if _SECRET_NAME.search(k)}, _NO_SECRETS: "1"}
+
+
+def _setup_logging() -> None:
+    fmt = logging.Formatter("%(asctime)s %(levelname)s %(message)s")
+    logger.setLevel(logging.INFO)
+    logger.propagate = False
+    os.makedirs(LOG_DIR, exist_ok=True)
+    fh = logging.handlers.RotatingFileHandler(
+        os.path.join(LOG_DIR, "mcp-remote.log"), maxBytes=5_000_000, backupCount=3)
+    fh.setFormatter(fmt)
+    sh = logging.StreamHandler(sys.stdout)
+    sh.setFormatter(fmt)
+    logger.addHandler(fh)
+    logger.addHandler(sh)
 
 
 def main(argv=None) -> int:
@@ -938,6 +952,10 @@ def main(argv=None) -> int:
             pass
         return 0
 
+    if _NO_SECRETS not in os.environ:  # start over: /proc/<pid>/environ keeps what a process began with
+        os.execve(sys.executable, [sys.executable, os.path.abspath(__file__), *(sys.argv[1:] if argv is None else argv)],
+                  _without_secrets())
+
     import uvicorn
 
     _setup_logging()
@@ -951,10 +969,6 @@ def main(argv=None) -> int:
                 server_header=False, access_log=False, limit_concurrency=32)
     return 0
 
-
-    if _NO_SECRETS not in os.environ:  # start over: /proc/<pid>/environ keeps what a process began with
-        os.execve(sys.executable, [sys.executable, os.path.abspath(__file__), *(sys.argv[1:] if argv is None else argv)],
-                  _without_secrets())
 
 if __name__ == "__main__":
     sys.exit(main())

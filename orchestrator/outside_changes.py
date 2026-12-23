@@ -24,6 +24,7 @@ import subprocess
 import time
 from dataclasses import dataclass, field
 
+import card_text
 from config import PORT
 
 _HOOK = os.path.join(os.path.dirname(os.path.abspath(__file__)), "hooks", "pretooluse-safety.py")
@@ -320,15 +321,7 @@ def _group(reason: str, changes: list, found: dict) -> dict:
 
 def second_look(shown: dict) -> str:
     """What the agent is told about its list of deletes before the user gets it."""
-    lines = []
-    for group in shown["groups"]:
-        lines.append(f"{group['reason']} ({group['total'] or 'one item'})")
-        for target in group["targets"]:
-            what = target.get("note") or "not measured"
-            if "size" in target:
-                changed = time.strftime("%Y-%m-%d %H:%M", time.localtime(target["changed"]))
-                what = f"{target['size']}, last changed {changed}"
-            lines.append(f"  {target['path']}: {what}")
+    lines = card_text.listed(shown, lambda changed: time.strftime("%Y-%m-%d %H:%M", time.localtime(changed)))
     return ("the user hasn't seen this list yet. First go through it once more and look for mistakes: is each item "
             "really unused, also by other projects and running jobs? Can it really be made again, or is there another "
             "copy? Is the reason true for everything below it?\n"

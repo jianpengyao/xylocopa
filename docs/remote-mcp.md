@@ -20,7 +20,13 @@ HTTPS on port **443**. The process itself binds `127.0.0.1` only; a TLS proxy on
 | `act` | dispatch + `agent_send` (message a running agent, prefixed `[via Claude Duet]`) and `agent_answer` (pick options on an agent's AskUserQuestion card) |
 
 No tier can delete, stop or archive anything. `attention_summary` lists agents
-waiting on a question card, with each question and numbered options.
+waiting for an answer: question cards with their numbered options, and approval
+cards with everything that the agent wants to delete and why.
+
+Approval cards can only be answered in the web UI. In a chat the answer would come
+from Claude, and a web page or an e-mail that it has just read might have talked it
+into that. Telling the agent "go ahead" with `agent_send` doesn't answer them
+either: the command keeps waiting for the card.
 
 The `act` tools are marked destructive (agents act on what they are told, and
 usually run with full permissions), so Claude asks before each call; setting
@@ -80,14 +86,14 @@ they are off.
 tailscale funnel reset                                # unpublish (clears all serve/funnel config)
 ```
 
+Then remove `XY_REMOTE_MCP_PUBLIC_HOST` from `.env` and restart Xylocopa.
+
 ## Troubleshooting
 
 - `deny ip=… (not in allowlist)` in `logs/mcp-remote.log` while Claude can't
   connect: the request came from outside the published ranges. Add the range
   with `XY_REMOTE_MCP_ALLOW_CIDRS=160.79.104.0/21,153.61.208.0/20,<cidr>` (or
   `any`, leaving the token as the only gate).
-Then remove `XY_REMOTE_MCP_PUBLIC_HOST` from `.env` and restart Xylocopa.
-
 - From a tailnet device the endpoint answers `403`: tailnet addresses are not in
   the allowlist. That is expected.
 
