@@ -6,6 +6,7 @@ import socket
 from datetime import datetime, timedelta
 
 import pytest
+from sqlalchemy import text
 
 import asset_index as ai
 from models import (
@@ -490,7 +491,7 @@ def test_orphan_agent_webapp_does_not_wedge_index(env, db_session):
     assert ai.catch_up(db_session) == {"demo"}
     assert ai.catch_up(db_session) == set()
     state = json.loads(db_session.get(SystemConfig, ai.STATE_KEY).value)
-    assert state["rowid"] == raw.execute("SELECT MAX(rowid) FROM messages").fetchone()[0]
+    assert state["rowid"] == db_session.scalar(text("SELECT MAX(rowid) FROM messages"))
     assert [p for p, _, _ in _refs(db_session)] == ["out/plot.png"]
 
 

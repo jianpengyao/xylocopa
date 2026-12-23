@@ -25,7 +25,7 @@ os.environ.pop("TMUX", None)
 
 import pytest
 from sqlalchemy import create_engine, event
-from sqlalchemy.pool import StaticPool
+from sqlalchemy.pool import NullPool
 from sqlalchemy.orm import sessionmaker
 
 from models import Agent, AgentMode, AgentStatus, Base, Message, MessageRole, MessageStatus, Project, Task, TaskStatus
@@ -48,27 +48,39 @@ def _stop_test_tmux_server():
         shutil.rmtree(folder, ignore_errors=True)
 
 
-@pytest.fixture()
-def db_engine():
-    """Create an in-memory SQLite engine with all tables."""
-    # StaticPool: one shared connection for every thread. Without it each
-    # thread gets its own private in-memory database, so a handler that runs
-    # in FastAPI's threadpool (plain `def` routes, asyncio.to_thread) sees
-    # "no such table". Production uses a file DB and is unaffected.
+def _open_database(path):
+    """Like the engine in database.py: a file, and a connection of its own for
+    every session. One shared connection would mix the transactions of threads."""
     engine = create_engine(
-        "sqlite:///:memory:",
-        connect_args={"check_same_thread": False},
-        poolclass=StaticPool,
-        echo=False,
+        f"sqlite:///{path}", connect_args={"check_same_thread": False}, poolclass=NullPool,
     )
 
     @event.listens_for(engine, "connect")
     def _set_sqlite_pragma(dbapi_conn, connection_record):
-        cursor = dbapi_conn.cursor()
-        cursor.execute("PRAGMA foreign_keys=ON")
-        cursor.close()
+        for pragma in ("foreign_keys=ON", "busy_timeout=5000", "synchronous=OFF"):
+            dbapi_conn.execute(f"PRAGMA {pragma}")
 
+    return engine
+
+
+@pytest.fixture(scope="session")
+def _empty_database(tmp_path_factory):
+    """A database file with all tables, to copy for each test."""
+    path = tmp_path_factory.mktemp("database") / "empty.db"
+    engine = _open_database(path)
+    with engine.connect() as conn:
+        conn.exec_driver_sql("PRAGMA journal_mode=WAL")  # the file keeps this mode
     Base.metadata.create_all(bind=engine)
+    engine.dispose()
+    return path
+
+
+@pytest.fixture()
+def db_engine(_empty_database, tmp_path_factory):
+    """A new database with all tables."""
+    path = tmp_path_factory.mktemp("db") / "test.db"
+    shutil.copy(_empty_database, path)
+    engine = _open_database(path)
     yield engine
     engine.dispose()
 

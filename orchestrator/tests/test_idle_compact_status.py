@@ -31,6 +31,7 @@ import pytest
 from sqlalchemy.orm import sessionmaker
 
 from models import Agent, AgentMode, AgentStatus, Project
+from tests import background
 
 PANE = "%9701"
 SID = "sess-idle-compact-0001"
@@ -222,10 +223,14 @@ async def _stop(client):
     })
 
 
-async def _settle(seconds: float = 0.2):
-    # PostCompact finalize and the watchdogs run in ensure_future'd tasks.
-    for _ in range(int(seconds / 0.01)):
-        await asyncio.sleep(0.01)
+async def _settle():
+    """Wait for PostCompact's finalize and for watchdogs with a short delay."""
+    def is_awaited(coro):
+        if coro.__name__ == "_idle_compact_watchdog":
+            return coro.cr_frame and coro.cr_frame.f_locals["delay"] <= 1
+        return coro.__name__ in ("_post_compact_finalize", "_tool_flush_then_wake")
+
+    await background.finished(is_awaited)
 
 
 def _age_turn_hooks(aid: str):
@@ -395,7 +400,8 @@ async def test_turn_started_during_finalize_flush_stays_executing(client, compac
     await _pre_compact(client, "auto")
     await _fork_subagent_stop(client)
     await _post_compact(client, "auto")
-    await _settle(0.05)                 # finalize is now parked on the gate
+    # until finalize is parked on the gate
+    await background.until(lambda: "_post_compact_finalize" in compact_env["flush_calls"])
     await _user_prompt(client)
     gate.set()
     await _settle()
@@ -468,8 +474,8 @@ async def test_compaction_without_any_follow_up_released_by_max_watchdog(
 @pytest.mark.anyio
 async def test_watchdog_leaves_turn_alone(client, compact_env, monkeypatch):
     """Watchdogs must not flip IDLE once a real turn took over."""
-    monkeypatch.setattr("routers.hooks._IDLE_COMPACT_MAX_S", 0.05)
-    monkeypatch.setattr("routers.hooks._IDLE_COMPACT_FORK_GRACE_S", 0.05)
+    monkeypatch.setattr("routers.hooks._IDLE_COMPACT_MAX_S", 1)
+    monkeypatch.setattr("routers.hooks._IDLE_COMPACT_FORK_GRACE_S", 1)
     aid = compact_env["mk_agent"](AgentStatus.IDLE)
 
     await _pre_compact(client, "auto")

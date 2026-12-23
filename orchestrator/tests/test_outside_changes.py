@@ -24,6 +24,7 @@ from config import PORT
 from models import Agent, AgentMode, AgentStatus, Message, Project
 from permissions import PermissionManager
 from routers import agents as agents_router
+from tests import background
 from tests.auth_helpers import call, make_auth_db
 
 AGENT = "outside00001"
@@ -88,7 +89,7 @@ def before_call(world, tool_call):
 
 async def after_call(world, tool_call, event="PostToolUse", **more):
     await post(world, "agent-tool-activity", event, tool_call, **more)
-    await asyncio.sleep(0.1)  # the card is updated in the background
+    await background.finished(lambda coro: coro.__name__ in ("_show_edit", "_show_result"))
 
 
 async def write(world, path, text, **response):
@@ -639,7 +640,7 @@ async def test_card_works_again_after_a_restart(world):
     delete = bash(f"rm -rf {world.path}/runs/a {world.path}/runs/b")
     await before_call(world, delete)  # the agent checks its list
     lost = asyncio.create_task(before_call(world, delete))
-    await asyncio.sleep(0.1)
+    await background.until(lambda: cards(world))
     main.app.state.permission_manager = world.pm = PermissionManager()
     assert await respond(cards(world)[0]) == 404
     assert cards(world)[0]["answer"] is None
@@ -660,7 +661,7 @@ async def test_card_closes_when_nobody_waits(world, monkeypatch, ends):
 
     monkeypatch.setattr("starlette.requests.Request.receive", property(lambda self: lambda: receive(self)))
     waiting = asyncio.create_task(before_call(world, bash(f"rm -rf {world.path}/runs/a")))
-    await asyncio.sleep(0.1)
+    await background.until(lambda: cards(world))
     [card] = cards(world)
     gone.set() if ends == "interrupted" else world.pm.clear_agent(AGENT)
     assert (await waiting)["allow"] is False
