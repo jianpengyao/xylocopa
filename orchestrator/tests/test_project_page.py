@@ -117,7 +117,7 @@ async def test_sessions_of_a_project(client, history, register, db_session):
     )
     agent(db_session, "a1", session_id="s1", said=["first", "second"])
     agent(db_session, "a5", said=["not in the list yet"], created_at=NOW - timedelta(days=1),
-          last_message_at=NOW - timedelta(seconds=3))
+          last_message_at=datetime.fromtimestamp(now / 1000 - 3, timezone.utc))
     agent(db_session, "a6")  # nothing was said
     agent(db_session, "a7", is_subagent=True, said=["part of its agent"])
 
@@ -195,6 +195,52 @@ async def test_archive_and_back(client, home, register, db_session):
     project, = await get(client, "")
     assert (project["description"], project["agent_total"]) == ("Again", 1)
     assert folder.is_dir()
+
+
+@pytest.mark.anyio
+@pytest.mark.parametrize("known", [True, False])
+async def test_a_failed_clone_changes_nothing(client, home, db_session, known, monkeypatch):
+    """Neither for a new project nor for one that comes back from the archive."""
+    monkeypatch.setenv("LC_ALL", "C")  # git's words
+    if known:
+        db_session.add(Project(name="app", display_name="App", path=str(home / "projects" / "app"), archived=True,
+                               git_remote="https://example.com/app", description="Mine"))
+        db_session.commit()
+    answer = await client.post("/api/projects", json={
+        "name": "app", "git_url": str(home / "no repository"), "description": "Other"})
+    assert answer.status_code == 400
+    assert "no repository' does not exist" in answer.json()["detail"]
+    db_session.expire_all()
+    assert [(p.archived, p.git_remote, p.description) for p in db_session.query(Project)] == [
+        (True, "https://example.com/app", "Mine")][:known]
+    assert os.listdir(home / "projects") == []
+
+
+@pytest.mark.anyio
+async def test_the_internal_project_repairs_itself(client, home, register, db_session):
+    """Xylocopa's own agents run in it. It is set up at every start and never shown."""
+    folder = home / "projects" / ".xylo-internal"
+    rp.ensure_internal_project(db_session)
+    tools = json.loads((folder / ".mcp.json").read_text())
+    server, = tools["mcpServers"]["xylocopa"]["args"]
+    assert os.path.isfile(server)
+
+    (folder / "CLAUDE.md").write_text("changed by the user")
+    project = db_session.get(Project, ".xylo-internal")
+    project.archived, project.path = True, "/moved"
+    db_session.commit()
+    for broken in ("{", "{}"):
+        (folder / ".mcp.json").write_text(broken)
+        rp.ensure_internal_project(db_session)
+        assert json.loads((folder / ".mcp.json").read_text()) == tools
+    db_session.expire_all()
+    project, = db_session.query(Project)
+    assert (project.archived, project.path) == (False, str(folder))
+    assert (folder / "CLAUDE.md").read_text() == "changed by the user"
+
+    register("app")
+    assert [p["name"] for p in await get(client, "")] == [p["name"] for p in await get(client, "/folders")] == ["app"]
+    assert (await client.post("/api/projects/scan")).json()["scanned"] == 1
 
 
 @pytest.mark.anyio

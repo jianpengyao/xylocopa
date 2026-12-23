@@ -339,6 +339,15 @@ async def test_a_cancelled_run_ends_claude_and_leaves_nothing(client, app, claud
 
 
 @pytest.mark.anyio
+async def test_a_cancel_when_the_answer_is_already_there(client, app, claude, db_session, monkeypatch):
+    claude.says("1. First")
+    monkeypatch.setattr(rp, "_strip_fences", lambda text: rp.cancel_insight_run("a1") and text)
+    await ask_for_insights(client)
+    await until(lambda: claude.runs and "a1" not in rp._INSIGHT_RUNS)
+    assert insight_state(db_session) == ("generating", False, [])
+
+
+@pytest.mark.anyio
 async def test_a_new_run_right_after_a_cancelled_one(client, app, claude, db_session):
     claude.says("1. First")
     claude.waits()

@@ -1567,6 +1567,7 @@ async def create_project(body: ProjectCreate, request: Request, db: Session = De
 
     existing = db.get(Project, body.name)
     if existing:
+        before = existing.git_remote, existing.description
         if existing.archived:
             # Re-activate archived project — preserves all history
             existing.archived = False
@@ -1600,15 +1601,17 @@ async def create_project(body: ProjectCreate, request: Request, db: Session = De
                 await asyncio.to_thread(wm.clone_project, body.name, body.git_url)
             except Exception as e:
                 # Clone failed — revert: re-archive if reactivated, else delete
-                if existing and existing.archived is False:
+                if existing:
                     proj.archived = True
-                    db.commit()
+                    proj.git_remote, proj.description = before
                 else:
                     db.delete(proj)
-                    db.commit()
+                db.commit()
+                # git says why in its last line; the error itself only has the command.
+                said = e.stderr.strip() if isinstance(e, subprocess.CalledProcessError) else ""
                 raise HTTPException(
                     status_code=400,
-                    detail=f"Git clone failed: {e}",
+                    detail=f"Git clone failed: {said.splitlines()[-1] if said else e}",
                 )
         else:
             wm.ensure_project_dir(body.name)
