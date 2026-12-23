@@ -62,9 +62,13 @@ export function setForwardedHeaders(req) {
 }
 
 // The `bypass` of every proxy entry (Vite calls it as (req, res, opts)):
-// forwarded headers, then the hook refusal.
+// forwarded headers, then the refusals.
 export function proxyBypass(req) {
   setForwardedHeaders(req)
+  // The proxy turns a chunked DELETE, GET or OPTIONS into one without a body, but
+  // still sends the body. The backend would take it for the next request, which
+  // could be one to /api/hooks. Browsers don't send chunked bodies over HTTP/1.1.
+  if (req.headers['transfer-encoding']) return false
   return refuseHookPaths(req)
 }
 
