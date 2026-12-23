@@ -74,6 +74,6 @@ One anonymous event per day, containing a random install id, version, platform, 
 
 ## More
 
-[Getting started guide](docs/getting-started.md) · [Gestures](docs/gestures.md) · [Troubleshooting](docs/troubleshooting.md) · [Architecture](docs/ARCHITECTURE.md) · [Agent MCP tools](docs/agent-mcp-tools.md) · [Data & uninstall](docs/uninstall.md) · [Migrating from AgentHive](docs/migrating-from-agenthive.md)
+[Getting started guide](docs/getting-started.md) · [Gestures](docs/gestures.md) · [Troubleshooting](docs/troubleshooting.md) · [Architecture](docs/ARCHITECTURE.md) · [Agent MCP tools](docs/agent-mcp-tools.md) · [Remote MCP endpoint](docs/remote-mcp.md) · [Data & uninstall](docs/uninstall.md) · [Migrating from AgentHive](docs/migrating-from-agenthive.md)
 
 Xylocopa is [Apache 2.0](LICENSE) licensed. Contributions are welcome via [CONTRIBUTING.md](CONTRIBUTING.md).

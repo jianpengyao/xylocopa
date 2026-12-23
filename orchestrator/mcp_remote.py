@@ -29,7 +29,8 @@ which call Xylocopa's own HTTP API on loopback as a dedicated session
 ("Claude Duet (remote MCP)" in the web UI's session list — sign it out
 there to cut them off).
 
-Usage (from the repo root):
+With XY_REMOTE_MCP_PUBLIC_HOST in .env, run.sh starts it together with the
+backend (docs/remote-mcp.md). By hand, from the repo root:
     .venv/bin/python orchestrator/mcp_remote.py new-token
     .venv/bin/python orchestrator/mcp_remote.py serve --public-host HOST [--port 8092] [--tier inbox]
     .venv/bin/python orchestrator/mcp_remote.py revoke
@@ -882,6 +883,23 @@ def _setup_logging() -> None:
     logger.addHandler(sh)
 
 
+_NO_SECRETS = "XY_REMOTE_MCP_NO_SECRETS"  # set in the environment made below
+
+
+def _without_secrets() -> dict[str, str]:
+    """The environment to serve in. This process can be reached from the internet
+    and needs no keys: neither those in .env nor what the shell or the agent that
+    started it has. Those in .env stay as empty values, or config.py would load
+    them again."""
+    from dotenv import dotenv_values
+
+    import env_file
+    from route_helpers import _SECRET_NAME, private_env_vars
+    private = private_env_vars()
+    kept = {k: v for k, v in os.environ.items() if k not in private and not _SECRET_NAME.search(k)}
+    return {**kept, **{k: "" for k in dotenv_values(env_file.ENV_PATH) if _SECRET_NAME.search(k)}, _NO_SECRETS: "1"}
+
+
 def main(argv=None) -> int:
     p = argparse.ArgumentParser(description="Xylocopa remote MCP endpoint (Claude connectors)")
     sub = p.add_subparsers(dest="cmd", required=True)
@@ -891,11 +909,11 @@ def main(argv=None) -> int:
     sub.add_parser("bridge-reset", help="sign out the bridge session the act tools use; "
                    "the next act call signs in a fresh one")
     s = sub.add_parser("serve", help="serve MCP on 127.0.0.1")
-    s.add_argument("--port", type=int, default=int(os.environ.get("XY_REMOTE_MCP_PORT", DEFAULT_PORT)))
+    s.add_argument("--port", type=int, default=int(os.environ.get("XY_REMOTE_MCP_PORT") or DEFAULT_PORT))
     s.add_argument("--public-host", default=os.environ.get("XY_REMOTE_MCP_PUBLIC_HOST", ""),
                    help="public hostname the proxy serves (Host header allowlist)")
-    s.add_argument("--tier", choices=TIERS, default=os.environ.get("XY_REMOTE_MCP_TIER", "inbox"))
-    s.add_argument("--allow-cidrs", default=os.environ.get("XY_REMOTE_MCP_ALLOW_CIDRS", "anthropic"),
+    s.add_argument("--tier", choices=TIERS, default=os.environ.get("XY_REMOTE_MCP_TIER") or "inbox")
+    s.add_argument("--allow-cidrs", default=os.environ.get("XY_REMOTE_MCP_ALLOW_CIDRS") or "anthropic",
                    help="'anthropic' (default), 'any', or comma-separated CIDRs")
     args = p.parse_args(argv)
 
@@ -933,6 +951,10 @@ def main(argv=None) -> int:
                 server_header=False, access_log=False, limit_concurrency=32)
     return 0
 
+
+    if _NO_SECRETS not in os.environ:  # start over: /proc/<pid>/environ keeps what a process began with
+        os.execve(sys.executable, [sys.executable, os.path.abspath(__file__), *(sys.argv[1:] if argv is None else argv)],
+                  _without_secrets())
 
 if __name__ == "__main__":
     sys.exit(main())

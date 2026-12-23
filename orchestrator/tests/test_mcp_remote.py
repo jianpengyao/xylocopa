@@ -8,7 +8,9 @@ TLS proxy; X-Forwarded-For stands in for the proxy's client-IP header.
 
 import json
 import os
+import shutil
 import stat
+import subprocess
 from datetime import datetime, timedelta, timezone
 
 import pytest
@@ -16,6 +18,7 @@ from sqlalchemy import create_engine
 from sqlalchemy.orm import sessionmaker
 from starlette.testclient import TestClient
 
+import env_file
 import mcp_remote
 import mcp_server
 from models import (Agent, AgentMode, AgentStatus, Base, Message, MessageRole, MessageStatus,
@@ -394,3 +397,51 @@ def test_bridge_reset_signs_out(remote_db, fake_http):
     assert mcp_remote.revoke_bridge()
     assert _bridge_rows(remote_db)[0][2] is not None
     assert not os.path.exists(mcp_remote._bridge_file())
+
+
+# -- start --------------------------------------------------------------------
+
+def test_serves_without_secrets(tmp_path, monkeypatch):
+    """The process that the internet can reach has no keys, whoever starts it."""
+    env = tmp_path / "dot-env"
+    env.write_text("OPENAI_API_KEY=s1\nVAPID_PRIVATE_KEY=s2\nANTHROPIC_API_KEY=s3\nAUTH_SESSION_MAX_DAYS=30\n")
+    monkeypatch.setattr(env_file, "ENV_PATH", str(env))
+    for name, value in {"OPENAI_API_KEY": "s1", "HF_TOKEN": "s4", "XY_AGENT_ID": "s5", "XY_HOOK_NONCE": "s6",
+                        "CLAUDE_CODE_MESSAGING_TOKEN": "s7", "XY_REMOTE_MCP_TIER": "read"}.items():
+        monkeypatch.setenv(name, value)
+    monkeypatch.delenv("XY_REMOTE_MCP_NO_SECRETS", raising=False)
+    started = []
+
+    def execve(path, argv, env):
+        started.append((argv[1:], env))
+        raise SystemExit
+
+    monkeypatch.setattr(os, "execve", execve)
+    with pytest.raises(SystemExit):
+        mcp_remote.main(["serve", "--port", "1"])
+    (argv, env), = started
+    assert argv == [mcp_remote.__file__, "serve", "--port", "1"]
+    assert not {"s1", "s2", "s3", "s4", "s5", "s6", "s7"} & set(env.values())
+    # Empty, not missing: python-dotenv doesn't overwrite what is there.
+    assert {env[name] for name in ("OPENAI_API_KEY", "VAPID_PRIVATE_KEY", "ANTHROPIC_API_KEY")} == {""}
+    assert env["XY_REMOTE_MCP_TIER"] == "read" and env["PATH"] == os.environ["PATH"]
+    assert "XY_REMOTE_MCP_NO_SECRETS" in env  # so that it isn't started a third time
+
+
+@pytest.mark.skipif(shutil.which("node") is None, reason="needs node")
+@pytest.mark.parametrize("settings, expect", [
+    ("PORT=8080\n", None),
+    ("XY_REMOTE_MCP_PUBLIC_HOST=\nXY_REMOTE_MCP_TIER=act\n", None),
+    ("PORT=8081\nOPENAI_API_KEY=s1\nXY_REMOTE_MCP_PUBLIC_HOST=box.example.ts.net\nXY_REMOTE_MCP_TIER=act\n", {
+        "PORT": "8081", "XY_REMOTE_MCP_PUBLIC_HOST": "box.example.ts.net", "XY_REMOTE_MCP_TIER": "act",
+        "XY_REMOTE_MCP_PORT": "", "XY_REMOTE_MCP_ALLOW_CIDRS": ""}),
+])
+def test_runs_only_if_the_settings_have_its_host(tmp_path, settings, expect):
+    config = os.path.join(os.path.dirname(__file__), "..", "..", "ecosystem.config.cjs")
+    shutil.copy(config, tmp_path)
+    (tmp_path / ".env").write_text(settings)
+    done = subprocess.run(["node", "-p", "JSON.stringify(require('./ecosystem.config.cjs').apps)"], cwd=tmp_path,
+                          capture_output=True, text=True, timeout=30, check=True)
+    apps = {app["name"]: app for app in json.loads(done.stdout)}
+    assert list(apps)[:2] == ["xylocopa-backend", "xylocopa-frontend"]
+    assert apps.get("xylocopa-remote-mcp", {}).get("env") == expect

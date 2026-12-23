@@ -35,6 +35,8 @@ Query, Tailwind), SQLite, tmux.
 | `permissions.py` | In-memory permission manager: requests of supervised (non-Auto) agents and of the safety hook |
 | `notify.py` / `push.py` | Web Push (VAPID) notifications |
 | `mcp_server.py` | MCP server exposing cross-session reference tool |
+| `mcp_remote.py` | Optional process of its own: some of those tools as a connector for Claude Duet and claude.ai ([remote-mcp.md](remote-mcp.md)) |
+| `card_text.py` | The cards of a chat as text, for the MCP tools |
 | `routers/bookmarks.py` | Bookmarked-message CRUD; spawns a `gpt-4o-mini` summary + emoji per bookmark and caches media refs from ±2 neighboring turns |
 
 ## Message sync pipeline

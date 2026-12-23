@@ -12,6 +12,7 @@ A full snapshot is the install directory plus `~/.claude/projects/`.
 ## Uninstall
 
 ```bash
+pm2 delete xylocopa-remote-mcp   # only if you turned on the remote MCP endpoint
 pm2 delete xylocopa-backend xylocopa-frontend && pm2 save
 rm -rf ~/xylocopa-main          # or wherever you cloned it
 rm -rf ~/.xylocopa              # global uploaded files (per-project uploads live in <project>/.xylocopa/)

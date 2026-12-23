@@ -2,8 +2,9 @@
 
 `orchestrator/mcp_remote.py` serves a curated set of Xylocopa's MCP tools over
 MCP Streamable HTTP, so Claude Duet, claude.ai, Cowork or Claude Desktop can use
-Xylocopa as a **custom connector**. It is opt-in and runs as its own process; the
-backend and the web UI are unchanged and stay off the internet.
+Xylocopa as a **custom connector**. It is off by default and runs as a process of
+its own, without the keys from `.env`; the backend and the web UI stay off the
+internet.
 
 Claude reaches connectors from Anthropic's cloud, so the endpoint must be public
 HTTPS on port **443**. The process itself binds `127.0.0.1` only; a TLS proxy on
@@ -11,7 +12,7 @@ HTTPS on port **443**. The process itself binds `127.0.0.1` only; a TLS proxy on
 
 ## What it exposes
 
-| Tier (`--tier`) | Tools |
+| Tier (`XY_REMOTE_MCP_TIER`) | Tools |
 | --- | --- |
 | `read` | `attention_summary`, `project_list/get`, `agent_list/get`, `session_list/tail/read`, `task_list/get/counts`, `system_health` |
 | `inbox` (default) | read + `task_create`, `task_update` — tasks land in the INBOX and do not run until you queue them in the web UI |
@@ -35,7 +36,7 @@ automatically.
 1. **Source IP** — only Anthropic's outbound connector ranges
    (`160.79.104.0/21`, `153.61.208.0/20`, from
    <https://platform.claude.com/docs/en/api/ip-addresses>) by default
-   (`--allow-cidrs anthropic|any|<cidr,...>`). The client IP is the last
+   (`XY_REMOTE_MCP_ALLOW_CIDRS=anthropic|any|<cidr,...>`). The client IP is the last
    `X-Forwarded-For` entry, set by the local proxy.
 2. **Path** — only `/mcp` answers; everything else is 404.
 3. **Bearer token** — `Authorization: Bearer <token>`. Only its SHA-256 is stored
@@ -52,11 +53,14 @@ Requests and tool calls are logged to `logs/mcp-remote.log`.
 # 1. Token (printed once)
 .venv/bin/python orchestrator/mcp_remote.py new-token
 
-# 2. Run it (pm2 keeps it up; nothing else changes)
-pm2 start .venv/bin/python --name xylocopa-remote-mcp --interpreter none -- \
-  orchestrator/mcp_remote.py serve --public-host <machine>.<tailnet>.ts.net --tier inbox
+# 2. Turn it on in .env, and choose a tier if inbox isn't what you want
+XY_REMOTE_MCP_PUBLIC_HOST=<machine>.<tailnet>.ts.net
+XY_REMOTE_MCP_TIER=inbox
 
-# 3. Publish 127.0.0.1:8092 on https://<machine>.<tailnet>.ts.net (port 443)
+# 3. From now on it starts and restarts together with Xylocopa
+./run.sh restart
+
+# 4. Publish 127.0.0.1:8092 on https://<machine>.<tailnet>.ts.net (port 443)
 tailscale funnel --bg 8092
 ```
 
@@ -64,7 +68,7 @@ Funnel needs HTTPS certificates and the `funnel` node attribute enabled for the
 tailnet; the first `tailscale funnel` run prints a link to the admin console if
 they are off.
 
-4. In Claude: **Settings → Connectors → Add custom connector**, URL
+5. In Claude: **Settings → Connectors → Add custom connector**, URL
    `https://<machine>.<tailnet>.ts.net/mcp`, sign-in method **API key**, sent as
    **Authorization: Bearer**, paste the token. Duet uses the connectors on your
    Claude account.
@@ -74,15 +78,16 @@ they are off.
 ```bash
 .venv/bin/python orchestrator/mcp_remote.py revoke   # refuse every request now, sign out the bridge
 tailscale funnel reset                                # unpublish (clears all serve/funnel config)
-pm2 delete xylocopa-remote-mcp                        # stop the process
 ```
 
 ## Troubleshooting
 
 - `deny ip=… (not in allowlist)` in `logs/mcp-remote.log` while Claude can't
   connect: the request came from outside the published ranges. Add the range
-  with `--allow-cidrs "160.79.104.0/21,153.61.208.0/20,<cidr>"` (or `any`,
-  leaving the token as the only gate).
+  with `XY_REMOTE_MCP_ALLOW_CIDRS=160.79.104.0/21,153.61.208.0/20,<cidr>` (or
+  `any`, leaving the token as the only gate).
+Then remove `XY_REMOTE_MCP_PUBLIC_HOST` from `.env` and restart Xylocopa.
+
 - From a tailnet device the endpoint answers `403`: tailnet addresses are not in
   the allowlist. That is expected.
 

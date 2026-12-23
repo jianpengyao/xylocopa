@@ -93,3 +93,26 @@ module.exports = {
     },
   ],
 };
+
+// Remote MCP endpoint (docs/remote-mcp.md): off unless .env has its public host.
+// A setting that isn't in .env is passed on as an empty value: on a restart from
+// the web UI the backend's own environment, with the former value, comes first.
+if (dotenv.XY_REMOTE_MCP_PUBLIC_HOST) {
+  const settings = ['PUBLIC_HOST', 'TIER', 'PORT', 'ALLOW_CIDRS'].map(name => `XY_REMOTE_MCP_${name}`);
+  module.exports.apps.push({
+    name: 'xylocopa-remote-mcp',
+    cwd: path.join(ROOT, 'orchestrator'),
+    script: VENV_PYTHON,
+    args: 'mcp_remote.py serve',
+    interpreter: 'none',
+    env: {
+      PORT: port,
+      ...Object.fromEntries(settings.map(name => [name, dotenv[name] || ''])),
+    },
+    autorestart: true,
+    max_restarts: 10,
+    restart_delay: 3000,
+    error_file: path.join(ROOT, 'logs', 'mcp-remote-error.log'),  // beside its own mcp-remote.log
+    merge_logs: true,
+  });
+}
