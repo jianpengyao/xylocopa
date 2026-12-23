@@ -12,6 +12,9 @@ Security model:
   even when a preview URL is opened directly in a new tab — agent-written JS
   can never read the app origin's localStorage (where the opaque session
   token lives).
+- A page may load any file of its project, its own data files are among them,
+  and may send what it reads to any server. So files that usually hold
+  passwords or keys are refused (_SECRET_NAMES).
 """
 
 import hashlib
@@ -19,6 +22,7 @@ import hmac
 import logging
 import mimetypes
 import os
+from fnmatch import fnmatchcase
 
 import httpx
 from fastapi import APIRouter, Depends, HTTPException, Request, Response, WebSocket
@@ -28,7 +32,7 @@ from starlette.websockets import WebSocketDisconnect
 
 import auth_store
 from auth import create_token, decode_token, get_jwt_secret
-from config import PORT
+from config import _PROJECT_ROOT, BACKUP_DIR, DB_PATH, PORT
 from database import SessionLocal, get_db
 from models import WebApp
 from route_helpers import get_project_or_404
@@ -38,6 +42,23 @@ logger = logging.getLogger("orchestrator")
 router = APIRouter(tags=["preview"])
 
 PREVIEW_TOKEN_TTL_MINUTES = 12 * 60
+
+# Lower case, and compared with every part of a path. Other hidden folders are
+# open: pages lie in .claude/worktrees and .xylocopa/uploads, too.
+_SECRET_NAMES = (
+    ".env*", "*.env", ".git*", ".mcp.json", "settings.local.json",
+    ".ssh", "id_rsa*", "id_ed25519*", "id_ecdsa*", "*.pem", "*.key", "*.p12", "*.pfx", ".gnupg",
+    ".aws", ".kube", ".docker", ".netrc", ".npmrc", ".pypirc", ".pgpass",
+    "credentials", "credentials.json", ".credentials", ".credentials.json",
+    "secrets.json", "secrets.yaml", "secrets.yml", "secrets.toml",
+)
+# Xylocopa's folder can be a project as well. Its database holds the chats of all
+# projects and the key that signs the tokens.
+_OWN_DATA = (
+    os.path.realpath(DB_PATH),
+    os.path.realpath(BACKUP_DIR) + os.sep,
+    os.path.realpath(os.path.join(_PROJECT_ROOT, "data")) + os.sep,
+)
 
 _PREVIEW_HEADERS = {
     # Force an opaque origin even on direct navigation — preview content must
@@ -165,6 +186,12 @@ def _inject_console_capture(html: str) -> str:
     return _CONSOLE_CAPTURE_JS + html
 
 
+def _may_hold_secrets(full_path: str, base_dir: str) -> bool:
+    names = os.path.relpath(full_path, base_dir).lower().split(os.sep)
+    return full_path.startswith(_OWN_DATA) or any(
+        fnmatchcase(name, pattern) for name in names for pattern in _SECRET_NAMES)
+
+
 @router.post("/api/preview/token")
 async def mint_preview_token(payload: dict, db: Session = Depends(get_db)):
     """Mint a preview-scoped token for one project (session-token protected)."""
@@ -198,13 +225,17 @@ async def serve_preview_file(token: str, project: str, path: str,
 
     proj = get_project_or_404(db, project)
     base_dir = os.path.realpath(proj.path)
-    full_path = os.path.realpath(os.path.join(base_dir, path))
-    # Strict containment — unlike /api/files/, no cross-project fallback
-    # search here: the token is project-scoped and HTML is executable.
-    if full_path != base_dir and not full_path.startswith(base_dir + os.sep):
-        raise HTTPException(status_code=400, detail="Invalid path")
+    full_path = os.path.join(base_dir, path)
     if os.path.isdir(full_path):
         full_path = os.path.join(full_path, "index.html")
+    # Links resolved, index.html itself included.
+    full_path = os.path.realpath(full_path)
+    # Strict containment — unlike /api/files/, no cross-project fallback
+    # search here: the token is project-scoped and HTML is executable.
+    if not full_path.startswith(base_dir + os.sep):
+        raise HTTPException(status_code=400, detail="Invalid path")
+    if _may_hold_secrets(full_path, base_dir):
+        raise HTTPException(status_code=403, detail="Not for web apps: the file may hold secrets")
     if not os.path.isfile(full_path):
         raise HTTPException(status_code=404, detail="File not found")
 

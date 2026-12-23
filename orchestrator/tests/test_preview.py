@@ -1,0 +1,93 @@
+"""Web apps that agents show: pages of a project, and services on a port.
+
+Their scripts run in a sandbox, away from the login, but may send what they read
+to any server.
+"""
+
+import os
+
+import pytest
+
+import config
+from models import Project
+
+PAGES = [
+    "app/index.html", "app/data.json", "app/my.keys.js", "app/environment.json", "app/keyboard.csv",
+    "app/.assets/a.css", ".well-known/x", ".tmp/plot.html",
+    ".claude/worktrees/w1/app/index.html", ".xylocopa/uploads/ab12_report.html",
+]
+SECRETS = [
+    ".env", ".env.local", ".envrc", "sub/.env", "prod.env", ".ENV", ".env/bin/activate",
+    ".git/config", ".git", ".claude/worktrees/w1/.git", ".git-credentials", ".git.bak/config",
+    ".ssh/config", "id_ed25519", "id_rsa.bak", "certs/server.key", "certs/Server.PEM", "a.p12",
+    ".aws/credentials", ".netrc", ".npmrc", ".pypirc", ".mcp.json", ".claude/settings.local.json",
+    ".streamlit/secrets.toml", "credentials.json", ".credentials.json", "secrets.yaml",
+]
+
+
+@pytest.fixture()
+def folder(tmp_path, db_session):
+    root = tmp_path / "repo"
+    root.mkdir()
+    db_session.add(Project(name="repo", display_name="Repo", path=str(root)))
+    db_session.commit()
+    return root
+
+
+@pytest.fixture()
+async def page(client, folder):
+    """What a page of the project gets for a path."""
+    token = (await client.post("/api/preview/token", json={"project": "repo"})).json()["token"]
+
+    async def get(path):
+        return await client.get(f"/api/preview/t/{token}/repo/{path}", headers={"Origin": "null"})
+    return get
+
+
+@pytest.mark.anyio
+@pytest.mark.parametrize("path", PAGES)
+async def test_page_loads_its_files(page, folder, path):
+    (folder / path).parent.mkdir(parents=True, exist_ok=True)
+    (folder / path).write_text("content")
+    response = await page(path)
+    assert response.status_code == 200 and response.text.endswith("content")
+
+
+@pytest.mark.anyio
+@pytest.mark.parametrize("path", SECRETS)
+async def test_page_can_not_read_secrets(page, folder, path):
+    (folder / path).parent.mkdir(parents=True, exist_ok=True)
+    (folder / path).write_text("password")
+    (folder / "app").mkdir()
+    (folder / "app" / "data.txt").symlink_to(folder / path)
+    for url in (path, "app/data.txt"):
+        response = await page(url)
+        assert response.status_code == 403 and "password" not in response.text
+
+
+@pytest.mark.anyio
+async def test_page_stays_in_its_project(page, folder):
+    (folder / "app").mkdir()
+    (folder / "app" / "index.html").write_text("content")
+    assert (await page("app")).text.endswith("content")
+    assert (await page("app/")).text.endswith("content")
+
+    (folder.parent / "bashrc").write_text("mine")
+    (folder / "a.txt").symlink_to("../bashrc")
+    (folder / "linked").mkdir()
+    (folder / "linked" / "index.html").symlink_to("../../bashrc")
+    for path in ("a.txt", "linked/index.html", "linked/", "linked", "..%2fbashrc"):
+        response = await page(path)
+        assert response.status_code == 400 and "mine" not in response.text, path
+
+
+@pytest.mark.anyio
+async def test_page_can_not_read_xylocopas_own_data(client, db_session):
+    """Xylocopa's folder can be a project, too."""
+    db_session.add(Project(name="self", display_name="Self", path=config._PROJECT_ROOT))
+    db_session.commit()
+    token = (await client.post("/api/preview/token", json={"project": "self"})).json()["token"]
+    for path, status in [("data/orchestrator.db", 403), ("data/remote_mcp/x.json", 403),
+                         (os.path.relpath(config.BACKUP_DIR, config._PROJECT_ROOT) + "/b.zip", 403),
+                         ("package.json", 200)]:
+        assert (await client.get(f"/api/preview/t/{token}/self/{path}")).status_code == status, path
