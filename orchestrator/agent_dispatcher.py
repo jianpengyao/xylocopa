@@ -1538,6 +1538,7 @@ def _detect_plan_prompt(pane_text: str) -> str:
 # ---------------------------------------------------------------------------
 
 _jsonl_observer = None
+_jsonl_waits: dict[str, set] = {}  # folder -> handlers of the waits in it
 
 
 def _get_jsonl_observer():
@@ -1573,6 +1574,7 @@ async def wait_for_jsonl_flush(
     event = asyncio.Event()
     loop = asyncio.get_event_loop()
     target = os.path.realpath(jsonl_path)
+    folder = os.path.dirname(jsonl_path)
 
     class _Handler(FileSystemEventHandler):
         def on_modified(self, ev):
@@ -1580,17 +1582,30 @@ async def wait_for_jsonl_flush(
                 loop.call_soon_threadsafe(event.set)
 
     observer = _get_jsonl_observer()
-    watch = observer.schedule(
-        _Handler(), os.path.dirname(jsonl_path), recursive=False,
-    )
+    # The watch of a deleted folder has ended, but it would still be used for a
+    # new folder of the same name.
+    for emitter in list(observer.emitters):
+        if emitter.watch.path == folder and not emitter.should_keep_running():
+            observer.unschedule(emitter.watch)
+    handler = _Handler()
+    watch = observer.schedule(handler, folder, recursive=False)
+    waits = _jsonl_waits.setdefault(folder, set())
+    waits.add(handler)
     try:
         await asyncio.wait_for(event.wait(), timeout=timeout)
         return True
     except asyncio.TimeoutError:
         return False
     finally:
+        # All waits in a folder share one watch, and unschedule() ends it for
+        # all of them: only the last one may call it.
+        waits.discard(handler)
         try:
-            observer.unschedule(watch)
+            if waits:
+                observer.remove_handler_for_watch(handler, watch)
+            else:
+                _jsonl_waits.pop(folder, None)
+                observer.unschedule(watch)
         except (KeyError, ValueError):
             pass
 

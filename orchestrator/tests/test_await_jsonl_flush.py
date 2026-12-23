@@ -235,6 +235,67 @@ class TestWaitForMarker:
 
 
 # ---------------------------------------------------------------------------
+# The real watchdog: agents of one project share the watch of its folder.
+# ---------------------------------------------------------------------------
+
+class TestSharedFolder:
+    @staticmethod
+    def _wait(folder, name, timeout=5.0):
+        from agent_dispatcher import wait_for_jsonl_flush
+        return asyncio.ensure_future(wait_for_jsonl_flush(str(folder / name), timeout=timeout))
+
+    @staticmethod
+    def _left():
+        import agent_dispatcher
+        observer = agent_dispatcher._jsonl_observer
+        return len(observer.emitters), sum(map(len, observer._handlers.values())), len(agent_dispatcher._jsonl_waits)
+
+    @pytest.mark.anyio
+    async def test_end_of_one_wait_keeps_the_others(self, tmp_path):
+        first, second, third = (self._wait(tmp_path, n) for n in ("a.jsonl", "b.jsonl", "b.jsonl"))
+        await asyncio.sleep(0.1)
+        _append(str(tmp_path / "a.jsonl"), b"x\n")
+        assert await first is True
+        assert not second.done()
+        short = self._wait(tmp_path, "c.jsonl", timeout=0.05)
+        assert await short is False
+
+        _append(str(tmp_path / "b.jsonl"), b"x\n")
+        assert await second is True and await third is True
+        assert self._left() == (0, 0, 0)
+
+    @pytest.mark.anyio
+    async def test_folder_that_is_deleted_and_made_again(self, tmp_path):
+        import shutil
+        folder = tmp_path / "project"
+        folder.mkdir()
+        old = self._wait(folder, "a.jsonl", timeout=1.5)
+        await asyncio.sleep(0.1)
+        shutil.rmtree(folder)
+        await asyncio.sleep(0.3)
+        folder.mkdir()
+        new = self._wait(folder, "b.jsonl")
+        await asyncio.sleep(0.1)
+        _append(str(folder / "b.jsonl"), b"x\n")
+        assert await new is True
+        assert await old is False
+        assert self._left() == (0, 0, 0)
+
+    @pytest.mark.anyio
+    async def test_nothing_piles_up(self, tmp_path):
+        import threading
+        await self._wait(tmp_path, "a.jsonl", timeout=0.01)
+        before = threading.active_count()
+        for i in range(60):
+            waits = [self._wait(tmp_path, f"{n}.jsonl", timeout=0.01) for n in range(3)]
+            if i % 3 == 0:
+                waits[0].cancel()
+            await asyncio.gather(*waits, return_exceptions=True)
+        assert self._left() == (0, 0, 0)
+        assert threading.active_count() == before
+
+
+# ---------------------------------------------------------------------------
 # anyio backend — match the rest of the test suite (asyncio only).
 # ---------------------------------------------------------------------------
 
