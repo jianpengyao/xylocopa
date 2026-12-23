@@ -650,8 +650,8 @@ def test_logs_go_where_the_settings_say(setting, folder):
         "XY_REMOTE_MCP_PORT": "", "XY_REMOTE_MCP_ALLOW_CIDRS": ""}),
 ])
 def test_runs_only_if_the_settings_have_its_host(tmp_path, settings, expect):
-    config = os.path.join(os.path.dirname(__file__), "..", "..", "ecosystem.config.cjs")
-    shutil.copy(config, tmp_path)
+    for name in ("ecosystem.config.cjs", "brand.json"):
+        shutil.copy(os.path.join(os.path.dirname(__file__), "..", "..", name), tmp_path)
     (tmp_path / ".env").write_text(settings)
     done = subprocess.run(["node", "-p", "JSON.stringify(require('./ecosystem.config.cjs').apps)"], cwd=tmp_path,
                           capture_output=True, text=True, timeout=30, check=True)

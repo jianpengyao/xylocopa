@@ -1,7 +1,8 @@
-# Only install.js and package.json are published to npm.
+# Only install.js, brand.json and package.json are published to npm.
 # Everything else is excluded.
 *
 !install.js
+!brand.json
 !package.json
 !README.md
 !LICENSE

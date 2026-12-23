@@ -5,6 +5,7 @@
 
 const path = require('path');
 const fs = require('fs');
+const brand = require('./brand.json');
 
 const ROOT = __dirname;
 // Use the venv's python directly with `-m uvicorn` instead of the `uvicorn`
@@ -36,8 +37,8 @@ function loadDotenv(filePath) {
 }
 
 const dotenv = loadDotenv(ENV_FILE);
-const port = dotenv.PORT || '8080';
-const frontendPort = dotenv.FRONTEND_PORT || '3000';
+const port = dotenv.PORT || String(brand.ports.backend);
+const frontendPort = dotenv.FRONTEND_PORT || brand.ports.page;
 // Plain-HTTP API on loopback only: browsers reach it through the HTTPS
 // frontend proxy, agents/hooks/MCP call http://localhost:PORT directly.
 const backendHost = dotenv.BACKEND_HOST || '127.0.0.1';
@@ -45,20 +46,18 @@ const backendHost = dotenv.BACKEND_HOST || '127.0.0.1';
 module.exports = {
   apps: [
     {
-      name: 'xylocopa-backend',
+      name: `${brand.slug}-backend`,
       cwd: path.join(ROOT, 'orchestrator'),
       script: VENV_PYTHON,
       args: `-m uvicorn main:app --host ${backendHost} --port ${port}`,
       interpreter: 'none',
       env: {
         ...dotenv,
-        PROJECTS_DIR: dotenv.HOST_PROJECTS_DIR || path.join(require('os').homedir(), 'xylocopa-projects'),
+        PROJECTS_DIR: dotenv.HOST_PROJECTS_DIR || path.join(require('os').homedir(), `${brand.slug}-projects`),
         DB_PATH: path.join(ROOT, 'data', 'orchestrator.db'),
         LOG_DIR: path.join(ROOT, 'logs'),
         BACKUP_DIR: path.join(ROOT, 'backups'),
         PROJECT_CONFIGS_PATH: path.join(ROOT, 'project-configs'),
-        XYLOCOPA_MANAGED: '1',
-        AGENTHIVE_MANAGED: '1',  // legacy alias for external consumers
         // uvicorn RSS grew to ~900 MB although a gc.collect()+malloc_trim(0)
         // brought it back to ~250 MB: glibc per-thread malloc arenas holding
         // freed memory, not a leak. Two arenas keep the process compact.
@@ -78,7 +77,7 @@ module.exports = {
       max_size: '50M',
     },
     {
-      name: 'xylocopa-frontend',
+      name: `${brand.slug}-frontend`,
       cwd: path.join(ROOT, 'frontend'),
       script: 'npx',
       args: `vite preview --host 0.0.0.0 --port ${frontendPort}`,
@@ -103,7 +102,7 @@ const remoteMcp = Object.fromEntries(['PUBLIC_HOST', 'TIER', 'PORT', 'ALLOW_CIDR
 }));
 if (remoteMcp.XY_REMOTE_MCP_PUBLIC_HOST) {
   module.exports.apps.push({
-    name: 'xylocopa-remote-mcp',
+    name: `${brand.slug}-remote-mcp`,
     cwd: path.join(ROOT, 'orchestrator'),
     script: VENV_PYTHON,
     args: 'mcp_remote.py serve',

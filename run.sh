@@ -101,9 +101,11 @@ if ! command -v pm2 >/dev/null 2>&1; then
     npm install -g pm2
 fi
 
-# ── Port config ──────────────────────────────────────────────────────
-PORT="${PORT:-8080}"
-FPORT="${FRONTEND_PORT:-3000}"
+# ── Names and ports ──────────────────────────────────────────────────
+brand() { node -p "require(process.argv[1]).$1" "$SCRIPT_DIR/brand.json"; }
+SLUG=$(brand slug)
+PORT="${PORT:-$(brand ports.backend)}"
+FPORT="${FRONTEND_PORT:-$(brand ports.page)}"
 
 # ── Command dispatch ──────────────────────────────────────────────────
 CMD="${1:-restart}"
@@ -133,7 +135,7 @@ case "$CMD" in
         # cold boot; this service starts tmux in user.slice instead.
         if command -v systemctl >/dev/null 2>&1; then
             _TMUX_UNIT_DIR="$HOME/.config/systemd/user"
-            _TMUX_UNIT="$_TMUX_UNIT_DIR/xylocopa-tmux.service"
+            _TMUX_UNIT="$_TMUX_UNIT_DIR/$SLUG-tmux.service"
             mkdir -p "$_TMUX_UNIT_DIR"
             cat > "$_TMUX_UNIT" <<'UNIT'
 [Unit]
@@ -149,7 +151,7 @@ ExecStart=/bin/sh -c 'exec tmux start-server \; set-option -g exit-empty off'
 WantedBy=default.target
 UNIT
             systemctl --user daemon-reload 2>/dev/null || true
-            systemctl --user enable xylocopa-tmux.service 2>/dev/null || true
+            systemctl --user enable "$SLUG-tmux.service" 2>/dev/null || true
             # Enable lingering so user services start at boot without login
             loginctl enable-linger "$(whoami)" 2>/dev/null || true
             echo "tmux cold-boot service installed."
@@ -168,11 +170,9 @@ UNIT
         # Delete stale processes first — a prior crash or direct-kill can leave
         # PM2's process table referencing dead PIDs, causing TypeError crashes
         # on `pm2 restart`.  `delete` is idempotent and clears that state.
-        # Delete both new (xylocopa-*) and legacy (agenthive-*) names so an
-        # upgraded install doesn't end up running both. One at a time, because
-        # pm2 stops at the first name that doesn't exist.
-        for name in xylocopa-backend xylocopa-frontend xylocopa-remote-mcp agenthive-backend agenthive-frontend; do
-            pm2 delete "$name" >/dev/null 2>&1 || true
+        # One at a time, because pm2 stops at the first name that doesn't exist.
+        for name in backend frontend remote-mcp; do
+            pm2 delete "$SLUG-$name" >/dev/null 2>&1 || true
         done
         sleep 1   # let PM2 daemon finish cleanup to avoid stale-process race
         pm2 start "$ECOSYSTEM"
