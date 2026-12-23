@@ -122,7 +122,7 @@ def _stop_task_agents(db: Session, task, ad, reason, *, emit=True, add_message=F
         agent = db.get(Agent, task.agent_id)
         if agent:
             if ad:
-                ad.stop_agent_cleanup(db, agent, reason, add_message=add_message, emit=emit)
+                ad.stop_agent_cleanup(db, agent, reason, add_message=add_message, emit=emit, by_user=True)
             elif agent.status not in (AgentStatus.STOPPED, AgentStatus.ERROR):
                 import subprocess as _sp
                 agent.status = AgentStatus.STOPPED

@@ -373,9 +373,9 @@ def _due(msg_id):
     return _mk_entry(msg_id, content="deploy it", status="scheduled", scheduled_at=past)
 
 
-async def _try_to_send(ad_env, agent_id, times=3):
+async def _try_to_send(ad_env, agent_id, times=3, d=None):
     """What happens at the end of turns and at ticks, also after an error."""
-    d = _make_dispatcher()
+    d = d or _make_dispatcher()
     for _ in range(times):
         await d.dispatch_pending_message(agent_id)
         with ad_env["Session"]() as db:
@@ -581,3 +581,134 @@ async def test_nothing_is_typed_into_the_shell_that_claude_left_behind(ad_env, e
     ad_env["panes"]["%42"] = claude
     await _try_to_send(ad_env, agent_id)
     assert ad_env["sent"] == [("%42", "deploy it")]
+
+
+@pytest.fixture()
+def app_state(ad_env, monkeypatch):
+    """The app's routes and hooks, with a dispatcher whose sync loops don't run."""
+    from unittest.mock import MagicMock
+    import main
+    d = _make_dispatcher()
+    monkeypatch.setattr(d, "start_session_sync", lambda *a, **k: None)
+    monkeypatch.setattr("routers.hooks.SessionLocal", ad_env["Session"])
+    monkeypatch.setattr("routers.hooks._await_jsonl_flush", _nothing)
+    monkeypatch.setattr("routers.agents.graceful_kill_tmux_agent", lambda *a: None)
+    monkeypatch.setattr("routers.agents._preflight_claude_project", lambda path: None)
+    monkeypatch.setattr("routers.agents.require_allowed", _nothing)
+    monkeypatch.setattr("routers.agents._create_tmux_claude_session", lambda *a: "%42")
+    monkeypatch.setattr(main.app.state, "agent_dispatcher", d, raising=False)
+    monkeypatch.setattr(main.app.state, "worker_manager", MagicMock(), raising=False)
+    return d
+
+
+async def _nothing(*args, **kwargs):
+    return None
+
+
+def _with_waiting_messages(ad_env, **agent) -> str:
+    from display_writer import pre_sent_create
+    agent_id = ad_env["mk_agent"](**agent)
+    pre_sent_create(agent_id, _mk_entry("q1", content="then this"))
+    pre_sent_create(agent_id, _due("s1"))
+    return agent_id
+
+
+def _waiting(agent_id) -> set[str]:
+    from display_writer import pre_sent_list
+    _restart(agent_id)
+    return {e["id"] for e in pre_sent_list(agent_id)}
+
+
+def _hook(client, name, **body):
+    return client.post(f"/api/hooks/{name}", json=body, headers={"X-Tmux-Pane": "%42"})
+
+
+async def _session_ends(d, db, agent, client, reason):
+    return await _hook(client, "agent-session-end", reason=reason)
+
+
+async def _claude_is_gone(d, db, agent, client):
+    d._reap_dead_agents(db)
+
+
+async def _pane_is_gone(d, db, agent, client):
+    agent.tmux_pane = None
+    db.flush()
+    for _ in range(d._max_idle_no_pane_retries):
+        d._dispatch_pending_messages(db)
+
+
+async def _sync_loop_fails(d, db, agent, client):
+    d.error_agent_cleanup(db, agent, "Sync failed")
+
+
+@pytest.mark.anyio
+@pytest.mark.parametrize("how, kwargs", [
+    (_session_ends, {"reason": "other"}), (_claude_is_gone, {}), (_pane_is_gone, {}), (_sync_loop_fails, {}),
+], ids=["reboot", "killed", "no-pane", "error"])
+async def test_waiting_messages_survive_the_end_of_the_agent(ad_env, app_state, client, how, kwargs):
+    agent_id = _with_waiting_messages(ad_env)
+    ad_env["panes"].clear()
+    with ad_env["Session"]() as db:
+        await how(app_state, db, db.get(Agent, agent_id), client, **kwargs)
+        db.commit()
+    with ad_env["Session"]() as db:
+        assert db.get(Agent, agent_id).status in (AgentStatus.STOPPED, AgentStatus.ERROR)
+    assert _waiting(agent_id) == {"q1", "s1"}
+    await _try_to_send(ad_env, agent_id)
+    assert ad_env["sent"] == []
+
+
+@pytest.mark.anyio
+@pytest.mark.parametrize("status", [AgentStatus.IDLE, AgentStatus.ERROR])
+async def test_stop_by_the_user_removes_the_waiting_messages(ad_env, app_state, client, status):
+    agent_id = _with_waiting_messages(ad_env, status=status)
+    assert (await client.delete(f"/api/agents/{agent_id}")).status_code == 200
+    assert _waiting(agent_id) == set()
+
+
+@pytest.mark.anyio
+async def test_exit_in_the_terminal_removes_the_waiting_messages(ad_env, app_state, client):
+    agent_id = _with_waiting_messages(ad_env)
+    await _hook(client, "agent-session-end", reason="prompt_input_exit")
+    assert _waiting(agent_id) == set()
+
+
+@pytest.mark.anyio
+async def test_waiting_messages_are_sent_after_a_resume(ad_env, app_state, client, monkeypatch):
+    from tests.background import until
+    monkeypatch.setattr("agent_dispatcher.CONFIRM_SECONDS", 0.2)
+    agent_id = _with_waiting_messages(ad_env, status=AgentStatus.STOPPED)
+    with ad_env["Session"]() as db:
+        db.get(Agent, agent_id).session_id = "11111111-1111-4111-8111-111111111111"
+        db.commit()
+    answer = await client.post(f"/api/agents/{agent_id}/resume", json={"mode": "tmux"})
+    assert answer.status_code == 200, answer.text
+    await _try_to_send(ad_env, agent_id, d=app_state)
+    assert ad_env["sent"] == []  # Claude Code is still starting
+
+    await _hook(client, "agent-session-start", source="resume",
+                session_id="11111111-1111-4111-8111-111111111111")
+    assert ad_env["sent"] == []
+    await until(lambda: ad_env["sent"])
+    assert ad_env["sent"] == [("%42", "then this")]
+    assert _waiting(agent_id) == {"s1"}
+    app_state._hold_until.clear()  # the hook of the first message
+    with ad_env["Session"]() as db:
+        app_state._dispatch_tmux_scheduled(db)
+    assert _waiting(agent_id) == set()
+
+
+@pytest.mark.anyio
+async def test_waiting_messages_are_sent_if_the_agent_is_found_alive(ad_env, app_state, monkeypatch):
+    """Stopped by mistake: its session is still there when Xylocopa starts again."""
+    from tests.background import until
+    monkeypatch.setattr("agent_dispatcher.CONFIRM_SECONDS", 0.05)
+    agent_id = _with_waiting_messages(ad_env, status=AgentStatus.STOPPED, tmux_pane=None)
+    ad_env["panes"]["%42"]["session_name"] = f"xy-{agent_id[:8]}"
+    with ad_env["Session"]() as db:
+        db.get(Agent, agent_id).session_id = "11111111-1111-4111-8111-111111111111"
+        db.commit()
+    app_state._recover_agents()
+    await until(lambda: ad_env["sent"])
+    assert ad_env["sent"] == [("%42", "then this")]

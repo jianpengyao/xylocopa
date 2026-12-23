@@ -516,6 +516,7 @@ async def hook_agent_session_end(request: Request):
                     add_message=True,
                     fail_executing=False,
                     cancel_tasks=True,
+                    by_user=reason == "prompt_input_exit",
                 )
                 _db.commit()
                 # stop_agent_cleanup writes the "session ended" system
@@ -2222,6 +2223,9 @@ async def hook_agent_session_start(request: Request):
             fut = ad._launch_session_futures.get(agent_id)
             if fut and not fut.done():
                 fut.set_result(session_id)
+            if source == "resume":
+                from agent_dispatcher import CONFIRM_SECONDS
+                ad.send_waiting_messages(agent_id, delay=CONFIRM_SECONDS)
 
             # Wait for the launch task to install the sync ctx (~10-20ms
             # typical, handled by _await_jsonl_flush's ctx poll), then wait

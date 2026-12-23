@@ -2113,7 +2113,8 @@ async def stop_agent(agent_id: str, request: Request,
                               kill_tmux=False, fail_executing=True,
                               fail_reason="Agent stopped by user",
                               cascade_subagents=True,
-                              skip_task_transition=True)
+                              skip_task_transition=True,
+                              by_user=True)
     else:
         agent.status = AgentStatus.STOPPED
         agent.tmux_pane = None
@@ -2643,6 +2644,8 @@ async def resume_agent(agent_id: str, request: Request, db: Session = Depends(ge
 
             agent.tmux_pane = pane_id
             agent.status = AgentStatus.IDLE
+            if ad:
+                ad.send_waiting_messages(agent.id, delay=30)  # the SessionStart hook shortens it
             if agent.session_id and ad:
                 ad.start_session_sync(agent.id, agent.session_id, project.path)
             resumed_sync = True
@@ -2696,6 +2699,7 @@ async def resume_agent(agent_id: str, request: Request, db: Session = Depends(ge
                     agent.status = AgentStatus.IDLE
                     agent.tmux_pane = pane  # may be None; sync loop will retry
                     ad.start_session_sync(agent.id, sid, project.path)
+                    ad.send_waiting_messages(agent.id, delay=0)
                     resumed_sync = True
     except Exception:
         logger.exception("resume_agent failed for agent %s (mode=%s)", agent_id, resume_mode)

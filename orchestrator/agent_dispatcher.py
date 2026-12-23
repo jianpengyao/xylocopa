@@ -2229,14 +2229,7 @@ Here are the day's conversations (with timestamps):
             self._emit(emit_message_update(msg.agent_id, msg.id))
 
     def _fail_pending_messages(self, db: Session, agent_id: str, reason: str):
-        """Fail all EXECUTING messages for an agent. Also tombstones any
-        pre-sent entries (`_pre_sent` lines in the display file) so the user
-        doesn't see zombie queued bubbles on a dead agent.
-
-        Pre-Phase-2 PENDING DB rows no longer exist (the enum value itself
-        was removed in v0.7.x; database.py migrates legacy PENDING rows on
-        startup). Pre-sent failures are handled by `_fail_all_pre_sent`.
-        """
+        """Fail all EXECUTING messages for an agent."""
         pending = db.query(Message).filter(
             Message.agent_id == agent_id,
             Message.status == MessageStatus.EXECUTING,
@@ -2244,7 +2237,6 @@ Here are the day's conversations (with timestamps):
         for m in pending:
             self._fail_message(m, reason)
 
-        self._fail_all_pre_sent(agent_id, reason=reason)
 
     def _add_system_message(self, db, agent_id, content, *, status=MessageStatus.COMPLETED, error_message=None):
         """Add a system message with consistent fields."""
@@ -2356,6 +2348,7 @@ Here are the day's conversations (with timestamps):
         cancel_tasks: bool = True,
         cascade_subagents: bool = False,
         skip_task_transition: bool = False,
+        by_user: bool = False,
     ) -> bool:
         """Centralized agent stop — sets STOPPED and performs cleanup.
 
@@ -2377,7 +2370,12 @@ Here are the day's conversations (with timestamps):
             cascade_subagents: Also stop child subagents (is_subagent=True).
             skip_task_transition: Skip auto-transitioning the linked task
                                   (caller will handle it, e.g. user-initiated stop).
+            by_user: The user stopped it: also remove its queued and scheduled
+                     messages. After any other end they wait for a resume.
         """
+        if by_user:
+            self._fail_all_pre_sent(agent.id, reason=reason)
+
         if agent.status in (AgentStatus.STOPPED, AgentStatus.ERROR):
             return False
 
@@ -2407,10 +2405,6 @@ Here are the day's conversations (with timestamps):
             ).all()
             for m in executing_msgs:
                 self._fail_message(m, fail_reason or reason)
-
-        # Pre-delivery entries (queued / scheduled / cancelled in file)
-        # will never be dispatched for a stopped agent — tombstone them.
-        self._fail_all_pre_sent(agent.id, reason=reason or "agent_stopped")
 
         if add_message:
             self._add_system_message(db, agent.id, reason)
@@ -2453,6 +2447,7 @@ Here are the day's conversations (with timestamps):
                     emit=emit, add_message=False,
                     fail_executing=fail_executing, fail_reason=fail_reason,
                     cancel_tasks=True, cascade_subagents=False,
+                    by_user=by_user,
                 )
 
         # Keep display file for stopped agents so chat history remains viewable
@@ -2510,9 +2505,6 @@ Here are the day's conversations (with timestamps):
                 Message.status == MessageStatus.EXECUTING,
             ).all():
                 self._fail_message(m, reason)
-
-        # Tombstone any pre-sent entries — they won't be dispatched now.
-        self._fail_all_pre_sent(agent.id, reason=reason or "agent_error")
 
         if add_message:
             db.add(Message(
@@ -2800,6 +2792,12 @@ Here are the day's conversations (with timestamps):
         if dispatch_after_idle and was_generating:
             asyncio.ensure_future(self.dispatch_pending_message(agent_id, delay=0))
 
+    def send_waiting_messages(self, agent_id: str, delay: float) -> None:
+        """Type nothing for `delay` seconds (Claude Code is starting), then send
+        what has been waiting."""
+        self._hold_until[agent_id] = _time.monotonic() + delay
+        asyncio.ensure_future(self.dispatch_pending_message(agent_id, delay=delay))
+
     async def dispatch_pending_message(self, agent_id: str, delay: float = 0):
         """Dispatch the first queued pre-sent entry to the agent's tmux pane.
 
@@ -2987,10 +2985,8 @@ Here are the day's conversations (with timestamps):
                               reason: str = "agent_stopped") -> None:
         """Tombstone every pre-sent entry for an agent.
 
-        Used on agent terminal shutdown paths (stop_agent_cleanup,
-        error_agent_cleanup) — those messages will never be delivered
-        once the agent is gone, so we skip the two-stage soft-cancel
-        ceremony and go straight to tombstone.
+        Used when the user stops the agent: we skip the two-stage
+        soft-cancel ceremony and go straight to tombstone.
         """
         from display_writer import (
             pre_sent_cancel,
@@ -3815,6 +3811,7 @@ Here are the day's conversations (with timestamps):
 
         for aid, sid, ppath in agents_to_sync:
             self.start_session_sync(aid, sid, ppath)
+            self.send_waiting_messages(aid, delay=CONFIRM_SECONDS)
 
     def _reap_dead_agents(self, db: Session):
         """Stop agents whose underlying process is dead.
@@ -5038,5 +5035,6 @@ Here are the day's conversations (with timestamps):
             # Schedule sync tasks for agents with active CLI sessions
             for aid, sid, ppath in agents_to_sync:
                 self.start_session_sync(aid, sid, ppath)
+                self.send_waiting_messages(aid, delay=CONFIRM_SECONDS)
         finally:
             db.close()
