@@ -33,6 +33,7 @@ def project(db_session, tmp_path, launches, monkeypatch):
     monkeypatch.setattr(main.app.state, "agent_dispatcher", ad, raising=False)
     monkeypatch.setattr(main.app.state, "worker_manager", MagicMock(), raising=False)
     monkeypatch.setattr("route_helpers.CLAUDE_BIN", "claude")
+    monkeypatch.setattr("routers.tasks.can_have_worktree", lambda path: True)
     monkeypatch.setattr("agent_dispatcher._find_claude_pid_for_session", lambda *a, **k: None)
     monkeypatch.setattr("routers.agents._UNLINKED_DIR", str(tmp_path))
     (tmp_path / "rejected-1.json").write_text(json.dumps(
