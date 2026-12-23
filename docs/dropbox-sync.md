@@ -270,8 +270,7 @@ Names follow the verb whitelist in `docs/agent-mcp-tools.md`.
   (multi-select with *Select all* / *Deselect all*, per-folder file/size
   counts from a dry run, extra ignore rules). When on, the row shows the
   selection summary and last sync time with *Folders…* and *Sync now*.
-- **Monitor → Dropbox** card: account, space, scheduler config, last/current
-  run, per-project counts, errors, *Sync now* / *Pause* / *Unlink*.
+- Account, last run and errors: the MCP tool `dropbox_get`.
 
 ## v2 (designed, not built)
 

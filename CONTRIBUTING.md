@@ -55,6 +55,9 @@ openssl req -x509 -nodes -days 365 -newkey rsa:2048 \
 
 # Start the application
 ./run.sh start
+
+# Optional: rebuilds the frontend after a commit, and stops a push with secrets in it
+tools/install-git-hooks.sh
 ```
 
 ## Running Tests

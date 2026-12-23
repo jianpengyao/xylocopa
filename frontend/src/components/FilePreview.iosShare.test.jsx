@@ -17,7 +17,7 @@ const IPAD_UA = "Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) AppleWebKit/605
 
 const PDF_ATT = {
   path: "qual_slides/render/qual_slides.pdf",
-  resolvedUrl: "/api/files/paper-writing/qual_slides/render/qual_slides.pdf",
+  resolvedUrl: "/api/files/my-project/qual_slides/render/qual_slides.pdf",
   type: "doc",
   ext: "pdf",
 };

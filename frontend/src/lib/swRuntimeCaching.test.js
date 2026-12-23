@@ -25,7 +25,7 @@ function matchingRoutes(path, mode) {
 
 describe("service worker runtimeCaching routes", () => {
   it("never intercepts navigation requests (page loads)", () => {
-    for (const path of ["/", "/login", "/agents/606011a9b2d3", "/split", "/cert-guide", "/index.html"]) {
+    for (const path of ["/", "/login", "/agents/aaaa1111bbbb", "/split", "/cert-guide", "/index.html"]) {
       expect(matchingRoutes(path, "navigate"), path).toEqual([]);
     }
   });
@@ -36,7 +36,7 @@ describe("service worker runtimeCaching routes", () => {
       "/api/health",
       "/api/agents",
       "/api/v2/tasks?x=1",
-      "/api/files/paper-writing/figures_src/v8.png",
+      "/api/files/my-project/figures_src/v8.png",
       "/api/uploads/abc.mp4",
       "/api/push/vapid-public-key",
       "/api/preview/t/tok/index.html",
