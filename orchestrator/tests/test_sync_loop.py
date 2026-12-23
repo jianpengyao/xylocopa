@@ -99,7 +99,7 @@ async def loop(monkeypatch, tmp_path):
     db.close()
 
     class Loop:
-        dispatcher, id, session = ad, agent_id, Session
+        dispatcher, id, session, path = ad, agent_id, Session, tmp_path
 
         def write(self, *entries, mode="a"):
             with open(path, mode) as f:
@@ -585,3 +585,36 @@ async def test_a_job_that_waits_for_the_end_of_the_turn_fires(loop):
     assert loop.agent().status == AgentStatus.IDLE
     assert fires()
     assert not fires()
+
+
+@pytest.mark.anyio
+async def test_no_message_is_sent_at_a_rate_limit(loop, monkeypatch):
+    """Not even if the turn began before the last restart."""
+    from display_writer import pre_sent_create
+    sent = []
+    monkeypatch.setattr("agent_dispatcher.send_tmux_message", lambda pane, text: sent.append(text) or True)
+    monkeypatch.setattr("agent_dispatcher.capture_tmux_pane", lambda pane: "")
+    monkeypatch.setattr("agent_dispatcher._build_tmux_claude_map", lambda: {
+        "%5": {"is_orchestrator": False, "session_name": f"xy-{loop.id[:8]}", "cwd": str(loop.path)}})
+    db = loop.session()
+    db.get(Agent, loop.id).tmux_pane = "%5"
+    db.commit()
+    db.close()
+    pre_sent_create(loop.id, {"id": "q" + loop.id[1:], "role": "USER", "content": "next step", "source": "web",
+                              "status": "queued", "created_at": "2026-12-22T08:00:05+00:00",
+                              "scheduled_at": None, "metadata": None})
+    monkeypatch.setattr(loop.dispatcher, "start_session_sync", lambda *a, **k: loop.start())
+    monkeypatch.setattr("agent_dispatcher.CONFIRM_SECONDS", 0.1)
+    loop.dispatcher._recover_agents()
+    await loop.polls(1)
+    loop.write(_entry("assistant", "r1", 9, isApiErrorMessage=True, error="rate_limit", message={
+        "id": "m-r1", "content": [{"type": "text", "text": "You've hit your limit"}]}))
+    await loop.hook()
+    await loop.polls()
+    assert loop.agent().status == AgentStatus.IDLE
+    assert sent == []
+
+    loop.write(_user("u2", "go on", 15), *END)
+    await loop.hook()
+    await loop.until(lambda: sent)
+    assert sent == ["next step"]

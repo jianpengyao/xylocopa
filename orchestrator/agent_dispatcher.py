@@ -2584,34 +2584,6 @@ Here are the day's conversations (with timestamps):
             title=task.title, agent_id=agent.id,
         ))
 
-    def _next_generation_id(self, agent_id: str) -> int:
-        """Return the next monotonic generation ID for an agent."""
-        gid = self._generation_ids.get(agent_id, 0) + 1
-        self._generation_ids[agent_id] = gid
-        return gid
-
-    def _start_generating(self, agent_id: str, msg_id: str | None = None) -> int:
-        """In-memory generation marker only — DB status writes belong to
-        sync_engine under the state-machine refactor.
-
-        Adds the agent to `_generating_agents` (used as a fast in-process
-        guard by dispatch_pending_message and others) and allocates the
-        next generation_id (used to fence stale stream events). Returns
-        the new generation_id.
-
-        Status (EXECUTING) and generating_msg_id are written by
-        sync_engine._infer_status_from_signals when it sees the new user
-        turn in JSONL.
-
-        `msg_id` is accepted for caller compatibility but no longer
-        recorded here (sync_engine derives generating_msg_id from the
-        promoted Message row).
-        """
-        del msg_id  # unused under the refactored architecture
-        gid = self._next_generation_id(agent_id)
-        self._generating_agents.add(agent_id)
-        return gid
-
     # ---- GHOST_DELIVERED instrumentation helpers ----
 
     def _record_promote_for_ack(self, msg_id: str, agent_id: str, agent_status: str | None,
@@ -2768,29 +2740,15 @@ Here are the day's conversations (with timestamps):
         finally:
             db.close()
 
-    def _stop_generating(self, agent_id: str, *, dispatch_after_idle: bool = True):
-        """Clear in-memory generation marker and emit stream-end signal.
+    def _stop_generating(self, agent_id: str):
+        """Tell the chat page that the turn is over (it clears the spinner).
 
-        Under the state-machine refactor, status (EXECUTING → IDLE) and
-        generating_msg_id writes are owned by sync_engine —
-        _infer_status_from_signals reacts to stop_hook_summary /
-        rate_limit / interrupt JSONL turns.
-
-        This helper is now in-memory only:
-          - discard from `_generating_agents`
-          - emit `agent_stream_end` (UI clears the spinner immediately)
-          - schedule dispatch of any pre-sent messages if the agent was
-            actually generating before this call (only path that needs
-            to drain the queue without waiting for sync to write IDLE)
+        The status is written by sync_engine. What waits is sent by the caller,
+        who knows whether the agent can take it.
         """
-        was_generating = agent_id in self._generating_agents
-        gid = self._generation_ids.get(agent_id)
         self._generating_agents.discard(agent_id)
         from websocket import emit_agent_stream_end
-        self._emit(emit_agent_stream_end(agent_id, generation_id=gid))
-
-        if dispatch_after_idle and was_generating:
-            asyncio.ensure_future(self.dispatch_pending_message(agent_id, delay=0))
+        self._emit(emit_agent_stream_end(agent_id))
 
     def send_waiting_messages(self, agent_id: str, delay: float) -> None:
         """Type nothing for `delay` seconds (Claude Code is starting), then send
