@@ -347,6 +347,30 @@ async def test_browse(client, register, path, status, content):
     assert (answer.status_code, answer.json().get("content")) == (status, content)
 
 
+@pytest.mark.anyio
+async def test_limits_of_the_search(client, register, monkeypatch):
+    app = register("app", **{f"needle{n}.txt": "needle\n" * 5 for n in range(4)})
+    (app / "long.txt").write_text("a" * 500 + "needle" + "b" * 500)
+    (app / "needle.bin").write_text("needle")  # found by its name only
+    (app / ".env").write_text("needle")
+    for folder in ("node_modules", ".git"):
+        (app / folder).mkdir()
+        (app / folder / "needle.txt").write_text("needle")
+    found = await get(client, "/app/search-files", q="NEEDLE")
+    assert sorted(found["name_matches"]) == ["needle.bin"] + [f"needle{n}.txt" for n in range(4)]
+    lines = {match["path"]: match["matches"] for match in found["content_matches"]}
+    assert sorted(lines) == [".env", "long.txt"] + [f"needle{n}.txt" for n in range(4)]
+    assert [line["line"] for line in lines["needle0.txt"]] == [1, 2, 3]
+    assert lines["long.txt"] == [{"line": 1, "text": f"...{'a' * 80}needle{'b' * 160}..."}]
+    assert (found["total_files"], found["truncated"]) == (11, False)
+
+    few = await get(client, "/app/search-files", q="needle", limit=2)
+    assert (len(few["name_matches"]), len(few["content_matches"])) == (2, 2)
+    monkeypatch.setattr(rp, "_SEARCH_TIME_BUDGET_SEC", -1)
+    assert (await get(client, "/app/search-files", q="needle"))["truncated"] is True
+    assert (await client.get("/api/projects/app/search-files", params={"q": "n"})).status_code == 400
+
+
 # ---- Settings, hint and insights ----
 
 @pytest.mark.anyio

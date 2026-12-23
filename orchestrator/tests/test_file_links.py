@@ -1,10 +1,12 @@
 """Files that a chat links to: the paths that agents write, and which file each one opens."""
 
+import io
 import os
 import struct
 from urllib.parse import quote
 
 import pytest
+from PIL import Image
 
 from models import Project
 from routers import files
@@ -114,6 +116,39 @@ async def test_a_part_of_a_file(client, disk):
     answer = await client.get("/api/files/demo/plot.png", headers={"Range": "bytes=5-8"})
     assert (answer.status_code, answer.text, answer.headers["content-type"]) == (206, "plot", "image/png")
     assert answer.headers["content-range"] == f"bytes 5-8/{len('demo/plot.png')}"
+
+
+@pytest.mark.anyio
+@pytest.mark.parametrize("mode, size, picture, tile", [
+    ("RGB", (1600, 800), (1200, 600), (400, 400)),
+    ("RGBA", (300, 200), (300, 200), (200, 200)),  # never larger than the picture
+])
+async def test_small_pictures(client, disk, mode, size, picture, tile):
+    source = disk / "demo" / "photo.png"
+    Image.new(mode, size, "red").save(source)
+
+    async def shown(**params):
+        answer = await client.get("/api/thumbs/demo/photo.png", params=params)
+        assert (answer.status_code, answer.headers["content-type"]) == (200, "image/jpeg")
+        image = Image.open(io.BytesIO(answer.content))
+        return image.size, image.getpixel((5, 5))[0] > 200
+
+    assert await shown() == (picture, True)
+    assert files.warm_tile_thumb(str(source)) is True   # ahead of the first visit of the Assets page
+    assert files.warm_tile_thumb(str(source)) is False  # it is there
+    assert await shown(tile=1) == (tile, True)
+    assert files.warm_tile_thumb(str(disk / "demo" / "config.py")) is False
+
+    Image.new(mode, size, "blue").save(source)  # an agent has made it again
+    later = source.stat().st_mtime + 10
+    os.utime(source, (later, later))
+    assert await shown() == (picture, False)
+    assert await shown(tile=1) == (tile, False)
+
+    source.write_bytes(b"no picture")
+    os.utime(source, (later + 10, later + 10))
+    assert (await client.get("/api/thumbs/demo/photo.png")).content == b"no picture"
+    assert (await client.get("/api/thumbs/demo/config.py")).text == "demo/config.py"
 
 
 @pytest.mark.parametrize("probe, plays", [
