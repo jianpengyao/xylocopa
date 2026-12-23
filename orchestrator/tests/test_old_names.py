@@ -24,8 +24,6 @@ import route_helpers
 from models import Agent, AgentStatus, Project
 from routers import agents, projects
 
-pytestmark = pytest.mark.skipif(brand.NOW.slug != "tidier", reason="tests/test_next_name.py runs them as Tidier")
-
 AGENT = "aaaa11112222"
 
 
