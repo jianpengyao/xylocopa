@@ -247,7 +247,7 @@ def _load_agent_hooks_template(base_url: str, hook_script: str) -> dict:
     """Load the agent-hooks template (project_scaffolder.load_template), substitute
     {{BASE_URL}} and {{HOOK_SCRIPT}} placeholders, and return the dict.
     """
-    raw = load_template("agent-hooks.json", _DEFAULT_AGENT_HOOKS_JSON, check=json.loads)
+    raw = load_template("agent-hooks.json", _DEFAULT_AGENT_HOOKS_JSON)
     substituted = raw.replace("{{BASE_URL}}", base_url).replace("{{HOOK_SCRIPT}}", hook_script)
     return json.loads(substituted)
 

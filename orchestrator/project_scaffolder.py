@@ -88,14 +88,14 @@ DEFAULT_PROGRESS = """\
 _FORMER_VARS = re.compile(rf"\b(?:{'|'.join(prefix for b in brand.PREVIOUS for prefix in b.env)})_(?=[A-Z])")
 
 
-def load_template(name: str, default: str, check=str) -> str:
+def load_template(name: str, default: str) -> str:
     """Load templates/<name> of the internal project, which the user can change.
 
-    If it is missing, empty, or `check` raises ValueError for it, the one of the
-    internal project under a former name of the app counts, and then `default`.
-    What was found is written to disk so subsequent reads succeed (idempotent
-    self-heal), with the present names of the environment variables: agents
-    don't have the former ones, and hooks would send an empty agent id.
+    If it is missing, empty or broken JSON, the one of the internal project under
+    a former name of the app counts, and then `default`. What was found is written
+    to disk so subsequent reads succeed (idempotent self-heal), with the present
+    names of the environment variables: agents don't have the former ones, and
+    hooks would send an empty agent id.
     """
     from config import PROJECTS_DIR
 
@@ -113,10 +113,11 @@ def load_template(name: str, default: str, check=str) -> str:
         try:
             with open(path, "r", encoding="utf-8") as f:
                 found = f.read()
-            check(found)
+            if name.endswith(".json"):
+                json.loads(found)
         except FileNotFoundError:
             continue
-        except (OSError, ValueError) as e:
+        except (OSError, json.JSONDecodeError) as e:
             logger.warning("Can't use the template %s: %s", path, e)
             continue
         if found.strip():
