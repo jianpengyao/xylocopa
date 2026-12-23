@@ -187,6 +187,20 @@ def test_before_a_move_it_needs_permission(tmp_path):
     assert [p.title for p in project_programs.find_programs(str(tmp_path))] == ["MCP server xylocopa"]
 
 
+@pytest.mark.parametrize("after_a_move", [False, True])
+def test_the_session_hook_of_xylocopa(request, tmp_path, monkeypatch, after_a_move):
+    if after_a_move:
+        request.getfixturevalue("moved")
+    monkeypatch.setattr("config.CLAUDE_HOME", str(tmp_path))
+    theirs, others = ({"hooks": [{"type": "command", "command": f"{tmp_path}/{script}"}]} for script in (
+        "xylocopa/orchestrator/routers/../hooks/session-start.sh", "copy/orchestrator/hooks/session-start.sh"))
+    (tmp_path / "settings.json").write_text(json.dumps({"hooks": {"SessionStart": [theirs, others]}}))
+    agents._write_global_session_hook()
+    *left, own = json.loads((tmp_path / "settings.json").read_text())["hooks"]["SessionStart"]
+    assert own["hooks"][0]["command"].endswith("/tidier-session-start.sh")
+    assert left == ([others] if after_a_move else [theirs, others])
+
+
 @pytest.mark.parametrize("folder", [".xylo-internal", ".agenthive-internal", ".tidier-internal"])
 def test_templates_that_the_user_changed(tmp_path, monkeypatch, folder):
     """Hooks with the old variables would send an empty agent id, and nothing would arrive."""
