@@ -14,9 +14,8 @@ from agent_dispatcher import (
     _get_first_user_uuid,
 )
 from jsonl_parser import (
-    _parse_agenthive_marker,
+    _parse_prompt_marker,
     _parse_session_turns,
-    _parse_xylocopa_marker,
     _strip_agent_preamble,
 )
 
@@ -33,34 +32,34 @@ def _write_jsonl(path, entries):
 
 
 # ===========================================================================
-# 1. _parse_agenthive_marker() tests
+# 1. _parse_prompt_marker() tests
 # ===========================================================================
 
 
 class TestParseAgenthiveMarker:
     def test_parse_marker_new_format(self):
         text = "<!-- agenthive-prompt agent_id=abc123 msg_id=def456 -->"
-        result = _parse_agenthive_marker(text)
+        result = _parse_prompt_marker(text)
         assert result == {"agent_id": "abc123", "msg_id": "def456"}
 
     def test_parse_marker_agent_id_only(self):
         text = "<!-- agenthive-prompt agent_id=abc123 -->"
-        result = _parse_agenthive_marker(text)
+        result = _parse_prompt_marker(text)
         assert result == {"agent_id": "abc123"}
 
     def test_parse_marker_old_format(self):
         text = "<!-- agenthive-prompt -->"
-        result = _parse_agenthive_marker(text)
+        result = _parse_prompt_marker(text)
         assert result == {}
 
     def test_parse_marker_missing(self):
         text = "no marker here"
-        result = _parse_agenthive_marker(text)
+        result = _parse_prompt_marker(text)
         assert result is None
 
     def test_parse_marker_embedded_in_text(self):
         text = "some preamble content\n\n<!-- agenthive-prompt agent_id=xyz789 -->\nmore text"
-        result = _parse_agenthive_marker(text)
+        result = _parse_prompt_marker(text)
         assert result is not None
         assert result["agent_id"] == "xyz789"
 
@@ -70,21 +69,18 @@ class TestParseXylocopaMarker:
 
     def test_parse_xylocopa_marker_new_format(self):
         text = "<!-- xylocopa-prompt agent_id=abc123 msg_id=def456 -->"
-        result = _parse_xylocopa_marker(text)
+        result = _parse_prompt_marker(text)
         assert result == {"agent_id": "abc123", "msg_id": "def456"}
 
     def test_parse_xylocopa_marker_legacy_prefix(self):
         text = "<!-- agenthive-prompt agent_id=abc123 -->"
-        result = _parse_xylocopa_marker(text)
+        result = _parse_prompt_marker(text)
         assert result == {"agent_id": "abc123"}
 
     def test_parse_xylocopa_marker_missing(self):
         text = "no marker here"
-        result = _parse_xylocopa_marker(text)
+        result = _parse_prompt_marker(text)
         assert result is None
-
-    def test_legacy_alias_is_same_callable(self):
-        assert _parse_agenthive_marker is _parse_xylocopa_marker
 
 
 # ===========================================================================
