@@ -1,5 +1,5 @@
 import { describe, it, expect } from "vitest";
-import { attachmentUrl } from "./urls";
+import { attachmentUrl, RE_PROJECTS_PATH } from "./urls";
 import { extractFileAttachments } from "./formatters";
 
 // Old chats name folders after the names the app had before. The names stand here
@@ -20,5 +20,13 @@ describe("paths in old chats", () => {
   it.each(["xylocopa", "agenthive"])("finds a file of another project in %s-projects", (name) => {
     const [file] = extractFileAttachments(`Saved /home/x/${name}-projects/other/out/plot.png`, "mine", "AGENT");
     expect(file.resolvedUrl).toBe("/api/files/other/out/plot.png");
+  });
+
+  it("matches legacy agenthive-projects paths", () => {
+    const absPath = "/home/x/agenthive-projects/old/.xylocopa/uploads/f.png";
+    const m = absPath.match(RE_PROJECTS_PATH);
+    expect(m).not.toBeNull();
+    expect(m[1]).toBe("old");
+    expect(m[2]).toBe(".xylocopa/uploads/f.png");
   });
 });
