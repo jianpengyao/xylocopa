@@ -55,6 +55,9 @@ class ContentMatcher:
     4. **task-normalized**   — strip task wrapper + normalise
     5. **task-description-contained** — stripped description found inside candidate
        (handles retry prompts where display_content includes title + retry info)
+    6. **task-content-contained** — the row of a task, found inside its prompt.
+       The row holds the description, or the title of a task without one, and
+       every form of the prompt contains it, whatever sections are around it.
     """
 
     # ------------------------------------------------------------------
@@ -119,6 +122,13 @@ class ContentMatcher:
             for msg in candidates:
                 if msg.content and norm_stripped in ContentMatcher.normalize(msg.content):
                     return msg, "task-description-contained"
+
+        # 6. A task without a description, or a retry without feedback: the
+        #    sections that strategies 2-5 look for aren't there.
+        if content.startswith("# Task:"):
+            for msg in candidates:
+                if msg.source == "task" and msg.content and ContentMatcher.normalize(msg.content) in norm:
+                    return msg, "task-content-contained"
 
         return None, "none"
 
