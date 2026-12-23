@@ -79,13 +79,18 @@ def _data(old, new, home, blockers):
             blockers.append(f"{path} leads into {old}, so {NOW.name} still needs that folder.")
 
 
+def _name(program: str) -> str:
+    return "pm2" if program.startswith("PM2 ") else os.path.basename(program)
+
+
 def _users(ctx, old, new, home, facts, blockers):
     used = [p for p in look.processes(ctx) if p["pid"] != os.getpid()
             and (p["cwd"] and _inside(p["cwd"], old) or any(mentions(arg, ctx) for arg in p["args"]))]
     if used:
-        names = sorted({os.path.basename((p["args"] or ["?"])[0]) for p in used})
-        blockers.append(f"Processes that use {old}: {len(used)} ({', '.join(names)}). Mostly these are agents that were "
-                        "running during the move. Stop and resume each of them once.")
+        names = sorted({_name((p["args"] or ["?"])[0]) for p in used})
+        blockers.append(f"Processes that use {old}: {len(used)} ({', '.join(names)}). Stop and resume each agent that was "
+                        "running during the move. The rest, such as tmux and pm2, lets go of the folder when the computer "
+                        "starts again.")
 
     files = [os.path.join(home, *path.split("/")) for path in
              (".claude/settings.json", ".claude/settings.local.json", ".claude.json", ".mcp.json")]
@@ -225,7 +230,11 @@ def main(ctx, options=(), ask=input, say=print) -> int:
     path = os.path.normpath(os.fspath(ctx.old))
     word = os.path.basename(path)
     say(f"{path} goes to the trash. After that ./{NOW.slug} move back is no longer possible.")
-    if ask(f"Type {word} to go on: ").strip() != word:
+    try:
+        answer = ask(f"Type {word} to go on: ").strip()
+    except EOFError:  # nobody there to type
+        answer = ""
+    if answer != word:
         say("Nothing was changed.")
         return 1
     try:

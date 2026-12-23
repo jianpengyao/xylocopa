@@ -290,6 +290,23 @@ def test_remove_old_puts_the_folder_into_the_trash(moved, tmp_path):
     assert Path(moved.projects, "one", ".mcp.json").exists()
 
 
+def test_remove_old_changes_nothing_when_nobody_types(moved, tmp_path):
+    def nobody(question):
+        raise EOFError
+
+    before, said = state(tmp_path), []
+    assert remove_old.main(moved, ask=nobody, say=said.append) == 1
+    assert state(tmp_path) == before and said[-1] == "Nothing was changed."
+
+
+def test_remove_old_says_how_tmux_and_pm2_let_go(moved):
+    """Nobody should end tmux for it: all agents live there."""
+    _process(moved, 7, f"{moved.old}/orchestrator", "tmux", "new-session")
+    _process(moved, 8, moved.old, f"PM2 v6.0.14: God Daemon ({moved.home}/.pm2)")
+    [blocker] = remove_old.check(moved)["blockers"]
+    assert ": 2 (pm2, tmux)." in blocker and "when the computer starts again" in blocker
+
+
 def test_remove_old_names_commits_with_the_old_folder(moved):
     one = f"{moved.projects}/one"
     git(one, "commit", "-qm", "still the old entry")
