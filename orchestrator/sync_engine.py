@@ -196,6 +196,51 @@ def _naive_utc(dt: datetime | None) -> datetime | None:
     return dt
 
 
+def _belongs_to_hook(ctx: SyncContext, turns) -> bool:
+    """True when an import that no hook asked for must not touch the transcript.
+
+    Hooks come when what they report is complete. The look after a restart and
+    the 5-minute poll come at any moment, so they only import when nothing
+    that is written later can change the result:
+    - There is nothing new at the end. Gaps further up wait for a hook, since
+      their old turns would land at the bottom of the chat.
+    - The last turn is text. More text would become part of it, but the import
+      never goes back to a turn, so the rest would be missing in the chat.
+    - A turn ended and the next one already runs: importing the end would set
+      a working agent to IDLE.
+    In the last two cases the agent works, so its next hook is on the way.
+    """
+    if len(turns) < ctx.last_turn_count:
+        return True
+    db = SessionLocal()
+    try:
+        known = {r[0] for r in db.query(Message.jsonl_uuid).filter(
+            Message.agent_id == ctx.agent_id, Message.jsonl_uuid.isnot(None))}
+    finally:
+        db.close()
+
+    new = []
+    for turn in reversed(turns):
+        if turn[3] and turn[3] in known:
+            break
+        if not _is_unimported_turn(turn[0], turn[4]):
+            new.append(turn)
+    if not new:
+        return True
+
+    later = []  # turns after the last end of a turn
+    for turn in new:
+        if turn[0] == "system" and turn[4] in ("stop_hook", "interrupt", "rate_limit"):
+            # Claude Code may write an entry of the ended turn after its end.
+            # It has the earlier timestamp.
+            end = _naive_utc(_parse_jsonl_ts(turn[5]))
+            times = [_naive_utc(_parse_jsonl_ts(t[5])) for t in later if t[0] != "system"]
+            return any(end is None or at is None or at > end for at in times)
+        later.append(turn)
+    role, _, meta, _, kind, _ = turns[-1]
+    return role == "assistant" and kind == "text" and not _is_thinking_update(meta)
+
+
 def _agent_row_watermark(db, agent_id: str) -> datetime | None:
     """Newest JSONL timestamp among this agent's imported text/tool rows.
 
@@ -669,12 +714,14 @@ def _handle_streaming_update(ad, ctx: SyncContext, turns, current_size) -> str:
 # sync_import_new_turns — SOLE message creation path
 # ---------------------------------------------------------------------------
 
-async def sync_import_new_turns(ad, ctx: SyncContext):
+async def sync_import_new_turns(ad, ctx: SyncContext, hook: bool = True):
     """Full-parse JSONL, import new turns via pointer.
 
     This is the SOLE path that creates Message rows from JSONL.
+    hook=False: no hook asked for it, so leave to the next one what only a
+    hook can import safely (see _belongs_to_hook).
     Returns: "new_turns", "turn_updated", "no_change", "compact", "exit",
-             "commit_error"
+             "commit_error", "left_to_hook"
     """
     from jsonl_parser import (
         parse_session_turns as _parse_session_turns,
@@ -702,6 +749,9 @@ async def sync_import_new_turns(ad, ctx: SyncContext):
     logger.debug("Agent %s: parsed %d total turns, pointer at %d, new_turns=%d",
                  ctx.agent_id[:8], len(turns), ctx.last_turn_count,
                  max(0, len(turns) - ctx.last_turn_count))
+
+    if not hook and _belongs_to_hook(ctx, turns):
+        return "left_to_hook"
 
     # 3. Detect turn count decrease (compact with longer summary)
     if len(turns) < ctx.last_turn_count:
@@ -1298,8 +1348,10 @@ async def sync_import_new_turns(ad, ctx: SyncContext):
                 from websocket import emit_context_usage as _emit_ctx
                 ad._emit(_emit_ctx(agent.id))
 
-        # Notify for unanswered interactive items
-        _notify_interactive(ad, agent, new_turns)
+        # Notify for unanswered interactive items (replayed ones had theirs)
+        _notify_interactive(ad, agent, [
+            t for i, t in enumerate(new_turns) if i not in _replayed_idx
+        ])
 
         # Generate video thumbnails for new assistant turns. Pre-filter
         # with a cheap substring check so we only spawn a worker thread

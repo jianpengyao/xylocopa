@@ -1,0 +1,285 @@
+"""The sync loop without hooks: after a restart, and at its 5-minute poll.
+
+A hook that comes while the backend is down is lost. If it was the Stop hook,
+nothing told the loop about the end of the turn: the scan at startup and the
+poll saw it, but only logged it, and the answer stayed out of the chat until
+the next hook. These tests run the real loop with shorter waits.
+"""
+
+import asyncio
+import json
+import os
+import uuid
+from unittest.mock import MagicMock
+
+import pytest
+from sqlalchemy import create_engine
+from sqlalchemy.orm import sessionmaker
+
+from models import Agent, AgentMode, AgentStatus, Base, Message, MessageRole, Project
+
+POLL = 0.1  # seconds, for the 300 of the real loop
+LOOK = 0.02  # for the 5 seconds after the start
+
+
+def _entry(kind, uid, sec, **fields):
+    return {"type": kind, "uuid": uid, "sessionId": "s1",
+            "timestamp": f"2026-12-22T08:{sec // 60:02d}:{sec % 60:02d}.000Z", **fields}
+
+
+def _user(uid, text, sec):
+    return _entry("user", uid, sec, message={"role": "user", "content": text})
+
+
+def _text(uid, text, sec):
+    return _entry("assistant", uid, sec,
+                  message={"id": f"m-{uid}", "content": [{"type": "text", "text": text}]})
+
+
+def _tool(uid, sec, name="Bash", **tool_input):
+    return _entry("assistant", uid, sec, message={"id": f"m-{uid}", "content": [
+        {"type": "tool_use", "id": uid, "name": name, "input": tool_input or {"command": "ls"}}]})
+
+
+def _stop(uid, sec):
+    return _entry("system", uid, sec, subtype="stop_hook_summary")
+
+
+START = [_user("u1", "do it", 1), _tool("t1", 2)]
+END = [_text("a1", "FINAL ANSWER", 10), _stop("s1", 11)]
+
+
+@pytest.fixture()
+async def loop(monkeypatch, tmp_path):
+    """An EXECUTING agent whose chat has START, and the loop to run on it."""
+    import agent_dispatcher
+    import sync_engine
+    from display_writer import DISPLAY_DIR, _display_path
+
+    # A file, so that the loop and the test have their own connections.
+    engine = create_engine(f"sqlite:///{tmp_path}/test.db")
+    Base.metadata.create_all(engine)
+    Session = sessionmaker(bind=engine, autoflush=False, expire_on_commit=False)
+    for module in ("database", "display_writer", "sync_engine", "agent_dispatcher", "routers.hooks"):
+        monkeypatch.setattr(f"{module}.SessionLocal", Session)
+
+    async def _quiet(*args, **kwargs):
+        return 0
+    monkeypatch.setattr("websocket.ws_manager.broadcast", _quiet)
+    monkeypatch.setattr("websocket.emit_context_usage", _quiet)
+    monkeypatch.setattr("routers.projects._refresh_resume_hint", _quiet)
+    os.makedirs(DISPLAY_DIR, exist_ok=True)
+
+    real_wait_for = asyncio.wait_for
+
+    async def _wait_for(awaitable, timeout=None):
+        return await real_wait_for(awaitable, {300: POLL, 5: LOOK}.get(timeout, timeout))
+    monkeypatch.setattr(asyncio, "wait_for", _wait_for)
+
+    path = tmp_path / "s1.jsonl"
+    monkeypatch.setattr(agent_dispatcher, "_resolve_session_jsonl", lambda *a, **k: str(path))
+
+    ad = agent_dispatcher.AgentDispatcher(MagicMock())
+    pushes = []
+    ad._is_agent_in_use = lambda *a: False
+    ad._maybe_notify_message = lambda agent: pushes.append(agent.last_message_preview)
+    ad._bump_unread_and_notify_interactive = lambda aid, body: pushes.append(body)
+
+    agent_id = uuid.uuid4().hex[:12]
+    db = Session()
+    db.add(Project(name="loop-proj", display_name="LP", path=str(tmp_path)))
+    db.flush()
+    db.add(Agent(id=agent_id, project="loop-proj", name="Loop Agent", mode=AgentMode.AUTO,
+                 status=AgentStatus.STARTING, model="claude-opus-4-7"))
+    db.commit()
+    db.close()
+
+    class Loop:
+        def write(self, *entries, mode="a"):
+            with open(path, mode) as f:
+                f.writelines(json.dumps(e) + "\n" for e in entries)
+
+        def start(self):
+            """Like start_session_sync, after a start of the backend."""
+            ad._sync_wake[agent_id] = asyncio.Event()
+            self.task = asyncio.ensure_future(ad._sync_session_loop_inner(agent_id, "s1", str(tmp_path)))
+
+        async def stop(self):
+            self.task.cancel()
+            await asyncio.gather(self.task, return_exceptions=True)
+
+        async def polls(self, n=3):
+            await asyncio.sleep(n * POLL + 0.05)
+
+        async def until(self, done):
+            for _ in range(300):
+                if done():
+                    return
+                await asyncio.sleep(0.01)
+            assert done()
+
+        async def hook(self):
+            ad.wake_sync(agent_id)
+            await asyncio.sleep(0.1)
+
+        def ctx(self):
+            return ad._sync_contexts[agent_id]
+
+        def agent(self):
+            db = Session()
+            try:
+                return db.get(Agent, agent_id)
+            finally:
+                db.close()
+
+        def chat(self, role=MessageRole.AGENT):
+            """The shown messages, as the display file has them."""
+            with open(_display_path(agent_id)) as f:
+                shown = {m["id"]: m for m in map(json.loads, filter(str.strip, f)) if "id" in m}
+            db = Session()
+            try:
+                return [m.content for m in db.query(Message).filter(
+                    Message.agent_id == agent_id, Message.role == role).order_by(Message.display_seq)
+                    if m.id in shown]
+            finally:
+                db.close()
+
+    run = Loop()
+    run.pushes = pushes
+    run.write(*START, mode="w")
+    ctx = sync_engine.SyncContext(agent_id=agent_id, session_id="s1", project_path=str(tmp_path),
+                                  jsonl_path=str(path))
+    await sync_engine.sync_import_new_turns(ad, ctx)
+    assert run.agent().status == AgentStatus.EXECUTING
+    yield run
+    await run.stop()
+    engine.dispose()
+    if os.path.exists(_display_path(agent_id)):
+        os.unlink(_display_path(agent_id))
+
+
+@pytest.mark.anyio
+async def test_answer_written_during_a_restart_arrives_without_a_hook(loop):
+    loop.write(*END)
+    loop.start()
+    await loop.until(lambda: loop.pushes)
+    assert loop.chat()[-1] == "FINAL ANSWER"
+    assert loop.agent().status == AgentStatus.IDLE
+
+    # Neither the next polls nor a late hook bring it a second time.
+    await loop.polls()
+    await loop.hook()
+    assert loop.chat().count("FINAL ANSWER") == 1
+    assert loop.pushes == ["FINAL ANSWER"]
+    assert loop.agent().unread_count == 1
+
+
+@pytest.mark.anyio
+async def test_poll_imports_a_turn_whose_hook_was_lost(loop):
+    loop.start()
+    await loop.polls(1)
+    loop.write(*END)
+    await loop.until(lambda: loop.pushes)
+    await loop.polls()
+    assert loop.chat()[-1] == "FINAL ANSWER"
+    assert loop.agent().status == AgentStatus.IDLE
+    assert loop.pushes == ["FINAL ANSWER"]
+
+
+@pytest.mark.anyio
+async def test_text_that_can_still_grow_waits_for_its_end(loop):
+    """The parser joins text entries of one turn. Half of it must not get in."""
+    loop.write(_text("a1", "First half.", 10))
+    loop.start()
+    await loop.polls()
+    assert "First half." not in loop.chat()
+
+    loop.write(_text("a2", "Second half.", 900), _stop("s1", 901))
+    await loop.until(lambda: loop.pushes)
+    assert loop.chat()[-1] == "First half.\n\nSecond half."
+    assert len(loop.pushes) == 1
+
+
+@pytest.mark.anyio
+async def test_working_agent_is_not_set_to_idle(loop):
+    """One turn ended during the restart and the next one runs already."""
+    loop.write(*END, _user("u2", "and this", 20), _tool("t2", 21))
+    loop.start()
+    await loop.polls()
+    assert loop.agent().status == AgentStatus.EXECUTING
+    assert loop.pushes == []
+
+    # Its next hook imports both turns, as ever.
+    loop.write(_tool("t3", 30))
+    await loop.hook()
+    assert "FINAL ANSWER" in loop.chat()
+    assert len(loop.pushes) == 1
+
+
+@pytest.mark.anyio
+async def test_late_entry_of_the_ended_turn_is_no_new_turn(loop):
+    """Claude Code sometimes writes the answer after the end of the turn."""
+    loop.write(END[1], END[0])
+    loop.start()
+    await loop.until(lambda: loop.pushes)
+    assert loop.chat()[-1] == "FINAL ANSWER"
+    assert loop.agent().status == AgentStatus.IDLE
+
+
+@pytest.mark.anyio
+async def test_long_call_shows_up_while_the_agent_goes_on(loop):
+    loop.write(_text("a1", "Now the long run.", 10), _tool("t2", 11))
+    loop.start()
+    await loop.until(lambda: "Now the long run." in loop.chat())
+    assert loop.agent().status == AgentStatus.EXECUTING
+    assert loop.pushes == []
+
+
+@pytest.mark.anyio
+async def test_running_compaction_is_left_alone(loop):
+    loop.start()
+    await loop.polls(1)
+    before = loop.chat(), loop.ctx().last_turn_count
+    loop.ctx().compact_notified = True
+    loop.write(_stop("s9", 5), mode="w")  # the file while it is written anew
+    await loop.polls()
+    assert (loop.chat(), loop.ctx().last_turn_count) == before
+    assert loop.ctx().compact_notified
+    assert loop.agent().status == AgentStatus.EXECUTING
+
+
+@pytest.mark.anyio
+async def test_old_gap_waits_for_a_hook_and_is_read_once(loop, monkeypatch):
+    """A turn missing further up is no news: it would land at the bottom."""
+    import jsonl_parser
+    loop.write(START[0], _tool("t0", 1), *START[1:], mode="w")
+    parsed = []
+    real = jsonl_parser.parse_session_turns
+
+    def _parse(path, max_bytes=0):
+        parsed.append(max_bytes)
+        return real(path, max_bytes)
+    monkeypatch.setattr(jsonl_parser, "parse_session_turns", _parse)
+
+    loop.start()
+    await loop.polls(4)
+    assert len(loop.chat()) == 1
+    assert parsed.count(0) == 1  # besides the scan, for all polls together
+    await loop.hook()
+    assert len(loop.chat()) == 2
+
+
+@pytest.mark.anyio
+async def test_open_question_is_notified_once(loop):
+    """After a restart the import can start before a question that is known."""
+    ask = _tool("q1", 5, name="AskUserQuestion", questions=[{"question": "Which one?", "options": []}])
+    loop.write(ask)
+    loop.start()
+    await loop.until(lambda: loop.pushes)
+    assert loop.pushes == ["[interactive cards] Which one?"]
+
+    loop.ctx().last_turn_count = 0
+    loop.write(_user("u2", "never mind", 9))
+    await loop.until(lambda: len(loop.chat(MessageRole.USER)) == 2)
+    await loop.polls(1)
+    assert len(loop.pushes) == 1

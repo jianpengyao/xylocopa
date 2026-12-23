@@ -4380,17 +4380,30 @@ Here are the day's conversations (with timestamps):
         # hasn't drifted, the scan is a fast no-op audit.
         await sync_full_scan(self, ctx, reason="startup")
 
+        # Hooks sent while the backend was down are lost, and an agent that
+        # finished meanwhile sends no others. If the scan left something to
+        # import, look for it soon instead of after a whole POLL_INTERVAL.
+        # The seconds let Claude Code write the end of the turn and let the
+        # browser connect again, so that no push goes to a chat that is open.
+        STARTUP_LOOK = 5
+        try:
+            _wait = STARTUP_LOOK if os.path.getsize(jsonl_path) > ctx.last_offset else POLL_INTERVAL
+        except OSError:
+            _wait = POLL_INTERVAL
+        left_size = -1  # file size when the last look left the turns to a hook
+
         # Background loop — handles streaming preview, session rotation, tmux health
         _GETSIZE_ERROR_LIMIT = 5  # ~5min at 60s poll interval
         while True:
             # Wait up to POLL_INTERVAL, but wake immediately if hook fires
             hook_wake = False
             try:
-                await asyncio.wait_for(wake_event.wait(), timeout=POLL_INTERVAL)
+                await asyncio.wait_for(wake_event.wait(), timeout=_wait)
                 wake_event.clear()
                 hook_wake = True
             except asyncio.TimeoutError:
                 pass
+            _wait = POLL_INTERVAL
 
             # Pause sync during compact (PreCompact → SessionStart gap).
             # The JSONL is being rewritten; reading it mid-rewrite would
@@ -4570,25 +4583,15 @@ Here are the day's conversations (with timestamps):
                 continue
 
             ctx.idle_polls = 0
-            if not hook_wake:
-                # Poll-triggered: audit only — compare file size, not full parse
-                try:
-                    _poll_size = os.path.getsize(ctx.jsonl_path)
-                except OSError:
-                    _poll_size = ctx.last_offset
-                if _poll_size != ctx.last_offset:
-                    logger.warning(
-                        "Poll audit for agent %s: file size changed (%d → %d) "
-                        "without hook wake — will sync on next hook wake",
-                        agent_id, ctx.last_offset, _poll_size,
-                    )
-                continue
+            if not hook_wake and current_size == left_size:
+                continue  # nothing was written since the last look
 
-            # Hook-triggered — do incremental sync (sole write path)
-            _manual = agent_id in self._sync_manual_wake
+            # Incremental sync (sole write path). Without a hook it only
+            # imports what no later entry can change.
+            _manual = hook_wake and agent_id in self._sync_manual_wake
             if _manual:
                 self._sync_manual_wake.discard(agent_id)
-            _wake_src = "manual" if _manual else "hook"
+            _wake_src = "manual" if _manual else "hook" if hook_wake else "poll"
             logger.info(
                 "Sync loop: running sync for agent %s (wake=%s, "
                 "file_size=%d, last_offset=%d, delta=%d)",
@@ -4596,12 +4599,15 @@ Here are the day's conversations (with timestamps):
                 current_size - ctx.last_offset,
             )
             async with sync_lock:
-                result = await sync_import_new_turns(self, ctx)
+                result = await sync_import_new_turns(self, ctx, hook=hook_wake)
             logger.info(
                 "Sync loop: sync result for agent %s: %s (wake=%s)",
                 agent_id[:8], result, _wake_src,
             )
 
+            if result == "left_to_hook":
+                left_size = current_size
+                continue
             if result == "exit":
                 break
             if result == "compact":
