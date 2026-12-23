@@ -1129,6 +1129,19 @@ async def scan_agents(request: Request, db: Session = Depends(get_db)):
     return {"ok": True}
 
 
+def _recover_from_error(db: Session, ad, agent: Agent) -> bool:
+    """ERROR→IDLE, so that the sync loop doesn't end at once. Only for the user's
+    explicit wake-up; hooks calling wake_sync() don't recover an agent."""
+    if agent.status != AgentStatus.ERROR:
+        return False
+    agent.status = AgentStatus.IDLE
+    db.commit()
+    from websocket import emit_agent_update
+    ad._emit(emit_agent_update(agent.id, "IDLE", agent.project))
+    logger.info("wake-sync: recovered agent %s from ERROR → IDLE", agent.id[:8])
+    return True
+
+
 @router.post("/api/agents/wake-sync-all")
 async def wake_all_agent_syncs(request: Request, db: Session = Depends(get_db)):
     """Wake sync loops for all active (non-STOPPED) agents.
@@ -1142,29 +1155,15 @@ async def wake_all_agent_syncs(request: Request, db: Session = Depends(get_db)):
         raise HTTPException(status_code=503, detail="Dispatcher not ready")
     active = db.query(Agent).filter(Agent.status != AgentStatus.STOPPED).all()
 
-    # Phase 1: recover ERROR agents (matches individual wake-sync)
-    recovered_ids: list[str] = []
-    for agent in active:
-        if agent.status == AgentStatus.ERROR:
-            agent.status = AgentStatus.IDLE
-            agent.error_message = None
-            recovered_ids.append(agent.id)
-    if recovered_ids:
-        db.commit()
-        from websocket import emit_agent_update
-        for aid in recovered_ids:
-            ag = db.get(Agent, aid)
-            if ag:
-                ad._emit(emit_agent_update(ag.id, "IDLE", ag.project))
-        logger.info("wake-sync-all: recovered %d ERROR agents", len(recovered_ids))
+    recovered = sum(_recover_from_error(db, ad, agent) for agent in active)
 
-    # Phase 2: wake / restart sync loops + dispatch any queued messages
+    # Wake / restart sync loops + dispatch any queued messages
     woken = 0
     for agent in active:
         asyncio.ensure_future(ad.dispatch_pending_message(agent.id, delay=0))
         if ad.wake_sync(agent.id):
             woken += 1
-    return {"ok": True, "woken": woken, "recovered": len(recovered_ids), "total": len(active)}
+    return {"ok": True, "woken": woken, "recovered": recovered, "total": len(active)}
 
 
 # ---- Unlinked (detected) sessions ----
@@ -2782,22 +2781,13 @@ async def get_agent_display_pre_sent(
 async def wake_agent_sync(agent_id: str, request: Request, db: Session = Depends(get_db)):
     """Wake the sync loop for an agent to trigger immediate JSONL import.
 
-    For ERROR agents, recovers to IDLE first so the sync loop doesn't
-    immediately exit.  This is the only path that does ERROR→IDLE —
-    hooks calling wake_sync() won't auto-recover.
+    An agent in ERROR recovers to IDLE first.
     """
     agent = get_agent_or_404(db, agent_id)
     ad = getattr(request.app.state, "agent_dispatcher", None)
     if not ad:
         raise HTTPException(status_code=503, detail="Dispatcher not ready")
-    # Explicit user action: recover ERROR agents before waking sync
-    if agent.status == AgentStatus.ERROR:
-        agent.status = AgentStatus.IDLE
-        agent.error_message = None
-        db.commit()
-        from websocket import emit_agent_update
-        ad._emit(emit_agent_update(agent.id, "IDLE", agent.project))
-        logger.info("wake-sync: recovered agent %s from ERROR → IDLE", agent_id[:8])
+    _recover_from_error(db, ad, agent)
     # Dispatch any queued pre-sent messages if agent is idle
     asyncio.ensure_future(ad.dispatch_pending_message(agent_id, delay=0))
     if ad.wake_sync(agent_id):
