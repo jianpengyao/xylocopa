@@ -152,6 +152,32 @@ async def test_the_user_decides_about_a_call(claude, given, allowed, answer, ind
 
 
 @pytest.mark.anyio
+async def test_an_answer_that_comes_too_late_allows_nothing(claude):  # noqa: F811
+    """"Always allow" on a card that was over was an error on the page, but every later call ran."""
+    hook = await ask(claude)
+    [pending] = claude.permissions.get_pending(claude.id)
+    assert await respond(claude, pending["request_id"], decision="deny") == 200
+    await hook
+    assert await respond(claude, pending["request_id"], decision="allow_always", tool_name="Bash") == 404
+    again = await ask(claude, tool_use_id="b2")
+    assert not again.done()
+    claude.permissions.clear_agent(claude.id)
+    assert decision(await again) == "deny"
+
+
+@pytest.mark.anyio
+async def test_a_request_is_answered_under_its_own_agent(claude):  # noqa: F811
+    hook = await ask(claude)
+    [pending] = claude.permissions.get_pending(claude.id)
+    assert await respond(claude, pending["request_id"], agent_id="bbbb11112222", decision="allow_always",
+                         tool_name="Bash") == 404
+    assert not hook.done()
+    assert await respond(claude, pending["request_id"], decision="deny", reason="Not today") == 200
+    answer = (await hook)["agent-permission"]["hookSpecificOutput"]
+    assert (answer["permissionDecision"], answer["permissionDecisionReason"]) == ("deny", "Not today")
+
+
+@pytest.mark.anyio
 @pytest.mark.parametrize("supervised, tool, outcome", [
     (True, "Read", "allow"), (True, "Grep", "allow"), (False, "Bash", None), (False, "Read", "allow"),
 ])

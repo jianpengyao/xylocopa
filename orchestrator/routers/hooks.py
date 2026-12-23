@@ -1765,16 +1765,15 @@ async def respond_permission(
         raise HTTPException(status_code=500, detail="Permission manager not available")
 
     pending = pm.get(request_id)
-    if pending and pending.outside and decision == "allow_always":
-        decision = "deny"  # an older page sends that for the second of two options
-    elif decision == "allow_always":
-        tool_name = body.get("tool_name", "")
-        if tool_name:
-            pm.add_always_allow(agent_id, tool_name)
-    actual_decision = "allow" if decision in ("allow", "allow_always") else "deny"
-
-    if not pm.respond(request_id, actual_decision, reason, updated_input=updated_input):
+    if not pending or pending.agent_id != agent_id:
         raise HTTPException(status_code=404, detail="Permission request not found or already resolved")
+    if decision == "allow_always":
+        if pending.outside:
+            decision = "deny"  # an older page sends that for the second of two options
+        else:
+            pm.add_always_allow(agent_id, pending.tool_name)
+    actual_decision = "allow" if decision in ("allow", "allow_always") else "deny"
+    pm.respond(request_id, actual_decision, reason, updated_input=updated_input)
 
     # Patch the persisted interactive card with the decision
     _perm_msg = db.query(Message).filter(
