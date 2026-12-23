@@ -197,7 +197,7 @@ async def test_a_long_progress_file(client, app, claude):
 
 @pytest.mark.anyio
 @pytest.mark.parametrize("kind", ["refresh-claudemd", "summarize-progress"])
-@pytest.mark.parametrize("answer, code", [("# App", 1), ("", 0), ("Execution error", 0), ("missing", None), ("no program", None)])
+@pytest.mark.parametrize("answer, code", [("# App", 1), ("", 0), ("```\n```", 0), ("Execution error", 0), ("missing", None), ("no program", None)])
 async def test_the_user_hears_that_claude_failed(client, app, claude, kind, answer, code):
     if code is not None:
         claude.says(answer, code)

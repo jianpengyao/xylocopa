@@ -313,7 +313,9 @@ def _strip_fences(answer: str) -> str:
     lines = answer.split("\n")[1:]
     if lines and lines[-1].strip() == "```":
         lines.pop()
-    return "\n".join(lines).strip()
+    if not (inside := "\n".join(lines).strip()):
+        raise ClaudeFailed("Claude agent returned empty output")
+    return inside
 
 
 def _finish_job(set_job, make_data, project_name: str, *args):
