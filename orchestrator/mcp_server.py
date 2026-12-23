@@ -1132,7 +1132,8 @@ def project_create(
 ) -> str:
     """Register a new project in xylocopa.
 
-    The project's directory must already exist (or be safely creatable).
+    The project's directory is created if it is missing, and set up like
+    project_scaffold does: a CLAUDE.md that the user wrote is rewritten there.
     MCP does NOT clone git repos — clone yourself first, then call this.
     `git_url` is recorded as metadata only.
 
@@ -1245,10 +1246,13 @@ def project_create(
 
 @server.tool()
 def project_scaffold(name: str) -> str:
-    """Generate CLAUDE.md and PROGRESS.md for a project if missing.
+    """Set up a project's CLAUDE.md, PROGRESS.md and .gitignore for Xylocopa.
 
-    Idempotent: existing scaffolded files (containing the template header)
-    are left untouched. Use project_regenerate_claude_md to force a rewrite.
+    Files that Xylocopa made before (with the template header) stay as they
+    are. A CLAUDE.md or PROGRESS.md that somebody wrote is rewritten: the text
+    of CLAUDE.md moves under "## Project-Specific Rules", or into README.md if
+    it has more than 40 lines. If the project has a CLAUDE.md of its own and
+    the user didn't ask for this, ask them first.
 
     Args:
         name: Project name (must exist in xylocopa).
@@ -1287,9 +1291,16 @@ def project_scaffold(name: str) -> str:
 def project_regenerate_claude_md(name: str) -> str:
     """Regenerate CLAUDE.md for a project from the deterministic scaffolder.
 
-    This re-runs the template scaffolder with force=True, preserving the
-    project-specific rules section. Synchronous and predictable — does NOT
-    use the AI-powered async refresh used by the web UI.
+    This rewrites the file from the template and keeps only the text under
+    "## Project-Specific Rules". Whatever was added elsewhere in it is lost, and
+    rules of more than 40 lines move into README.md, where they replace
+    everything from an earlier such move to the end of that file. So read both
+    first. If CLAUDE.md has text of its own outside that section, move it into
+    the section before, or ask the user. To correct a few lines, edit the file
+    instead.
+
+    It works without AI. The refresh in the web app is another one: there an AI
+    proposes changes, and the user accepts them.
 
     Args:
         name: Project name (must exist in xylocopa).
@@ -1707,11 +1718,12 @@ def probe_update(
 
 @server.tool()
 def system_health() -> str:
-    """Lightweight liveness check for the xylocopa orchestrator.
+    """Check Xylocopa's database and registry file, and count what is in them.
 
     Verifies that the database file exists and is readable, the registry
     file is parseable, and reports total counts for projects/tasks/agents.
-    Use this before queuing work to confirm the orchestrator is up.
+    It doesn't ask the server, so it says OK also when Xylocopa isn't running.
+    A task that stays PENDING for more than a minute is a sign of that.
     """
     parts = ["# Xylocopa health"]
 
