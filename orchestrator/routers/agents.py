@@ -1618,77 +1618,56 @@ PENDING_UNLINKED_DIR = "/tmp/xy-pending-unlinked"
 def _do_replay_pending_unlinked(db: Session) -> dict:
     """Replay SessionStart events the hook stashed when backend was offline.
 
-    Reads /tmp/xy-pending-unlinked/, applies a liveness check + the same
-    guards as the live hook path (routers/hooks.py:1242-1318), and promotes
+    Reads PENDING_UNLINKED_DIR, applies a liveness check + the same guards as
+    the live hook path (agent_session_start in routers/hooks.py), and promotes
     valid events into BACKUP_DIR/unlinked-sessions/ via the same
-    _write_unlinked_entry() used by the live path. Stash files are deleted
-    on success or skip.
+    _write_unlinked_entry() used by the live path. Every stash file is looked
+    at once and deleted.
 
     Used by both the manual HTTP refresh path and the lifespan startup
     handler in main.py — lets entries surface without a manual click after
     a restart.
     """
-    from agent_dispatcher import (
-        _build_tmux_claude_map,
-        _write_rejected_unlinked_entry,
-        _write_unlinked_entry,
-    )
-    from plat import platform as _platform
+    from agent_dispatcher import _build_tmux_claude_map
     from routers.projects import active_projects
-    from route_helpers import session_signal_path
 
-    stash_dir = PENDING_UNLINKED_DIR
-    if not os.path.isdir(stash_dir):
-        return {"ok": True, "replayed": 0, "rotated": 0, "rejected": 0, "skipped": 0}
+    counts = {"replayed": 0, "rotated": 0, "rejected": 0, "skipped": 0}
+    if not os.path.isdir(PENDING_UNLINKED_DIR):
+        return {"ok": True, **counts}
 
-    projects = active_projects(db)
-    project_reals = [(p, os.path.realpath(p.path)) for p in projects]
+    project_reals = [(p, os.path.realpath(p.path)) for p in active_projects(db)]
     # Build pane → live-claude map once. Used to drop stash entries whose
     # pane is dead or whose session_id has rotated past the stashed value.
     pane_map = _build_tmux_claude_map()
 
-    replayed = rotated = rejected = skipped = 0
-    for fname in os.listdir(stash_dir):
+    for fname in os.listdir(PENDING_UNLINKED_DIR):
         if not fname.endswith(".json"):
             continue
-        fpath = os.path.join(stash_dir, fname)
+        fpath = os.path.join(PENDING_UNLINKED_DIR, fname)
         try:
             with open(fpath) as f:
                 ev = json.load(f)
         except (OSError, json.JSONDecodeError):
-            _safe_unlink(fpath)
-            continue
+            ev = {}
+        if (ev.get("session_id") or "").strip() and (ev.get("cwd") or "").strip():
+            counts[_replay_session_start(db, ev, project_reals, pane_map)] += 1
+        _safe_unlink(fpath)
 
-        sid = (ev.get("session_id") or "").strip()
-        cwd = (ev.get("cwd") or "").strip()
-        pane = (ev.get("tmux_pane") or "").strip()
-        if not sid or not cwd:
-            _safe_unlink(fpath)
-            continue
+    if any(counts.values()):
+        logger.info("replay_pending_unlinked: %s", counts)
+    return {"ok": True, **counts}
 
-        # Pane-less stash entry: surface as rejected if cwd is in a project.
-        # Mirrors the live hook path so non-tmux claude detections don't
-        # vanish when backend was offline at session start.
-        if not pane:
-            cwd_real = os.path.realpath(cwd)
-            matched = next(
-                (p for p, p_real in project_reals
-                 if cwd_real == p_real or cwd_real.startswith(p_real + "/")),
-                None,
-            )
-            if matched and not db.query(Agent).filter(Agent.session_id == sid).first():
-                _write_rejected_unlinked_entry(
-                    session_id=sid,
-                    cwd=cwd_real,
-                    project_name=matched.name,
-                    reason="missing_tmux_pane",
-                )
-                rejected += 1
-            else:
-                skipped += 1
-            _safe_unlink(fpath)
-            continue
 
+def _replay_session_start(db: Session, ev: dict, project_reals: list, pane_map: dict) -> str:
+    """Do for one stashed event what the live hook would have done. Returns what that was."""
+    from agent_dispatcher import _write_rejected_unlinked_entry, _write_unlinked_entry
+    from route_helpers import session_signal_path
+
+    sid = ev["session_id"].strip()
+    cwd_real = os.path.realpath(ev["cwd"].strip())
+    pane = (ev.get("tmux_pane") or "").strip()
+
+    if pane:
         # Liveness: pane must still be running a non-orchestrator claude
         # whose cwd matches the stashed cwd.  The stashed event itself is
         # the authoritative sid for this pane (stash files are pane-keyed
@@ -1698,26 +1677,14 @@ def _do_replay_pending_unlinked(db: Session) -> dict:
         # keep its JSONL fd open) and was the cause of every stashed
         # entry being silently dropped on replay.
         info = pane_map.get(pane)
-        if not info or info["is_orchestrator"]:
-            _safe_unlink(fpath)
-            skipped += 1
-            continue
-        try:
-            live_cwd = _platform.get_process_cwd(info["pid"])
-        except OSError:
-            live_cwd = ""
-        if not live_cwd or os.path.realpath(live_cwd) != os.path.realpath(cwd):
-            _safe_unlink(fpath)
-            skipped += 1
-            continue
+        if not info or info["is_orchestrator"] or not info["cwd"] or os.path.realpath(info["cwd"]) != cwd_real:
+            return "skipped"
 
-        # Guard A: session_id already owned by an agent
-        if db.query(Agent).filter(Agent.session_id == sid).first():
-            _safe_unlink(fpath)
-            skipped += 1
-            continue
+    if db.query(Agent).filter(Agent.session_id == sid).first():
+        return "skipped"
 
-        # Guard B: pane owned by managed agent → rotation signal, not unlinked
+    if pane:
+        # Pane owned by managed agent → rotation signal, not unlinked
         owner = db.query(Agent).filter(
             Agent.tmux_pane == pane,
             Agent.status.notin_([AgentStatus.STOPPED, AgentStatus.ERROR]),
@@ -1726,46 +1693,31 @@ def _do_replay_pending_unlinked(db: Session) -> dict:
             try:
                 with open(session_signal_path(owner.id), "w") as sf:
                     sf.write(sid)
-                rotated += 1
             except OSError as e:
                 logger.warning("replay_pending_unlinked: rotation signal failed: %s", e)
-            _safe_unlink(fpath)
-            continue
+                return "skipped"
+            return "rotated"
 
-        # Guard C: cwd matches a registered project
-        cwd_real = os.path.realpath(cwd)
-        matched = next(
-            (p for p, p_real in project_reals
-             if cwd_real == p_real or cwd_real.startswith(p_real + "/")),
-            None,
+    matched = next(
+        (p for p, p_real in project_reals
+         if cwd_real == p_real or cwd_real.startswith(p_real + "/")),
+        None,
+    )
+    if not matched:
+        return "skipped"
+    if not pane:
+        # Mirrors the live hook path so non-tmux claude detections don't
+        # vanish when backend was offline at session start.
+        _write_rejected_unlinked_entry(
+            session_id=sid, cwd=cwd_real, project_name=matched.name,
+            reason="missing_tmux_pane",
         )
-        if not matched:
-            _safe_unlink(fpath)
-            skipped += 1
-            continue
-
-        _write_unlinked_entry(
-            session_id=sid,
-            cwd=cwd_real,
-            tmux_pane=pane,
-            tmux_session=(ev.get("tmux_session") or None),
-            project_name=matched.name,
-        )
-        _safe_unlink(fpath)
-        replayed += 1
-
-    if replayed or rotated or rejected or skipped:
-        logger.info(
-            "replay_pending_unlinked: replayed=%d rotated=%d rejected=%d skipped=%d",
-            replayed, rotated, rejected, skipped,
-        )
-    return {
-        "ok": True,
-        "replayed": replayed,
-        "rotated": rotated,
-        "rejected": rejected,
-        "skipped": skipped,
-    }
+        return "rejected"
+    _write_unlinked_entry(
+        session_id=sid, cwd=cwd_real, tmux_pane=pane,
+        tmux_session=(ev.get("tmux_session") or None), project_name=matched.name,
+    )
+    return "replayed"
 
 
 @router.post("/api/unlinked-sessions/replay")
