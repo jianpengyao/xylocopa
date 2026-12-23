@@ -701,7 +701,7 @@ class CommandCheck:
             if inner.name() not in CHECKED:
                 continue
             if name in CONTAINERS:
-                inner.scope = command.scope.child(remote=name)
+                inner.scope = command.scope.child(remote=f"{command.scope.remote} {name}".strip())
             piped = name in ("xargs", "parallel")
             if piped:  # xargs -I{} rm -rf dir/{}
                 options = [show(values[0]) for values in command.argv[1:index]] + [""]

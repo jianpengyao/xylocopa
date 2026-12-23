@@ -266,6 +266,23 @@ def test_what_was_there_before_is_left_over(world, monkeypatch):
 
 
 @pytest.mark.anyio
+async def test_a_delete_in_a_container_always_asks(world):
+    """Only the command says in which one, so the card opens it, and the next call may mean another."""
+    rest = f"rm -rf {world.path}/runs/a"
+    delete = bash(f"docker exec db1 rm -rf /var/lib/x; {rest}")
+    await before_call(world, delete)
+    _reply, card = await ask(world, delete, "allow")
+    assert card["review"]["show_command"]
+    await after_call(world, delete, "PostToolUseFailure")
+    assert await before_call(world, bash(rest)) == ALLOWED
+    for command in ("docker exec db1 rm -rf /var/lib/x", "docker exec db2 rm -rf /var/lib/x", delete[1]["command"]):
+        assert (await ask(world, bash(command, call=2), "deny"))[0]["allow"] is False
+    shown = review(world, bash("ssh me@nas docker exec db1 rm -rf /var/lib/x"))
+    assert (shown["title"], shown["show_command"]) == ("Delete x in nas docker:/var/lib?", True)
+    assert not review(world, bash("ssh me@nas rm -rf /var/lib/x"))["show_command"]
+
+
+@pytest.mark.anyio
 async def test_what_an_answer_does_not_cover(world, monkeypatch):
     runs, proj = world.path / "runs", world.path / "proj"
     monkeypatch.setattr(outside_changes._rules(), "TEMP_DIRS", ())  # there the reset could just run

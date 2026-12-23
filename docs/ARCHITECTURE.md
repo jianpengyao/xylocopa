@@ -278,8 +278,8 @@ gone, but at most for a day, the agent can run the same command again, or one th
 only deletes some of the same paths (`_Allowed.covers`). A path counts as gone once
 a call that deletes it has succeeded, also if it is made again, as in `rm -rf x &&
 mkdir x`. The agent has to ask again for what may hit something else the next time,
-a `git reset --hard` or a path with a variable in it, and after the user has
-interrupted it. An agent without Auto always asks.
+a `git reset --hard`, a path with a variable in it or a delete in a container, and
+after the user has interrupted it. An agent without Auto always asks.
 
 - Everything but `{"allow": true}` blocks the call: no answer, an error, a
   session that Xylocopa doesn't manage, a hook entry without `--ask`. While

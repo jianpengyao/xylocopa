@@ -88,8 +88,10 @@ class _Allowed:
     def covers(self, command: str, changes: list) -> bool:
         """Whether the user has agreed to all of this already: the same command, or
         one that only deletes some of the same paths. Not if it may hit something
-        else this time, as `git reset --hard` or a path with a variable can."""
-        if time.time() >= self.since + _ALLOWED_SECONDS or _deletes(changes) & self.ended:
+        else this time, as `git reset --hard`, a path with a variable or a delete in
+        another container can."""
+        if (time.time() >= self.since + _ALLOWED_SECONDS or _deletes(changes) & self.ended
+                or any(map(_in_container, changes))):
             return False
         if (command, changes) == (self.command, self.changes):
             return all(change.kind == "delete" and "$?" not in change.path
@@ -274,8 +276,8 @@ def review(command: str, changes: list) -> dict:
     "show_command"}.
     groups: what it does by reason, [{"reason", "total", "targets": [{"path",
     "note" or "size" and "changed"}], "more"}].
-    show_command: whether they don't tell everything, because it does more or
-    finds its targets when it runs."""
+    show_command: whether they don't tell everything, because it does more, finds
+    its targets when it runs, or works in a container."""
     shown = list(dict.fromkeys(
         found for change in changes if change.kind != "run" or change.reason for found in _behind_links(change)))
     found = _measure([change for change in shown if change.kind == "delete"])
@@ -298,7 +300,8 @@ def review(command: str, changes: list) -> dict:
     return {
         "header": "Needs your OK" if others else "Delete", "title": title, "summary": summary, "groups": groups,
         "command": _cut(command, _MAX_COMMAND),
-        "show_command": any(change.kind != "delete" or _found_later(change) for change in changes),
+        "show_command": any(
+            change.kind != "delete" or _found_later(change) or _in_container(change) for change in changes),
     }
 
 
@@ -421,6 +424,11 @@ def _measure(deletes: list) -> dict:
 
 def _found_later(change) -> bool:
     return "$?" in change.path or "{}" in change.path
+
+
+def _in_container(change) -> bool:
+    """In which one, only the command says: the host is "docker" or "nas docker"."""
+    return change.host.rpartition(" ")[2] in _rules().CONTAINERS
 
 
 def _hits(change) -> list:
