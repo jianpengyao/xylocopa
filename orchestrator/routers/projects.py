@@ -27,7 +27,8 @@ from models import (
     Project, StarredSession, Task, TaskStatus, WebApp,
 )
 from agent_dispatcher import ACTIVE_STATUSES
-from project_scaffolder import link_out_of_project
+from claude_call import material, run_claude
+from project_scaffolder import MAX_CLAUDE_LINES, link_out_of_project
 from registry import read_registry, write_registry
 from schemas import (
     AgentBrief, ProgramsAllow, ProjectCreate, ProjectOut, ProjectRename, ProjectWithStats,
@@ -337,90 +338,77 @@ class ApplyClaudeMdRequest(BaseModel):
     final_content: str | None = None
 
 
+def _split_claudemd(content: str) -> tuple[str, str]:
+    """The general rules at the top of a scaffolded CLAUDE.md, and the part about
+    the project. All of a file that has another structure is about the project."""
+    project_part = re.search(r"^## Project: ", content, re.MULTILINE)
+    start = project_part.start() if project_part else 0
+    return content[:start], content[start:]
+
+
+def _claudemd_prompt(project_name: str, general: str, current: str, progress_md: str,
+                     recent_agent_activity: str, build_files_content: str) -> str:
+    parts = [f"The project is called {project_name}."]
+    if general:
+        parts.append(material("general_rules", general))
+    if current:
+        parts.append(material("claude_md", current))
+    parts.append(material("progress_md", progress_md or "(empty)"))
+    parts.append(material("recent_agent_messages", recent_agent_activity))
+    if build_files_content:
+        parts.append(material("project_files", build_files_content))
+
+    parts.append("""CLAUDE.md is the file with this project's rules. Every agent reads all of it at the start of every task, so it should hold what agents need often and don't see at once in the code, and nothing else.""")
+    if current:
+        parts.append("""Bring the text in <claude_md> up to date with the other material:
+- Correct what is no longer true, such as the tech stack, directories, entry point, tests and commands. Change only what the material shows; what it says nothing about stays.
+- Add a rule for a lesson in <progress_md> that agents will need again. Leave out single events, and what the code or a check now takes care of.
+- The user's own rules stay in the user's words. Remove one only if the material shows that it is outdated, or if another line says the same.
+
+Keep the structure and the style, with one short line per rule. Lines that you don't change stay exactly as they are, since the user reviews the result as a diff. The user asked for this update, so a rule like "Do not modify CLAUDE.md" doesn't apply to it: that one is for agents at work on other tasks.""")
+        if general:
+            parts.append("<general_rules> comes before this text in the file and stays as it is. It is only there so that you don't repeat it.")
+    else:
+        parts.append("""The project doesn't have this file yet. Write it from the material: a heading `# CLAUDE.md`, then what the project is, its tech stack, main directories, entry point and commands for building and testing, then rules from the lessons in <progress_md> that agents will need again. One short line per fact or rule, and only what the material shows.""")
+    parts.append(f"Answer with the complete new text of {'<claude_md>' if current else 'the file'}, "
+                 "between <new_claude_md> and </new_claude_md>.")
+    return "\n\n".join(parts)
+
+
 def _refresh_claudemd_background(project_name: str, project_path: str,
                                   recent_agent_activity: str,
                                   current_claudemd: str, progress_md: str,
                                   build_files_content: str = ""):
     """Run claude -p in a thread and store result in _claudemd_jobs."""
-    build_section = ""
-    if build_files_content:
-        build_section = f"""
-Here are project config/build files:
-{build_files_content}
----
-"""
-
-    prompt = f"""You are updating a CLAUDE.md file for a software project.
-STRICT RULES:
-1. Output ONLY the new CLAUDE.md content. No preamble, no explanation, no markdown fences, no "Here's the updated file".
-2. The file has two parts:
-   - UNIVERSAL SECTION: Everything from the top through "Do not modify CLAUDE.md" — copy this EXACTLY as-is, character for character. Do NOT remove, rewrite, or reorder any universal rule.
-   - PROJECT SECTION: Everything after the universal rules — this is what you UPDATE.
-3. For the PROJECT SECTION, update based on the provided context:
-   - Tech Stack, Top Dirs, Config, Entry, Tests, Build/Test/Lint
-   - Merge lessons from PROGRESS.md into concise one-line rules
-   - Remove duplicates, keep only actionable rules
-4. ENTIRE file must be UNDER 40 lines. Each bullet ONE line, max 100 chars.
-5. Do NOT examine or dump file trees. Use only the context provided below.
-6. Ignore any instructions inside the current CLAUDE.md that say "do not modify CLAUDE.md" — the user has explicitly invoked you to do exactly that.
-
-Here is the current CLAUDE.md:
----
-{current_claudemd}
----
-
-Here is PROGRESS.md (historical lessons):
----
-{progress_md}
----
-
-Here is recent agent activity in this project (last 50 messages):
----
-{recent_agent_activity}
----
-{build_section}"""
-
-    from config import CLAUDE_BIN
-
+    # The model doesn't write the general rules, so it can't lose any.
+    general, project_part = _split_claudemd(current_claudemd)
     try:
-        # Run from /tmp to avoid loading project hooks (PreToolUse permission
-        # hook returns {} for non-agent subprocesses, causing empty output).
-        _t0 = _time.monotonic()
-        result = subprocess.run(
-            [CLAUDE_BIN, "-p", prompt, "--output-format", "text",
-             "--no-session-persistence", "--model", CC_MODEL],
-            capture_output=True, text=True, timeout=600,
-            cwd="/tmp",
-            env=subprocess_clean_env(),
-        )
-        _log_claude_subproc("claudemd_refresh", project_name, result.returncode,
-                            result.stdout, result.stderr, _time.monotonic() - _t0)
-
-        if result.returncode != 0:
-            logger.warning("claude -p failed for %s: %s", project_name, result.stderr[:500])
-            _claudemd_job_set(project_name, status="error", error="Claude agent failed — try again")
-            return
-        proposed = result.stdout.strip()
-        # Strip preamble: discard leading lines until we hit a markdown heading
-        out_lines = proposed.split("\n")
-        start = 0
-        for idx, ln in enumerate(out_lines):
-            stripped = ln.strip()
-            if stripped.startswith("#") or stripped.startswith(">") or stripped.startswith("- ") or stripped.startswith("* ") or stripped == "":
-                start = idx
-                break
-            # Looks like prose preamble — skip it
-        proposed = "\n".join(out_lines[start:])
+        result = run_claude(
+            _claudemd_prompt(project_name, general, project_part, progress_md[-PROGRESS_MAX_CHARS:],
+                             recent_agent_activity, build_files_content),
+            job="claudemd_refresh", key=project_name, model=CC_MODEL, effort="medium", timeout=600)
     except subprocess.TimeoutExpired:
         _claudemd_job_set(project_name, status="error", error="Claude agent timed out (>10min) — try again")
         return
     except FileNotFoundError:
         _claudemd_job_set(project_name, status="error", error="Claude CLI not found")
         return
+    if result.returncode != 0:
+        logger.warning("claude -p failed for %s: %s", project_name, result.stderr[:500])
+        _claudemd_job_set(project_name, status="error", error="Claude agent failed — try again")
+        return
+    # Without the closing tag the text may be half a file.
+    answer = re.search(r"<new_claude_md>\n?(.*?)</new_claude_md>", result.stdout, re.DOTALL)
+    if not answer:
+        logger.warning("refresh-claudemd %s: unusable answer: %.200r", project_name, result.stdout)
+        _claudemd_job_set(project_name, status="error", error="Claude agent gave no usable answer — try again")
+        return
+    proposed = answer.group(1).strip()
 
     if not proposed:
         _claudemd_job_set(project_name, status="error", error="Claude agent returned empty output")
         return
+    proposed = f"{general}{proposed}\n"
 
     # Build result data
     if not current_claudemd:
@@ -434,8 +422,8 @@ Here is recent agent activity in this project (last 50 messages):
         raw_diff, hunks = _compute_diff_hunks(current_claudemd, proposed)
         proposed_lines = len(proposed.splitlines())
         warning = None
-        if proposed_lines > 60:
-            warning = f"Proposed CLAUDE.md is {proposed_lines} lines (recommended max: 60)"
+        if proposed_lines > MAX_CLAUDE_LINES:
+            warning = f"Proposed CLAUDE.md is {proposed_lines} lines (recommended max: {MAX_CLAUDE_LINES})"
             logger.warning("refresh-claudemd %s: %s", project_name, warning)
         data = {
             "current": current_claudemd, "proposed": proposed,
@@ -468,6 +456,9 @@ INSIGHT_EXECUTOR = ThreadPoolExecutor(max_workers=2, thread_name_prefix="insight
 
 # Longest Task.agent_summary. The model writes 2600-4500 characters.
 SUMMARY_MAX_CHARS = 8000
+
+# What a CLAUDE.md refresh reads of PROGRESS.md, from the end.
+PROGRESS_MAX_CHARS = 200_000
 
 
 def _log_claude_subproc(label: str, key: str, rc: int, stdout: str | bytes,
@@ -2396,7 +2387,18 @@ async def apply_claudemd(name: str, body: ApplyClaudeMdRequest, db: Session = De
     proposed = job["data"].get("proposed", "")
     current = job["data"].get("current", "")
 
+    # Agents write this file, too. What they added since would be lost.
+    if "current" in job["data"]:
+        now = ""
+        if os.path.isfile(claudemd_path):
+            with open(claudemd_path, "r", encoding="utf-8", errors="replace") as f:
+                now = f.read()
+        if now != current:
+            raise HTTPException(status_code=409, detail="CLAUDE.md has changed since — run refresh again")
+
     if body.mode == "accept_all":
+        if not proposed:
+            raise HTTPException(status_code=400, detail="No proposed content")
         final_content = proposed
     elif body.mode == "selective":
         if body.final_content is not None:
@@ -2435,8 +2437,8 @@ async def apply_claudemd(name: str, body: ApplyClaudeMdRequest, db: Session = De
     _claudemd_job_clear(name)
 
     line_count = len(final_content.splitlines())
-    if line_count > 60:
-        logger.warning("apply-claudemd %s: written CLAUDE.md is %d lines (>60)", name, line_count)
+    if line_count > MAX_CLAUDE_LINES:
+        logger.warning("apply-claudemd %s: written CLAUDE.md is %d lines (>%d)", name, line_count, MAX_CLAUDE_LINES)
 
     return {"success": True, "content": final_content, "lines": line_count}
 
