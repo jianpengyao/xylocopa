@@ -4224,7 +4224,6 @@ Here are the day's conversations (with timestamps):
         left_size = -1  # file size when the last look left the turns to a hook
 
         # Background loop — handles streaming preview, session rotation, tmux health
-        _GETSIZE_ERROR_LIMIT = 5  # ~5min at 60s poll interval
         while True:
             # Wait up to POLL_INTERVAL, but wake immediately if hook fires
             hook_wake = False
@@ -4300,26 +4299,11 @@ Here are the day's conversations (with timestamps):
                         "Sync loop: getsize failed for %s (agent %s): %s",
                         ctx.jsonl_path, agent_id, e,
                     )
-                if ctx.getsize_error_count >= _GETSIZE_ERROR_LIMIT:
-                    # Before stopping, check if tmux pane still has a live
-                    # claude process.
-                    pane_alive = False
-                    db_chk = SessionLocal()
-                    try:
-                        ag_chk = db_chk.get(Agent, agent_id)
-                        if ag_chk and ag_chk.tmux_pane:
-                            pm = _build_tmux_claude_map()
-                            info = pm.get(ag_chk.tmux_pane)
-                            pane_alive = bool(info and not info["is_orchestrator"])
-                    finally:
-                        db_chk.close()
-
-                    if ctx.getsize_error_count % 20 == 0:
-                        logger.info(
-                            "Sync loop: session file missing for %d polls "
-                            "(agent %s, pane_alive=%s) — continuing",
-                            ctx.getsize_error_count, agent_id, pane_alive,
-                        )
+                if ctx.getsize_error_count % 20 == 0:
+                    logger.info(
+                        "Sync loop: session file missing for %d polls (agent %s) — continuing",
+                        ctx.getsize_error_count, agent_id,
+                    )
                 continue
 
             # Compact detection — file shrink
@@ -4476,33 +4460,21 @@ Here are the day's conversations (with timestamps):
         async with sync_lock:
             await sync_import_new_turns(self, ctx)
 
-        # Check if the CLI process is still alive despite session ending
         db = SessionLocal()
         try:
             agent = db.get(Agent, agent_id)
-            _project_path = ""
-            if agent:
-                proj = db.get(Project, agent.project)
-                if proj:
-                    _project_path = proj.path
-        finally:
-            db.close()
+            project = db.get(Project, agent.project) if agent else None
+            if project and _is_cli_session_alive(project.path, agent.tmux_pane):
+                logger.info(
+                    "CLI session ended for agent %s but process alive — staying IDLE",
+                    agent_id,
+                )
+                return False
 
-        if _project_path and _is_cli_session_alive(_project_path, agent.tmux_pane if agent else None):
             logger.info(
-                "CLI session ended for agent %s but process alive — staying IDLE",
+                "CLI session ended for agent %s — transitioning to STOPPED",
                 agent_id,
             )
-            return False
-
-        # Transition to STOPPED
-        logger.info(
-            "CLI session ended for agent %s — transitioning to STOPPED",
-            agent_id,
-        )
-        db = SessionLocal()
-        try:
-            agent = db.get(Agent, agent_id)
             if agent and agent.status == AgentStatus.IDLE:
                 self.stop_agent_cleanup(
                     db, agent, "",
