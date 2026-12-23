@@ -1805,10 +1805,8 @@ async def rename_project(name: str, body: ProjectRename, request: Request, db: S
     # A worktree and its repository name each other by absolute path, and each
     # worktree has a Claude session folder of its own.
     moved = [(old_path, new_path)] if new_path != old_path else []
-    if moved and (worktrees := [path for path in _worktree_folders(new_path) if os.path.isfile(os.path.join(path, ".git"))]):
-        from git_manager import GitManager
-        await asyncio.to_thread(GitManager()._run_git, new_path, ["worktree", "repair", *worktrees])
-        moved += [(old_path + path[len(new_path):], path) for path in worktrees]
+    worktrees = [path for path in _worktree_folders(new_path) if os.path.isfile(os.path.join(path, ".git"))] if moved else []
+    moved += [(old_path + path[len(new_path):], path) for path in worktrees]
 
     # cc_sessions.project_path is a string column (not FK) that mirrors
     # Project.path. Migrate it in lockstep with the directory rename so
@@ -1821,6 +1819,10 @@ async def rename_project(name: str, body: ProjectRename, request: Request, db: S
         )
 
     db.commit()
+
+    if worktrees:  # after the commit: nobody else can write to the database before it
+        from git_manager import GitManager
+        await asyncio.to_thread(GitManager()._run_git, new_path, ["worktree", "repair", *worktrees])
 
     # --- Registry.yaml ---
     data = read_registry(_registry_path())

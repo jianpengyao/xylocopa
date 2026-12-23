@@ -877,6 +877,14 @@ async def dispatch_task_v2(task_id: str, request: Request, db: Session = Depends
     return TaskOut.model_validate(task)
 
 
+def _worktree_made_at(path: str) -> float:
+    """When git made this worktree. The file .git in it is written again when the
+    project is renamed, the file commondir in the repository isn't."""
+    with open(os.path.join(path, ".git"), encoding="utf-8") as f:
+        in_repository = f.read().removeprefix("gitdir:").strip()
+    return os.path.getmtime(os.path.join(path, in_repository, "commondir"))
+
+
 def _remove_own_worktree(db: Session, task: Task, project_path: str) -> str | None:
     """Remove the worktree that this task made, and its branch. Returns the reason if it stays."""
     from git_manager import GitManager
@@ -890,7 +898,7 @@ def _remove_own_worktree(db: Session, task: Task, project_path: str) -> str | No
     path = os.path.join(project_path, ".claude", "worktrees", task.worktree_name)
     made_by_git = os.path.join(path, ".git")
     created = task.created_at.replace(tzinfo=timezone.utc).timestamp()
-    if os.path.exists(made_by_git) and os.path.getmtime(made_by_git) < created:
+    if os.path.exists(made_by_git) and _worktree_made_at(path) < created:
         return f"{kept}: it is older than the task"
     gm = GitManager()
     answer = gm.remove_worktree(project_path, path)
