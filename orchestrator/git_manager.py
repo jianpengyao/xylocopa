@@ -45,10 +45,12 @@ class GitManager:
                 capture_output=True, text=True, timeout=timeout,
             )
             if result.returncode != 0:
-                stderr = result.stderr.strip()
-                if stderr:
-                    logger.warning("Git command failed for %s: %s", cwd, stderr)
-                    return f"ERROR: {stderr}"
+                # Conflicts of a merge are on stdout. Nothing at all means "no": no
+                # such setting, for example.
+                said = "\n".join(filter(None, [result.stderr.strip(), result.stdout.strip()]))
+                if said:
+                    logger.warning("Git command failed for %s: %s", cwd, said)
+                    return f"ERROR: {said}"
             return result.stdout.rstrip()
         except FileNotFoundError:
             msg = f"Project directory not found: {cwd}"
@@ -271,6 +273,12 @@ class GitManager:
         if current.startswith("ERROR:"):
             return {"success": False, "error": current, "current_branch": "unknown"}
 
+        # Somebody is resolving its conflicts, and the abort below would undo that.
+        merging = self._run_git(project_path, ["rev-parse", "-q", "--verify", "MERGE_HEAD"])
+        if merging:
+            return {"success": False, "error": "Another merge is not finished in this project",
+                    "current_branch": current}
+
         self.set_identity(project_path)
 
         merge_args = ["merge", branch]
@@ -283,7 +291,7 @@ class GitManager:
         result = self._run_git(project_path, merge_args)
 
         if result.startswith("ERROR:"):
-            if "CONFLICT" in result or "conflict" in result:
+            if "CONFLICT" in result:
                 self._run_git(project_path, ["merge", "--abort"])
                 return {
                     "success": False,
