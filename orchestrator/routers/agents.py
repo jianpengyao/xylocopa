@@ -3580,6 +3580,15 @@ def _chosen_labels(card: dict) -> dict:
     return answers
 
 
+async def _show_answer(agent_id: str, tool_use_id: str, patched) -> None:
+    """Tell the open pages about an answer that _patch_interactive_answer saved."""
+    if not patched:
+        logger.warning("Interactive patch missed: tool_use_id=%s agent=%s", tool_use_id, agent_id)
+        return
+    from websocket import emit_metadata_update
+    await emit_metadata_update(agent_id, patched["message_id"])
+
+
 @router.post("/api/agents/{agent_id}/answer")
 async def answer_agent_interactive(
     agent_id: str,
@@ -3589,7 +3598,7 @@ async def answer_agent_interactive(
 ):
     """Answer an AskUserQuestion or approve/reject ExitPlanMode via tmux keys."""
     agent = get_agent_or_404(db, agent_id)
-    if agent.status not in (AgentStatus.IDLE, AgentStatus.EXECUTING, AgentStatus.IDLE):
+    if agent.status not in (AgentStatus.IDLE, AgentStatus.EXECUTING):
         raise HTTPException(status_code=400, detail=f"Agent is {agent.status}, not in interactive state")
 
     # Agents without an active tmux pane (e.g. pane lost): patch DB only.
@@ -3606,22 +3615,31 @@ async def answer_agent_interactive(
     if body.type != "ask_user_question" and _question_card(db, agent_id, body.tool_use_id).get("answer") is not None:
         raise HTTPException(status_code=409, detail="This card is no longer open")
 
-    if body.type == "ask_user_question":
-        if body.selected_index is None or body.selected_index < 0:
-            raise HTTPException(status_code=400, detail="selected_index required for ask_user_question")
-        if body.selected_index > MAX_INDEX:
-            raise HTTPException(status_code=400, detail=f"selected_index too large (max {MAX_INDEX})")
+    is_plan = body.type == "exit_plan_mode"
+    if not is_plan and body.type not in ("ask_user_question", "permission_prompt"):
+        raise HTTPException(status_code=400, detail=f"Unknown type: {body.type}")
+    # Claude Code TUI plan approval options (arrow-navigated):
+    # (v2.1.81+: "clear context" hidden by default)
+    # 0: "Yes, and bypass permissions"
+    # 1: "Yes, manually approve edits"
+    # 2: "Type here to tell Claude what to change"
+    index = body.selected_index
+    if is_plan and (index is None or index < 0) and body.approved is not None:
+        index = 0 if body.approved else 1  # legacy; reject → manual approval (safest)
+    if index is None or index < 0:
+        needed = "selected_index or approved" if is_plan else "selected_index"
+        raise HTTPException(status_code=400, detail=f"{needed} required for {body.type}")
+    if index > MAX_INDEX:
+        raise HTTPException(status_code=400, detail=f"selected_index too large (max {MAX_INDEX})")
+    keys = ["Down"] * index + ["Enter"]
 
+    if body.type == "ask_user_question":
         # Patch DB immediately for instant UI feedback
-        patched = _patch_interactive_answer(db, agent_id, body.tool_use_id, body.selected_index, body.type, body.question_index)
+        patched = _patch_interactive_answer(db, agent_id, body.tool_use_id, index, body.type, body.question_index)
         # Read before the first await: of two answers at the same time, only
         # the one that completes the card goes on below.
         card = _question_card(db, agent_id, body.tool_use_id)
-        if not patched:
-            logger.warning("Interactive patch missed: tool_use_id=%s agent=%s", body.tool_use_id, agent_id)
-        else:
-            from websocket import emit_metadata_update
-            await emit_metadata_update(agent_id, patched["message_id"])
+        await _show_answer(agent_id, body.tool_use_id, patched)
 
         # Multi-Q: accumulate answers until all questions are answered, in any order
         if card_text.open_questions(card):
@@ -3675,102 +3693,41 @@ async def answer_agent_interactive(
                     detail="Multi-question fallback unavailable (no live hook). Picker dismissed; please answer in TUI."
                 )
             logger.info("AskUserQuestion single-Q tmux fallback for agent %s", agent_id[:8])
-            keys = ["Down"] * body.selected_index + ["Enter"]
             if not send_tmux_keys(pane_id, keys):
                 raise HTTPException(status_code=500, detail="Failed to send keys to tmux")
-            return {"detail": "ok", "method": "tmux", "keys_sent": body.selected_index + 1}
+            return {"detail": "ok", "method": "tmux", "keys_sent": len(keys)}
 
-    elif body.type == "exit_plan_mode":
-        # Claude Code TUI plan approval options (arrow-navigated):
-        # (v2.1.81+: "clear context" hidden by default)
-        # 0: "Yes, and bypass permissions"
-        # 1: "Yes, manually approve edits"
-        # 2: "Type here to tell Claude what to change"
+    # A plan, or a native Claude Code permission prompt (same TUI navigation)
+    if is_plan and has_tmux:
+        # Capture pane content BEFORE sending keys for diagnostics
+        from agent_dispatcher import capture_tmux_pane, _detect_plan_prompt
+        pre_content = capture_tmux_pane(pane_id)
+        prompt_type = _detect_plan_prompt(pre_content) if pre_content else "unknown"
+        logger.info(
+            "ExitPlanMode answer for agent %s: prompt_type=%s, selected_index=%s, pre_pane:\n%s",
+            agent_id, prompt_type, body.selected_index,
+            (pre_content or "")[-2000:],  # last 2000 chars to avoid huge logs
+        )
 
-        if body.selected_index is not None and body.selected_index >= 0:
-            if body.selected_index > MAX_INDEX:
-                raise HTTPException(status_code=400, detail=f"selected_index too large (max {MAX_INDEX})")
-            keys = ["Down"] * body.selected_index + ["Enter"]
-        elif body.approved is True:
-            keys = ["Enter"]  # legacy: approve = first option (bypass permissions)
-        elif body.approved is False:
-            keys = ["Down", "Enter"]  # legacy: reject → manual approval (safest)
-        else:
-            raise HTTPException(status_code=400, detail="selected_index or approved required for exit_plan_mode")
-        effective_index = body.selected_index
-        if effective_index is None:
-            effective_index = 0 if body.approved else 1
+    # Send tmux keys FIRST — only patch DB on success (Bug 6 race fix),
+    # and then immediately, BEFORE any await.
+    if has_tmux and not send_tmux_keys(pane_id, keys):
+        raise HTTPException(status_code=500, detail="Failed to send keys to tmux")
+    patched = _patch_interactive_answer(db, agent_id, body.tool_use_id, index, body.type)
+    await _show_answer(agent_id, body.tool_use_id, patched)
 
+    reply = {"detail": "ok", "keys_sent": len(keys) if has_tmux else 0, "auto_approved": not has_tmux}
+    if is_plan:
+        reply["prompt_type"] = prompt_type if has_tmux else "no-pane"
         if has_tmux:
-            # Capture pane content BEFORE sending keys for diagnostics
-            from agent_dispatcher import capture_tmux_pane, _detect_plan_prompt
-            pre_content = capture_tmux_pane(pane_id)
-            prompt_type = _detect_plan_prompt(pre_content) if pre_content else "unknown"
-            logger.info(
-                "ExitPlanMode answer for agent %s: prompt_type=%s, selected_index=%s, pre_pane:\n%s",
-                agent_id, prompt_type, body.selected_index,
-                (pre_content or "")[-2000:],  # last 2000 chars to avoid huge logs
-            )
-
-            # Send tmux keys FIRST — only patch DB on success (Bug 6 race fix)
-            if not send_tmux_keys(pane_id, keys):
-                raise HTTPException(status_code=500, detail="Failed to send keys to tmux")
-
-            # Patch DB immediately after keys succeed — BEFORE any await.
-            patched = _patch_interactive_answer(db, agent_id, body.tool_use_id, effective_index, body.type)
-            if not patched:
-                logger.warning("Interactive patch missed: tool_use_id=%s agent=%s", body.tool_use_id, agent_id)
-            else:
-                from websocket import emit_metadata_update
-                await emit_metadata_update(agent_id, patched["message_id"])
-
             # Capture pane content AFTER sending keys for diagnostics
             await asyncio.sleep(0.5)
-            post_content = capture_tmux_pane(pane_id)
             logger.info(
                 "ExitPlanMode post-keys for agent %s: post_pane:\n%s",
                 agent_id,
-                (post_content or "")[-2000:],
+                (capture_tmux_pane(pane_id) or "")[-2000:],
             )
-        else:
-            prompt_type = "no-pane"
-
-        # No tmux pane: patch DB immediately (no keys to send)
-        if not has_tmux:
-            patched = _patch_interactive_answer(db, agent_id, body.tool_use_id, effective_index, body.type)
-            if not patched:
-                logger.warning("Interactive patch missed: tool_use_id=%s agent=%s", body.tool_use_id, agent_id)
-            else:
-                from websocket import emit_metadata_update
-                await emit_metadata_update(agent_id, patched["message_id"])
-
-        return {"detail": "ok", "keys_sent": len(keys) if has_tmux else 0, "prompt_type": prompt_type, "auto_approved": not has_tmux}
-
-    elif body.type == "permission_prompt":
-        # Native Claude Code permission prompt — same TUI nav as AskUserQuestion
-        if body.selected_index is None or body.selected_index < 0:
-            raise HTTPException(status_code=400, detail="selected_index required for permission_prompt")
-        if body.selected_index > MAX_INDEX:
-            raise HTTPException(status_code=400, detail=f"selected_index too large (max {MAX_INDEX})")
-
-        if has_tmux:
-            keys = ["Down"] * body.selected_index + ["Enter"]
-            if not send_tmux_keys(pane_id, keys):
-                raise HTTPException(status_code=500, detail="Failed to send keys to tmux")
-        else:
-            keys = []
-
-        patched = _patch_interactive_answer(db, agent_id, body.tool_use_id, body.selected_index, body.type)
-        if not patched:
-            logger.warning("Interactive patch missed: tool_use_id=%s agent=%s", body.tool_use_id, agent_id)
-        else:
-            from websocket import emit_metadata_update
-            await emit_metadata_update(agent_id, patched["message_id"])
-
-        return {"detail": "ok", "keys_sent": len(keys), "auto_approved": not has_tmux}
-
-    else:
-        raise HTTPException(status_code=400, detail=f"Unknown type: {body.type}")
+    return reply
 
 
 # ---- Escape (send Escape key to tmux) ----
