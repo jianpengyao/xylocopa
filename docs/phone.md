@@ -40,16 +40,16 @@ Open it from there and tap the bell at the top of Agents to get notifications. Y
 
 ## Another computer
 
-It works in any browser. To get rid of the warning, open `https://ADDRESS:8439/api/cert` and run one of these where the file is. If it's called `tidier-ca.crt`, change the name in the command. Not on the computer Tidier runs on, the setup did that already.
+It works in any browser. To get rid of the warning, open `https://ADDRESS:8439/api/cert` and, on a Mac or on Windows, run one of these where the file is. If it's called `tidier-ca.crt`, change the name in the command. A Mac that Tidier runs on has done this in the setup.
 
 ```bash
 # Mac
 sudo security add-trusted-cert -d -r trustRoot -k /Library/Keychains/System.keychain tidier.crt
-# Linux
-sudo cp tidier.crt /usr/local/share/ca-certificates/ && sudo update-ca-certificates
 # Windows, as administrator
 certutil -addstore Root tidier.crt
 ```
+
+On Linux the browsers have a list of their own. Search the settings of your browser for "certificates" and import the file there, as one you trust for websites.
 
 ## Before you rely on it
 
