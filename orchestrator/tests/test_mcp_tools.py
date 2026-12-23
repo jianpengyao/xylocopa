@@ -121,13 +121,16 @@ def test_health(world):
 # ---- Tasks ----
 
 @pytest.mark.parametrize("cwd, project", [
-    ("app", "app"), ("app/.claude/worktrees/one", "app"), ("app/part", "part"),
+    ("app", "app"), ("app/.claude/worktrees/one", "app"), ("app/part", "part"), ("link", "linked"),
     ("app-two", None), (".xylo-internal", None), (".", None),
 ])
 def test_task_goes_to_the_project_of_the_agents_folder(world, db_session, monkeypatch, cwd, project):
-    for folder in ("app/.claude/worktrees/one", "app/part", "app-two"):
+    for folder in ("app/.claude/worktrees/one", "app/part", "app-two", "real"):
         (world / folder).mkdir(parents=True)
+    (world / "link").symlink_to(world / "real")
     db_session.add(Project(name="part", display_name="part", path=str(world / "app" / "part")))
+    # Claude runs in the real folder behind the link
+    db_session.add(Project(name="linked", display_name="linked", path=str(world / "link")))
     db_session.commit()
     monkeypatch.chdir(world / cwd)
 
@@ -219,7 +222,8 @@ def _registry(world):
 
 @pytest.mark.parametrize("given, path", [
     ("{world}/new", "new"), ("sub/new", "sub/new"),
-    ("", "home/xylocopa-projects/new"),
+    # Made a folder named "~" in the project of the agent
+    ("~/new", "home/new"), ("", "home/xylocopa-projects/new"),
 ])
 def test_create_a_project(world, db_session, monkeypatch, given, path):
     monkeypatch.setenv("HOME", str(world / "home"))
@@ -227,7 +231,7 @@ def test_create_a_project(world, db_session, monkeypatch, given, path):
     answer = call("project_create", name="new", path=given.format(world=world), description="Mine")
     assert answer.startswith("Created project `new`") and db_session.get(Project, "new").path == path
     assert _registry(world) == [{"name": "new", "path": path, "description": "Mine"}]
-    assert os.path.isfile(f"{path}/CLAUDE.md")
+    assert os.path.isfile(f"{path}/CLAUDE.md") and not (world / "~").exists()
 
     assert "already exists" in call("project_create", name="new", path="/elsewhere")
     assert db_session.get(Project, "new", populate_existing=True).path == path and len(_registry(world)) == 1

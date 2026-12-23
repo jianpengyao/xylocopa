@@ -596,13 +596,13 @@ def task_create(
                     f"Available: {', '.join(available)}"
                 )
         else:
-            cwd = os.getcwd()
+            cwd = os.getcwd()  # without links, so the paths have to be, too
             candidates = [
                 p for p in db.query(Project).all()
                 if p.path and not p.name.startswith(".")
-                and (cwd == p.path or cwd.startswith(p.path + "/"))
+                and (cwd + "/").startswith(os.path.realpath(p.path) + "/")
             ]
-            candidates.sort(key=lambda p: len(p.path), reverse=True)
+            candidates.sort(key=lambda p: len(os.path.realpath(p.path)), reverse=True)
             if not candidates:
                 available = sorted(
                     p.name for p in db.query(Project).all()
@@ -1204,8 +1204,8 @@ def project_create(
         return f"Project name too long: {len(name)} chars (max 100)."
 
     if not path:
-        path = os.path.expanduser(f"~/xylocopa-projects/{name}")
-    path = os.path.abspath(path)
+        path = f"~/xylocopa-projects/{name}"
+    path = os.path.abspath(os.path.expanduser(path))
 
     from models import Project
     from project_scaffolder import scaffold_project
