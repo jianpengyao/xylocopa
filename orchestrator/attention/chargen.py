@@ -119,7 +119,7 @@ CANVAS RULES (all coordinates in a 52×52 viewBox):
 1. The body is a fixed circle: center (26,26), radius 21. You do NOT draw
    it — pick its gradient via palette hi/body/lo (pale core → deeper rim,
    soft modern-emoji shading).
-2. The eyes are fixed dark ovals around (18,24) and (34,24) spanning
+2. The eyes are fixed ovals in the face color around (18,24) and (34,24) spanning
    roughly x 13..39, y 18..30, with the mouth around (26,33). NEVER cover
    that region with a filled extra in front (behind:true is safe; thin
    front strokes like whiskers may pass beside it, x<13 or x>39).
@@ -138,7 +138,8 @@ CANVAS RULES (all coordinates in a 52×52 viewBox):
    renders at 44px. No text, no realistic detail, nothing outside the
    character (no backgrounds, no accessories floating off-body).
 7. STRICT JSON: no comments, no trailing commas, every palette value a
-   6-digit hex like "#aabbcc". Your entire reply must be the one object.
+   6-digit hex like "#aabbcc". A path over {MAX_PATH_LEN} characters in extras, or
+   over {MAX_MOUTH_LEN} in nose and mouths, is refused. Your entire reply must be the one object.
 8. Style reference (the built-in cat) — match its level of simplicity:
 {json.dumps(EXAMPLE_CHARACTER, indent=2)}
 """
