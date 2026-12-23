@@ -76,7 +76,7 @@ Matching uses `pathspec` (`gitwildmatch`).
   otherwise compute the Dropbox `content_hash` (SHA-256 per 4 MiB block, then
   SHA-256 of the concatenated digests) and skip if it equals the stored hash.
 - Every file is uploaded through an upload session: `upload_session/start`
-  (`close=true` when the whole file fits in one ≤150 MB request), otherwise
+  (`close=true` when the whole file fits in one `chunk_mb` request), otherwise
   `append_v2` in `chunk_mb` chunks. Sessions are committed in groups with
   `upload_session/finish_batch` (`mode=overwrite`, `mute=true`, `client_modified`
   from the local mtime) and `finish_batch/check` — this is what Dropbox
@@ -88,9 +88,12 @@ Matching uses `pathspec` (`gitwildmatch`).
   `created_at`) so a restart continues where it stopped; a stale offset is
   corrected from Dropbox's `incorrect_offset` reply, sessions older than six
   days (Dropbox expires them after seven) are restarted from scratch.
-- A file that changes while it is being uploaded is not committed — it is
-  retried on the next run — and every commit carries the local `content_hash`
-  so Dropbox rejects a torn upload.
+- A file up to 150 MB is read once and uploaded as it was then. A larger one is
+  read during the upload: if it changes meanwhile it is not committed but
+  retried on the next run. Every commit carries the local `content_hash` so
+  Dropbox rejects a torn upload.
+- A run in which something could not be uploaded gets the status `partial`, with
+  the first failure in `error_sample`. The file is tried again on the next run.
 - Dropbox paths are case-insensitive. When two local paths differ only by
   case, the lexicographically first one is synced and the others are reported
   as skipped collisions in the status.
@@ -121,7 +124,7 @@ CREATE TABLE pending_sessions (
 );
 CREATE TABLE runs (
   id INTEGER PRIMARY KEY, started_at TEXT NOT NULL, finished_at TEXT,
-  status TEXT NOT NULL,             -- running | ok | error | cancelled | interrupted
+  status TEXT NOT NULL,             -- running | ok | partial | error | cancelled | interrupted
   trigger TEXT NOT NULL,            -- schedule | manual
   project TEXT,                     -- project being processed
   files_scanned INTEGER DEFAULT 0, files_uploaded INTEGER DEFAULT 0,

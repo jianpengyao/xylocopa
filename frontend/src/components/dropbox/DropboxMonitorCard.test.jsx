@@ -171,6 +171,23 @@ describe("DropboxMonitorCard", () => {
     expect(statusLine.textContent).toMatch(/checked/);
   });
 
+  it("shows a run with failed files as partial, with the reason", async () => {
+    fetchDropboxStatus.mockResolvedValue({
+      ...MOCK_STATUS,
+      last_run: {
+        ...MOCK_STATUS.last_run,
+        status: "partial",
+        errors: 1,
+        error_sample: "beta/big.zip: transport error (WriteTimeout)",
+      },
+    });
+    render(<DropboxMonitorCard />);
+
+    expect(await screen.findByText(/^Partial/)).toBeInTheDocument();
+    expect(screen.getByText("beta/big.zip: transport error (WriteTimeout)")).toBeInTheDocument();
+    expect(screen.queryByText(/^Synced/)).not.toBeInTheDocument();
+  });
+
   it("falls through to last_run when last_check has changes", async () => {
     fetchDropboxStatus.mockResolvedValue({
       ...MOCK_STATUS,

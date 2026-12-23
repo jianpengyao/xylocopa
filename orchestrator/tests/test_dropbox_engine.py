@@ -1460,3 +1460,156 @@ async def test_note_agent_activity_resolves_project_once(monkeypatch, tmp_path):
     result2 = await engine.note_agent_activity("agent-abc-123", "write")
     assert result2 is True
     assert lookup_count[0] == 1  # still 1, not 2
+
+
+# ── Files of several chunks, and runs in which something failed ──────
+
+
+class _Run:
+    """Runs one project with chunks of 1 MiB; `hook(name, request)` is called
+    for every request with the last part of its endpoint, and may answer it."""
+
+    def __init__(self, engine, fake, path):
+        self.engine, self.fake, self.path = engine, fake, path
+        self.hook = lambda name, request: None
+        self.sent: list[tuple[str, int]] = []
+        engine._cfg.chunk_mb = 1
+        engine.set_client_factory(lambda: DropboxClient(
+            self, http=httpx.AsyncClient(transport=httpx.MockTransport(self._handler)),
+            throttle=Throttle(0), sleep=_instant_sleep))
+
+    async def get_access_token(self, force_refresh=False):
+        return "sl.fake_token"
+
+    def _handler(self, request):
+        name = request.url.path.rsplit("/", 1)[-1]
+        if "upload_session" in request.url.path and name in ("start", "append_v2"):
+            self.sent.append((name, len(request.read())))
+        return self.hook(name, request) or self.fake._handler(request)
+
+    async def __call__(self):
+        self.sent = []
+        await self.engine._run_projects([{
+            "name": "proj", "path": self.path, "dropbox_folders": None, "dropbox_ignore": None,
+        }], "manual")
+        return self.engine.get_state().run_last()
+
+
+BIG = bytes(range(256)) * 4096 * 2 + b"end"  # two chunks and a bit
+MIB = 1024 * 1024
+
+
+@pytest.fixture()
+def big_run(tmp_path, sync_dir, fake):
+    from dropbox_sync import engine
+    return _Run(engine, fake, _make_project(tmp_path, "proj", {"big.bin": BIG, "a.txt": "a"}))
+
+
+@pytest.mark.anyio
+async def test_file_above_chunk_size_goes_up_in_chunks(big_run, fake):
+    run = await big_run()
+    assert (run["status"], run["errors"], run["error_sample"]) == ("ok", 0, None)
+    assert fake.files["/proj/big.bin"]["data"] == BIG
+    assert sorted(big_run.sent) == [("append_v2", 3), ("append_v2", MIB), ("start", 1), ("start", MIB)]
+    assert big_run.engine.get_state().pending_all("proj") == []
+
+
+@pytest.mark.anyio
+async def test_failed_chunk_is_partial_and_goes_on_in_the_next_run(big_run, fake):
+    def broken(name, request):
+        if name == "append_v2":
+            raise httpx.WriteTimeout("")
+    big_run.hook = broken
+    run = await big_run()
+    assert run["status"] == "partial"
+    assert run["error_sample"] == "proj/big.bin: transport error (WriteTimeout)"
+    assert (run["files_uploaded"], run["errors"]) == (1, 1)
+    # Only the chunk was tried again, not the whole file
+    assert big_run.sent.count(("start", MIB)) == 1 and big_run.sent.count(("append_v2", MIB)) == 7
+
+    big_run.hook = lambda name, request: None
+    run = await big_run()
+    assert (run["status"], run["files_uploaded"], run["error_sample"]) == ("ok", 1, None)
+    assert big_run.sent == [("append_v2", MIB), ("append_v2", 3)]
+    assert fake.files["/proj/big.bin"]["data"] == BIG
+
+
+@pytest.mark.anyio
+async def test_file_that_grows_during_the_upload_is_uploaded(big_run, fake):
+    def grow(name, request):
+        if name == "append_v2":
+            with open(os.path.join(big_run.path, "big.bin"), "ab") as f:
+                f.write(b"more")
+    big_run.hook = grow
+    run = await big_run()
+    assert (run["status"], run["files_uploaded"]) == ("ok", 2)
+    assert fake.files["/proj/big.bin"]["data"] == BIG
+
+    big_run.hook = lambda name, request: None
+    await big_run()
+    assert fake.files["/proj/big.bin"]["data"] == BIG + b"more" * 2
+
+
+@pytest.mark.anyio
+@pytest.mark.parametrize("times", [1, 2])
+async def test_lost_answer_of_the_last_chunk(big_run, fake, times):
+    """Sending the last chunk again finds the session closed."""
+    lost = []
+
+    def lose(name, request):
+        if name != "append_v2" or len(request.read()) != 3:
+            return None
+        if lost and lost[-1] == "closed" and len(lost) >= 2 * times:
+            return None
+        if len(lost) % 2 == 0:
+            lost.append("lost")
+            fake._handler(request)
+            raise httpx.ReadTimeout("")
+        lost.append("closed")
+        return httpx.Response(409, json={"error_summary": "closed/..", "error": {".tag": "closed"}})
+    big_run.hook = lose
+    run = await big_run()
+    if times == 1:
+        assert (run["status"], run["files_uploaded"]) == ("ok", 2)
+        assert fake.files["/proj/big.bin"]["data"] == BIG
+    else:
+        assert (run["status"], run["error_sample"]) == ("partial", "proj/big.bin: upload session lost")
+        assert (await big_run())["status"] == "ok"
+        assert fake.files["/proj/big.bin"]["data"] == BIG
+
+
+@pytest.mark.anyio
+async def test_deleted_file_does_not_make_the_run_partial(big_run, monkeypatch):
+    """Deleted between scan and upload: there is nothing left to upload."""
+    read = big_run.engine._read_file
+
+    def vanish(path):
+        if path.endswith("a.txt"):
+            os.remove(path)
+        return read(path)
+    monkeypatch.setattr(big_run.engine, "_read_file", vanish)
+    run = await big_run()
+    assert (run["status"], run["error_sample"], run["errors"]) == ("ok", None, 1)
+
+
+@pytest.mark.anyio
+async def test_unreadable_file_and_broken_project_make_the_run_partial(big_run, monkeypatch):
+    engine = big_run.engine
+    read = engine._read_file
+    monkeypatch.setattr(engine, "_read_file", lambda path: None if path.endswith("a.txt") else read(path))
+    run = await big_run()
+    assert (run["status"], run["error_sample"]) == ("partial", "proj/a.txt: file read error")
+    assert engine.get_state().project_stats_all()["proj"]["last_error"] == "1 error(s)"
+
+    def broken(*args, **kwargs):
+        raise RuntimeError("no such project")
+    monkeypatch.setattr(engine, "scan_project", broken)
+    run = await big_run()
+    assert (run["status"], run["error_sample"]) == ("partial", "no such project")
+
+
+def test_http_client_has_time_for_a_big_body(sync_dir):
+    """The default of 5 s was for the whole body: 63 MB never got through."""
+    from dropbox_sync import engine
+    timeout = engine._get_http().timeout
+    assert timeout.write >= 300 and timeout.read >= 30

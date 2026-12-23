@@ -148,6 +148,7 @@ class RunProgress:
     run_bytes_uploaded: int = 0
     run_files_deleted: int = 0
     run_errors: int = 0
+    error_sample: str | None = None  # first failure of the run
 
 
 _current: RunProgress | None = None
@@ -230,7 +231,9 @@ def get_link_flow() -> LinkFlow:
 def _get_http() -> httpx.AsyncClient:
     global _http_client
     if _http_client is None:
-        _http_client = httpx.AsyncClient()
+        # "write" is for a whole request body, up to chunk_mb (max. 144 MiB).
+        # With the default of 5 s a slow uplink never got a big one through.
+        _http_client = httpx.AsyncClient(timeout=httpx.Timeout(5, read=30, write=300))
     return _http_client
 
 
@@ -962,6 +965,19 @@ def list_folders(project_path: str, selected: list[str] | None) -> list[dict]:
 # ── Sync project ─────────────────────────────────────────────────────
 
 
+async def _record_failure(state: SyncState, progress: RunProgress, project: str,
+                          rel: str | None, message: str, fpath: str | None = None) -> None:
+    """Add an error row, and keep the first one as the reason of the run.
+
+    A file at *fpath* that is gone by now was deleted since the scan: there is
+    nothing left to upload, so the run has not failed because of it.
+    """
+    if progress.error_sample is None and (fpath is None or os.path.lexists(fpath)):
+        where = f"{project}/{rel}" if rel else project
+        progress.error_sample = f"{where}: {message}"[:500]
+    await asyncio.to_thread(state.error_add, project, rel, message)
+
+
 async def sync_project(project: dict, run_progress: RunProgress) -> None:
     """Sync a single project to Dropbox."""
     name = project["name"]
@@ -1014,7 +1030,7 @@ async def sync_project(project: dict, run_progress: RunProgress) -> None:
     if len(entries) > _cfg.max_files_per_project:
         msg = f"over budget: {len(entries)} files > {_cfg.max_files_per_project}"
         await asyncio.to_thread(state.project_stats_update, name, last_error=msg)
-        await asyncio.to_thread(state.error_add, name, None, msg)
+        await _record_failure(state, run_progress, name, None, msg)
         run_progress.errors += 1
         logger.warning("Project %s: %s", name, msg)
         return
@@ -1089,6 +1105,7 @@ async def sync_project(project: dict, run_progress: RunProgress) -> None:
     # Process changed files with concurrency
     sem = asyncio.Semaphore(_cfg.concurrency)
     chunk_bytes = _cfg.chunk_mb * MiB
+    restarted: set[str] = set()
 
     async def _upload_file(entry: Any) -> dict | None:
         nonlocal errors
@@ -1120,13 +1137,14 @@ async def sync_project(project: dict, run_progress: RunProgress) -> None:
                     pass
 
             file_size = entry.size
+            file_data = None
 
             if file_size <= SMALL_FILE_LIMIT:
                 # ── Small file: read whole, hash in memory ──
                 file_data = await asyncio.to_thread(_read_file, fpath)
                 if file_data is None:
                     errors += 1
-                    await asyncio.to_thread(state.error_add, name, rel, "file read error")
+                    await _record_failure(state, run_progress, name, rel, "file read error", fpath)
                     return None
 
                 hasher = ContentHasher()
@@ -1154,49 +1172,61 @@ async def sync_project(project: dict, run_progress: RunProgress) -> None:
                     errors += 1
                     return None
 
-                session_id = await client.upload_session_start(file_data, close=True)
-                return {
-                    "cursor": {"session_id": session_id, "offset": file_size},
-                    "commit": commit_info(remote_path(name, rel), entry.mtime_ns, file_hash),
-                    "_entry": entry,
-                    "_hash": file_hash,
-                }
-
-            # ── Large file: stream hash, then stream upload from disk ──
-            try:
-                file_hash = await asyncio.to_thread(content_hash_file, fpath)
-            except OSError:
-                errors += 1
-                await asyncio.to_thread(state.error_add, name, rel, "file read error")
-                return None
-
-            # Fast path: hash matches known, just update mtime
-            known_rec = known.get(rel)
-            if known_rec is not None and known_rec.content_hash == file_hash:
-                rec = FileRecord(
-                    project=name, rel_path=rel, size=entry.size,
-                    mtime_ns=entry.mtime_ns, content_hash=file_hash,
-                    remote_rev=known_rec.remote_rev, uploaded_at=_utcnow(),
-                )
-                await asyncio.to_thread(state.upsert_files, [rec])
-                return None
-
-            # Re-stat before upload to detect changes during hashing
-            try:
-                st = await asyncio.to_thread(os.stat, fpath)
-                if st.st_size != entry.size or st.st_mtime_ns != entry.mtime_ns:
-                    logger.debug("File changed during hash: %s", rel)
+                if file_size <= chunk_bytes:
+                    session_id = await client.upload_session_start(file_data, close=True)
+                    return {
+                        "cursor": {"session_id": session_id, "offset": file_size},
+                        "commit": commit_info(remote_path(name, rel), entry.mtime_ns, file_hash),
+                        "_entry": entry,
+                        "_hash": file_hash,
+                    }
+            else:
+                # ── Large file: stream hash, then stream upload from disk ──
+                try:
+                    file_hash = await asyncio.to_thread(content_hash_file, fpath)
+                except OSError:
+                    errors += 1
+                    await _record_failure(state, run_progress, name, rel, "file read error", fpath)
                     return None
-            except OSError:
-                errors += 1
-                return None
 
-            # Multi-chunk upload reading from disk
+                # Fast path: hash matches known, just update mtime
+                known_rec = known.get(rel)
+                if known_rec is not None and known_rec.content_hash == file_hash:
+                    rec = FileRecord(
+                        project=name, rel_path=rel, size=entry.size,
+                        mtime_ns=entry.mtime_ns, content_hash=file_hash,
+                        remote_rev=known_rec.remote_rev, uploaded_at=_utcnow(),
+                    )
+                    await asyncio.to_thread(state.upsert_files, [rec])
+                    return None
+
+                # Re-stat before upload to detect changes during hashing
+                try:
+                    st = await asyncio.to_thread(os.stat, fpath)
+                    if st.st_size != entry.size or st.st_mtime_ns != entry.mtime_ns:
+                        logger.debug("File changed during hash: %s", rel)
+                        return None
+                except OSError:
+                    errors += 1
+                    return None
+
+            # Multi-chunk upload: a failed chunk is sent again, not the whole
+            # file. A small file is sent as it was read above, so one that
+            # keeps growing (a log) is uploaded all the same.
+            async def _chunk_at(pos: int) -> bytes:
+                if file_data is not None:
+                    chunk = file_data[pos:pos + chunk_bytes]
+                else:
+                    chunk = await asyncio.to_thread(_read_chunk, fpath, pos, chunk_bytes)
+                if not chunk:  # would go on forever
+                    raise OSError("file is shorter than expected")
+                return chunk
+
             offset = 0
             session_id = resume_sid
 
             if session_id is None:
-                chunk = await asyncio.to_thread(_read_chunk, fpath, 0, chunk_bytes)
+                chunk = await _chunk_at(0)
                 is_last = file_size <= chunk_bytes
                 session_id = await client.upload_session_start(chunk, close=is_last)
                 offset = len(chunk)
@@ -1212,7 +1242,7 @@ async def sync_project(project: dict, run_progress: RunProgress) -> None:
             while offset < file_size:
                 if _stop_requested:
                     return None
-                chunk = await asyncio.to_thread(_read_chunk, fpath, offset, chunk_bytes)
+                chunk = await _chunk_at(offset)
                 is_last = (offset + len(chunk) >= file_size)
                 try:
                     await client.upload_session_append(
@@ -1222,8 +1252,14 @@ async def sync_project(project: dict, run_progress: RunProgress) -> None:
                     offset = exc.correct_offset
                     continue
                 except DropboxSessionNotFound:
+                    # Expired, or closed by a last chunk whose answer was lost
                     await asyncio.to_thread(state.pending_delete, name, rel)
-                    # Retry from scratch next run
+                    if rel not in restarted:
+                        restarted.add(rel)
+                        pending_by_path.pop(rel, None)
+                        return await _upload_file(entry)
+                    errors += 1
+                    await _record_failure(state, run_progress, name, rel, "upload session lost")
                     return None
                 offset += len(chunk)
                 if not is_last:
@@ -1232,18 +1268,19 @@ async def sync_project(project: dict, run_progress: RunProgress) -> None:
                         entry.size, entry.mtime_ns, None,
                     )
 
-            # Re-stat after upload
-            try:
-                st = await asyncio.to_thread(os.stat, fpath)
-                if st.st_size != entry.size or st.st_mtime_ns != entry.mtime_ns:
+            # Re-stat after upload from disk
+            if file_data is None:
+                try:
+                    st = await asyncio.to_thread(os.stat, fpath)
+                    if st.st_size != entry.size or st.st_mtime_ns != entry.mtime_ns:
+                        await asyncio.to_thread(state.pending_delete, name, rel)
+                        await asyncio.to_thread(
+                            state.error_add, name, rel, "changed during upload",
+                        )
+                        return None
+                except OSError:
                     await asyncio.to_thread(state.pending_delete, name, rel)
-                    await asyncio.to_thread(
-                        state.error_add, name, rel, "changed during upload",
-                    )
                     return None
-            except OSError:
-                await asyncio.to_thread(state.pending_delete, name, rel)
-                return None
 
             # Save pending with hash (ready for commit)
             await asyncio.to_thread(
@@ -1262,11 +1299,11 @@ async def sync_project(project: dict, run_progress: RunProgress) -> None:
             raise  # Let caller handle
         except DropboxError as exc:
             errors += 1
-            await asyncio.to_thread(state.error_add, name, rel, exc.summary)
+            await _record_failure(state, run_progress, name, rel, exc.summary)
             return None
         except Exception as exc:
             errors += 1
-            await asyncio.to_thread(state.error_add, name, rel, str(exc))
+            await _record_failure(state, run_progress, name, rel, str(exc), fpath)
             return None
 
     # Upload changed files
@@ -1334,8 +1371,8 @@ async def sync_project(project: dict, run_progress: RunProgress) -> None:
                             successful_deletes.append(rp)
                         else:
                             errors += 1
-                            await asyncio.to_thread(
-                                state.error_add, name, rp,
+                            await _record_failure(
+                                state, run_progress, name, rp,
                                 f"delete failed: {fail.get('.tag', 'unknown')}",
                             )
                 if successful_deletes:
@@ -1344,7 +1381,7 @@ async def sync_project(project: dict, run_progress: RunProgress) -> None:
                 raise  # Propagate for proper abort
             except DropboxError as exc:
                 errors += 1
-                await asyncio.to_thread(state.error_add, name, None, f"delete_batch: {exc.summary}")
+                await _record_failure(state, run_progress, name, None, f"delete_batch: {exc.summary}")
                 # Don't abort on prune errors
     elif not _cfg.prune and deleted:
         # Don't delete state rows when prune is off
@@ -1400,8 +1437,8 @@ async def _commit_batch(state: SyncState, client: DropboxClient,
         # Record errors for all entries
         for b in batch:
             entry = b["_entry"]
-            await asyncio.to_thread(
-                state.error_add, project, entry.rel_path, f"commit: {exc.summary}",
+            await _record_failure(
+                state, progress, project, entry.rel_path, f"commit: {exc.summary}",
             )
             await asyncio.to_thread(state.pending_delete, project, entry.rel_path)
         progress.errors += len(batch)
@@ -1437,8 +1474,8 @@ async def _commit_batch(state: SyncState, client: DropboxClient,
             failure = res.get("failure", {})
             if isinstance(failure, dict):
                 fail_tag = failure.get(".tag", "")
-            await asyncio.to_thread(
-                state.error_add, project, entry.rel_path,
+            await _record_failure(
+                state, progress, project, entry.rel_path,
                 f"commit failure: {fail_tag or tag}",
             )
             pending_deletes.append((project, entry.rel_path))
@@ -1541,8 +1578,11 @@ async def _run_projects(projects: list[dict], trigger: str) -> int:
                 break
             except Exception as exc:
                 logger.exception("sync_project %s failed", proj["name"])
-                error_sample = str(exc)[:200]
+                error_sample = str(exc)[:200] or type(exc).__name__
                 _current.errors += 1
+        if run_status == "ok" and (error_sample or _current.error_sample):
+            run_status = "partial"
+            error_sample = error_sample or _current.error_sample
     finally:
         await asyncio.to_thread(state.run_finish, run_id, run_status, error_sample)
         _current = None
