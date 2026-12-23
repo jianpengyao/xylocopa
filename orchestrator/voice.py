@@ -31,17 +31,17 @@ def _get_client():
 async def transcribe_audio(file: UploadFile):
     """Transcribe audio file using the OpenAI transcription API."""
     if not OPENAI_API_KEY:
-        raise HTTPException(status_code=503, detail="OpenAI API key not configured")
+        raise HTTPException(status_code=503, detail="Voice needs an OpenAI key. Put OPENAI_API_KEY into .env, then restart.")
 
     # Validate file
     if not file.filename:
-        raise HTTPException(status_code=400, detail="No audio file provided")
+        raise HTTPException(status_code=400, detail="No recording arrived.")
 
     content = await file.read()
     if len(content) < MIN_AUDIO_SIZE:
-        raise HTTPException(status_code=400, detail="Audio file too short")
+        raise HTTPException(status_code=400, detail="The recording is too short.")
     if len(content) > MAX_AUDIO_SIZE:
-        raise HTTPException(status_code=400, detail=f"Audio file too large (max {MAX_AUDIO_SIZE // 1024 // 1024}MB)")
+        raise HTTPException(status_code=400, detail=f"The recording is too big (at most {MAX_AUDIO_SIZE // 1024 // 1024}MB)")
 
     client = _get_client()
 

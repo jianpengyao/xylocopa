@@ -180,7 +180,7 @@ def is_allowed(content: str) -> bool:
 def rejection_message(content: str) -> str:
     """User-friendly error for blocked commands."""
     cmd, _ = parse(content)
-    return f"{cmd} can only be used directly in the terminal"
+    return f"{cmd} only works in the terminal"
 
 
 # ---------------------------------------------------------------------------

@@ -70,9 +70,9 @@ async def test_new_words_for_a_later_message_send_nothing(client, db_session, ag
 @pytest.mark.anyio
 @pytest.mark.parametrize("change, detail", [
     ({"scheduled_at": "tomorrow"}, "Invalid scheduled_at format"),
-    ({"content": "  "}, "Content cannot be empty"),
+    ({"content": "  "}, "The message is empty"),
     # Typed into the terminal it would end the agent
-    ({"content": "/exit"}, "/exit can only be used directly in the terminal"),
+    ({"content": "/exit"}, "/exit only works in the terminal"),
 ])
 async def test_refused(client, agent, change, detail):
     """The same as for a new message; the old one stays."""

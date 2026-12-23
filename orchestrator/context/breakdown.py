@@ -206,14 +206,14 @@ def get_context_breakdown(agent_id: str) -> dict[str, Any]:
             "name": "Messages",
             "tokens": messages_total,
             "percent": _pct(messages_total),
-            "info": "Conversation history — user, assistant, tool calls. Run /compact to summarize.",
+            "info": "What was said in this chat, with all tool calls. Run /compact to sum it up.",
         },
         {
             "name": "MCP tools",
             "tokens": mcp_total,
             "percent": _pct(mcp_total),
             "breakdown": mcp_breakdown,
-            "info": "Token estimates per server — actual values depend on registered tool descriptions.",
+            "info": "Estimates per server. The real numbers depend on registered tool descriptions.",
         },
         {
             "name": "Memory files",

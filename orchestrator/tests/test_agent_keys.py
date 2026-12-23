@@ -106,8 +106,8 @@ async def test_answer_without_a_terminal(client, db_session, agent, kind):
     ({}, "ask_user_question", {}, 400, "selected_index required"),
     ({}, "ask_user_question", {"selected_index": 21}, 400, "too large"),
     ({}, "other", {"selected_index": 0}, 400, "Unknown type"),
-    ({"status": AgentStatus.STOPPED}, PLAN, {"selected_index": 0}, 400, "not in interactive state"),
-    ({"tmux_pane": "%987654"}, PLAN, {"selected_index": 0}, 400, "pane no longer exists"),
+    ({"status": AgentStatus.STOPPED}, PLAN, {"selected_index": 0}, 400, "isn't running"),
+    ({"tmux_pane": "%987654"}, PLAN, {"selected_index": 0}, 400, "terminal is gone"),
 ])
 async def test_no_answer(client, db_session, agent, change, kind, choice, code, detail):
     pane = agent.tmux_pane
@@ -146,7 +146,8 @@ async def test_interrupt(client, db_session, agent):
 
 
 @pytest.mark.anyio
-@pytest.mark.parametrize("pane, detail", [(None, "Agent has no tmux pane"), ("%987654", "Tmux pane no longer exists")])
+@pytest.mark.parametrize("pane, detail", [(None, "This agent has no terminal."),
+                                          ("%987654", "The agent's terminal is gone. Stop the agent, then resume it.")])
 async def test_no_interrupt(client, db_session, agent, pane, detail):
     agent.tmux_pane = pane
     db_session.commit()

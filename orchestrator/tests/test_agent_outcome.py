@@ -224,9 +224,9 @@ async def test_discard_insights(client, db_session, agent, insights, tmp_path):
 @pytest.mark.parametrize("fields, refused", [
     ({}, None),
     ({"insight_status": "failed", "task_id": None}, None),
-    ({"insight_status": "generating"}, "Already generating"),
-    ({"has_pending_suggestions": True}, "Suggestions already pending"),
-    ({"status": AgentStatus.IDLE}, "Agent must be stopped"),
+    ({"insight_status": "generating"}, "The lessons are being written already."),
+    ({"has_pending_suggestions": True}, "There are lessons to look at already."),
+    ({"status": AgentStatus.IDLE}, "Stop the agent first."),
 ])
 async def test_ask_for_insights_again(client, db_session, agent, jobs, fields, refused):
     for column, value in {"status": AgentStatus.STOPPED, **fields}.items():

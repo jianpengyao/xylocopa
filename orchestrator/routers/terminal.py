@@ -174,14 +174,14 @@ async def terminal_ws(ws: WebSocket, agent_id: str):
         db.close()
     await ws.accept()
     if agent is None:
-        await ws.send_text(json.dumps({"type": "error", "message": "Unknown agent"}))
+        await ws.send_text(json.dumps({"type": "error", "message": "This agent is gone"}))
         await ws.close(code=4404)
         return
 
     session = _resolve_tmux_session(agent)
     if session is None:
         await ws.send_text(json.dumps(
-            {"type": "error", "message": "No live tmux session for this agent"}))
+            {"type": "error", "message": "This agent's terminal is closed"}))
         await ws.close(code=4404)
         return
 
@@ -203,7 +203,7 @@ async def shell_terminal_ws(ws: WebSocket):
     except (OSError, subprocess.SubprocessError) as e:
         logger.error("terminal: shell session start failed: %s", e)
         await ws.send_text(json.dumps(
-            {"type": "error", "message": "Could not start the shell session"}))
+            {"type": "error", "message": "Couldn't open a shell"}))
         await ws.close(code=1011)
         return
     await _bridge(ws, ctx, session, "shell")
@@ -216,7 +216,7 @@ async def _bridge(ws: WebSocket, ctx, session: str, label: str) -> None:
         proc, master = _spawn_attach_client(session)
     except OSError as e:
         logger.error("terminal: PTY spawn failed for %s: %s", session, e)
-        await ws.send_text(json.dumps({"type": "error", "message": "PTY spawn failed"}))
+        await ws.send_text(json.dumps({"type": "error", "message": "Couldn't open the terminal"}))
         await ws.close(code=1011)
         return
 

@@ -303,8 +303,8 @@ async def test_icon_for_the_home_screen(client, monkeypatch, query, headers, hos
 
 @pytest.mark.anyio
 @pytest.mark.parametrize("fails, how, says", [
-    ("-c", 1, "code has errors: NameError"), ("-c", None, "import check timed out"),
-    ("build-frontend-if-stale", 1, "frontend build failed: NameError"), ("build-frontend-if-stale", None, "build timed out"),
+    ("-c", 1, "code has an error: NameError"), ("-c", None, "Checking the code took too long"),
+    ("build-frontend-if-stale", 1, "page couldn't be built: NameError"), ("build-frontend-if-stale", None, "Building the page took too long"),
 ])
 async def test_no_restart_into_broken_code(client, monkeypatch, fails, how, says):
     """The running server is the only way to repair it from a phone."""

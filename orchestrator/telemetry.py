@@ -50,11 +50,11 @@ DEFAULT_ENDPOINT = "https://xylocopa-telemetry.jyao073.workers.dev/v1/event"
 
 FIRST_RUN_NOTICE = """\
 ----------------------------------------------------------------
-Tidier sends one anonymous heartbeat per day to help me see if
-anyone is using the project. Payload: random install_id, version,
-OS family, timestamp. No IPs, no prompts, no code, no file paths.
-Disable: Monitor page toggle, or TIDIER_TELEMETRY=0 env var,
-or `telemetry: false` in ~/.tidier/config.yaml.
+Tidier sends an anonymous ping when it starts and once a day, so
+I know somebody uses it. In it: a random id, the version, the kind
+of system, the time. No prompts, no code, no file names.
+Turn it off on the Monitor page, with TIDIER_TELEMETRY=0 in .env,
+or with `telemetry: false` in ~/.tidier/config.yaml.
 See: https://github.com/jianpengyao/xylocopa#telemetry
 ----------------------------------------------------------------
 """

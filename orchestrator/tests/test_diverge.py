@@ -122,10 +122,10 @@ async def test_in_a_worktree(client, db_session, agent, tmp_path, monkeypatch, l
 
 @pytest.mark.anyio
 @pytest.mark.parametrize("change, code, detail", [
-    ({"role": MessageRole.SYSTEM}, 400, "Only user/agent messages"),
-    ({"jsonl_uuid": None}, 400, "no session anchor"),
-    ({"jsonl_uuid": "tool-toolu_1"}, 400, "no session anchor"),
-    ({"jsonl_uuid": _uuid(99)}, 404, "Could not locate"),
+    ({"role": MessageRole.SYSTEM}, 400, "can only start from your message"),
+    ({"jsonl_uuid": None}, 400, "isn't in the session"),
+    ({"jsonl_uuid": "tool-toolu_1"}, 400, "isn't in the session"),
+    ({"jsonl_uuid": _uuid(99)}, 404, "Couldn't find this message"),
     ({"id": "other"}, 404, "Message not found"),
 ])
 async def test_not_from_here(client, db_session, agent, launches, change, code, detail):

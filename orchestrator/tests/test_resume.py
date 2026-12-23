@@ -75,7 +75,7 @@ async def test_resume(client, db_session, agent, launches, folders, dispatcher, 
     assert db_session.get(Task, "task1").agent_summary is None
     assert launches.sessions() == ["td-aaaa1111"] and f"--resume {SID}" in launches.commands[0]
     assert folders == [str(tmp_path / "app")]
-    assert [m.content for m in db_session.query(Message)] == ["Agent resumed — syncing CLI session"]
+    assert [m.content for m in db_session.query(Message)] == ["Agent resumed. Loading its session."]
     dispatcher.start_session_sync.assert_called_once_with(agent.id, SID, str(tmp_path / "app"))
     assert (await _resume(client)).status_code == 400
 

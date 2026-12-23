@@ -396,7 +396,7 @@ class TestLinkFlow:
         with pytest.raises(LinkStateError, match="state mismatch"):
             await flow.complete("code", state="wrong-state")
         # Pending should be cleared
-        with pytest.raises(LinkStateError, match="No pending"):
+        with pytest.raises(LinkStateError, match="no longer open"):
             await flow.complete("code")
 
     @pytest.mark.anyio

@@ -83,7 +83,7 @@ async def push_vapid_public_key():
     """Return the VAPID public key for Web Push subscription."""
     from config import VAPID_PUBLIC_KEY
     if not VAPID_PUBLIC_KEY:
-        raise HTTPException(status_code=503, detail="VAPID keys not configured")
+        raise HTTPException(status_code=503, detail="Notifications are not set up on this server")
     return {"publicKey": VAPID_PUBLIC_KEY}
 
 
@@ -195,7 +195,7 @@ async def push_test(request: Request, db: Session = Depends(get_db)):
     _, endpoint = await _body_endpoint(request)
     sub = _find_sub(db, endpoint)
     if not send_test_push(endpoint):
-        raise HTTPException(status_code=503, detail="Web Push not configured")
+        raise HTTPException(status_code=503, detail="Notifications are not set up on this server")
     logger.info("push/test: queued for sub=%s (%s)", sub.id, sub.device_label)
     return {"status": "sent"}
 

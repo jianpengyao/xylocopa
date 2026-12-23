@@ -101,7 +101,7 @@ async def test_lockout_is_per_ip_and_never_loopback(store, monkeypatch):
         status, _, body = await _login("wrong", ip=LAN_IP)
         assert status == 401 and body["detail"] == "Wrong password"
     status, _, body = await _login("wrong", ip=LAN_IP)
-    assert status == 401 and body["detail"] == "Wrong password. Locked out for 60s."
+    assert status == 401 and body["detail"] == "Wrong password. Try again in 60s."
     status, headers, body = await _login("wrong", ip=LAN_IP)
     assert status == 429 and body["detail"].startswith("Too many failed attempts. Try again in ")
     assert 0 < int(headers["retry-after"]) <= 60 and "x-auth-reason" not in headers
@@ -309,7 +309,7 @@ async def test_change_password_has_its_own_bucket(store):
         assert status == 403
     status, _, body = await call("POST", "/api/auth/change-password", token=s["token"],
                                  json={"current_password": "wrong", "new_password": "new-pass-123"})
-    assert status == 403 and body["detail"] == "Current password is wrong. Locked out for 60s."
+    assert status == 403 and body["detail"] == "Current password is wrong. Try again in 60s."
     status, headers, _ = await call("POST", "/api/auth/change-password", token=s["token"],
                                     json={"current_password": PASSWORD, "new_password": "new-pass-123"})
     assert status == 429 and int(headers["retry-after"]) > 0 and "x-auth-reason" not in headers
@@ -546,7 +546,7 @@ async def test_no_password_shapes_and_set_password(tmp_path, monkeypatch):
         status, _, body = await call("POST", "/api/auth/ws-ticket")
         assert status == 200 and body == {"ticket": None, "expires_in": 0}
         status, _, body = await _login()
-        assert status == 400 and body == {"detail": "No password set — use /api/auth/set-password"}
+        assert status == 400 and body == {"detail": "No password set yet. Reload the page to pick one."}
         status, _, body = await call("POST", "/api/auth/change-password",
                                      json={"current_password": "x", "new_password": "new-pass-123"})
         assert status == 400 and body == {"detail": "No password set"}
@@ -560,7 +560,7 @@ async def test_no_password_shapes_and_set_password(tmp_path, monkeypatch):
         assert status == 200 and set(body) == LOGIN_KEYS and headers["cache-control"] == "no-store"
         assert _row(Session, body["session_id"]).device_label == "Laptop"
         status, _, again = await call("POST", "/api/auth/set-password", json={"password": "other-pass-123"})
-        assert status == 400 and again == {"detail": "Password already set"}
+        assert status == 400 and again == {"detail": "There is a password already"}
         status, _, _ = await call("GET", "/api/auth/sessions", token=body["token"])
         assert status == 200
     finally:

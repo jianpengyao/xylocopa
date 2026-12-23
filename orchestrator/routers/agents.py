@@ -452,7 +452,7 @@ async def create_agent(body: AgentCreate, request: Request, db: Session = Depend
     if not project:
         raise HTTPException(status_code=400, detail=f"Project '{body.project}' not found")
     if project.archived:
-        raise HTTPException(status_code=400, detail="Cannot create agents for archived projects — activate first")
+        raise HTTPException(status_code=400, detail="This project is archived. Unarchive it first.")
 
     # Enforce per-project capacity
     _check_project_capacity(db, body.project)
@@ -641,7 +641,7 @@ async def launch_tmux_agent(request: Request, db: Session = Depends(get_db)):
     if starting_count >= _MAX_STARTING_AGENTS:
         raise HTTPException(
             status_code=429,
-            detail="Too many agents launching — please wait for current launches to finish",
+            detail="Too many agents are starting at once. Wait a moment and try again.",
         )
 
     if not project_name:
@@ -649,9 +649,9 @@ async def launch_tmux_agent(request: Request, db: Session = Depends(get_db)):
 
     proj = get_project_or_404(db, project_name)
     if proj.archived:
-        raise HTTPException(status_code=400, detail="Cannot create agents for archived projects — activate first")
+        raise HTTPException(status_code=400, detail="This project is archived. Unarchive it first.")
     if not os.path.isdir(proj.path):
-        raise HTTPException(status_code=400, detail="Project directory not found on disk")
+        raise HTTPException(status_code=400, detail="Couldn't find the project's folder.")
 
     # Enforce per-project capacity
     _check_project_capacity(db, project_name)
@@ -1005,7 +1005,7 @@ async def _launch_tmux_background(
             )
         except asyncio.TimeoutError:
             _mark_error(
-                "SessionStart hook did not fire within %.0fs for agent %s — "
+                "SessionStart hook did not fire within %.0fs for agent %s: "
                 "check ~/.claude/settings.json hook configuration "
                 "(project_path: %s)" % (_HOOK_TIMEOUT_SECS, agent_id, project_path)
             )
@@ -1096,7 +1096,7 @@ async def wake_all_agent_syncs(request: Request, db: Session = Depends(get_db)):
     """
     ad = getattr(request.app.state, "agent_dispatcher", None)
     if not ad:
-        raise HTTPException(status_code=503, detail="Dispatcher not ready")
+        raise HTTPException(status_code=503, detail="Tidier is still starting. Try again in a moment.")
     active = db.query(Agent).filter(Agent.status != AgentStatus.STOPPED).all()
 
     recovered = sum(_recover_from_error(db, ad, agent) for agent in active)
@@ -1145,7 +1145,7 @@ def _allocate_agent_id(db) -> str:
         agent_hex = secrets.token_hex(6)
         if not db.query(Agent.id).filter(Agent.id.startswith(agent_hex[:8])).first():
             return agent_hex
-    raise HTTPException(status_code=500, detail="Failed to generate agent ID")
+    raise HTTPException(status_code=500, detail="Couldn't create the agent. Try again.")
 
 
 def _tmux_pane_alive(pane: str) -> bool:
@@ -1276,7 +1276,7 @@ async def adopt_unlinked_session(
         with open(info_path) as f:
             info = json.load(f)
     except (OSError, json.JSONDecodeError) as e:
-        raise HTTPException(status_code=500, detail=f"Failed to read session info: {e}")
+        raise HTTPException(status_code=500, detail=f"Couldn't read the session: {e}")
 
     body = await request.json()
     project_name = body.get("project") or os.path.basename(info.get("cwd", "").rstrip("/"))
@@ -1295,7 +1295,7 @@ async def adopt_unlinked_session(
         if not session_id:
             raise HTTPException(
                 status_code=400,
-                detail="Could not determine session ID for this pane. Is Claude Code running?",
+                detail="Couldn't find the session of this terminal. Is Claude Code running there?",
             )
 
     # Check if session is already bound to an agent
@@ -1308,7 +1308,7 @@ async def adopt_unlinked_session(
             _safe_unlink(info_path)
             raise HTTPException(
                 status_code=409,
-                detail=f"Session already bound to active agent {existing.id} ({existing.name})",
+                detail=f"This session already has a chat: {existing.name} ({existing.id})",
             )
 
     if not existing_agent_id:
@@ -1316,7 +1316,7 @@ async def adopt_unlinked_session(
 
     ad = getattr(request.app.state, "agent_dispatcher", None)
     if not ad:
-        raise HTTPException(status_code=503, detail="Agent dispatcher not ready")
+        raise HTTPException(status_code=503, detail="Tidier is still starting. Try again in a moment.")
 
     if existing_agent_id:
         # Bind to existing agent
@@ -1386,14 +1386,14 @@ async def drop_unlinked_session(file_key: str):
         with open(info_path) as f:
             info = json.load(f)
     except (OSError, json.JSONDecodeError) as e:
-        raise HTTPException(status_code=500, detail=f"Failed to read entry: {e}")
+        raise HTTPException(status_code=500, detail=f"Couldn't read the session: {e}")
     info["dropped"] = True
     info["dropped_at"] = _time.time()
     try:
         with open(info_path, "w") as f:
             json.dump(info, f)
     except OSError as e:
-        raise HTTPException(status_code=500, detail=f"Failed to mark dropped: {e}")
+        raise HTTPException(status_code=500, detail=f"Couldn't save it: {e}")
     logger.info("Dropped unlinked entry %s (session %s)",
                 file_key, (info.get("session_id") or "")[:12])
     return {"ok": True}
@@ -1430,17 +1430,17 @@ async def convert_and_adopt_unlinked_session(
         with open(info_path) as f:
             info = json.load(f)
     except (OSError, json.JSONDecodeError) as e:
-        raise HTTPException(status_code=500, detail=f"Failed to read entry: {e}")
+        raise HTTPException(status_code=500, detail=f"Couldn't read the session: {e}")
 
     if not info.get("rejected"):
         raise HTTPException(
             status_code=400,
-            detail="Entry is already adoptable — use /adopt instead",
+            detail="This session is in tmux already. Add it directly.",
         )
 
     session_id = (info.get("session_id") or "").strip()
     if not session_id:
-        raise HTTPException(status_code=400, detail="Entry has no session_id")
+        raise HTTPException(status_code=400, detail="This session has no ID yet.")
 
     body = await request.json() if (await request.body()) else {}
     project_name = body.get("project") or info.get("project_name")
@@ -1451,14 +1451,14 @@ async def convert_and_adopt_unlinked_session(
     if db.query(Agent).filter(Agent.session_id == session_id).first():
         _safe_unlink(info_path)
         raise HTTPException(
-            status_code=409, detail="Session is already bound to an agent",
+            status_code=409, detail="This session already has a chat.",
         )
 
     _check_project_capacity(db, project_name)
 
     ad = getattr(request.app.state, "agent_dispatcher", None)
     if not ad:
-        raise HTTPException(status_code=503, detail="Agent dispatcher not ready")
+        raise HTTPException(status_code=503, detail="Tidier is still starting. Try again in a moment.")
 
     entry_cwd = (info.get("cwd") or "").strip()
     await require_allowed(proj, cwd=entry_cwd or None)
@@ -1477,8 +1477,8 @@ async def convert_and_adopt_unlinked_session(
         if not ok:
             raise HTTPException(
                 status_code=500,
-                detail=f"Failed to terminate existing claude (pid={pid}). "
-                       "Please exit it manually and retry.",
+                detail=f"Claude Code is still running in your terminal (process {pid}). "
+                       "Close it there and try again.",
             )
     else:
         # No live claude — the JSONL is still on disk, resume will work.
@@ -1521,13 +1521,13 @@ async def convert_and_adopt_unlinked_session(
         )
     except Exception as e:
         logger.exception("convert-and-adopt: tmux launch failed")
-        raise HTTPException(status_code=500, detail=f"tmux launch failed: {e}")
+        raise HTTPException(status_code=500, detail=f"Couldn't start the agent: {e}")
 
     # 4. Register the agent.
     agent = Agent(
         id=agent_hex,
         project=project_name,
-        name=f"Adopted: {os.path.basename(info.get('cwd', 'session'))}"[:80],
+        name=f"Terminal: {os.path.basename(info.get('cwd', 'session'))}"[:80],
         mode=AgentMode.AUTO,
         status=AgentStatus.IDLE,
         model=proj.default_model or CC_MODEL,
@@ -1746,7 +1746,7 @@ async def search_messages(
     Finds messages that contain q, in which * and ? are glob-style wildcards.
     """
     if len(q) < 2:
-        raise HTTPException(status_code=400, detail="Query must be at least 2 characters")
+        raise HTTPException(status_code=400, detail="Type at least 2 characters")
     if limit > 200:
         limit = 200
 
@@ -1906,7 +1906,7 @@ async def stop_agent(agent_id: str, request: Request,
     """Stop an agent — marks STOPPED."""
     agent = get_agent_or_404(db, agent_id)
     if agent.status == AgentStatus.STOPPED:
-        raise HTTPException(status_code=400, detail="Agent is already stopped")
+        raise HTTPException(status_code=400, detail="This agent is stopped already")
 
     # Capture task info before stopping (needed for background summary)
     _task_title = None
@@ -2180,11 +2180,11 @@ async def regenerate_agent_insights(agent_id: str, db: Session = Depends(get_db)
     """Re-trigger insight generation for a stopped agent (e.g. after interrupted generation)."""
     agent = get_agent_or_404(db, agent_id)
     if agent.status != AgentStatus.STOPPED:
-        raise HTTPException(status_code=400, detail="Agent must be stopped")
+        raise HTTPException(status_code=400, detail="Stop the agent first.")
     if agent.insight_status == "generating":
-        raise HTTPException(status_code=400, detail="Already generating")
+        raise HTTPException(status_code=400, detail="The lessons are being written already.")
     if agent.has_pending_suggestions:
-        raise HTTPException(status_code=400, detail="Suggestions already pending")
+        raise HTTPException(status_code=400, detail="There are lessons to look at already.")
 
     # Need task + project path for context
     _task_title = "Unknown task"
@@ -2196,7 +2196,7 @@ async def regenerate_agent_insights(agent_id: str, db: Session = Depends(get_db)
     _p = db.get(Project, agent.project)
     _project_path = _p.path if _p else None
     if not _project_path:
-        raise HTTPException(status_code=400, detail="Project path not found")
+        raise HTTPException(status_code=400, detail="Couldn't find the project's folder.")
 
     agent.insight_status = "generating"
     db.commit()
@@ -2225,7 +2225,7 @@ async def permanently_delete_agent(agent_id: str, request: Request, db: Session 
 
     agent = get_agent_or_404(db, agent_id)
     if agent.status not in (AgentStatus.STOPPED, AgentStatus.ERROR):
-        raise HTTPException(status_code=400, detail="Agent must be stopped before deleting")
+        raise HTTPException(status_code=400, detail="Stop the agent first.")
 
     # 0. Kill tmux sessions if still alive (tmux_pane is cleared to None during
     #    stop, but sessions may linger)
@@ -2325,7 +2325,7 @@ async def resume_agent(agent_id: str, request: Request, db: Session = Depends(ge
     """Resume a stopped or errored agent."""
     agent = get_agent_or_404(db, agent_id)
     if agent.status not in (AgentStatus.STOPPED, AgentStatus.ERROR):
-        raise HTTPException(status_code=400, detail="Agent is already running")
+        raise HTTPException(status_code=400, detail="This agent is running already")
 
     # Block resume if this agent was superseded by a successor (not subagents)
     successor = db.query(Agent).filter(
@@ -2339,17 +2339,17 @@ async def resume_agent(agent_id: str, request: Request, db: Session = Depends(ge
                 "reason": "superseded",
                 "successor_id": successor.id,
                 "successor_name": successor.name,
-                "message": "This agent was continued by a new agent. Open the successor instead.",
+                "message": "This chat goes on in a newer one. Open that instead.",
             }),
         )
 
     project = get_project_or_404(db, agent.project)
     if project.archived:
-        raise HTTPException(status_code=400, detail="Cannot resume agents for archived projects — activate first")
+        raise HTTPException(status_code=400, detail="This project is archived. Unarchive it first.")
 
     wm = getattr(request.app.state, "worker_manager", None)
     if not wm:
-        raise HTTPException(status_code=500, detail="Worker manager not available")
+        raise HTTPException(status_code=500, detail="Tidier is still starting. Try again in a moment.")
 
     # Parse optional body for resume mode
     body = {}
@@ -2369,7 +2369,7 @@ async def resume_agent(agent_id: str, request: Request, db: Session = Depends(ge
         # That can take seconds. Somebody else may have resumed it meanwhile.
         db.refresh(agent)
         if agent.status not in (AgentStatus.STOPPED, AgentStatus.ERROR):
-            raise HTTPException(status_code=400, detail="Agent is already running")
+            raise HTTPException(status_code=400, detail="This agent is running already")
 
     ad = getattr(request.app.state, "agent_dispatcher", None)
 
@@ -2494,7 +2494,7 @@ async def resume_agent(agent_id: str, request: Request, db: Session = Depends(ge
     msg = Message(
         agent_id=agent.id,
         role=MessageRole.SYSTEM,
-        content="Agent resumed" + (" — syncing CLI session" if resumed_sync else ""),
+        content="Agent resumed" + (". Loading its session." if resumed_sync else ""),
         status=MessageStatus.COMPLETED,
         delivered_at=_utcnow(),
     )
@@ -2505,7 +2505,7 @@ async def resume_agent(agent_id: str, request: Request, db: Session = Depends(ge
         db.rollback()
         raise HTTPException(
             status_code=409,
-            detail="Session already owned by another agent",
+            detail="This session already has a chat.",
         )
     db.refresh(agent)
     # Flush the "Agent resumed" sys bubble to display file. flush_agent
@@ -2534,9 +2534,9 @@ async def update_agent(agent_id: str, request: Request, db: Session = Depends(ge
     if "name" in body:
         name = str(body["name"]).strip()
         if not name:
-            raise HTTPException(status_code=400, detail="Name cannot be empty")
+            raise HTTPException(status_code=400, detail="Give it a name")
         if len(name) > 200:
-            raise HTTPException(status_code=400, detail="Name too long (max 200)")
+            raise HTTPException(status_code=400, detail="The name is too long (at most 200 characters)")
         agent.name = name
     if "muted" in body:
         agent.muted = bool(body["muted"])
@@ -2732,13 +2732,13 @@ async def wake_agent_sync(agent_id: str, request: Request, db: Session = Depends
     agent = get_agent_or_404(db, agent_id)
     ad = getattr(request.app.state, "agent_dispatcher", None)
     if not ad:
-        raise HTTPException(status_code=503, detail="Dispatcher not ready")
+        raise HTTPException(status_code=503, detail="Tidier is still starting. Try again in a moment.")
     _recover_from_error(db, ad, agent)
     # Dispatch any queued pre-sent messages if agent is idle
     asyncio.ensure_future(ad.dispatch_pending_message(agent_id, delay=0))
     if ad.wake_sync(agent_id):
         return {"status": "ok", "detail": "Sync woken"}
-    raise HTTPException(status_code=409, detail="No active sync loop for this agent")
+    raise HTTPException(status_code=409, detail="This chat isn't connected to a session right now.")
 
 
 def _allocate_message_id() -> str:
@@ -2946,7 +2946,7 @@ async def delete_message(agent_id: str, message_id: str, db: Session = Depends(g
         if db_msg and db_msg.agent_id == agent_id:
             raise HTTPException(
                 status_code=400,
-                detail="Only pre-sent messages can be deleted",
+                detail="Only messages that haven't gone out can be deleted.",
             )
         raise HTTPException(status_code=404, detail="Message not found")
 
@@ -2954,7 +2954,7 @@ async def delete_message(agent_id: str, message_id: str, db: Session = Depends(g
     if status not in ("queued", "scheduled", "cancelled"):
         raise HTTPException(
             status_code=400,
-            detail="Only pre-sent messages can be deleted",
+            detail="Only messages that haven't gone out can be deleted.",
         )
 
     if status in ("queued", "scheduled"):
@@ -2987,7 +2987,7 @@ async def cancel_message(agent_id: str, message_id: str, db: Session = Depends(g
     if status not in ("queued", "scheduled"):
         raise HTTPException(
             status_code=400,
-            detail="Only queued/scheduled messages can be cancelled",
+            detail="This message can't be cancelled any more.",
         )
 
     pre_sent_cancel(agent_id, message_id)
@@ -3017,14 +3017,14 @@ async def update_message(
     if entry is None or entry.get("status") not in ("queued", "scheduled"):
         raise HTTPException(
             status_code=400,
-            detail="Only queued/scheduled messages can be edited",
+            detail="This message can't be changed any more.",
         )
 
     patch: dict = {}
     if body.content is not None:
         content = body.content.strip()
         if not content:
-            raise HTTPException(status_code=400, detail="Content cannot be empty")
+            raise HTTPException(status_code=400, detail="The message is empty")
         if not slash_commands.is_allowed(content):
             raise HTTPException(status_code=400, detail=slash_commands.rejection_message(content))
         patch["content"] = content
@@ -3100,7 +3100,7 @@ async def diverge_message(
     if project.archived:
         raise HTTPException(
             status_code=400,
-            detail="Cannot diverge agents in archived projects — activate first",
+            detail="This project is archived. Unarchive it first.",
         )
 
     msg = db.get(Message, message_id)
@@ -3108,19 +3108,19 @@ async def diverge_message(
         raise HTTPException(status_code=404, detail="Message not found")
     if msg.role not in (MessageRole.USER, MessageRole.AGENT):
         raise HTTPException(
-            status_code=400, detail="Only user/agent messages can be diverged",
+            status_code=400, detail="A new chat can only start from your message or the agent's.",
         )
     # Synthetic anchors (tool-*, interactive-*, sys-*) don't map to a JSONL
     # entry uuid; NULL means the message never echoed through the JSONL.
     if not msg.jsonl_uuid or not _CC_UUID_RE.match(msg.jsonl_uuid):
         raise HTTPException(
             status_code=400,
-            detail="This message has no session anchor — cannot diverge here",
+            detail="This message isn't in the session, so no new chat can start from it.",
         )
 
     ad = getattr(request.app.state, "agent_dispatcher", None)
     if not ad:
-        raise HTTPException(status_code=503, detail="Agent dispatcher not ready")
+        raise HTTPException(status_code=503, detail="Tidier is still starting. Try again in a moment.")
 
     _check_project_capacity(db, agent.project)
     await require_allowed(project, agent.worktree)
@@ -3181,7 +3181,7 @@ async def diverge_message(
     if forked is None:
         raise HTTPException(
             status_code=404,
-            detail="Could not locate this message in any session file — cannot diverge",
+            detail="Couldn't find this message in a session file, so no new chat can start from it.",
         )
 
     new_jsonl = os.path.join(session_dir, f"{new_sid}.jsonl")
@@ -3190,7 +3190,7 @@ async def diverge_message(
             f.write("\n".join(forked) + "\n")
     except OSError as e:
         raise HTTPException(
-            status_code=500, detail=f"Failed to write forked session file: {e}",
+            status_code=500, detail=f"Couldn't copy the session: {e}",
         )
 
     agent_hex = _allocate_agent_id(db)
@@ -3218,7 +3218,7 @@ async def diverge_message(
         logger.exception("diverge: tmux launch failed")
         _safe_unlink(new_jsonl)
         _safe_unlink(os.path.join(session_dir, f"{new_sid}.owner"))
-        raise HTTPException(status_code=500, detail=f"tmux launch failed: {e}")
+        raise HTTPException(status_code=500, detail=f"Couldn't start the agent: {e}")
 
     try:
         new_agent = Agent(
@@ -3283,7 +3283,7 @@ async def diverge_message(
         _safe_unlink(new_jsonl)
         _safe_unlink(os.path.join(session_dir, f"{new_sid}.owner"))
         raise HTTPException(
-            status_code=500, detail="Failed to register diverged agent",
+            status_code=500, detail="Couldn't save the new chat.",
         )
     db.refresh(new_agent)
 
@@ -3549,7 +3549,7 @@ async def answer_agent_interactive(
     """Answer an AskUserQuestion or approve/reject ExitPlanMode via tmux keys."""
     agent = get_agent_or_404(db, agent_id)
     if agent.status not in (AgentStatus.IDLE, AgentStatus.EXECUTING):
-        raise HTTPException(status_code=400, detail=f"Agent is {agent.status}, not in interactive state")
+        raise HTTPException(status_code=400, detail="The agent isn't running, so it can't get an answer.")
 
     # Agents without an active tmux pane (e.g. pane lost): patch DB only.
     # Claude auto-approves with --dangerously-skip-permissions, so the card is informational.
@@ -3557,7 +3557,7 @@ async def answer_agent_interactive(
     if has_tmux:
         from agent_dispatcher import send_tmux_keys, verify_tmux_pane
         if not verify_tmux_pane(agent.tmux_pane):
-            raise HTTPException(status_code=400, detail="Tmux pane no longer exists")
+            raise HTTPException(status_code=400, detail="The agent's terminal is gone. Stop the agent, then resume it.")
 
     pane_id = agent.tmux_pane
     MAX_INDEX = 20  # safety cap to prevent excessive keystrokes
@@ -3640,11 +3640,11 @@ async def answer_agent_interactive(
                 )
                 raise HTTPException(
                     status_code=503,
-                    detail="Multi-question fallback unavailable (no live hook). Picker dismissed; please answer in TUI."
+                    detail="These questions can't be answered here any more. Write your answers as a message."
                 )
             logger.info("AskUserQuestion single-Q tmux fallback for agent %s", agent_id[:8])
             if not send_tmux_keys(pane_id, keys):
-                raise HTTPException(status_code=500, detail="Failed to send keys to tmux")
+                raise HTTPException(status_code=500, detail="Couldn't reach the agent's terminal.")
             return {"detail": "ok", "method": "tmux", "keys_sent": len(keys)}
 
     # A plan, or a native Claude Code permission prompt (same TUI navigation)
@@ -3662,7 +3662,7 @@ async def answer_agent_interactive(
     # Send tmux keys FIRST — only patch DB on success (Bug 6 race fix),
     # and then immediately, BEFORE any await.
     if has_tmux and not send_tmux_keys(pane_id, keys):
-        raise HTTPException(status_code=500, detail="Failed to send keys to tmux")
+        raise HTTPException(status_code=500, detail="Couldn't reach the agent's terminal.")
     patched = _patch_interactive_answer(db, agent_id, body.tool_use_id, index, body.type)
     await _show_answer(agent_id, body.tool_use_id, patched)
 
@@ -3690,13 +3690,13 @@ async def send_escape_to_agent(agent_id: str, request: Request, db: Session = De
 
     agent = get_agent_or_404(db, agent_id)
     if not agent.tmux_pane:
-        raise HTTPException(status_code=400, detail="Agent has no tmux pane")
+        raise HTTPException(status_code=400, detail="This agent has no terminal.")
 
     # Rate limit: max 1 Escape per 2 seconds per agent
     now = time.time()
     last = _last_escape.get(agent_id, 0)
     if now - last < 2.0:
-        raise HTTPException(status_code=429, detail="Escape rate limited (max 1 per 2s)")
+        raise HTTPException(status_code=429, detail="Too fast. Try again in two seconds.")
     _last_escape[agent_id] = now
 
     # Dismiss ALL pending hook requests for this agent (AskUserQuestion,
@@ -3712,7 +3712,7 @@ async def send_escape_to_agent(agent_id: str, request: Request, db: Session = De
 
     from agent_dispatcher import send_tmux_keys, verify_tmux_pane
     if not verify_tmux_pane(agent.tmux_pane):
-        raise HTTPException(status_code=400, detail="Tmux pane no longer exists")
+        raise HTTPException(status_code=400, detail="The agent's terminal is gone. Stop the agent, then resume it.")
 
     ad = getattr(request.app.state, "agent_dispatcher", None)
     interrupted = ad.expect_interrupt(agent_id) if ad and agent.status == AgentStatus.EXECUTING else None
@@ -3725,7 +3725,7 @@ async def send_escape_to_agent(agent_id: str, request: Request, db: Session = De
     # sleeps between key groups, so it bypasses send_tmux_keys's default
     # 200ms-per-key delay (saves ~800ms on the 4-key sequence below).
     if not send_tmux_keys(agent.tmux_pane, ["C-c"], inter_key_delay=0):
-        raise HTTPException(status_code=500, detail="Failed to send interrupt to tmux")
+        raise HTTPException(status_code=500, detail="Couldn't interrupt the agent.")
     # C-c interrupt may restore the prompt text to the input bar (CC's
     # behavior varies by version and by whether the prompt was typed vs
     # pasted). Clear the input via C-u (readline-style "discard line"), which

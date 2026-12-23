@@ -182,7 +182,7 @@ async def test_turn_on_wrong_password_locks_by_ip_never_loopback(store, envfile,
     for i in range(threshold):
         status, _, body = await _protect(True, "nope-nope")
         assert status == 403
-    assert "Locked out for" in body["detail"]
+    assert "wrong. Try again in" in body["detail"]
     status, headers, body = await _protect(True)  # right password, locked IP
     assert status == 429 and "retry-after" in headers
     assert envfile.read_text() == ENV_OFF and auth.auth_disabled() is True
@@ -264,7 +264,7 @@ async def test_turn_off_lockout_is_keyed_by_session(store, envfile, monkeypatch)
     for _ in range(auth.change_password_limiter.threshold):
         status, _, body = await _protect(False, "nope-nope", token=s1["token"])
         assert status == 403
-    assert "Locked out for" in body["detail"]
+    assert "wrong. Try again in" in body["detail"]
     status, _, _ = await _protect(False, token=s1["token"], ip=IP_B)  # same session, other IP
     assert status == 429
     assert auth.auth_disabled() is False

@@ -24,12 +24,12 @@ def compute_suggestions(base: dict[str, Any], components: list[dict]) -> list[di
     if pct >= 90:
         out.append({
             "severity": "urgent",
-            "text": f"Context at {pct:.0f}% capacity — run /compact or /clear soon to avoid auto-compact disruption.",
+            "text": f"The context is {pct:.0f}% full. Run /compact or /clear soon, before Claude Code compacts it by itself.",
         })
     elif pct >= 75:
         out.append({
             "severity": "warn",
-            "text": f"Context at {pct:.0f}% capacity — consider /compact when convenient.",
+            "text": f"The context is {pct:.0f}% full. Run /compact when it suits you.",
         })
 
     by_name = {c["name"]: c for c in components}
@@ -41,7 +41,7 @@ def compute_suggestions(base: dict[str, Any], components: list[dict]) -> list[di
                 "severity": "warn",
                 "text": (
                     f"MCP server '{heaviest['name']}' uses ~{heaviest['tokens'] / limit * 100:.0f}% "
-                    f"of context — disable with `@{heaviest['name']} disable` if not needed."
+                    f"of the context. Turn it off with `@{heaviest['name']} disable` if not needed."
                 ),
             })
 
@@ -52,8 +52,8 @@ def compute_suggestions(base: dict[str, Any], components: list[dict]) -> list[di
                 out.append({
                     "severity": "info",
                     "text": (
-                        f"{f['name']} is {f['bytes'] // 1024} KB — "
-                        f"review for outdated entries to free ~{f['tokens']:,} tokens."
+                        f"{f['name']} is {f['bytes'] // 1024} KB. "
+                        f"Look for outdated entries in it to free ~{f['tokens']:,} tokens."
                     ),
                 })
 

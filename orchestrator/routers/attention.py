@@ -61,7 +61,7 @@ def _first_run(trigger, config: dict) -> datetime | None:
     if first is None and trigger.name != "probe":
         raise HTTPException(
             status_code=422,
-            detail="that trigger produced no run time — check the time you gave",
+            detail="that trigger produced no run time. Check the time you gave",
         )
     return first
 
@@ -288,7 +288,7 @@ def create_job(body: JobCreate, db: Session = Depends(get_db)):
     if active >= MAX_ACTIVE_JOBS:
         raise HTTPException(
             status_code=429,
-            detail=f"too many active jobs ({active}) — finish or delete some first",
+            detail=f"too many active jobs ({active}). Finish or delete some first",
         )
 
     try:
@@ -418,7 +418,7 @@ def patch_job(job_id: str, body: JobPatch, db: Session = Depends(get_db)):
             if job.next_run_at is None:
                 raise HTTPException(
                     status_code=422,
-                    detail="this job's time has passed — create a new one instead",
+                    detail="this job's time has passed. Create a new one instead",
                 )
             job.last_error = None
 
