@@ -71,9 +71,10 @@ _needs_frontend_build() {
     [ -f "$dist_index" ] || return 0   # no dist at all → build
     # Any source file newer than dist/index.html → build.  Excludes
     # dist/, node_modules/, dev-dist/.  Tracks the same file types vite
-    # processes plus root-level config (vite.config.js, package.json).
+    # processes plus root-level config (vite.config.js, package.json), and
+    # brand.json, which the page takes its name from.
     local newer
-    newer=$(find "$fdir" \
+    newer=$(find "$fdir" "$SCRIPT_DIR/brand.json" \
         \( -path "$fdir/dist" -o -path "$fdir/node_modules" -o -path "$fdir/dev-dist" \) -prune -o \
         -type f \( -name "*.js" -o -name "*.jsx" -o -name "*.ts" -o -name "*.tsx" \
                 -o -name "*.css" -o -name "*.html" -o -name "*.json" \
