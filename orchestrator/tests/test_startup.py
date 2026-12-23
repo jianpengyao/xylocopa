@@ -79,6 +79,29 @@ async def test_settings_with_a_former_name(home, tmp_path, monkeypatch, caplog):
 
 
 @pytest.mark.anyio
+@pytest.mark.parametrize("status, how", [(0, "via"), (1, "without")])
+async def test_the_log_says_whether_systemd_started_tmux(home, tmp_path, caplog, status, how):
+    (tmp_path / "bin" / "systemctl").write_text(f"#!/bin/sh\nexit {status}\n")
+    (tmp_path / "bin" / "tmux").write_text("#!/bin/sh\n")
+    (tmp_path / "bin" / "tmux").chmod(0o755)
+    with caplog.at_level("INFO"):
+        async with main.app.router.lifespan_context(main.app):
+            pass
+    assert f"tmux preflight: server ready {how} tidier-tmux.service" in caplog.text
+
+
+@pytest.mark.parametrize("newer, reported", [("frontend/src/a.js", True), ("brand.json", True), ("README.md", False)])
+def test_a_page_that_is_older_than_its_sources_is_reported(tmp_path, monkeypatch, caplog, newer, reported):
+    monkeypatch.setattr(main, "__file__", str(tmp_path / "orchestrator" / "main.py"))
+    for name in ("frontend/src/a.js", "frontend/dist/index.html", "brand.json", "README.md"):
+        (tmp_path / name).parent.mkdir(parents=True, exist_ok=True)
+        (tmp_path / name).touch()
+        os.utime(tmp_path / name, (100, 200 if name == newer else 100))
+    main._check_frontend_dist_staleness()
+    assert ("DIST STALE" in caplog.text) is reported
+
+
+@pytest.mark.anyio
 async def test_what_an_interrupted_server_left(home, db_session, tmp_path):
     db_session.add(Project(name="app", display_name="App", path=str(tmp_path)))
     db_session.flush()

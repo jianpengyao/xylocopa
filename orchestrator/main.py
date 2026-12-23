@@ -300,8 +300,8 @@ async def lifespan(app: FastAPI):
                 )
             else:
                 logger.info(
-                    "tmux preflight: server ready via %s "
-                    "(OOMPolicy=%s)", TMUX_UNIT, oom_policy or "unknown",
+                    "tmux preflight: server ready %s %s (OOMPolicy=%s)",
+                    "without" if _svc.returncode else "via", TMUX_UNIT, oom_policy or "unknown",
                 )
         else:
             logger.warning(
@@ -654,8 +654,8 @@ async def lifespan(app: FastAPI):
 
 
 def _check_frontend_dist_staleness():
-    # If any frontend/src file is newer than dist/index.html, someone committed
-    # but didn't rebuild — old build is still being served. This warning makes
+    # If any frontend/src file, or brand.json, is newer than dist/index.html, someone
+    # committed but didn't rebuild — old build is still being served. This warning makes
     # that gap visible instead of silently shipping stale JS to every browser.
     from pathlib import Path
     root = Path(__file__).resolve().parent.parent
@@ -663,16 +663,13 @@ def _check_frontend_dist_staleness():
     dist_index = root / "frontend" / "dist" / "index.html"
     if not src.is_dir() or not dist_index.is_file():
         return
-    try:
-        src_mtime = max(p.stat().st_mtime for p in src.rglob("*") if p.is_file())
-    except ValueError:
-        return
+    src_mtime = max(p.stat().st_mtime for p in [root / "brand.json", *src.rglob("*")] if p.is_file())
     dist_mtime = dist_index.stat().st_mtime
     delta = src_mtime - dist_mtime
     if delta > 5:
         mins = int(delta // 60)
         logger.warning(
-            "DIST STALE: frontend/src is %ds (%dm) newer than frontend/dist/index.html "
+            "DIST STALE: frontend/src or brand.json is %ds (%dm) newer than frontend/dist/index.html "
             "— rebuild with `cd frontend && npx vite build` or POST /api/system/restart",
             int(delta), mins,
         )

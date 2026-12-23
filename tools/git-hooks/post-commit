@@ -1,5 +1,6 @@
 #!/bin/bash
-# Auto-rebuild frontend/dist/ if a commit touched frontend source.
+# Auto-rebuild frontend/dist/ if a commit touched frontend source, or
+# brand.json, which the page takes its name from.
 #
 # Prevents the "commit → forgot to restart → serving stale dist for hours"
 # gap. Runs ./run.sh build-frontend-if-stale in the background so the
@@ -16,11 +17,11 @@ repo_root=$(git rev-parse --show-toplevel)
 if git rev-parse --verify HEAD^ >/dev/null 2>&1; then
     changed=$(git diff --name-only HEAD^ HEAD)
 else
-    changed=$(git diff-tree --no-commit-id --name-only -r HEAD)
+    changed=$(git diff-tree --root --no-commit-id --name-only -r HEAD)
 fi
 
 touched=$(echo "$changed" \
-    | grep -E '^frontend/' \
+    | grep -E '^(frontend/|brand\.json$)' \
     | grep -vE '^frontend/(dist|node_modules|dev-dist)/' \
     || true)
 
