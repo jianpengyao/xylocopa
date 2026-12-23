@@ -21,7 +21,7 @@ Wait as long as it says. It's never more than 15 minutes. Signing in on the comp
 It needs an OpenAI key in `.env`, as `OPENAI_API_KEY`, and a restart. It also needs an address that begins with `https://`.
 
 **No notifications.**
-Tap the bell at the top of Agents. An iPhone only shows them if you opened the app from the Home Screen.
+Tap the bell at the top of Chats. An iPhone only shows them if you opened the app from the Home Screen.
 
 **The chat is out of date.**
 Tap the round arrow at the top of the chat.

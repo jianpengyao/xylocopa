@@ -22,7 +22,7 @@ Type in the new address when it asks. Your settings stay as they are.
 
 ## 2. Open it
 
-Open `https://ADDRESS:8439` in Safari or Chrome. Your phone will warn you. The certificate was made on your own computer, and your phone hasn't met it yet. Go on anyway and tap **Install CA certificate** below the password field. The page behind it takes you through the rest. If it says "Already in cert", go straight to its Step 2. The password is the one you chose in the setup. If you skipped that, you choose one now.
+Open `https://ADDRESS:8439` in Safari or Chrome. Your phone will warn you. The certificate was made on your own computer, and your phone hasn't met it yet. Go on anyway and tap **Set it up** below the password field. The page behind it takes you through the rest. If it says "Already in cert", go straight to its Step 2. The password is the one you chose in the setup. If you skipped that, you choose one now.
 
 <p align="center">
 <picture><source media="(prefers-color-scheme: dark)" srcset="pictures/guide-login-dark.webp"><img src="pictures/guide-login-light.webp" alt="The login page. Below the password it says: First time on this device? Install CA certificate." width="392" align="top"></picture>
@@ -36,7 +36,7 @@ The key for this certificate stays on your computer. Whoever has that key could 
 
 On an iPhone, tap Share in Safari, then **Add to Home Screen**. On Android, tap the three dots in Chrome, then **Install app**.
 
-Open it from there and tap the bell at the top of Agents to get notifications. You get none for the chat you're looking at.
+Open it from there and tap the bell at the top of Chats to get notifications. You get none for the chat you're looking at.
 
 ## Another computer
 
