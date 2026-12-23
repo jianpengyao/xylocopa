@@ -6,7 +6,7 @@ from datetime import datetime
 
 import pytest
 
-from attention import compiler, conditions
+from attention import actions, compiler, conditions
 from models import Agent, AgentStatus, AttentionJob
 
 
@@ -66,3 +66,16 @@ def test_pending_jobs_are_listed_with_their_days_and_in_local_time(db_session, m
         time.tzset()
     assert '"weekdays": [0, 1, 2, 3, 4]' in text
     assert "2026-12-28 09:30 Monday" in text and "17:30" not in text
+
+
+@pytest.mark.asyncio
+async def test_a_digest_is_told_how_much_the_notification_shows(db_session, agent, monkeypatch):
+    asked, shown = [], []
+    monkeypatch.setattr(actions, "_claude_p", lambda prompt: (asked.append(prompt), (0, "x" * 2000, ""))[1])
+    monkeypatch.setattr("notify.notify", lambda channel, agent_id, title, body, **kw: shown.append(body))
+    job = AttentionJob(kind="digest", title="Digest", trigger_type="every", trigger_config="{}", action_type="run_prompt",
+                       action_config=json.dumps({"prompt": "What did my agents do?", "include_agent_state": True}))
+    await actions._run_run_prompt(job, db_session)
+    assert asked[0].startswith("What did my agents do?")
+    assert f"first {len(shown[0])} characters" in asked[0]
+    assert "Checkout" in asked[0]
