@@ -82,6 +82,10 @@ export default memo(function InboxCard({ task, selecting, selected, onToggle, on
   const filesRef = useRef(parsed.files);
   useLayoutEffect(() => { filesRef.current = parsed.files; }, [parsed]);
 
+  // The worktree name as typed, until the task has it
+  const [worktreeName, setWorktreeName] = useState(null);
+  useEffect(() => { setWorktreeName(null); }, [task.worktree_name]);
+
   const [dispatching, setDispatching] = useState(false);
   const [previewIndex, setPreviewIndex] = useState(null);
 
@@ -411,6 +415,7 @@ export default memo(function InboxCard({ task, selecting, selected, onToggle, on
     try {
       // Flush any pending description edits to server before dispatch
       await flushServerSave();
+      await saveWorktreeName();
       await dispatchTask(task.id);
       try { localStorage.removeItem(`draft:inbox-title:${task.id}`); } catch {}
       onRefresh?.();
@@ -448,6 +453,9 @@ export default memo(function InboxCard({ task, selecting, selected, onToggle, on
   const update = async (field, value) => {
     await updateTaskV2(task.id, { [field]: value });
     onRefresh?.();
+  };
+  const saveWorktreeName = async () => {
+    if (worktreeName !== null && worktreeName !== (task.worktree_name || "")) await update("worktree_name", worktreeName);
   };
 
   // collapsed preview: draft text if editing, otherwise server text
@@ -719,9 +727,11 @@ export default memo(function InboxCard({ task, selecting, selected, onToggle, on
                       <input
                         type="text"
                         placeholder="name (blank = random)"
-                        value={task.worktree_name || ""}
+                        value={worktreeName ?? (task.worktree_name || "")}
                         onClick={(e) => e.stopPropagation()}
-                        onChange={(e) => { e.stopPropagation(); update("worktree_name", e.target.value); }}
+                        onChange={(e) => { e.stopPropagation(); setWorktreeName(e.target.value); }}
+                        onBlur={saveWorktreeName}
+                        onKeyDown={(e) => { if (e.key === "Enter") { e.stopPropagation(); e.target.blur(); } }}
                         className="w-full mt-1 px-2 py-1.5 rounded-lg text-xs bg-elevated text-heading placeholder-hint outline-none border border-edge/30 focus:border-accent transition-colors"
                       />
                     ) : null}>

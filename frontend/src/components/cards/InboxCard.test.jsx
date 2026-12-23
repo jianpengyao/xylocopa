@@ -1,8 +1,8 @@
 import { useCallback, useEffect, useState } from "react";
 import { describe, it, expect, vi, beforeAll, beforeEach, afterEach } from "vitest";
-import { act, fireEvent, render, screen } from "@testing-library/react";
+import { act, fireEvent, render, screen, waitFor } from "@testing-library/react";
 import { ToastProvider } from "../../contexts/ToastContext";
-import { updateTaskV2, uploadFile } from "../../lib/api";
+import { dispatchTask, updateTaskV2, uploadFile } from "../../lib/api";
 import useVoiceRecorder from "../../hooks/useVoiceRecorder";
 import InboxCard from "./InboxCard";
 
@@ -68,6 +68,7 @@ beforeEach(() => {
   };
   updateTaskV2.mockReset().mockImplementation(async (id, data) => (task = { ...task, ...data }));
   uploadFile.mockReset().mockImplementation(async (file) => ({ path: `/u/${file.name}` }));
+  dispatchTask.mockReset().mockResolvedValue({});
   useVoiceRecorder.mockReset().mockReturnValue({ toggleRecording: vi.fn(), stopRecording: vi.fn() });
   vi.stubGlobal("confirm", vi.fn(() => true));
 });
@@ -243,5 +244,60 @@ describe("InboxCard attachments", () => {
     await type("old text, longer");
     await leaveEditor();
     expect(task.description).toBe("old text, longer\n[Attached file: /u/a.png]\n[Attached file: /u/b.png]");
+  });
+});
+
+describe("InboxCard worktree name", () => {
+  const openPicker = async () => {
+    fireEvent.click(screen.getByText("Worktree"));
+    return screen.findByPlaceholderText("name (blank = random)");
+  };
+  // As with a keyboard: each key adds to what the field shows.
+  const keys = async (field, text) => {
+    field.focus();
+    for (const key of text) {
+      await act(async () => {
+        fireEvent.change(field, { target: { value: field.value + key } });
+      });
+    }
+  };
+
+  it("takes every key, and saves once", async () => {
+    listIsLate = true; // the answers come after the last key
+    await showList({ open: true });
+    const field = await openPicker();
+    await keys(field, "fix-login");
+    expect(field.value).toBe("fix-login");
+    fireEvent.keyDown(field, { key: "Enter" });
+    await waitFor(() => expect(sent("worktree_name")).toEqual(["fix-login"]));
+  });
+
+  it("saves it when the picker is closed by a tap beside it", async () => {
+    await showList({ open: true });
+    const field = await openPicker();
+    await keys(field, "fix-login");
+    await act(async () => fireEvent.pointerDown(document.body));
+    expect(task.worktree_name).toBe("fix-login");
+  });
+
+  it("shows a name that was changed elsewhere", async () => {
+    await showList({ open: true });
+    const field = await openPicker();
+    await keys(field, "mine");
+    fireEvent.blur(field);
+    await waitFor(() => expect(task.worktree_name).toBe("mine"));
+    task = { ...task, worktree_name: "theirs" };
+    await refreshList();
+    expect(field.value).toBe("theirs");
+  });
+
+  it("starts the task in the worktree that was just typed", async () => {
+    await showList({ open: true });
+    const field = await openPicker();
+    await keys(field, "fix-login");
+    let nameAtStart;
+    dispatchTask.mockImplementation(async () => { nameAtStart = task.worktree_name; });
+    await act(async () => fireEvent.click(screen.getByTitle("Start task")));
+    expect(nameAtStart).toBe("fix-login");
   });
 });
