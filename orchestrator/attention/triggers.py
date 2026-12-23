@@ -247,7 +247,7 @@ def _signal_advance(job, now: datetime, db) -> datetime | None:
 register_trigger(Trigger(
     name="signal",
     description=(
-        "Fire when a JSON condition over named SIGNALS becomes true. Use op "
+        "Fire while a JSON condition over named SIGNALS is true. Use op "
         "'became' for watches — it fires only on the transition INTO the "
         "target value, once per event. 'changed' fires on any movement in "
         "either direction and will spam for multi-step activity"
@@ -284,8 +284,8 @@ def _probe_advance(job, now: datetime, db) -> datetime | None:
 register_trigger(Trigger(
     name="probe",
     description=(
-        "Fired by an external HTTP POST rather than the clock — for CI "
-        "webhooks and similar. Not schedulable; the scheduler ignores it"
+        "Reserved for events from outside, such as CI webhooks. Nothing "
+        "fires it yet: a job with it never runs, so do not use it"
     ),
     config_schema='{"probe_id": "<id of a Probe row>"}',
     initial=_probe_initial,
