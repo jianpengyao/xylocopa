@@ -1678,10 +1678,8 @@ class AgentDispatcher:
         self._cli_detect_counter = 0
         self._cli_detect_interval = 15  # ticks (15 * 2s = 30s)
 
-        # Track consecutive project-ready failures per project to avoid
-        # silently retrying forever.
-        self._project_ready_failures: dict[str, int] = {}
-        self._max_project_ready_failures = 10  # ~20s of failures → ERROR
+        # Queued tasks whose launch failed: task_id -> how often in a row
+        self._failed_launches: dict[str, int] = {}
 
         # Cache: tmux pane_id -> True if a human client is attached
         self._pane_attached: dict[str, bool] = {}
@@ -3040,11 +3038,31 @@ Here are the day's conversations (with timestamps):
             from notify import notify
             notify("notify_at", "", action, task.title or "Untitled task", url=f"/tasks/{task.id}")
 
+    def _return_to_inbox(self, db: Session, task: Task, reason: str):
+        """Take a task that can't start out of the queue and tell the user why."""
+        rows = (
+            db.query(Task)
+            .filter(Task.id == task.id, Task.status == TaskStatus.PENDING)
+            .update({"status": TaskStatus.INBOX, "error_message": reason},
+                    synchronize_session="fetch")
+        )
+        db.commit()
+        if not rows:
+            return
+        logger.warning("Task %s: back to the inbox: %s", task.id, reason)
+        from websocket import emit_task_update
+        self._emit(emit_task_update(
+            task.id, TaskStatus.INBOX.value, task.project_name or "",
+            title=task.title,
+        ))
+        try:
+            from notify import notify
+            notify("notify_at", "", task.title or "Untitled task", reason, url=f"/tasks/{task.id}")
+        except Exception:  # the other tasks still have to start
+            logger.exception("Task %s: push failed", task.id)
+
     async def _dispatch_pending_tasks(self, db: Session):
         """Pick up PENDING v2 tasks and create tmux agents for them."""
-        import secrets
-        import subprocess
-
         tasks = (
             db.query(Task)
             .filter(Task.status == TaskStatus.PENDING)
@@ -3058,7 +3076,7 @@ Here are the day's conversations (with timestamps):
         for task in tasks:
             proj = db.query(Project).filter(Project.name == task.project_name).first()
             if not proj:
-                logger.warning("Task %s: project %s not found, skipping", task.id, task.project_name)
+                self._return_to_inbox(db, task, "Not started: choose a project first.")
                 continue
 
             # max_concurrent enforcement removed — all tasks dispatch immediately
@@ -3069,30 +3087,20 @@ Here are the day's conversations (with timestamps):
             try:
                 agent_id = await _dispatch_task_tmux(db, task, proj, self)
             except ProgramsNotAllowed as e:
-                # Only the user can allow them, and nobody is watching here:
-                # hand the task back with the reason.
-                rows = (
-                    db.query(Task)
-                    .filter(Task.id == task.id, Task.status == TaskStatus.PENDING)
-                    .update({"status": TaskStatus.INBOX, "error_message": e.message},
-                            synchronize_session="fetch")
-                )
-                db.commit()
-                if rows:
-                    from websocket import emit_task_update
-                    self._emit(emit_task_update(
-                        task.id, TaskStatus.INBOX.value, task.project_name or "",
-                        title=task.title,
-                    ))
-                    try:
-                        from notify import notify
-                        notify("notify_at", "", task.title or "Untitled task", e.message, url=f"/tasks/{task.id}")
-                    except Exception:  # the other tasks still have to start
-                        logger.exception("Task %s: push failed", task.id)
+                # Only the user can allow them, and nobody is watching here
+                self._return_to_inbox(db, task, e.message)
                 continue
-            except Exception:
+            except Exception as e:
                 logger.exception("Task %s: tmux dispatch failed", task.id)
+                db.rollback()
+                failures = self._failed_launches.pop(task.id, 0) + 1
+                if failures < 3:
+                    self._failed_launches[task.id] = failures
+                else:
+                    reason = (str(e) or repr(e)).splitlines()[0][:300]
+                    self._return_to_inbox(db, task, f"Not started: {reason}")
                 continue
+            self._failed_launches.pop(task.id, None)
             if not agent_id:
                 logger.info("Task %s: started or cancelled elsewhere, skipping", task.id)
                 continue

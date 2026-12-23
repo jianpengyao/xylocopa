@@ -324,18 +324,42 @@ def test_dispatch_picks_up_pending_tasks(db_session, proj, dispatcher, launches)
     assert launches.sessions() == [f"xy-{agent.id[:8]}"]
 
 
-def test_dispatch_skips_missing_project(db_session, dispatcher):
-    """Tasks with a NULL project_name should be skipped (no matching project)."""
-    t = Task(title="Orphan task", project_name=None, status=TaskStatus.PENDING)
-    db_session.add(t)
+@pytest.fixture()
+def pushes(monkeypatch):
+    sent = []
+    monkeypatch.setattr("notify.notify", lambda channel, agent, title, body, url: sent.append((title, body, url)))
+    return sent
+
+
+def test_tasks_without_a_project_make_way_for_the_others(db_session, proj, dispatcher, launches, pushes):
+    """Five of them stopped the whole queue, and nobody could edit them."""
+    lost = [Task(id=f"lost{i}", title=f"Lost {i}", project_name=None, status=TaskStatus.PENDING,
+                 created_at=_utcnow() - timedelta(hours=1)) for i in range(5)]
+    good = Task(title="Good", project_name=proj.name, status=TaskStatus.PENDING)
+    db_session.add_all([*lost, good])
     db_session.commit()
 
-    with patch("routers.tasks._dispatch_task_tmux", new_callable=AsyncMock) as mock_tmux:
+    for _ in range(2):
         _run_dispatch_pending(dispatcher, db_session)
-        mock_tmux.assert_not_called()
 
-    db_session.refresh(t)
-    assert t.status == TaskStatus.PENDING  # stays pending
+    db_session.expire_all()
+    assert good.status == TaskStatus.EXECUTING
+    assert {(t.status, t.error_message) for t in lost} == {(TaskStatus.INBOX, "Not started: choose a project first.")}
+    assert sorted(pushes) == [
+        (f"Lost {i}", "Not started: choose a project first.", f"/tasks/lost{i}") for i in range(5)]
+
+
+@pytest.mark.anyio
+async def test_archiving_a_project_takes_its_tasks_out_of_the_queue(client, db_session, proj, pending_task, monkeypatch):
+    monkeypatch.setattr("routers.projects._remove_from_registry", lambda name: None)
+    assert (await client.post(f"/api/projects/{proj.name}/archive")).status_code == 200
+
+    db_session.refresh(pending_task)
+    assert (pending_task.status, pending_task.project_name) == (TaskStatus.INBOX, None)
+    db_session.add(Project(name="other", display_name="Other", path="/tmp/other"))
+    db_session.commit()
+    answer = await client.put(f"/api/v2/tasks/{pending_task.id}", json={"project_name": "other"})
+    assert answer.status_code == 200
 
 
 def test_dispatch_ignores_concurrency_limits(db_session, proj, dispatcher):
@@ -404,22 +428,34 @@ def test_dispatch_ordering_by_created_at(db_session, proj, dispatcher):
     assert dispatched_order[1] == "Second task"
 
 
-def test_dispatch_handles_tmux_failure(db_session, proj, dispatcher, launches):
-    """If tmux doesn't start, the task stays PENDING and is tried again."""
-    t = Task(title="Fail create", project_name=proj.name, status=TaskStatus.PENDING)
-    db_session.add(t)
-    db_session.commit()
-
+def test_a_launch_that_fails_is_tried_again(db_session, dispatcher, pending_task, launches, pushes):
     launches.before = MagicMock(side_effect=Exception("tmux launch failed"))
     _run_dispatch_pending(dispatcher, db_session)
 
-    db_session.refresh(t)
-    assert (t.status, t.agent_id) == (TaskStatus.PENDING, None)
+    db_session.refresh(pending_task)
+    assert (pending_task.status, pending_task.agent_id) == (TaskStatus.PENDING, None)
 
     launches.before = lambda: None
     _run_dispatch_pending(dispatcher, db_session)
-    db_session.refresh(t)
-    assert t.status == TaskStatus.EXECUTING
+    db_session.refresh(pending_task)
+    assert pending_task.status == TaskStatus.EXECUTING and pushes == []
+
+
+def test_a_launch_that_keeps_failing_ends_with_the_reason(db_session, dispatcher, pending_task, launches, pushes):
+    """It was tried every two seconds without end, each time with a new tmux
+    session, and the user was never told."""
+    for round_ in (1, 2):
+        launches.before = MagicMock(side_effect=Exception("no space left\nDetails"))
+        for _ in range(5):
+            _run_dispatch_pending(dispatcher, db_session)
+
+        assert launches.before.call_count == 3
+        db_session.refresh(pending_task)
+        assert (pending_task.status, pending_task.error_message) == (TaskStatus.INBOX, "Not started: no space left")
+        assert pushes == [("Build feature A", "Not started: no space left", f"/tasks/{pending_task.id}")] * round_
+
+        pending_task.status = TaskStatus.PENDING  # the user queues it again
+        db_session.commit()
 
 
 def test_dispatch_tmux_returns_none(db_session, proj, dispatcher):

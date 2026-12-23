@@ -1,8 +1,8 @@
 """Unified notification gateway — three-tier channel model.
 
 Channels:
-  notify_at      — user-initiated reminder, or a queued task that waits for
-                   the user to allow its project's programs; always sends
+  notify_at      — user-initiated reminder, or a queued task that went back
+                   to the inbox because it can't start; always sends
   attention      — attention-assistant job fired, always sends
   permission     — permission requests, always sends
   task_complete  — to devices with tasks_enabled; no production caller today

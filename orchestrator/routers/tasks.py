@@ -207,7 +207,6 @@ async def _dispatch_task_tmux(db: Session, task: Task, proj: Project, ad, **chan
     try:
         started = await _launch_task_agent(db, agent, proj, prompt, ad)
     except BaseException as e:
-        logger.warning("Task %s: launch of agent %s failed: %r", task.id, agent_hex, e)
         db.rollback()
         _update_if(db, task, before, status=TaskStatus.EXECUTING, agent_id=agent_hex)
         graceful_kill_tmux_agent(None, agent_hex)
