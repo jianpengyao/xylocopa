@@ -4,6 +4,8 @@ import types
 
 import pytest
 
+from models import Task, TaskStatus
+
 
 class FakeOpenAI:
     """Answers every chat completion with *text*, and keeps what it was asked."""
@@ -64,6 +66,46 @@ async def test_a_clean_up_is_used_also_when_filler_words_are_gone(client, monkey
     text, asked = await _refine(client, monkeypatch, raw, f"<transcript>\n{answer}\n</transcript>")
     assert text == answer
     assert raw in asked["messages"][1]["content"]
+
+
+# ---- Task titles ----
+
+async def _title_after(db_session, monkeypatch, before_answer=None):
+    import openai
+    from routers import tasks
+
+    text = "Please look at why the login page sends people back to the start page on Safari"
+    task = Task(title="Please look at why the login page sends people back to...", description=text,
+                status=TaskStatus.INBOX)
+    db_session.add(task)
+    db_session.commit()
+
+    def meanwhile():
+        if before_answer:
+            before_answer(task)
+            db_session.commit()
+
+    monkeypatch.setattr(tasks, "OPENAI_API_KEY", "test-key")
+    monkeypatch.setattr("database.SessionLocal", lambda: db_session)
+    monkeypatch.setattr(db_session, "close", lambda: None)
+    monkeypatch.setattr(openai, "AsyncOpenAI",
+                        lambda **kw: FakeOpenAI('{"title": "Fix Safari login redirect"}', before_answer=meanwhile))
+    await tasks._generate_title_background(task.id, text, task.title)
+    db_session.refresh(task)
+    return task.title
+
+
+@pytest.mark.anyio
+async def test_the_generated_title_replaces_the_shortened_text(db_session, monkeypatch):
+    assert await _title_after(db_session, monkeypatch) == "Fix Safari login redirect"
+
+
+@pytest.mark.anyio
+async def test_a_title_the_user_typed_meanwhile_stays(db_session, monkeypatch):
+    def rename(task):
+        task.title = "Safari login"
+
+    assert await _title_after(db_session, monkeypatch, before_answer=rename) == "Safari login"
 
 
 # ---- Model names ----

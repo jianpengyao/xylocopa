@@ -65,7 +65,7 @@ BAD:
 Return JSON: {"title": "..."}"""
 
 
-async def _generate_title_background(task_id: str, description: str) -> None:
+async def _generate_title_background(task_id: str, description: str, placeholder: str) -> None:
     """Ask OPENAI_QUICK_MODEL for a better title than the auto-derived one, then patch the row."""
     if not OPENAI_API_KEY:
         return
@@ -103,7 +103,7 @@ async def _generate_title_background(task_id: str, description: str) -> None:
     db = SessionLocal()
     try:
         task = db.get(Task, task_id)
-        if not task:
+        if not task or task.title != placeholder:  # renamed by the user meanwhile
             return
         task.title = new_title
         db.commit()
@@ -331,7 +331,7 @@ async def create_task_v2(body: TaskCreate, db: Session = Depends(get_db)):
         title=task.title,
     ))
     if needs_llm_title:
-        asyncio.ensure_future(_generate_title_background(task.id, desc_raw))
+        asyncio.ensure_future(_generate_title_background(task.id, desc_raw, task.title))
     return TaskOut.model_validate(task)
 
 
