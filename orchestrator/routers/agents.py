@@ -3792,6 +3792,9 @@ async def answer_agent_interactive(
     pane_id = agent.tmux_pane
     MAX_INDEX = 20  # safety cap to prevent excessive keystrokes
 
+    if body.type != "ask_user_question" and _question_card(db, agent_id, body.tool_use_id).get("answer") is not None:
+        raise HTTPException(status_code=409, detail="This card is no longer open")
+
     if body.type == "ask_user_question":
         if body.selected_index is None or body.selected_index < 0:
             raise HTTPException(status_code=400, detail="selected_index required for ask_user_question")
@@ -3842,11 +3845,11 @@ async def answer_agent_interactive(
             # Fallback: tmux keys (no pending hook request — race condition or old CC)
             if not has_tmux:
                 return {"detail": "ok", "method": "tmux", "keys_sent": 0, "auto_approved": True}
+            if card and not patched:
+                # The card was over before this answer, so there is no picker, and
+                # the keys would reach whatever the agent does now.
+                raise HTTPException(status_code=409, detail="This question is no longer open")
             if len(card.get("questions", [])) > 1:
-                if not patched:
-                    # The card was over before this answer, so there is no picker,
-                    # and an Escape would interrupt what the agent does now.
-                    raise HTTPException(status_code=409, detail="This question is no longer open")
                 # Multi-Q fallback can't replay per-question Down×N navigation
                 # from a single final-question request — would corrupt earlier
                 # answers (CC then writes "User declined"). Dismiss the picker
@@ -3887,71 +3890,6 @@ async def answer_agent_interactive(
         if effective_index is None:
             effective_index = 0 if body.approved else 1
 
-        # --- Check if this is a planning agent ---
-        _task = db.get(Task, agent.task_id) if agent.task_id else None
-        is_planning_agent = _task and _task.status == TaskStatus.PLANNING
-
-        if is_planning_agent and effective_index in (0, 1):
-            # Planning agent: extract plan, kill tmux, dispatch new -p execution agent.
-            # DON'T send tmux keys — the planning agent's job is done.
-
-            # Extract plan text from the interactive metadata
-            plan_text = ""
-            if last_msg and last_msg.meta_json:
-                try:
-                    meta = json.loads(last_msg.meta_json)
-                    for item in meta.get("interactive", []):
-                        if item.get("type") == "exit_plan_mode":
-                            plan_text = item.get("plan", "")
-                            break
-                except (json.JSONDecodeError, AttributeError):
-                    logger.debug("Failed to parse plan metadata for agent %s", agent_id)
-                    pass
-
-            # Patch metadata to record the approval
-            patched = _patch_interactive_answer(db, agent_id, body.tool_use_id, effective_index, body.type)
-            if not patched:
-                logger.warning("Interactive patch missed: tool_use_id=%s agent=%s", body.tool_use_id, agent_id)
-            else:
-                from websocket import emit_metadata_update
-                await emit_metadata_update(agent_id, patched["message_id"])
-
-            try:
-                # Store approved plan on task for the execution agent
-                _task.retry_context = plan_text or None
-
-                # Transition PLANNING → PENDING (dispatch picks it up)
-                TaskStateMachine.transition(_task, TaskStatus.PENDING)
-                _task.agent_id = None  # unlink so dispatch creates new agent
-                _task.started_at = None
-
-                # Option 1 (manual approval): disable skip_permissions
-                if effective_index == 1:
-                    _task.skip_permissions = False
-
-                # Stop planning agent
-                agent.task_id = None
-                agent.status = AgentStatus.STOPPED
-                db.commit()
-
-                # Kill tmux session
-                if has_tmux:
-                    graceful_kill_tmux_agent(pane_id, agent.id)
-
-                asyncio.ensure_future(emit_task_update(
-                    _task.id, _task.status.value, _task.project_name or "",
-                    title=_task.title,
-                ))
-                logger.info(
-                    "Planning task %s → PENDING for -p execution (option %d, killed planning agent %s)",
-                    _task.id, effective_index, agent.id,
-                )
-            except InvalidTransitionError as e:
-                logger.warning("Failed to transition planning task %s: %s", _task.id, e)
-
-            return {"detail": "ok", "keys_sent": 0, "prompt_type": "planning_handoff", "auto_approved": False}
-
-        # --- Non-planning agent: normal tmux key flow ---
         if has_tmux:
             # Capture pane content BEFORE sending keys for diagnostics
             from agent_dispatcher import capture_tmux_pane, _detect_plan_prompt

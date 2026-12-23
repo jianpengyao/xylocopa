@@ -12,7 +12,7 @@ import database
 import main
 import mcp_remote
 import mcp_server
-from models import Agent, AgentMode, AgentStatus, Message, Project
+from models import Agent, AgentMode, AgentStatus, Message, MessageRole, Project
 from permissions import PermissionManager
 from routers.agents import _dismiss_pending_interactive_cards
 from tests.auth_helpers import call, make_auth_db
@@ -234,3 +234,33 @@ def test_cards_that_are_over_stay_as_they_are(world, item):
     world.db.commit()
     assert _dismiss_pending_interactive_cards(world.db, AGENT) == [] and card(world) == item
     assert "## Waiting for your answer (0)" in mcp_remote.attention_summary()
+
+
+def add_card(world, kind, **item):
+    world.db.add(Message(agent_id=AGENT, role=MessageRole.AGENT, content="", tool_use_id=CARD, meta_json=json.dumps(
+        {"interactive": [{"type": kind, "tool_use_id": CARD, **item}]})))
+    world.db.commit()
+
+
+@pytest.mark.anyio
+@pytest.mark.parametrize("kind, item", [
+    ("ask_user_question", {"questions": QUESTIONS[:1], "answer": DISMISSED}),
+    ("ask_user_question", {"questions": QUESTIONS[:1], "answer": '"Which plan?"="Plan A"', "selected_indices": {"0": 0}}),
+    ("exit_plan_mode", {"answer": "Yes, and bypass permissions"}),
+    ("permission_prompt", {"answer": "Allow"}),
+])
+async def test_a_late_tap_types_nothing_into_the_terminal(world, kind, item):
+    add_card(world, kind, **item)
+    status, _headers, _reply = await call("POST", f"/api/agents/{AGENT}/answer", ip="127.0.0.1", json={
+        "tool_use_id": CARD, "type": kind, "selected_index": 1})
+    assert status == 409 and world.keys == []
+
+
+@pytest.mark.anyio
+@pytest.mark.parametrize("kind", ["exit_plan_mode", "permission_prompt"])
+async def test_an_open_card_is_answered_in_the_terminal(world, monkeypatch, kind):
+    monkeypatch.setattr("agent_dispatcher.capture_tmux_pane", lambda pane: "")
+    add_card(world, kind, answer=None)
+    status, _headers, _reply = await call("POST", f"/api/agents/{AGENT}/answer", ip="127.0.0.1", json={
+        "tool_use_id": CARD, "type": kind, "selected_index": 1})
+    assert status == 200 and world.keys == [["Down", "Enter"]]
