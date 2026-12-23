@@ -1496,14 +1496,15 @@ async def _decide_permission(request: Request, body: dict) -> dict:
     finally:
         db.close()
 
-    # One card is enough: the safety hook also asks (hook_agent_outside_change).
-    decision, reason = "allow", None
-    if not await asyncio.to_thread(outside_changes.hook_asks, tool_name, tool_input, body.get("cwd") or ""):
-        decision, reason = await _ask_permission(
-            request, pm, agent_id, agent_name, agent_project, tool_name, tool_input)
+    allowed = {"hookSpecificOutput": {"hookEventName": "PreToolUse", "permissionDecision": "allow"}}
+    # One card is enough: the safety hook also asks, and decides (hook_agent_outside_change).
+    if await asyncio.to_thread(outside_changes.hook_asks, tool_name, tool_input, body.get("cwd") or ""):
+        return allowed
+    decision, reason = await _ask_permission(
+        request, pm, agent_id, agent_name, agent_project, tool_name, tool_input)
     if decision == "allow":
         pm.begin_call(agent_id, body.get("tool_use_id", ""), tool_name)
-        return {"hookSpecificOutput": {"hookEventName": "PreToolUse", "permissionDecision": "allow"}}
+        return allowed
     return {"hookSpecificOutput": {
         "hookEventName": "PreToolUse",  # without it Claude Code ignores the reply and runs the call
         "permissionDecision": "deny",
@@ -1729,6 +1730,7 @@ async def hook_agent_outside_change(request: Request):
         pm.outside.allowed_before, agent_id, call_id, tool_input["command"], changes)
     if card:
         logger.info("hook_agent_outside_change: %s of agent %s was allowed on card %s", call_id, agent_id[:8], card)
+        pm.begin_call(agent_id, call_id, tool_name)
         return {"allow": True}
     review = await asyncio.to_thread(outside_changes.review, tool_input["command"], changes)
     if not has_card and pm.outside.check_again(agent_id, changes):
@@ -1751,6 +1753,7 @@ async def hook_agent_outside_change(request: Request):
             f"{reason or 'The user said no'}. Nothing was changed. Don't do it in another way; go on without it, or "
             "tell the user why it is needed. If they say what should stay, run the command again without that.")}
     pm.outside.allow(agent_id, call_id, tool_input["command"], changes)
+    pm.begin_call(agent_id, call_id, tool_name)
     return {"allow": True}
 
 

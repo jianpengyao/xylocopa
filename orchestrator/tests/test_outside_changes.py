@@ -696,6 +696,23 @@ async def test_supervised_agent_gets_one_card(world):
         assert await waiting == allow
 
 
+@pytest.mark.anyio
+async def test_no_on_the_card_allows_nothing_later(world):
+    """Claude Code can ask about a call once more, and names only the tool. A call
+    that the user had denied counted as allowed until the agent ended."""
+    world.db.get(Agent, AGENT).skip_permissions = False
+    world.db.commit()
+    for decision, asked_again in (("deny", True), ("allow", False)):
+        delete = bash(f"rm -rf {world.path}/runs/a", try_=decision)
+        await post(world, "agent-permission", "PreToolUse", delete)
+        reply, _card = await ask(world, delete, decision)
+        assert reply["allow"] is (decision == "allow")
+        waiting = asyncio.create_task(post(world, "agent-permission-request", "PermissionRequest", bash("make")))
+        if asked_again:
+            assert labels(await answer(world, "deny")) == ["Allow", "Always allow", "Deny"]
+        assert (await waiting)["hookSpecificOutput"]["decision"]["behavior"] == decision
+
+
 def test_waiting_cards_survive_the_end_of_a_turn(world):
     """A background subagent can be waiting when the agent's own turn ends."""
     from routers.agents import _dismiss_pending_interactive_cards
