@@ -4,11 +4,14 @@ parse_session_turns tail-caps oversized JSONL files at MAX_AUDIT_FILE_SIZE,
 so every turn before the window is absent from the scan. Treating those as
 orphans deleted ~3.2k agent/system rows from a 151 MB session on
 2026-09-21/22. The purge is only valid when the whole file was scanned.
+The same goes for the rows of an agent's earlier sessions (before a /clear):
+they are in another file.
 """
 
 import json
 import os
 import uuid
+from datetime import datetime
 
 import pytest
 from sqlalchemy.orm import sessionmaker
@@ -70,12 +73,12 @@ def _write(path, entries):
             f.write(json.dumps(e) + "\n")
 
 
-def _add_cli_agent_row(Session, agent_id, jsonl_uuid):
+def _add_cli_agent_row(Session, agent_id, jsonl_uuid, **fields):
     db = Session()
     try:
         db.add(Message(id=_fresh(), agent_id=agent_id, role=MessageRole.AGENT,
                        content="an older assistant reply", status=MessageStatus.COMPLETED,
-                       source="cli", jsonl_uuid=jsonl_uuid, session_seq=1))
+                       source="cli", jsonl_uuid=jsonl_uuid, session_seq=1, **fields))
         db.commit()
     finally:
         db.close()
@@ -142,3 +145,31 @@ async def test_compact_purge_still_runs_when_whole_file_scanned(scan_env, monkey
     await sync_full_scan(None, _ctx(agent_id, jsonl, tmp_path), reason="compact")
 
     assert _count_rows(Session, agent_id, gone_uuid) == 0
+
+
+@pytest.mark.anyio
+async def test_compaction_keeps_the_messages_of_earlier_sessions(scan_env):
+    """After /clear the agent goes on in a new transcript. Its first compaction
+    must not delete what the agent said before."""
+    from sync_engine import sync_full_scan
+
+    Session, agent_id, tmp_path = scan_env["Session"], scan_env["agent_id"], scan_env["tmp_path"]
+    jsonl = tmp_path / "s1.jsonl"
+    _write(jsonl, [_user("u1", "hello"), _assistant("a1", "reply")])  # from 2026-09-22, 10:00
+    _add_cli_agent_row(Session, agent_id, "earlier", created_at=datetime(2026, 9, 22, 9, 59))
+    _add_cli_agent_row(Session, agent_id, "gone", created_at=datetime(2026, 9, 22, 10, 0, 30))
+
+    await sync_full_scan(None, _ctx(agent_id, jsonl, tmp_path), reason="compact")
+
+    assert _count_rows(Session, agent_id, "earlier") == 1
+    assert _count_rows(Session, agent_id, "gone") == 0
+
+
+@pytest.mark.anyio
+async def test_nothing_is_purged_if_the_transcript_cannot_be_read(scan_env):
+    from sync_engine import sync_full_scan
+
+    Session, agent_id, tmp_path = scan_env["Session"], scan_env["agent_id"], scan_env["tmp_path"]
+    _add_cli_agent_row(Session, agent_id, "a1")
+    await sync_full_scan(None, _ctx(agent_id, tmp_path / "missing.jsonl", tmp_path), reason="compact")
+    assert _count_rows(Session, agent_id, "a1") == 1

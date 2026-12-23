@@ -171,7 +171,7 @@ class Agent(Base):
 
     @property
     def is_generating(self) -> bool:
-        return self.generating_msg_id is not None
+        return self.status == AgentStatus.EXECUTING
 
     # Parent → child subagent relationship (self-referential)
     subagents: Mapped[list["Agent"]] = relationship(

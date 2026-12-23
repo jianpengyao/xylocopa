@@ -45,6 +45,7 @@ class PermissionManager:
     def __init__(self):
         self._pending: dict[str, PermissionRequest] = {}     # request_id → request
         self._always_allow: dict[str, set[str]] = {}         # agent_id → {"Bash", "Edit", ...}
+        self._allowed_calls: dict[str, dict[str, str]] = {}  # agent_id → {tool_use_id: tool}, not ended yet
         self.outside = Record()                              # what agents do outside their own work
 
     # ------------------------------------------------------------------
@@ -62,9 +63,23 @@ class PermissionManager:
             return False
         return tool_name in rules
 
+    # ------------------------------------------------------------------
+    # Allowed calls: Claude Code may ask about them once more (PermissionRequest)
+    # ------------------------------------------------------------------
+    def begin_call(self, agent_id: str, tool_use_id: str, tool_name: str):
+        self._allowed_calls.setdefault(agent_id, {})[tool_use_id] = tool_name
+
+    def end_call(self, agent_id: str, tool_use_id: str):
+        self._allowed_calls.get(agent_id, {}).pop(tool_use_id, None)
+
+    def call_allowed(self, agent_id: str, tool_name: str) -> bool:
+        """A PermissionRequest names only the tool, not the call."""
+        return tool_name in self._allowed_calls.get(agent_id, {}).values()
+
     def clear_agent(self, agent_id: str):
         """Remove all rules and deny pending requests for a stopped agent."""
         self._always_allow.pop(agent_id, None)
+        self._allowed_calls.pop(agent_id, None)
         self.outside.clear_agent(agent_id)
         # Deny any pending requests (agent is stopping)
         to_remove = [rid for rid, req in self._pending.items() if req.agent_id == agent_id]

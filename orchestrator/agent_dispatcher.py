@@ -48,6 +48,11 @@ TERMINAL_STATUSES = [AgentStatus.STOPPED, AgentStatus.ERROR]
 # startup recovery to decide whether a session is still active.
 _STALE_SESSION_THRESHOLD = 1800
 
+# After a message was typed, Claude Code confirms it with a UserPromptSubmit
+# hook. Until then the agent still reads IDLE, so the next message waits this
+# long (seconds). Not longer, because /compact and the like have no such hook.
+CONFIRM_SECONDS = 5.0
+
 
 from jsonl_parser import (  # noqa: E402 — extracted module
     parse_session_turns as _parse_session_turns,
@@ -380,7 +385,7 @@ def _parse_session_model(jsonl_path: str) -> str | None:
                         model = entry.get("message", {}).get("model")
                         if model:
                             return model
-                except json.JSONDecodeError:
+                except (json.JSONDecodeError, AttributeError):
                     logger.debug("Skipped malformed JSONL line in _parse_session_model")
                     continue
     except OSError as e:
@@ -1444,10 +1449,16 @@ def send_tmux_message(pane_id: str, text: str) -> bool:
             time.sleep(0.15)
 
         # Send Enter to submit
-        r = _sp.run(
-            ["tmux", "send-keys", "-t", pane_id, "Enter"],
-            capture_output=True, text=True, timeout=5,
-        )
+        try:
+            r = _sp.run(
+                ["tmux", "send-keys", "-t", pane_id, "Enter"],
+                capture_output=True, text=True, timeout=5,
+            )
+        except _sp.TimeoutExpired:
+            # A busy tmux may still press it. False would make the caller type
+            # the text again.
+            logger.warning("tmux did not confirm Enter in pane %s", pane_id)
+            return True
         if r.returncode != 0:
             logger.warning("tmux send-keys Enter failed: %s", r.stderr)
             return False
@@ -1658,6 +1669,8 @@ class AgentDispatcher:
         # When the next user-prompt hook for an agent arrives, we close
         # out the most recent un-acked promote for that agent.
         self._promote_ack_by_agent: dict[str, list[str]] = {}
+        # Nothing is typed for an agent before this (monotonic) time.
+        self._hold_until: dict[str, float] = {}
 
         # Tmux launch background tasks: agent_id -> asyncio.Task
         self._launch_tasks: dict[str, asyncio.Task] = {}
@@ -2216,14 +2229,7 @@ Here are the day's conversations (with timestamps):
             self._emit(emit_message_update(msg.agent_id, msg.id))
 
     def _fail_pending_messages(self, db: Session, agent_id: str, reason: str):
-        """Fail all EXECUTING messages for an agent. Also tombstones any
-        pre-sent entries (`_pre_sent` lines in the display file) so the user
-        doesn't see zombie queued bubbles on a dead agent.
-
-        Pre-Phase-2 PENDING DB rows no longer exist (the enum value itself
-        was removed in v0.7.x; database.py migrates legacy PENDING rows on
-        startup). Pre-sent failures are handled by `_fail_all_pre_sent`.
-        """
+        """Fail all EXECUTING messages for an agent."""
         pending = db.query(Message).filter(
             Message.agent_id == agent_id,
             Message.status == MessageStatus.EXECUTING,
@@ -2231,7 +2237,6 @@ Here are the day's conversations (with timestamps):
         for m in pending:
             self._fail_message(m, reason)
 
-        self._fail_all_pre_sent(agent_id, reason=reason)
 
     def _add_system_message(self, db, agent_id, content, *, status=MessageStatus.COMPLETED, error_message=None):
         """Add a system message with consistent fields."""
@@ -2366,10 +2371,6 @@ Here are the day's conversations (with timestamps):
             for m in executing_msgs:
                 self._fail_message(m, fail_reason or reason)
 
-        # Pre-delivery entries (queued / scheduled / cancelled in file)
-        # will never be dispatched any more — tombstone them.
-        self._fail_all_pre_sent(agent.id, reason=reason or "agent_stopped")
-
         if add_message:
             self._add_system_message(db, agent.id, reason)
 
@@ -2384,6 +2385,7 @@ Here are the day's conversations (with timestamps):
             # for this agent so they don't accumulate forever after stop.
             for _short in self._promote_ack_by_agent.pop(agent.id, []):
                 self._promote_ack_pending.pop(_short, None)
+            self._hold_until.pop(agent.id, None)
             # Clean up hook signal files (both new and legacy paths)
             from route_helpers import unlink_session_signals
             unlink_session_signals(agent.id)
@@ -2415,6 +2417,7 @@ Here are the day's conversations (with timestamps):
         cancel_tasks: bool = True,
         cascade_subagents: bool = False,
         skip_task_transition: bool = False,
+        by_user: bool = False,
     ) -> bool:
         """Centralized agent stop — sets STOPPED and performs cleanup.
 
@@ -2436,7 +2439,12 @@ Here are the day's conversations (with timestamps):
             cascade_subagents: Also stop child subagents (is_subagent=True).
             skip_task_transition: Skip auto-transitioning the linked task
                                   (caller will handle it, e.g. user-initiated stop).
+            by_user: The user stopped it: also remove its queued and scheduled
+                     messages. After any other end they wait for a resume.
         """
+        if by_user:
+            self._fail_all_pre_sent(agent.id, reason=reason)
+
         if not self._end_agent(
             db, agent, AgentStatus.STOPPED, reason,
             kill_tmux=kill_tmux, emit=emit, add_message=add_message,
@@ -2457,6 +2465,7 @@ Here are the day's conversations (with timestamps):
                     emit=emit, add_message=False,
                     fail_executing=fail_executing, fail_reason=fail_reason,
                     cancel_tasks=True, cascade_subagents=False,
+                    by_user=by_user,
                 )
 
         if not skip_task_transition:
@@ -2551,34 +2560,6 @@ Here are the day's conversations (with timestamps):
             title=task.title, agent_id=agent.id,
         ))
 
-    def _next_generation_id(self, agent_id: str) -> int:
-        """Return the next monotonic generation ID for an agent."""
-        gid = self._generation_ids.get(agent_id, 0) + 1
-        self._generation_ids[agent_id] = gid
-        return gid
-
-    def _start_generating(self, agent_id: str, msg_id: str | None = None) -> int:
-        """In-memory generation marker only — DB status writes belong to
-        sync_engine under the state-machine refactor.
-
-        Adds the agent to `_generating_agents` (used as a fast in-process
-        guard by dispatch_pending_message and others) and allocates the
-        next generation_id (used to fence stale stream events). Returns
-        the new generation_id.
-
-        Status (EXECUTING) and generating_msg_id are written by
-        sync_engine._infer_status_from_signals when it sees the new user
-        turn in JSONL.
-
-        `msg_id` is accepted for caller compatibility but no longer
-        recorded here (sync_engine derives generating_msg_id from the
-        promoted Message row).
-        """
-        del msg_id  # unused under the refactored architecture
-        gid = self._next_generation_id(agent_id)
-        self._generating_agents.add(agent_id)
-        return gid
-
     # ---- GHOST_DELIVERED instrumentation helpers ----
 
     def _record_promote_for_ack(self, msg_id: str, agent_id: str, agent_status: str | None,
@@ -2639,7 +2620,7 @@ Here are the day's conversations (with timestamps):
 
     def _ack_promote_on_user_prompt(self, agent_id: str) -> None:
         """Mark the oldest pending promote for this agent as ack'd."""
-        import time as _t
+        self._hold_until.pop(agent_id, None)
         queue = self._promote_ack_by_agent.get(agent_id, [])
         while queue:
             short = queue[0]
@@ -2735,29 +2716,21 @@ Here are the day's conversations (with timestamps):
         finally:
             db.close()
 
-    def _stop_generating(self, agent_id: str, *, dispatch_after_idle: bool = True):
-        """Clear in-memory generation marker and emit stream-end signal.
+    def _stop_generating(self, agent_id: str):
+        """Tell the chat page that the turn is over (it clears the spinner).
 
-        Under the state-machine refactor, status (EXECUTING → IDLE) and
-        generating_msg_id writes are owned by sync_engine —
-        _infer_status_from_signals reacts to stop_hook_summary /
-        rate_limit / interrupt JSONL turns.
-
-        This helper is now in-memory only:
-          - discard from `_generating_agents`
-          - emit `agent_stream_end` (UI clears the spinner immediately)
-          - schedule dispatch of any pre-sent messages if the agent was
-            actually generating before this call (only path that needs
-            to drain the queue without waiting for sync to write IDLE)
+        The status is written by sync_engine. What waits is sent by the caller,
+        who knows whether the agent can take it.
         """
-        was_generating = agent_id in self._generating_agents
-        gid = self._generation_ids.get(agent_id)
         self._generating_agents.discard(agent_id)
         from websocket import emit_agent_stream_end
-        self._emit(emit_agent_stream_end(agent_id, generation_id=gid))
+        self._emit(emit_agent_stream_end(agent_id))
 
-        if dispatch_after_idle and was_generating:
-            asyncio.ensure_future(self.dispatch_pending_message(agent_id, delay=0))
+    def send_waiting_messages(self, agent_id: str, delay: float) -> None:
+        """Type nothing for `delay` seconds (Claude Code is starting), then send
+        what has been waiting."""
+        self._hold_until[agent_id] = _time.monotonic() + delay
+        asyncio.ensure_future(self.dispatch_pending_message(agent_id, delay=delay))
 
     async def dispatch_pending_message(self, agent_id: str, delay: float = 0):
         """Dispatch the first queued pre-sent entry to the agent's tmux pane.
@@ -2806,62 +2779,28 @@ Here are the day's conversations (with timestamps):
                 )
                 return
 
-            if not verify_tmux_pane(agent.tmux_pane):
+            wait = self._hold_until.get(agent_id, 0) - _time.monotonic()
+            if wait > 0:
+                asyncio.ensure_future(self.dispatch_pending_message(agent_id, delay=wait))
+                return
+
+            # In a pane that Claude has left, a shell would run the text.
+            if agent.tmux_pane not in _build_tmux_claude_map():
                 logger.warning(
-                    "dispatch_pending: tmux pane gone for agent %s, skipping",
+                    "dispatch_pending: no Claude in the tmux pane of agent %s, skipping",
                     agent_id[:8],
                 )
                 return
 
-            # GHOST_DELIVERED probe: capture pane state + status right before
-            # send so an ack_missing warning has full context.
-            _pane_before = capture_tmux_pane(agent.tmux_pane)
-            _status_at_promote = agent.status.value if agent.status else None
-            _gen_at_promote = bool(agent.generating_msg_id)
-
-            ok = send_tmux_message(agent.tmux_pane, entry["content"])
-            if not ok:
-                logger.warning(
-                    "dispatch_pending: send_tmux_message failed for agent %s",
-                    agent_id[:8],
-                )
-                return
-
-            self._promote_pre_sent_to_sent(db, agent, entry)
-            self._record_promote_for_ack(
-                msg_id=entry["id"], agent_id=agent_id,
-                agent_status=_status_at_promote, generating=_gen_at_promote,
-                content=entry.get("content") or "",
-                pane_before=_pane_before, send_path="dispatch_pending",
-            )
+            self._promote_pre_sent_to_sent(db, agent, entry, send_path="dispatch_pending")
         except Exception:
             logger.exception("dispatch_pending: error for agent %s", agent_id[:8])
         finally:
             db.close()
 
-    def _promote_pre_sent_to_sent(
-        self, db: Session, agent: Agent, entry: dict,
-    ) -> None:
-        """Atomic _pre_sent → sent transition: INSERT DB row, write sent line
-        to display file, emit message_sent WS.
-
-        `entry` is a pre-sent dict returned by `pre_sent_list`.
-        Caller must have already verified the entry is still pending in
-        the index and that tmux send succeeded.
-
-        Sync (no `await`) so schedule-tick callers in `_dispatch_tmux_scheduled`
-        don't have to spawn a task on the event loop. Async callers just
-        drop the `await` keyword.
-        """
+    def _insert_sent_row(self, db: Session, agent: Agent, entry: dict) -> Message:
+        """Save a pre-sent entry as a DB row with status SENT."""
         from sqlalchemy import func
-
-        from display_writer import (
-            _serialize_message,
-            pre_sent_promote_to_sent,
-        )
-        from websocket import emit_message_sent, emit_pre_sent_tombstoned
-
-        msg_id = entry["id"]
 
         # Allocate display_seq: max(existing) + 1.
         max_seq = db.query(func.max(Message.display_seq)).filter(
@@ -2884,7 +2823,7 @@ Here are the day's conversations (with timestamps):
         meta_json = json.dumps(meta) if meta else None
 
         msg = Message(
-            id=msg_id,
+            id=entry["id"],
             agent_id=agent.id,
             role=MessageRole.USER,
             content=entry.get("content") or "",
@@ -2903,21 +2842,72 @@ Here are the day's conversations (with timestamps):
         db.add(msg)
         db.commit()
         db.refresh(msg)
+        return msg
+
+    def _promote_pre_sent_to_sent(
+        self, db: Session, agent: Agent, entry: dict, send_path: str,
+    ) -> None:
+        """_pre_sent → sent transition: INSERT DB row, type the text into the
+        agent's pane, write sent line to display file, emit message_sent WS.
+
+        `entry` is a pre-sent dict returned by `pre_sent_list`.
+        Caller must have already verified the entry is still pending in
+        the index and that the pane is there.
+
+        The row comes first because it says that the text may have reached
+        Claude Code. An entry that has one is not typed again, whatever failed
+        after it (full disk, crash): at worst the message stays "sent" without
+        ever being confirmed.
+
+        Sync (no `await`) so schedule-tick callers in `_dispatch_tmux_scheduled`
+        don't have to spawn a task on the event loop. Async callers just
+        drop the `await` keyword.
+        """
+        from display_writer import (
+            _serialize_message,
+            pre_sent_promote_to_sent,
+        )
+        from websocket import emit_message_sent, emit_pre_sent_tombstoned
+
+        msg_id = entry["id"]
+        msg = db.get(Message, msg_id)
+        if msg is None:
+            # GHOST_DELIVERED probe: capture pane state + status right before
+            # send so an ack_missing warning has full context.
+            _pane_before = capture_tmux_pane(agent.tmux_pane)
+            _status_at_promote = agent.status.value if agent.status else None
+            _gen_at_promote = bool(agent.generating_msg_id)
+
+            msg = self._insert_sent_row(db, agent, entry)
+            if not send_tmux_message(agent.tmux_pane, entry["content"]):
+                logger.warning("%s: message %s could not be typed for agent %s, it goes on waiting",
+                               send_path, msg_id[:8], agent.id[:8])
+                db.delete(msg)
+                db.commit()
+                return
+            self._hold_until[agent.id] = _time.monotonic() + CONFIRM_SECONDS
+            self._record_promote_for_ack(
+                msg_id=msg_id, agent_id=agent.id,
+                agent_status=_status_at_promote, generating=_gen_at_promote,
+                content=entry.get("content") or "",
+                pane_before=_pane_before, send_path=send_path,
+            )
 
         # Build sent_line via the shared serializer, then override `status`
         # to the new vocabulary label ("sent") while keeping the DB enum as
         # MessageStatus.SENT. Frontend maps "SENT"/"sent" to the faded
         # grey single-check; "COMPLETED"/"delivered" to solid green; and
         # messages with completed_at to the double-check executed state.
-        sent_line = json.loads(_serialize_message(msg, next_seq))
-        sent_line["status"] = "sent"
+        sent_line = json.loads(_serialize_message(msg, msg.display_seq))
+        if msg.status == MessageStatus.SENT:
+            sent_line["status"] = "sent"
 
-        pre_sent_promote_to_sent(agent.id, msg_id, next_seq, sent_line)
+        pre_sent_promote_to_sent(agent.id, msg_id, msg.display_seq, sent_line)
         asyncio.ensure_future(emit_pre_sent_tombstoned(agent.id, msg_id))
         asyncio.ensure_future(emit_message_sent(agent.id, msg_id))
         logger.info(
-            "dispatch_pending: promoted %s → sent (seq=%d) for agent %s",
-            msg_id[:8], next_seq, agent.id[:8],
+            "%s: promoted %s → sent (seq=%d) for agent %s",
+            send_path, msg_id[:8], msg.display_seq, agent.id[:8],
         )
 
         # Update agent.last_message_preview for notifications.
@@ -2929,10 +2919,8 @@ Here are the day's conversations (with timestamps):
                               reason: str = "agent_stopped") -> None:
         """Tombstone every pre-sent entry for an agent.
 
-        Used on agent terminal shutdown paths (stop_agent_cleanup,
-        error_agent_cleanup) — those messages will never be delivered
-        once the agent is gone, so we skip the two-stage soft-cancel
-        ceremony and go straight to tombstone.
+        Used when the user stops the agent: we skip the two-stage
+        soft-cancel ceremony and go straight to tombstone.
         """
         from display_writer import (
             pre_sent_cancel,
@@ -3346,7 +3334,7 @@ Here are the day's conversations (with timestamps):
             db.refresh(agent)
             if agent.status not in (AgentStatus.IDLE, AgentStatus.STARTING) or not agent.tmux_pane:
                 continue
-            if agent.generating_msg_id:
+            if agent.generating_msg_id or self._hold_until.get(agent.id, 0) > _time.monotonic():
                 continue
 
             # Collect due scheduled entries for this agent, oldest first.
@@ -3380,30 +3368,10 @@ Here are the day's conversations (with timestamps):
                 )
                 self._clear_agent_pane(db, agent, kill_tmux=False)
                 continue
+            if agent.tmux_pane not in self._get_tmux_map():
+                continue  # a shell would run the text; _reap_dead_agents stops the agent
 
-            # GHOST_DELIVERED probe (scheduled-send path)
-            _pane_before = capture_tmux_pane(agent.tmux_pane)
-            _status_at_promote = agent.status.value if agent.status else None
-            _gen_at_promote = bool(agent.generating_msg_id)
-
-            ok = send_tmux_message(agent.tmux_pane, entry["content"])
-            if not ok:
-                logger.warning(
-                    "Failed to dispatch scheduled message %s via tmux for agent %s",
-                    entry["id"], agent.id,
-                )
-                continue
-            logger.info(
-                "Dispatched scheduled message %s to agent %s via tmux",
-                entry["id"], agent.id,
-            )
-            self._promote_pre_sent_to_sent(db, agent, entry)
-            self._record_promote_for_ack(
-                msg_id=entry["id"], agent_id=agent.id,
-                agent_status=_status_at_promote, generating=_gen_at_promote,
-                content=entry.get("content") or "",
-                pane_before=_pane_before, send_path="scheduled",
-            )
+            self._promote_pre_sent_to_sent(db, agent, entry, send_path="scheduled")
 
     # ------------------------------------------------------------------
     # Unified message preparation
@@ -3789,6 +3757,7 @@ Here are the day's conversations (with timestamps):
 
         for aid, sid, ppath in agents_to_sync:
             self.start_session_sync(aid, sid, ppath)
+            self.send_waiting_messages(aid, delay=CONFIRM_SECONDS)
 
     def _reap_dead_agents(self, db: Session):
         """Stop agents whose underlying process is dead.
@@ -3995,8 +3964,6 @@ Here are the day's conversations (with timestamps):
         - Managed agents: hook has XY_AGENT_ID → writes signal directly
         - Detected agents: hook handler checks pane ownership → writes signal
         """
-        sdir = session_source_dir(project_path)
-
         from route_helpers import find_session_signal
         signal_path = find_session_signal(agent_id)
         if not signal_path:
@@ -4031,8 +3998,9 @@ Here are the day's conversations (with timestamps):
 
         # Verify the JSONL actually exists (hook may fire before
         # Claude writes the first entry)
-        hook_jsonl = os.path.join(sdir, f"{hook_sid}.jsonl")
+        hook_jsonl = _resolve_session_jsonl(hook_sid, project_path, worktree)
         if os.path.exists(hook_jsonl):
+            sdir = os.path.dirname(hook_jsonl)
             # Guard: reject system-owned sessions (e.g. claude -p
             # subprocesses for summaries/insights).  By the time this
             # poll runs the subprocess has finished and written the
@@ -4060,6 +4028,35 @@ Here are the day's conversations (with timestamps):
         except OSError as e:
             logger.warning("_detect_successor: failed to re-write signal file: %s", e)
         return None
+
+    def follow_session(self, agent_id: str, session_id: str) -> bool:
+        """Whether SessionStart announced this session as the agent's next one.
+
+        If its transcript is there, rotate now: the sync loop looks for the
+        signal only when it is idle, and until then all hooks of the new session
+        would be ignored.
+        """
+        from route_helpers import find_session_signal
+        signal_path = find_session_signal(agent_id)
+        if not signal_path:
+            return False
+        with open(signal_path) as f:
+            if f.read().strip() != session_id:
+                return False
+        ctx = self._sync_contexts[agent_id]
+        if self._detect_successor_session(ctx.session_id, ctx.project_path, agent_id, worktree=ctx.worktree):
+            try:
+                rotated = self._rotate_agent_session(agent_id, session_id, ctx.project_path, worktree=ctx.worktree)
+            except OperationalError:  # database locked: the next hook tries again
+                with open(signal_path, "w") as f:
+                    f.write(session_id)
+                raise
+            if rotated:
+                # The new loop makes its own in a moment. Until then the old one
+                # would let the other hooks of this session look foreign.
+                self._sync_contexts.pop(agent_id, None)
+            return rotated
+        return find_session_signal(agent_id) is not None  # no transcript yet
 
     def _rotate_agent_session(
         self, agent_id: str, new_sid: str, project_path: str,
@@ -4730,9 +4727,9 @@ Here are the day's conversations (with timestamps):
                 continue
             try:
                 event = json.loads(line)
-                if event.get("type") == "result":
+                if isinstance(event, dict) and event.get("type") == "result":
                     return True
-            except (json.JSONDecodeError, KeyError, TypeError):
+            except json.JSONDecodeError:
                 logger.debug("Skipped malformed JSONL line in _session_has_result")
                 continue
         return False
@@ -5019,5 +5016,6 @@ Here are the day's conversations (with timestamps):
             # Schedule sync tasks for agents with active CLI sessions
             for aid, sid, ppath in agents_to_sync:
                 self.start_session_sync(aid, sid, ppath)
+                self.send_waiting_messages(aid, delay=CONFIRM_SECONDS)
         finally:
             db.close()

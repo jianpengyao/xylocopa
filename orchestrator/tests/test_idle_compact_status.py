@@ -459,7 +459,7 @@ async def test_compaction_without_any_follow_up_released_by_max_watchdog(
         client, compact_env, monkeypatch):
     """Blocked/failed compaction: only PreCompact arrives."""
     from routers import hooks
-    monkeypatch.setattr("routers.hooks._IDLE_COMPACT_MAX_S", 0.05)
+    monkeypatch.setattr("routers.hooks._IDLE_COMPACT_MAX_S", 0.5)
     aid = compact_env["mk_agent"](AgentStatus.IDLE)
 
     await _pre_compact(client, "auto")

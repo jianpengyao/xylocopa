@@ -125,7 +125,7 @@ def _stop_task_agents(db: Session, task, ad, reason, *, emit=True, add_message=F
             if ad:
                 # The caller ends the task
                 ad.stop_agent_cleanup(db, agent, reason, add_message=add_message, emit=emit,
-                                      skip_task_transition=True)
+                                      skip_task_transition=True, by_user=True)
             elif agent.status not in (AgentStatus.STOPPED, AgentStatus.ERROR):
                 import subprocess as _sp
                 agent.status = AgentStatus.STOPPED

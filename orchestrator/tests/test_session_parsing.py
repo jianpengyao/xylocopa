@@ -610,3 +610,36 @@ class TestUnwrapPastedContent:
         ])
         turns = _parse_session_turns(str(jsonl))
         assert turns[0][1] == "see attached"
+
+
+# ===========================================================================
+# Text that the user sent while the agent was working
+# ===========================================================================
+
+def _queued(prompt, mode="prompt", origin="human"):
+    return {"type": "attachment", "uuid": "q1", "timestamp": "2026-12-22T08:00:03.000Z", "attachment": {
+        "type": "queued_command", "prompt": prompt, "commandMode": mode, "origin": origin and {"kind": origin}}}
+
+
+@pytest.mark.parametrize("prompt", [
+    " use the small set\n",
+    [{"type": "text", "text": "use the small set"}, {"type": "image", "source": {}}],
+])
+def test_queued_prompt_is_a_user_turn(tmp_path, prompt):
+    path = tmp_path / "s.jsonl"
+    _write_jsonl(path, [_queued(prompt)])
+    assert _parse_session_turns(str(path)) == [
+        ("user", "use the small set", {"queued_prompt": True}, "q1", None, "2026-12-22T08:00:03.000Z")]
+
+
+@pytest.mark.parametrize("entry", [
+    _queued("<task-notification>done</task-notification>", mode="task-notification"),
+    _queued("from another agent", origin="peer"),
+    _queued("no origin", origin=None),
+    _queued([{"type": "image", "source": {}}]),
+    {"type": "attachment", "uuid": "q1", "attachment": {"type": "todo_reminder", "content": []}},
+])
+def test_other_attachments_are_no_user_turns(tmp_path, entry):
+    path = tmp_path / "s.jsonl"
+    _write_jsonl(path, [entry])
+    assert _parse_session_turns(str(path)) == []

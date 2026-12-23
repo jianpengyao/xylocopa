@@ -18,7 +18,7 @@ import pytest
 from sqlalchemy import create_engine
 from sqlalchemy.orm import sessionmaker
 
-from models import Agent, AgentMode, AgentStatus, Base, CCSession, Message, MessageRole, Project
+from models import Agent, AgentMode, AgentStatus, Base, CCSession, Message, MessageRole, MessageStatus, Project
 
 POLL = 0.1  # seconds, for the 300 of the real loop
 LOOK = 0.02  # for the 5 seconds after the start
@@ -99,7 +99,7 @@ async def loop(monkeypatch, tmp_path):
     db.close()
 
     class Loop:
-        dispatcher, id = ad, agent_id
+        dispatcher, id, session, path = ad, agent_id, Session, tmp_path
 
         def write(self, *entries, mode="a"):
             with open(path, mode) as f:
@@ -448,3 +448,173 @@ def test_system_without_malloc_trim(monkeypatch):
     jsonl_parser._give_memory_back()
     monkeypatch.setattr(jsonl_parser.ctypes, "CDLL", lambda name: object())
     jsonl_parser._give_memory_back()
+
+
+def _question(**tool_input):
+    return _tool("q1", 5, name="AskUserQuestion", **tool_input)
+
+
+@pytest.mark.anyio
+@pytest.mark.parametrize("odd", [
+    _tool("x1", 5, name="Grep", pattern=404),
+    _tool("x1", 5, name="Grep", pattern=None),
+    _tool("x1", 5, name="Bash", command=["ls", "-l"]),
+    _tool("x1", 5, name="Bash", description=None, command="ls"),
+    _tool("x1", 5, name="Read", file_path=None),
+    _tool("x1", 5, name="Edit", file_path=7),
+    _tool("x1", 5, name="Skill", skill=None, args=3),
+    _entry("assistant", "x1", 5, message={"id": "m-x1", "content": [
+        {"type": "tool_use", "id": "x1", "name": "Bash", "input": "ls"}]}),
+    _question(questions="Which one?"),
+    _question(questions=["Which one?"]),
+    _question(questions=[{"question": None}]),
+    _tool("p1", 5, name="ExitPlanMode", plan=["step 1"]),
+    _entry("assistant", "x1", 5, message={"id": "m-x1", "content": None}),
+    _entry("assistant", "x1", 5, message={"id": "m-x1", "content": [{"type": "text", "text": None}]}),
+    _entry("assistant", "x1", 5, message=None),
+    _entry("user", "x1", 5, message="hi"),
+    ["not", "an", "entry"],
+    404,
+    _text("x1", "half of an emoji: \ud83d", 5),
+    _user("x1", "half of an emoji: \ud83d", 5),
+], ids=lambda odd: json.dumps(odd.get("message") if isinstance(odd, dict) else odd)[:90])
+async def test_odd_entry_does_not_end_the_chat(loop, odd):
+    """What the transcript holds is up to Claude Code and the model."""
+    loop.start()
+    await loop.polls(1)
+    loop.write(odd, *END)
+    await loop.hook()
+    await loop.until(lambda: loop.task.done() or loop.agent().status == AgentStatus.IDLE)
+    assert not loop.task.done(), loop.task.exception()
+    assert any(text.endswith("FINAL ANSWER") for text in loop.chat())
+
+
+# ---------------------------------------------------------------------------
+# What the user types while the agent works
+# ---------------------------------------------------------------------------
+
+def _typed_meanwhile(uid, prompt, sec, origin="human", mode="prompt"):
+    """Claude Code gives it to the model between two calls. It writes no user
+    entry, only this one, with the time at which the user sent it."""
+    return {**_entry("attachment", uid, sec), "attachment": {
+        "type": "queued_command", "prompt": prompt, "commandMode": mode, "origin": {"kind": origin}}}
+
+
+@pytest.mark.anyio
+async def test_text_typed_in_the_terminal_meanwhile_is_in_the_chat(loop):
+    loop.start()
+    await loop.polls(1)
+    loop.write(_tool("t2", 5), _typed_meanwhile("q1", "use the small set", 3), _tool("t3", 6))
+    await loop.hook()
+    assert loop.chat(MessageRole.USER) == ["do it", "use the small set"]
+    assert loop.agent().status == AgentStatus.EXECUTING
+    loop.write(*END)
+    await loop.hook()
+    assert loop.chat(MessageRole.USER) == ["do it", "use the small set"]
+
+
+@pytest.mark.anyio
+async def test_web_message_that_got_there_meanwhile_is_delivered(loop):
+    db = loop.session()
+    db.add(Message(id="web1", agent_id=loop.id, role=MessageRole.USER, content="use the small set",
+                   source="web", status=MessageStatus.SENT))
+    db.commit()
+    db.close()
+    loop.start()
+    await loop.polls(1)
+    loop.write(_typed_meanwhile("q1", "use the small set", 3), _tool("t2", 5))
+    await loop.hook()
+    message = loop.get(Message, "web1")
+    assert (message.status, message.jsonl_uuid) == (MessageStatus.COMPLETED, "q1")
+    assert message.delivered_at
+
+
+@pytest.mark.anyio
+@pytest.mark.parametrize("last", [[], [_tool("t2", 5)]], ids=["at the end", "before a call"])
+async def test_text_typed_meanwhile_during_a_restart(loop, last):
+    loop.write(_typed_meanwhile("q1", "use the small set", 3), *last)
+    loop.start()
+    await loop.polls(1)
+    await loop.hook()
+    assert loop.chat(MessageRole.USER) == ["do it", "use the small set"]
+
+
+@pytest.mark.anyio
+async def test_old_text_typed_meanwhile_does_not_land_at_the_end_of_the_chat(loop):
+    """Chats from before it was imported: it is missing further up."""
+    old = [_typed_meanwhile("q1", "long ago", 3), _tool("t2", 5), *END]
+    loop.write(*old)
+    loop.start()
+    await loop.polls(1)
+    await loop.hook()
+    await loop.stop()
+    db = loop.session()
+    db.query(Message).filter(Message.jsonl_uuid == "q1").delete()
+    db.get(Agent, loop.id).sync_last_turn_count -= 1
+    db.commit()
+    db.close()
+    before = loop.chat()
+
+    loop.start()
+    await loop.polls(2)
+    loop.write(_user("u2", "and now?", 20), _tool("t3", 21))
+    await loop.hook()
+    assert loop.chat(MessageRole.USER) == ["do it", "and now?"]
+    assert loop.chat()[:len(before)] == before
+
+
+# ---------------------------------------------------------------------------
+# Busy or not
+# ---------------------------------------------------------------------------
+
+@pytest.mark.anyio
+async def test_a_job_that_waits_for_the_end_of_the_turn_fires(loop):
+    from attention.conditions import evaluate
+    condition, memo = {"signal": "agent.is_generating", "op": "became", "value": False, "agent_id": loop.id}, {}
+
+    def fires():
+        db = loop.session()
+        try:
+            return evaluate(condition, db, memo)
+        finally:
+            db.close()
+    loop.start()
+    assert not fires()
+    loop.write(*END)
+    await loop.hook()
+    assert loop.agent().status == AgentStatus.IDLE
+    assert fires()
+    assert not fires()
+
+
+@pytest.mark.anyio
+async def test_no_message_is_sent_at_a_rate_limit(loop, monkeypatch):
+    """Not even if the turn began before the last restart."""
+    from display_writer import pre_sent_create
+    sent = []
+    monkeypatch.setattr("agent_dispatcher.send_tmux_message", lambda pane, text: sent.append(text) or True)
+    monkeypatch.setattr("agent_dispatcher.capture_tmux_pane", lambda pane: "")
+    monkeypatch.setattr("agent_dispatcher._build_tmux_claude_map", lambda: {
+        "%5": {"is_orchestrator": False, "session_name": f"xy-{loop.id[:8]}", "cwd": str(loop.path)}})
+    db = loop.session()
+    db.get(Agent, loop.id).tmux_pane = "%5"
+    db.commit()
+    db.close()
+    pre_sent_create(loop.id, {"id": "q" + loop.id[1:], "role": "USER", "content": "next step", "source": "web",
+                              "status": "queued", "created_at": "2026-12-22T08:00:05+00:00",
+                              "scheduled_at": None, "metadata": None})
+    monkeypatch.setattr(loop.dispatcher, "start_session_sync", lambda *a, **k: loop.start())
+    monkeypatch.setattr("agent_dispatcher.CONFIRM_SECONDS", 0.1)
+    loop.dispatcher._recover_agents()
+    await loop.polls(1)
+    loop.write(_entry("assistant", "r1", 9, isApiErrorMessage=True, error="rate_limit", message={
+        "id": "m-r1", "content": [{"type": "text", "text": "You've hit your limit"}]}))
+    await loop.hook()
+    await loop.polls()
+    assert loop.agent().status == AgentStatus.IDLE
+    assert sent == []
+
+    loop.write(_user("u2", "go on", 15), *END)
+    await loop.hook()
+    await loop.until(lambda: sent)
+    assert sent == ["next step"]

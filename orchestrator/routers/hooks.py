@@ -83,7 +83,8 @@ def _is_subprocess_session(agent_id: str, hook_session_id: str, request: Request
     These must be ignored to prevent session theft and false state changes.
 
     Checks if the hook's session_id differs from the agent's tracked
-    session in the sync context.
+    session in the sync context. The first hook after /clear or /resume does,
+    too: then the agent goes over to the session that SessionStart announced.
     """
     if not agent_id or not hook_session_id:
         return False
@@ -93,7 +94,7 @@ def _is_subprocess_session(agent_id: str, hook_session_id: str, request: Request
     ctx = ad._sync_contexts.get(agent_id)
     if not ctx or not ctx.session_id:
         return False
-    return ctx.session_id != hook_session_id
+    return ctx.session_id != hook_session_id and not ad.follow_session(agent_id, hook_session_id)
 
 
 def _from_subagent(body: dict) -> bool:
@@ -516,6 +517,7 @@ async def hook_agent_session_end(request: Request):
                     add_message=True,
                     fail_executing=False,
                     cancel_tasks=True,
+                    by_user=reason == "prompt_input_exit",
                 )
                 _db.commit()
                 # stop_agent_cleanup writes the "session ended" system
@@ -970,6 +972,8 @@ async def hook_agent_tool_activity(request: Request):
                 and tool_name in ("Write", "Edit", "MultiEdit", "NotebookEdit", "Bash")):
             asyncio.ensure_future(_note_dropbox_activity(agent_id, "write"))
         pm = getattr(request.app.state, "permission_manager", None)
+        if pm:
+            pm.end_call(agent_id, body.get("tool_use_id", ""))
         if pm and tool_name in outside_changes.EDITS and not is_error:
             asyncio.ensure_future(_show_edit(request, pm.outside, agent_id, body))
         elif pm and tool_name == "Bash":
@@ -1434,6 +1438,27 @@ async def hook_agent_permission(request: Request):
         body = await request.json()
     except (ValueError, UnicodeDecodeError):
         body = {}
+    try:
+        return await _decide_permission(request, body)
+    except HTTPException:
+        raise
+    except Exception:
+        # Claude Code takes an error for "no objection" and goes on by its own
+        # rules. So deny, except for agents that may do everything and for the
+        # user's own sessions in the project, which have no agent id.
+        logger.exception("hook_agent_permission: could not check a call")
+        if body.get("permission_mode") == "bypassPermissions" or not request.headers.get("X-Agent-Id"):
+            return {}
+        return {"hookSpecificOutput": {
+            "hookEventName": "PreToolUse",
+            "permissionDecision": "deny",
+            "permissionDecisionReason": "Xylocopa could not check this call because of an error of its own. "
+                                        "Nothing was run. Wait a moment and try again.",
+        }}
+
+
+async def _decide_permission(request: Request, body: dict) -> dict:
+    """The reply to a PreToolUse hook."""
     agent_id = _resolve_agent_for_hook(request, body)
     if not agent_id:
         logger.warning("hook_agent_permission: no agent match (pane=%s sid=%s)",
@@ -1460,7 +1485,7 @@ async def hook_agent_permission(request: Request):
         tool_use_id = body.get("tool_use_id", "")
         return await _handle_ask_user_question(request, agent_id, tool_input, tool_use_id)
 
-    from permissions import PermissionManager, SAFE_TOOLS
+    from permissions import SAFE_TOOLS
 
     # Auto-allow safe read-only tools BEFORE any DB access.
     # This avoids SQLite contention when the parallel tool_activity
@@ -1468,10 +1493,7 @@ async def hook_agent_permission(request: Request):
     if tool_name in SAFE_TOOLS:
         return {"hookSpecificOutput": {"hookEventName": "PreToolUse", "permissionDecision": "allow"}}
 
-    pm: PermissionManager | None = getattr(request.app.state, "permission_manager", None)
-    if not pm:
-        logger.warning("hook_agent_permission: no permission_manager on app.state for agent %s", agent_id[:8])
-        return {}
+    pm = request.app.state.permission_manager
 
     # Check if the agent actually needs permission gating
     from database import SessionLocal
@@ -1482,24 +1504,35 @@ async def hook_agent_permission(request: Request):
             return {}
         agent_name = agent.name or ""
         agent_project = agent.project or ""
-    except Exception:
-        logger.exception("hook_agent_permission: DB error for agent %s", agent_id[:8])
-        return {}
     finally:
         db.close()
 
     # One card is enough: the safety hook also asks (hook_agent_outside_change).
-    if await asyncio.to_thread(outside_changes.hook_asks, tool_name, tool_input, body.get("cwd") or ""):
+    decision, reason = "allow", None
+    if not await asyncio.to_thread(outside_changes.hook_asks, tool_name, tool_input, body.get("cwd") or ""):
+        decision, reason = await _ask_permission(
+            request, pm, agent_id, agent_name, agent_project, tool_name, tool_input)
+    if decision == "allow":
+        pm.begin_call(agent_id, body.get("tool_use_id", ""), tool_name)
         return {"hookSpecificOutput": {"hookEventName": "PreToolUse", "permissionDecision": "allow"}}
+    return {"hookSpecificOutput": {
+        "hookEventName": "PreToolUse",  # without it Claude Code ignores the reply and runs the call
+        "permissionDecision": "deny",
+        "permissionDecisionReason": reason or "Denied by user",
+    }}
 
+
+async def _ask_permission(request: Request, pm, agent_id: str, agent_name: str, agent_project: str,
+                          tool_name: str, tool_input: dict) -> tuple:
+    """Ask the user about a call: ("allow" or "deny", reason)."""
     # Check session "always allow" rules
     if pm.check_always_allow(agent_id, tool_name):
-        return {"hookSpecificOutput": {"hookEventName": "PreToolUse", "permissionDecision": "allow"}}
+        return "allow", None
 
     from websocket import _tool_input_summary
     summary = _tool_input_summary(tool_name, tool_input) if tool_input else ""
     req = pm.create_request(agent_id, tool_name, tool_input, summary)
-    decision, reason = await _ask_with_card(request, pm, req, agent_name, agent_project, {
+    return await _ask_with_card(request, pm, req, agent_name, agent_project, {
         "tool_input": tool_input,
         "questions": [{
             "header": "Permission",
@@ -1511,13 +1544,6 @@ async def hook_agent_permission(request: Request):
             ],
         }],
     })
-    if decision == "allow":
-        return {"hookSpecificOutput": {"hookEventName": "PreToolUse", "permissionDecision": "allow"}}
-    return {"hookSpecificOutput": {
-        "hookEventName": "PreToolUse",  # without it Claude Code ignores the reply and runs the call
-        "permissionDecision": "deny",
-        "permissionDecisionReason": reason or "Denied by user",
-    }}
 
 
 async def _await_call_entry(ad, agent_id: str, tool_use_id: str):
@@ -1853,14 +1879,16 @@ async def respond_permission(
 
 @router.post("/api/hooks/agent-permission-request")
 async def hook_agent_permission_request(request: Request):
-    """PermissionRequest hook — auto-allow native CC permission prompts.
+    """PermissionRequest hook — answer native CC permission prompts.
 
-    For supervised agents, the user already approved the tool via our PreToolUse
-    permission hook.  When CC's own ask rules still trigger a native permission
-    prompt, this hook auto-allows it to avoid a "double prompt".
+    For supervised agents, the user normally has approved the tool via our
+    PreToolUse permission hook.  When CC's own ask rules still trigger a native
+    permission prompt, this hook auto-allows it to avoid a "double prompt".  A
+    call that got here without that approval, because our hook failed or timed
+    out, is asked about now.
 
-    For skip_permissions agents, this hook never fires (they use
-    --dangerously-skip-permissions which bypasses all CC permission checks).
+    For skip_permissions agents, this hook hardly ever fires (they use
+    --dangerously-skip-permissions which bypasses CC permission checks).
     """
     try:
         body = await request.json()
@@ -1878,15 +1906,21 @@ async def hook_agent_permission_request(request: Request):
     if _is_subprocess_session(agent_id, hook_sid, request):
         return {}
 
-    tool_name = body.get("tool_name", "")
-    logger.info(
-        "PermissionRequest auto-allow for agent %s: %s",
-        agent_id[:8], tool_name,
-    )
+    from database import SessionLocal
+    from permissions import SAFE_TOOLS
+    tool_name, pm = body.get("tool_name", ""), request.app.state.permission_manager
+    with SessionLocal() as db:
+        agent = db.get(Agent, agent_id)
+    decision, reason = "allow", None
+    if not (agent.skip_permissions or tool_name in SAFE_TOOLS or pm.call_allowed(agent_id, tool_name)):
+        decision, reason = await _ask_permission(
+            request, pm, agent_id, agent.name or "", agent.project or "", tool_name, body.get("tool_input") or {})
+    logger.info("PermissionRequest %s for agent %s: %s", decision, agent_id[:8], tool_name)
 
     return {"hookSpecificOutput": {
         "hookEventName": "PermissionRequest",
-        "decision": {"behavior": "allow"},
+        "decision": {"behavior": "allow"} if decision == "allow"
+        else {"behavior": "deny", "message": reason or "Denied by user"},
     }}
 
 
@@ -2093,6 +2127,40 @@ async def hook_agent_session_start(request: Request):
 
             return {}
 
+        # Guard: ignore SessionStart from subprocesses (Agent tool inherits
+        # XY_AGENT_ID).  Accept if awaiting_rotation (set by SessionEnd)
+        # or if this is a /clear rotation.
+        if source != "clear":
+            ad_check = getattr(request.app.state, "agent_dispatcher", None)
+            if ad_check:
+                ctx = ad_check._sync_contexts.get(agent_id)
+                if ctx and ctx.session_id and ctx.session_id != session_id:
+                    if not ctx.awaiting_rotation:
+                        logger.info(
+                            "SessionStart hook: agent=%s has active session %s, "
+                            "ignoring subprocess session %s",
+                            agent_id[:8], ctx.session_id[:12], session_id[:12],
+                        )
+                        return {}
+                    else:
+                        ctx.awaiting_rotation = False
+
+        # Managed agent — session rotation signal
+        from route_helpers import session_signal_path
+        signal_path = session_signal_path(agent_id)
+        try:
+            with open(signal_path, "w") as f:
+                f.write(session_id)
+            logger.info("SessionStart hook: agent=%s session=%s (source=%s)",
+                        agent_id[:8], session_id[:12], source or "unknown")
+        except OSError as e:
+            logger.warning("SessionStart hook: failed to write signal %s: %s", signal_path, e)
+        ad = getattr(request.app.state, "agent_dispatcher", None)
+        ctx = ad and ad._sync_contexts.get(agent_id)
+        if ctx and ctx.session_id != session_id:
+            from sync_engine import count_usage
+            await count_usage(ctx)  # for the rotation (follow_session)
+
         # Confirm /clear command execution — no Stop hook follows,
         # so mark both delivered and completed here.
         if source == "clear":
@@ -2185,35 +2253,6 @@ async def hook_agent_session_start(request: Request):
             from websocket import emit_context_usage as _emit_ctx
             await _emit_ctx(agent_id)
 
-        # Guard: ignore SessionStart from subprocesses (Agent tool inherits
-        # XY_AGENT_ID).  Accept if awaiting_rotation (set by SessionEnd)
-        # or if this is a /clear rotation.
-        if source != "clear":
-            ad_check = getattr(request.app.state, "agent_dispatcher", None)
-            if ad_check:
-                ctx = ad_check._sync_contexts.get(agent_id)
-                if ctx and ctx.session_id and ctx.session_id != session_id:
-                    if not ctx.awaiting_rotation:
-                        logger.info(
-                            "SessionStart hook: agent=%s has active session %s, "
-                            "ignoring subprocess session %s",
-                            agent_id[:8], ctx.session_id[:12], session_id[:12],
-                        )
-                        return {}
-                    else:
-                        ctx.awaiting_rotation = False
-
-        # Managed agent — session rotation signal
-        from route_helpers import session_signal_path
-        signal_path = session_signal_path(agent_id)
-        try:
-            with open(signal_path, "w") as f:
-                f.write(session_id)
-            logger.info("SessionStart hook: agent=%s session=%s (source=%s)",
-                        agent_id[:8], session_id[:12], source or "unknown")
-        except OSError as e:
-            logger.warning("SessionStart hook: failed to write signal %s: %s", signal_path, e)
-
         # Wake sync loop — new session means new JSONL content
         ad = getattr(request.app.state, "agent_dispatcher", None)
         if ad:
@@ -2222,6 +2261,9 @@ async def hook_agent_session_start(request: Request):
             fut = ad._launch_session_futures.get(agent_id)
             if fut and not fut.done():
                 fut.set_result(session_id)
+            if source == "resume":
+                from agent_dispatcher import CONFIRM_SECONDS
+                ad.send_waiting_messages(agent_id, delay=CONFIRM_SECONDS)
 
             # Wait for the launch task to install the sync ctx (~10-20ms
             # typical, handled by _await_jsonl_flush's ctx poll), then wait
