@@ -207,7 +207,7 @@ async def test_serve_project_upload(client, db_engine, tmp_path):
 
 
 @pytest.mark.anyio
-async def test_storage_counts_project_uploads(client, db_engine, tmp_path):
+async def test_storage_counts_project_uploads(client, db_engine, tmp_path, monkeypatch):
     """The Uploads category in /api/system/storage includes per-project uploads."""
     Session = sessionmaker(bind=db_engine, autoflush=False, expire_on_commit=False)
     db = Session()
@@ -226,6 +226,7 @@ async def test_storage_counts_project_uploads(client, db_engine, tmp_path):
     upload_dir.mkdir(parents=True)
     (upload_dir / "test_file.txt").write_bytes(b"x" * 100)
 
+    monkeypatch.setattr("routers.system.SessionLocal", Session)  # it opens its own session
     resp = await client.get("/api/system/storage")
     assert resp.status_code == 200
     data = resp.json()
