@@ -60,7 +60,7 @@ DEFAULT_UNIVERSAL = """\
 - Prefer creating new files over modifying existing shared ones when possible
 
 ## Working Log (context recovery)
-- Each agent keeps a log at `working_logs/working_<agent-id>.log` in the MAIN project root — never inside a worktree (resolve the main checkout path first); `<agent-id>` = first 8 chars of `$XY_AGENT_ID`
+- Each agent keeps a log at `working_logs/working_<agent-id>.log` in the MAIN project root — never inside a worktree (resolve the main checkout path first); `<agent-id>` = first 8 chars of `$TIDIER_AGENT_ID`
 - At task start: read your existing log if present, then append `[YYYY-MM-DD HH:MM] START <one-line goal>`
 - Append one line per milestone only — key decisions, completed steps, blockers — not every action
 - Append-only, never rewrite or delete entries; `working_logs/` is gitignored — never commit it
@@ -73,11 +73,11 @@ DEFAULT_UNIVERSAL = """\
 DEFAULT_PROGRESS = """\
 # PROGRESS.md
 {{TEMPLATE_HEADER}}. Append only, never delete entries.
-> Xylocopa adds the lessons of finished work here — what worked, what failed, and why — and gives matching ones to later agents.
+> Tidier adds the lessons of finished work here — what worked, what failed, and why — and gives matching ones to later agents.
 
 ## {{PROJECT_NAME}} — Lessons Learned
 
-<!-- Entry format (Xylocopa reads only entries like this):
+<!-- Entry format (Tidier reads only entries like this):
 ## YYYY-MM-DD — what it was about
 1. One lesson per line, clear without knowing the work it came from
 -->
@@ -512,11 +512,11 @@ def scaffold_project(project_name: str, project_path: str,
 - Tests: {key_paths['tests']}
 - Build: {commands['build']}  |  Test: {commands['test']}  |  Lint: {commands['lint']}
 
-## Xylocopa context
-- This project is managed by xylocopa. The orchestrator MCP server is auto-registered via `.mcp.json`.
+## Tidier context
+- This project is managed by Tidier. The orchestrator MCP server is auto-registered via `.mcp.json`.
 - Available tools: `project_*`, `task_*`, `session_*`, `agent_*`, `probe_*`, `system_health` — list/get/read/create/update/dispatch/scaffold only, no destructive verbs.
 - Probe-fired messages are external event triggers, NOT user input. They arrive with the envelope `🔔 Probe {{id}} fired (...)` followed by the message you wrote at `probe_create`. Treat as: "an event you registered just happened" — verify the underlying condition before acting; for consequential actions, confirm with the user before executing.
-- Full reference: xylocopa repo `docs/agent-mcp-tools.md`.
+- Full reference: Tidier repo `docs/agent-mcp-tools.md`.
 
 ## Project-Specific Rules
 {project_rules}
@@ -599,8 +599,8 @@ def backfill_all_projects(registry_path: str) -> list[dict]:
     # and the auto-detector mis-classifies it (e.g. picks up the frontend
     # package.json and labels it JavaScript/Node.js, dropping the bespoke
     # build/test/restart commands).
-    xy_root = os.path.realpath(
-        os.environ.get("XYLOCOPA_ROOT", os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
+    td_root = os.path.realpath(
+        os.environ.get("TIDIER_ROOT", os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
     )
 
     for proj in projects:
@@ -611,7 +611,7 @@ def backfill_all_projects(registry_path: str) -> list[dict]:
         if not os.path.isdir(path):
             logger.info("Skipping '%s' — path does not exist: %s", name, path)
             continue
-        if os.path.realpath(path) == xy_root:
+        if os.path.realpath(path) == td_root:
             logger.info("Skipping host project '%s' — hand-curated CLAUDE.md", name)
             results.append({"project": name, "claude_md": False, "progress_md": False, "skipped": "host"})
             continue

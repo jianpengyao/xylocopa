@@ -1,16 +1,16 @@
 {
-  "name": "create-xylocopa",
+  "name": "create-tidier",
   "version": "0.21.0",
-  "description": "One-command installer for Xylocopa — multi-agent Claude Code dashboard",
+  "description": "One-command installer for Tidier — multi-agent Claude Code dashboard",
   "bin": {
-    "create-xylocopa": "./install.js"
+    "create-tidier": "./install.js"
   },
   "files": [
     "install.js",
     "brand.json"
   ],
   "keywords": [
-    "xylocopa",
+    "tidier",
     "claude",
     "claude-code",
     "agent",

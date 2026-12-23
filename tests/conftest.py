@@ -8,13 +8,13 @@ import sys
 import tempfile
 
 # Create a session-lifetime temp dir for DB + display files.
-_TMP = tempfile.mkdtemp(prefix="xy-phase1-tests-")
+_TMP = tempfile.mkdtemp(prefix="td-phase1-tests-")
 os.environ["DB_PATH"] = os.path.join(_TMP, "test.db")
 os.environ["DISPLAY_DIR"] = os.path.join(_TMP, "display")
 os.environ["LOG_DIR"] = os.path.join(_TMP, "logs")
 os.environ["BACKUP_DIR"] = os.path.join(_TMP, "backups")
 # Prevent load_dotenv from clobbering — the file may or may not exist.
-os.environ["XY_TEST_TMP"] = _TMP
+os.environ["TIDIER_TEST_TMP"] = _TMP
 
 # Make `orchestrator/` importable as top-level package dir (matches run.sh).
 _ORCH_DIR = os.path.join(

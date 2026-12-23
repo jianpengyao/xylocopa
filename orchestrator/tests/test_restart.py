@@ -36,6 +36,6 @@ async def test_restart_outlives_the_backend(pm2):
         time.sleep(0.05)
     calls = [line.split(maxsplit=1) for line in pm2.read_text().splitlines()]
     verbs = [arguments for _parent, arguments in calls]
-    assert verbs[0] == "delete xylocopa-remote-mcp" and verbs[2] == "save"  # off is off, also after a boot
+    assert verbs[0] == "delete tidier-remote-mcp" and verbs[2] == "save"  # off is off, also after a boot
     assert verbs[1].startswith("restart /") and verbs[1].endswith("/ecosystem.config.cjs --update-env")
     assert str(os.getpid()) not in {parent for parent, _arguments in calls}

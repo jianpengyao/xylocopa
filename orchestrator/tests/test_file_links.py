@@ -16,7 +16,7 @@ from routers import files
 def disk(tmp_path, db_session):
     """Two projects; every file has its own path as its text."""
     for path in ("demo/plot.png", "demo/a b/ü.txt", "demo/demo/config.py", "demo/config.py", "demo/demo/only.py",
-                 "demo/out/run/loss.csv", "demo/out/index.html", "demo/.xylocopa/uploads/u1.txt",
+                 "demo/out/run/loss.csv", "demo/out/index.html", "demo/.tidier/uploads/u1.txt",
                  "other/report.md", "other/docs/guide.md", "other/config.py", "secret.txt", "demo-2/secret.txt"):
         file = tmp_path / path
         file.parent.mkdir(parents=True, exist_ok=True)

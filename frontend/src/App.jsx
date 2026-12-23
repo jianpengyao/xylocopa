@@ -129,12 +129,12 @@ const TaskDetailPage = lazyPage(() => import("./pages/TaskDetailPage"));
 const NewTaskPage = lazyPage(() => import("./pages/NewTaskPage"));
 const SplitScreenPage = lazyPage(() => import("./pages/SplitScreenPage"));
 
-// Preload registry — lib/prefetchChunks.js reads window.__xylocopa_preloaders
+// Preload registry — lib/prefetchChunks.js reads window.__tidier_preloaders
 // to warm up heavy routes during idle time. Sharing the lazy component's
 // own load function (not a parallel import()) means React.lazy gets back
 // the already-settled Promise and skips the Suspense fallback on mount.
 if (typeof window !== "undefined") {
-  window.__xylocopa_preloaders = {
+  window.__tidier_preloaders = {
     AgentChatPage: () => AgentChatPage.preload(),
     ProjectDetailPage: () => ProjectDetailPage.preload(),
     TaskDetailPage: () => TaskDetailPage.preload(),
@@ -225,7 +225,7 @@ function AppRoutes({ themeProps }) {
 }
 
 // Debug overlay: visualizes safe-area boundaries and keyboard position.
-// Toggle on/off via browser console: localStorage.setItem("xy:debug-lines", "1") then reload.
+// Toggle on/off via browser console: localStorage.setItem("td:debug-lines", "1") then reload.
 // Or call window.__toggleDebugLines() at runtime.
 function DebugSafeAreaOverlay() {
   const [info, setInfo] = useState("");

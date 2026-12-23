@@ -99,7 +99,7 @@ async def test_only_the_claude_of_the_session_ends(client, db_session, app, clau
     assert (bystander.poll(), elsewhere.poll()) == (None, None)
 
     agent = db_session.query(Agent).one()
-    assert (agent.session_id, f"xy-{agent.id[:8]}" in launches.sessions()) == (SID, True)
+    assert (agent.session_id, f"td-{agent.id[:8]}" in launches.sessions()) == (SID, True)
     assert f"--resume {SID}" in launches.commands[0]
     assert (await client.get("/api/unlinked-sessions")).json() == []
 

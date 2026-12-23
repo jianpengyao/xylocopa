@@ -64,20 +64,20 @@ class TestParseAgenthiveMarker:
         assert result["agent_id"] == "xyz789"
 
 
-class TestParseXylocopaMarker:
-    """New xylocopa marker — parser should accept both new and legacy prefixes."""
+class TestParseTidierMarker:
+    """New Tidier marker — parser should accept both new and legacy prefixes."""
 
-    def test_parse_xylocopa_marker_new_format(self):
-        text = "<!-- xylocopa-prompt agent_id=abc123 msg_id=def456 -->"
+    def test_parse_tidier_marker_new_format(self):
+        text = "<!-- tidier-prompt agent_id=abc123 msg_id=def456 -->"
         result = _parse_prompt_marker(text)
         assert result == {"agent_id": "abc123", "msg_id": "def456"}
 
-    def test_parse_xylocopa_marker_legacy_prefix(self):
+    def test_parse_tidier_marker_legacy_prefix(self):
         text = "<!-- agenthive-prompt agent_id=abc123 -->"
         result = _parse_prompt_marker(text)
         assert result == {"agent_id": "abc123"}
 
-    def test_parse_xylocopa_marker_missing(self):
+    def test_parse_tidier_marker_missing(self):
         text = "no marker here"
         result = _parse_prompt_marker(text)
         assert result is None

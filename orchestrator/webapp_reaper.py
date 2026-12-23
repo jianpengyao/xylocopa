@@ -8,7 +8,7 @@ every process of its own that listens on a port it registered is terminated.
 
 Registry rows are kept — the webapps table is an append-only catalog and
 proxy allowlist; only the OS processes die. So a port can long be in use by
-something else: only a process with the agent's XY_AGENT_ID, which all that
+something else: only a process with the agent's TIDIER_AGENT_ID, which all that
 an agent starts inherits, is signalled. Infrastructure ports are never touched.
 """
 

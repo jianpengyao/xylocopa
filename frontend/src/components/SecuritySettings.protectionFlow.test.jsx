@@ -99,7 +99,7 @@ function serverFetch(url, opts = {}) {
       if (body.password !== PASSWORD) return res(403, { detail: "Password is wrong" });
       server.authOff = !body.enabled;
       if (!body.enabled) return res(200, { settings: settingsBody(), protection: protectionBody() });
-      const fresh = "xys_fresh";
+      const fresh = "tds_fresh";
       server.tokens.add(fresh);
       return res(200, {
         token: fresh, session_id: `s-${fresh}`, expires_at: 1e10, idle_timeout_minutes: 30, expires_minutes: 30,
@@ -116,7 +116,7 @@ function serverFetch(url, opts = {}) {
         auth_disabled: server.authOff,
       });
     case "/api/auth/ws-ticket":
-      return res(200, server.authOff ? { ticket: null, expires_in: 0 } : { ticket: `xyt_${++server.tickets}`, expires_in: 30 });
+      return res(200, server.authOff ? { ticket: null, expires_in: 0 } : { ticket: `tdt_${++server.tickets}`, expires_in: 30 });
     default:
       return res(200, {});
   }
@@ -189,12 +189,12 @@ describe("this device", () => {
 
     await waitFor(() => expect(theSwitch()).toHaveAttribute("aria-checked", "true"));
     // Stored like a login.
-    expect(localStorage.getItem("cc-auth-token")).toBe("xys_fresh");
-    expect(JSON.parse(localStorage.getItem("cc-media-token")).token).toMatch(/^m-xys_fresh$/);
+    expect(localStorage.getItem("cc-auth-token")).toBe("tds_fresh");
+    expect(JSON.parse(localStorage.getItem("cc-media-token")).token).toMatch(/^m-tds_fresh$/);
     // AuthGuard re-checked in place: authDisabled is false now.
     expect(await screen.findByRole("button", { name: "Sign out" })).toBeInTheDocument();
     // The bare socket was replaced by one opened with a ticket.
-    await waitFor(() => expect(lastSocket().url).toContain("ticket=xyt_"));
+    await waitFor(() => expect(lastSocket().url).toContain("ticket=tdt_"));
     expect(bare.readyState).toBe(MockWebSocket.CLOSED);
     // The server's delayed 4001 for the ticketless socket changes nothing.
     act(() => bare._drop(4001, "missing"));
@@ -216,14 +216,14 @@ describe("this device", () => {
 
   it("turning protection off: auth-disabled mode in place, session kept, socket reconnects bare", async () => {
     server.authOff = false;
-    server.tokens.add("xys_me");
-    localStorage.setItem("cc-auth-token", "xys_me");
+    server.tokens.add("tds_me");
+    localStorage.setItem("cc-auth-token", "tds_me");
     renderApp();
     expect(await screen.findByText(/Password protection is on \(DISABLE_AUTH=0\)/)).toBeInTheDocument();
     expect(screen.getByRole("button", { name: "Sign out" })).toBeInTheDocument();
     await waitFor(() => expect(sockets()).toHaveLength(1));
     const ticketed = sockets()[0];
-    expect(ticketed.url).toContain("ticket=xyt_1");
+    expect(ticketed.url).toContain("ticket=tdt_1");
     act(() => ticketed._open());
 
     await confirmSwitch("Turn off");
@@ -234,20 +234,20 @@ describe("this device", () => {
     await waitFor(() => expect(sockets().length).toBeGreaterThan(1));
     expect(lastSocket().url).not.toContain("ticket=");
     expect(ticketed.readyState).toBe(MockWebSocket.CLOSED);
-    expect(localStorage.getItem("cc-auth-token")).toBe("xys_me");
+    expect(localStorage.getItem("cc-auth-token")).toBe("tds_me");
     expect(pathname()).toBe("/monitor");
   });
 
   it("a wrong password while turning off is a 403: still on, still signed in", async () => {
     server.authOff = false;
-    server.tokens.add("xys_me");
-    localStorage.setItem("cc-auth-token", "xys_me");
+    server.tokens.add("tds_me");
+    localStorage.setItem("cc-auth-token", "tds_me");
     renderApp();
     await screen.findByText(/Password protection is on \(DISABLE_AUTH=0\)/);
     await confirmSwitch("Turn off", "wrong-password");
     expect(await within(card()).findByRole("alert")).toHaveTextContent("Password is wrong");
     expect(server.authOff).toBe(false);
-    expect(localStorage.getItem("cc-auth-token")).toBe("xys_me");
+    expect(localStorage.getItem("cc-auth-token")).toBe("tds_me");
     expect(screen.getByRole("button", { name: "Sign out" })).toBeInTheDocument();
     expect(pathname()).toBe("/monitor");
   });
@@ -293,8 +293,8 @@ describe("other devices", () => {
 
   it("signed in when protection goes off elsewhere: keeps working, reconnects bare, no /login", async () => {
     server.authOff = false;
-    server.tokens.add("xys_me");
-    localStorage.setItem("cc-auth-token", "xys_me");
+    server.tokens.add("tds_me");
+    localStorage.setItem("cc-auth-token", "tds_me");
     renderApp();
     const select = await screen.findByLabelText("Idle timeout");
     await waitFor(() => expect(select).not.toBeDisabled());
@@ -306,7 +306,7 @@ describe("other devices", () => {
     expect(sockets()[1].url).not.toContain("ticket=");
     fireEvent.change(select, { target: { value: "60" } });
     await waitFor(() => expect(server.calls.filter((u) => u === "/api/settings/auth").length).toBeGreaterThan(1));
-    expect(localStorage.getItem("cc-auth-token")).toBe("xys_me");
+    expect(localStorage.getItem("cc-auth-token")).toBe("tds_me");
     expect(pathname()).toBe("/monitor");
   });
 });

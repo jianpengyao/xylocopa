@@ -68,7 +68,7 @@ async def test_the_loop_survives_any_number_of_failed_ticks(dispatcher, pauses):
 
 @pytest.mark.anyio
 async def test_a_failed_recovery_is_tried_again(dispatcher, pauses):
-    """A database that was locked at the start left Xylocopa without a dispatcher."""
+    """A database that was locked at the start left Tidier without a dispatcher."""
     dispatcher._recover_agents.side_effect = [FULL, None]
 
     async def tick(db):

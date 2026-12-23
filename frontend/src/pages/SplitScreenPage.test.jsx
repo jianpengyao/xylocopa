@@ -35,7 +35,7 @@ const notification = async (url) => {
   await act(async () => window.dispatchEvent(new CustomEvent("split-navigate", { detail: { url } })));
   await settle();
 };
-const saved = (...paths) => localStorage.setItem("xy:split-panes", JSON.stringify(paths));
+const saved = (...paths) => localStorage.setItem("td:split-panes", JSON.stringify(paths));
 
 describe("SplitScreenPage", () => {
   it("opens with the panes of the last visit", async () => {
@@ -83,7 +83,7 @@ describe("SplitScreenPage", () => {
   });
 
   it("has two panes and no choice of layouts on a phone", async () => {
-    localStorage.setItem("xy:split-layout", "2x2");
+    localStorage.setItem("td:split-layout", "2x2");
     screenWidth(400);
     await open();
     expect(panes()).toHaveLength(2);
@@ -102,7 +102,7 @@ describe("SplitScreenPage", () => {
   });
 
   it("starts with the usual panes if what was saved is unreadable", async () => {
-    localStorage.setItem("xy:split-panes", "[");
+    localStorage.setItem("td:split-panes", "[");
     await open();
     await expectPanes("agents", "agents");
   });

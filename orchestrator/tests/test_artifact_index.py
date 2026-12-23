@@ -70,7 +70,7 @@ def iso(monkeypatch, tmp_path):
 
 @pytest.fixture()
 def env(tmp_path, db_session):
-    base = tmp_path / "xylocopa-projects"
+    base = tmp_path / "tidier-projects"
     root = base / "demo"
     (root / "out").mkdir(parents=True)
     (root / "out" / "plot.png").write_bytes(PNG_1PX)

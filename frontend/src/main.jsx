@@ -15,7 +15,7 @@ import { initTextScale } from "./lib/textScale";
 initTextScale();
 
 // Frame-by-frame DOM mutation logger (off by default).
-// Enable: localStorage.setItem("xy:frame-log", "1") then reload.
+// Enable: localStorage.setItem("td:frame-log", "1") then reload.
 setupFrameLogger();
 
 // Idle-time preload for AgentChatPage / ProjectDetailPage / TaskDetailPage

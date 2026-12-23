@@ -21,10 +21,10 @@ beforeEach(() => {
     configurable: true,
     value: {
       ...originalLocation,
-      origin: "https://localhost:3000",
+      origin: "https://localhost:8439",
       pathname: "/projects/test",
       search: "",
-      href: "https://localhost:3000/projects/test",
+      href: "https://localhost:8439/projects/test",
       assign: assignMock,
     },
   });
@@ -58,7 +58,7 @@ describe("DropboxLinkModal", () => {
 
     // Shows the computed redirect URI
     const uriInput = screen.getByTestId("redirect-uri");
-    expect(uriInput.value).toBe("https://localhost:3000/api/dropbox/callback");
+    expect(uriInput.value).toBe("https://localhost:8439/api/dropbox/callback");
 
     // Has a Close button, no Continue
     expect(screen.getByText("Close")).toBeInTheDocument();
@@ -77,7 +77,7 @@ describe("DropboxLinkModal", () => {
       state: "abc123",
       mode: "relay",
       redirect_uri: "https://jianpengyao.github.io/xylocopa/oauth/dropbox/",
-      relay_start_url: "https://jianpengyao.github.io/xylocopa/oauth/dropbox/#return=https%3A%2F%2Flocalhost%3A3000&authorize=https%3A%2F%2Fwww.dropbox.com%2Foauth2%2Fauthorize%3Fclient_id%3Dtestkey1234",
+      relay_start_url: "https://jianpengyao.github.io/xylocopa/oauth/dropbox/#return=https%3A%2F%2Flocalhost%3A8439&authorize=https%3A%2F%2Fwww.dropbox.com%2Foauth2%2Fauthorize%3Fclient_id%3Dtestkey1234",
     });
 
     setup({ returnTo: "/projects/test" });
@@ -97,17 +97,17 @@ describe("DropboxLinkModal", () => {
     // Should assign the relay_start_url, not authorize_url
     await waitFor(() => {
       expect(assignMock).toHaveBeenCalledWith(
-        "https://jianpengyao.github.io/xylocopa/oauth/dropbox/#return=https%3A%2F%2Flocalhost%3A3000&authorize=https%3A%2F%2Fwww.dropbox.com%2Foauth2%2Fauthorize%3Fclient_id%3Dtestkey1234",
+        "https://jianpengyao.github.io/xylocopa/oauth/dropbox/#return=https%3A%2F%2Flocalhost%3A8439&authorize=https%3A%2F%2Fwww.dropbox.com%2Foauth2%2Fauthorize%3Fclient_id%3Dtestkey1234",
       );
     });
   });
 
   it("falls back to authorize_url when relay_start_url is absent (direct mode)", async () => {
     startDropboxLink.mockResolvedValue({
-      authorize_url: "https://www.dropbox.com/oauth2/authorize?client_id=testkey1234&response_type=code&redirect_uri=https%3A%2F%2Flocalhost%3A3000%2Fapi%2Fdropbox%2Fcallback",
+      authorize_url: "https://www.dropbox.com/oauth2/authorize?client_id=testkey1234&response_type=code&redirect_uri=https%3A%2F%2Flocalhost%3A8439%2Fapi%2Fdropbox%2Fcallback",
       state: "abc123",
       mode: "direct",
-      redirect_uri: "https://localhost:3000/api/dropbox/callback",
+      redirect_uri: "https://localhost:8439/api/dropbox/callback",
     });
 
     setup({ linkMode: "direct", returnTo: "/projects/test" });
@@ -117,7 +117,7 @@ describe("DropboxLinkModal", () => {
 
     await waitFor(() => {
       expect(assignMock).toHaveBeenCalledWith(
-        "https://www.dropbox.com/oauth2/authorize?client_id=testkey1234&response_type=code&redirect_uri=https%3A%2F%2Flocalhost%3A3000%2Fapi%2Fdropbox%2Fcallback",
+        "https://www.dropbox.com/oauth2/authorize?client_id=testkey1234&response_type=code&redirect_uri=https%3A%2F%2Flocalhost%3A8439%2Fapi%2Fdropbox%2Fcallback",
       );
     });
   });

@@ -1,8 +1,8 @@
-import beeLogo from "../assets/xylocopa-bee.svg";
+import beeLogo from "../assets/logo.svg";
 import { APP_NAME } from "../lib/brand";
 
 /**
- * Xylocopa bee logo inside a liquid-glass badge (reuses .glass-bar).
+ * Tidier bee logo inside a liquid-glass badge (reuses .glass-bar).
  * state: "idle" | "running" | "error" | "planning" | "completed"
  *
  * The bee art is a fixed-color pixel SVG; `state` drives the surrounding

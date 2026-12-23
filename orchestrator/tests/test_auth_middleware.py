@@ -79,7 +79,7 @@ async def test_each_reason_header(stub):
     cases = [
         (None, "missing", "Not authenticated"),
         ("garbage", "invalid", "Token expired or invalid"),
-        ("xys_" + "A" * 43, "invalid", "Token expired or invalid"),
+        ("tds_" + "A" * 43, "invalid", "Token expired or invalid"),
         (tok_exp, "expired", "Session expired"),
         (tok_rev, "revoked", "Session revoked"),
         (tok_idle, "idle", "Locked after inactivity"),

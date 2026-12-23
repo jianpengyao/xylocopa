@@ -1,4 +1,4 @@
-"""What Xylocopa puts around a first message is taken off again when the message
+"""What Tidier puts around a first message is taken off again when the message
 comes back from Claude's session file. If not, the chat shows the message twice,
 the second time with the whole prompt, and the first one never counts as delivered.
 

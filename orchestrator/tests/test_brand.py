@@ -32,7 +32,7 @@ def test_files_with_the_name_in_them(file):
 
 
 def test_the_session_start_hook():
-    text = next((ROOT / "orchestrator" / "hooks").glob("*session-start.sh")).read_text()
+    text = next((ROOT / "orchestrator" / "hooks").glob("*tidier-session-start.sh")).read_text()
     for part in (f'AGENT_ID="${{{AGENT_ID}:-}}"', f"{hook_auth.NONCE_HEADER}: %s\\n' \"${{{NONCE}:-}}\"",
                  f'PORT="${{PORT:-{PORTS["backend"]}}}"', f'"{route_helpers.session_signal_path("${AGENT_ID}")}"',
                  f'mkdir -p "{agents.PENDING_UNLINKED_DIR}"', f'open("{agents.PENDING_UNLINKED_DIR}/pane-"'):

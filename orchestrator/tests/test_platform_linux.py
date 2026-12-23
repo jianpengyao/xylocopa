@@ -1,4 +1,4 @@
-"""What Xylocopa asks the computer, with real processes, files and ports."""
+"""What Tidier asks the computer, with real processes, files and ports."""
 
 import os
 import socket

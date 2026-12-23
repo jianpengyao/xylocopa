@@ -132,7 +132,7 @@ def ensure_internal_project(db: Session) -> Project:
         with open(claudemd_path, "w") as f:
             f.write(
                 f"# {INTERNAL_PROJECT_NAME}\n\n"
-                "Synthetic host project for xylocopa-managed meta-agents "
+                "Synthetic host project for Tidier-managed meta-agents "
                 "(e.g. AI triage). Not a user project — do not edit files "
                 "here directly. Only the orchestrator MCP tools "
                 f"(`mcp__{brand.NOW.slug}__*`) are expected to be used from this cwd.\n"

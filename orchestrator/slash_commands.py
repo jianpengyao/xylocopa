@@ -194,7 +194,7 @@ def completes_on_stop(content: str) -> bool:
     lifecycle exception is assumed to follow the standard USP→Stop path.
     This is the safe polarity — the alternative ("unknown ⇒ skip Stop")
     silently leaves model-invoking commands stuck EXECUTING when Claude
-    Code ships a new slash command before xylocopa learns about it.
+    Code ships a new slash command before Tidier learns about it.
 
     Returns False only for the named exceptions in COMMANDS:
     - /loop, /goal     — completed by SessionEnd or CronDelete

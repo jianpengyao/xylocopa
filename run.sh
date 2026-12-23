@@ -1,5 +1,5 @@
 #!/bin/bash
-# Xylocopa — cross-platform launch script (Linux + macOS)
+# Tidier — cross-platform launch script (Linux + macOS)
 # Uses pm2 for process management.  Auto-migrates from systemd on first run.
 # Usage:
 #   ./run.sh                       — restart both backend + frontend
@@ -112,7 +112,7 @@ CMD="${1:-restart}"
 
 case "$CMD" in
     stop)
-        echo "Stopping Xylocopa..."
+        echo "Stopping Tidier..."
         pm2 stop "$ECOSYSTEM" 2>/dev/null || true
         echo "Stopped."
         ;;
@@ -139,7 +139,7 @@ case "$CMD" in
             mkdir -p "$_TMUX_UNIT_DIR"
             cat > "$_TMUX_UNIT" <<'UNIT'
 [Unit]
-Description=Xylocopa tmux server
+Description=Tidier tmux server
 After=default.target
 
 [Service]
@@ -161,7 +161,7 @@ UNIT
         _build_frontend_if_stale
         ;;
     restart|start)
-        echo "Restarting Xylocopa..."
+        echo "Restarting Tidier..."
         # Self-heal venv shebangs/activate paths if the project dir was moved
         "$SCRIPT_DIR/heal-venv.sh" || echo "heal-venv: continuing despite errors"
         # Rebuild frontend dist/ if src/ has moved ahead — `vite preview`
@@ -207,7 +207,7 @@ UNIT
         # ecosystem.config.cjs or .env — so a stale dump would bring the
         # service back with whatever env was saved last, not what's running now.
         pm2 save >/dev/null 2>&1 || true
-        echo "Xylocopa running at https://localhost:${FPORT}"
+        echo "Tidier running at https://localhost:${FPORT}"
         ;;
     *)
         echo "Usage: ./run.sh [start|stop|restart|status|logs|startup|build-frontend-if-stale|reset-password]"

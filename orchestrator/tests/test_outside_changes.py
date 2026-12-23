@@ -35,7 +35,7 @@ def world(tmp_path, monkeypatch):
     """A project next to runs/, which is listed, and other/, which isn't."""
     for folder in ("proj", "runs/a", "runs/b", "other"):
         (tmp_path / folder).mkdir(parents=True)
-    (tmp_path / "env").write_text(f"XY_SAFETY_ASK_DIRS={tmp_path}/runs, cluster:/scratch\n")
+    (tmp_path / "env").write_text(f"TIDIER_SAFETY_ASK_DIRS={tmp_path}/runs, cluster:/scratch\n")
     monkeypatch.setattr(env_file, "ENV_PATH", str(tmp_path / "env"))
     Session, _engine = make_auth_db(tmp_path)
     monkeypatch.setattr(database, "SessionLocal", Session)
@@ -45,7 +45,7 @@ def world(tmp_path, monkeypatch):
     monkeypatch.setattr("display_writer.flush_agent", lambda *a, **k: None)
     monkeypatch.setattr("display_writer.update_after_metadata_change", lambda *a, **k: None)
     monkeypatch.setattr("notify.notify", lambda *a, **k: None)
-    monkeypatch.setenv("XY_PERMISSION_TIMEOUT", "20")
+    monkeypatch.setenv("TIDIER_PERMISSION_TIMEOUT", "20")
     db = Session()
     db.add(Project(name="p", display_name="p", path=str(tmp_path / "proj")))
     db.commit()
@@ -471,7 +471,7 @@ async def test_the_latest_answer_counts(world, monkeypatch, decision):
         assert (await ask(world, bash(f"rm -rf {runs}/b {runs}/c"), "deny"))[0]["allow"] is False
     else:
         with monkeypatch.context() as patch:
-            patch.setenv("XY_PERMISSION_TIMEOUT", "0")
+            patch.setenv("TIDIER_PERMISSION_TIMEOUT", "0")
             assert (await before_call(world, bash(f"rm -rf {runs}/b {runs}/c")))["allow"] is False
     assert await before_call(world, bash(f"rm -rf {runs}/a")) == ALLOWED
     for command in (f"rm -rf {runs}/b", f"rm -rf {runs}/a {runs}/b"):
@@ -626,7 +626,7 @@ async def test_card_comes_after_the_text_that_explains_it(world, monkeypatch):
 
 @pytest.mark.anyio
 async def test_no_answer(world, monkeypatch):
-    monkeypatch.setenv("XY_PERMISSION_TIMEOUT", "0")
+    monkeypatch.setenv("TIDIER_PERMISSION_TIMEOUT", "0")
     reply = await before_call(world, bash(f"rm -rf {world.path}/runs/a"))
     assert reply["allow"] is False and reply["reason"].startswith("Permission request timed out. Nothing was changed.")
     [card] = cards(world)

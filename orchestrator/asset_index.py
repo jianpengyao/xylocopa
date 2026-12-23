@@ -13,7 +13,7 @@ Sources (AGENT messages only, plus the webapps registry):
 Refs live in ``asset_refs`` (derived, rebuildable: bump ASSET_INDEX_VERSION
 to force a full rebuild); user state lives in ``asset_marks`` and is never
 touched by reindexing. Paths are canonical project-relative posix paths
-(realpath'd, so the symlinked xylocopa project and its target share keys).
+(realpath'd, so the symlinked Tidier project and its target share keys).
 Paths outside the project (e.g. /tmp scratchpads, other projects) are
 dropped — they can't be served anyway.
 

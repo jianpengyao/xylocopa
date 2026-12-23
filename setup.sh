@@ -1,7 +1,7 @@
 #!/usr/bin/env bash
 set -euo pipefail
 
-# Xylocopa — one-line installer (Linux + macOS)
+# Tidier — one-line installer (Linux + macOS)
 #
 # Usage (after cloning):
 #   ./setup.sh
@@ -10,7 +10,7 @@ set -euo pipefail
 #   curl -fsSL https://raw.githubusercontent.com/jianpengyao/xylocopa/master/setup.sh | bash
 
 REPO="https://github.com/jianpengyao/xylocopa.git"
-INSTALL_DIR="${XYLOCOPA_DIR:-$HOME/xylocopa-main}"
+INSTALL_DIR="${TIDIER_DIR:-$HOME/tidier}"
 
 # ── Ensure Node.js exists ────────────────────────────────────────────
 if ! command -v node >/dev/null 2>&1; then
@@ -34,10 +34,10 @@ fi
 # ── Clone if running via curl (not already inside the repo) ──────────
 if [ ! -f "$(pwd)/install.js" ]; then
     if [ -d "$INSTALL_DIR" ]; then
-        echo "[+] Xylocopa directory exists: $INSTALL_DIR"
+        echo "[+] Tidier directory exists: $INSTALL_DIR"
         cd "$INSTALL_DIR"
     else
-        echo "[+] Cloning Xylocopa to $INSTALL_DIR..."
+        echo "[+] Cloning Tidier to $INSTALL_DIR..."
         git clone "$REPO" "$INSTALL_DIR"
         cd "$INSTALL_DIR"
     fi

@@ -69,7 +69,7 @@ async def test_the_copy_ends_at_the_message(client, db_session, agent, launches,
     new = (await _diverge(client, message)).json()
     assert (new["status"], new["model"], new["effort"], new["name"]) == ("IDLE", "claude-opus-5", "high", "Diverge: Fix tables")
     assert _said(tmp_path / "app", new["session_id"]) == [*kept, "[Request interrupted by user]"]
-    assert f"--resume {new['session_id']}" in launches.commands[0] and launches.sessions() == [f"xy-{new['id'][:8]}"]
+    assert f"--resume {new['session_id']}" in launches.commands[0] and launches.sessions() == [f"td-{new['id'][:8]}"]
     with open(os.path.join(session_source_dir(str(tmp_path / "app")), f"{new['session_id']}.owner")) as f:
         assert json.load(f)["agent_id"] == new["id"]
     agent.dispatcher.start_session_sync.assert_called_once()

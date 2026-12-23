@@ -487,7 +487,7 @@ async def test_message_that_could_not_be_typed_goes_on_waiting(ad_env, monkeypat
 @pytest.mark.anyio
 @pytest.mark.parametrize("scheduled", [False, True])
 async def test_nothing_is_typed_into_the_menu_of_the_usage_limit(ad_env, monkeypatch, scheduled):
-    """After a restart of Xylocopa, too, or when a message is due just then."""
+    """After a restart of Tidier, too, or when a message is due just then."""
     from display_writer import pre_sent_create, pre_sent_get
     pane = ["What do you want to do?\n\n \u276f 1. Stop and wait for limit to reset\n   2. Switch model\n"]
     monkeypatch.setattr("agent_dispatcher.capture_tmux_pane", lambda _: pane[0])
@@ -719,11 +719,11 @@ async def test_waiting_messages_are_sent_after_a_resume(ad_env, app_state, clien
 
 @pytest.mark.anyio
 async def test_waiting_messages_are_sent_if_the_agent_is_found_alive(ad_env, app_state, monkeypatch):
-    """Stopped by mistake: its session is still there when Xylocopa starts again."""
+    """Stopped by mistake: its session is still there when Tidier starts again."""
     from tests.background import until
     monkeypatch.setattr("agent_dispatcher.CONFIRM_SECONDS", 0.05)
     agent_id = _with_waiting_messages(ad_env, status=AgentStatus.STOPPED, tmux_pane=None)
-    ad_env["panes"]["%42"]["session_name"] = f"xy-{agent_id[:8]}"
+    ad_env["panes"]["%42"]["session_name"] = f"td-{agent_id[:8]}"
     with ad_env["Session"]() as db:
         db.get(Agent, agent_id).session_id = "11111111-1111-4111-8111-111111111111"
         db.commit()

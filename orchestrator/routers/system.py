@@ -112,7 +112,7 @@ async def cert_info():
 async def cert_regenerate(request: Request):
     """Re-sign the leaf cert with mkcert for explicit IPs/DNS.
 
-    Body: {"ips": ["1.2.3.4", ...], "dns": ["xylocopa", "localhost"]}
+    Body: {"ips": ["1.2.3.4", ...], "dns": ["tidier", "localhost"]}
     Both fields REQUIRED. No auto-detect fallback — host-self-detection
     can't see tailnet-shared IPs (a node-shared machine appears at
     different IPs across tailnets), so a silent fallback would lock those
@@ -306,9 +306,9 @@ async def download_webclip(request: Request):
       <key>IsRemovable</key>
       <true/>
       <key>Label</key>
-      <string>Xylocopa</string>
+      <string>Tidier</string>
       <key>PayloadDisplayName</key>
-      <string>Xylocopa Web Clip</string>
+      <string>Tidier Web Clip</string>
       <key>PayloadIdentifier</key>
       <string>com.{brand.NOW.slug}.webclip.{payload_uuid}</string>
       <key>PayloadType</key>
@@ -322,7 +322,7 @@ async def download_webclip(request: Request):
     </dict>
   </array>
   <key>PayloadDisplayName</key>
-  <string>Xylocopa</string>
+  <string>Tidier</string>
   <key>PayloadIdentifier</key>
   <string>com.{brand.NOW.slug}.profile.{profile_uuid}</string>
   <key>PayloadRemovalDisallowed</key>
@@ -334,14 +334,14 @@ async def download_webclip(request: Request):
   <key>PayloadVersion</key>
   <integer>1</integer>
   <key>PayloadDescription</key>
-  <string>Adds Xylocopa to your Home Screen with the correct app icon.</string>
+  <string>Adds Tidier to your Home Screen with the correct app icon.</string>
 </dict>
 </plist>"""
 
     return Response(
         content=plist,
         media_type="application/x-apple-aspen-config",
-        headers={"Content-Disposition": "attachment; filename=Xylocopa.mobileconfig"},
+        headers={"Content-Disposition": "attachment; filename=Tidier.mobileconfig"},
     )
 
 
@@ -390,7 +390,7 @@ async def get_telemetry_status():
 
 @router.post("/api/telemetry")
 async def set_telemetry_status(request: Request):
-    """Toggle telemetry via ~/.xylocopa/config.yaml. Body: {"enabled": bool}."""
+    """Toggle telemetry via ~/.tidier/config.yaml. Body: {"enabled": bool}."""
     import telemetry
     body = await request.json()
     enabled = body.get("enabled") if isinstance(body, dict) else None
@@ -444,7 +444,7 @@ async def test_notify(request: Request):
         in_use = in_use_param.lower() == "true"
 
     from notify import notify
-    decision = notify(channel, agent_id, "Xylocopa Test",
+    decision = notify(channel, agent_id, "Tidier Test",
            f"Test via {channel} (muted={muted}, in_use={in_use})",
            "/agents", muted=muted, in_use=in_use)
 
@@ -614,7 +614,7 @@ def system_stats():
     # GPU
     stats["gpus"] = _platform.get_gpu_stats()
 
-    # Xylocopa own process usage (uvicorn + vite)
+    # Tidier own process usage (uvicorn + vite)
     try:
         import psutil
         proc = psutil.Process(os.getpid())
@@ -630,18 +630,18 @@ def system_stats():
         now = time.time()
         then, cpu_then = _cpu_seen or (proc.create_time(), 0)
         _cpu_seen = (now, cpu)
-        stats["xylocopa"] = {
+        stats["tidier"] = {
             "mem_mb": round(rss / (1024 * 1024), 1),
             "cpu_pct": round(max(0, cpu - cpu_then) / max(now - then, 0.001) * 100, 1),
         }
     except ImportError:
         # Fallback: use platform layer for process memory
         mem_mb = _platform.get_process_memory_mb(os.getpid())
-        stats["xylocopa"] = {"mem_mb": round(mem_mb, 1), "cpu_pct": 0} if mem_mb else None
+        stats["tidier"] = {"mem_mb": round(mem_mb, 1), "cpu_pct": 0} if mem_mb else None
 
-    # xylo-managed chats — RSS of every active xylo agent's claude CLI
+    # Tidier-managed chats — RSS of every active Tidier agent's claude CLI
     # plus its descendants (MCP server, bash, etc.). These live under
-    # the detached tmux server (NOT orchestrator), so the "Xylocopa"
+    # the detached tmux server (NOT orchestrator), so the "Tidier"
     # widget can't see them via proc.children().
     #
     # Precise lookup (no process_iter scan): DB → active agents → each
@@ -650,7 +650,7 @@ def system_stats():
     try:
         import psutil
         from models import Agent, AgentStatus
-        # 1) active xylo agents with a tmux pane
+        # 1) active Tidier agents with a tmux pane
         _db = SessionLocal()
         try:
             agents_with_panes = [
@@ -1060,7 +1060,7 @@ async def download_backup(name: str):
 
 @router.post("/api/system/restart")
 async def system_restart():
-    """Restart the Xylocopa server.
+    """Restart the Tidier server.
 
     Pre-checks that the code can import successfully (catches syntax
     errors, reserved names, missing deps) before killing the current
@@ -1211,7 +1211,7 @@ def token_usage():
         if exc.code == 429 and _token_usage_cache["data"] is not None:
             return _token_usage_cache["data"]
         # Remap upstream auth errors (401/403) to 502 so the frontend doesn't
-        # conflate an expired Anthropic OAuth token with the user's Xylocopa
+        # conflate an expired Anthropic OAuth token with the user's Tidier
         # session expiring — otherwise a 401 here triggers handle401 → logout.
         status = 502 if exc.code in (401, 403) else exc.code
         raise HTTPException(status_code=status, detail=f"Anthropic API error: {body}")

@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Xylocopa MCP Server — gives Claude Code agents access to orchestrator data.
+"""Tidier MCP Server — gives Claude Code agents access to orchestrator data.
 
 Read tools: projects, tasks, agents and their conversations, Dropbox status.
 Write tools: create and queue tasks, register projects, wake-up URLs, web-app cards.
@@ -33,8 +33,8 @@ from utils import truncate  # noqa: E402
 # ---------------------------------------------------------------------------
 # Configuration — all from env vars, no config.py import
 # ---------------------------------------------------------------------------
-XYLOCOPA_ROOT = os.environ.get("XYLOCOPA_ROOT", os.path.dirname(_SCRIPT_DIR))
-DB_PATH = os.path.join(XYLOCOPA_ROOT, "data", "orchestrator.db")
+TIDIER_ROOT = os.environ.get("TIDIER_ROOT", os.path.dirname(_SCRIPT_DIR))
+DB_PATH = os.path.join(TIDIER_ROOT, "data", "orchestrator.db")
 CLAUDE_HOME = os.path.expanduser(os.environ.get("CLAUDE_HOME", "~/.claude"))
 
 # Max chars of one message/turn in MCP read outputs before truncation
@@ -44,7 +44,7 @@ TURN_CONTENT_MAX_CHARS = 3000
 STARTS_SOON = "The orchestrator will spawn an agent within a few seconds."
 
 logging.basicConfig(level=logging.WARNING)
-logger = logging.getLogger("xylocopa.mcp")
+logger = logging.getLogger("tidier.mcp")
 
 
 # ---------------------------------------------------------------------------
@@ -63,7 +63,7 @@ def _encode_project_path(path: str) -> str:
 def _session_source_dir(project_path: str) -> str:
     """Locate Claude Code's session directory for a project path.
 
-    Realpath-normalize first so symlinked projects (e.g. xylocopa
+    Realpath-normalize first so symlinked projects (e.g. Tidier
     self-hosting) match the dir Claude CLI actually writes to.
     """
     project_path = os.path.realpath(project_path)
@@ -102,7 +102,7 @@ def _get_db() -> sqlite3.Connection | None:
 
 
 def _available_projects(names) -> str:
-    """The projects an agent can name: not the hidden ones of Xylocopa itself."""
+    """The projects an agent can name: not the hidden ones of Tidier itself."""
     return f"Available: {', '.join(sorted(n for n in names if not n.startswith('.')))}"
 
 
@@ -120,11 +120,11 @@ server = FastMCP(
     # when Claude looks for one. Claude Code cuts both after 4,096 characters
     # without a word (tests/test_mcp_texts.py).
     instructions=(
-        "Xylocopa runs Claude Code agents on this machine and shows each as a "
+        "Tidier runs Claude Code agents on this machine and shows each as a "
         "chat in a web app that the user often opens on a phone. If "
-        "$XY_AGENT_ID is set, you are one of them, and it is your id. These "
-        "tools read what Xylocopa knows and add to it. Look for one when the "
-        "user speaks of tasks or the inbox, of Xylocopa's projects, or of what "
+        "$TIDIER_AGENT_ID is set, you are one of them, and it is your id. These "
+        "tools read what Tidier knows and add to it. Look for one when the "
+        "user speaks of tasks or the inbox, of Tidier's projects, or of what "
         "another agent said or did; when something outside should wake this "
         "chat later (probe); when a page, viewer or dashboard should open from "
         "the chat (webapp); or for the state of the Dropbox backup.\n\n"
@@ -133,7 +133,7 @@ server = FastMCP(
         "By design, none of them deletes, archives, stops or restarts anything. "
         "If a project or task should be deleted, an agent archived or stopped, "
         "the server restarted or a backup removed, ask the user, who can do it "
-        "in the web app. Don't work around this, for example through Xylocopa's "
+        "in the web app. Don't work around this, for example through Tidier's "
         "database, API or processes.\n\n"
 
         "## Tasks and projects\n"
@@ -222,7 +222,7 @@ def _get_write_session():
 
 @server.tool()
 def session_list(project: str = "") -> str:
-    """List recent Xylocopa agent sessions.
+    """List recent Tidier agent sessions.
 
     Shows agent name, project, status, session ID, and last message preview.
     Use this to discover session IDs that can be passed to session_read().
@@ -232,7 +232,7 @@ def session_list(project: str = "") -> str:
     """
     db = _get_db()
     if db is None:
-        return "Xylocopa database not found. Is the orchestrator running?"
+        return "Tidier database not found. Is the orchestrator running?"
 
     try:
         query = (
@@ -240,7 +240,7 @@ def session_list(project: str = "") -> str:
             "       last_message_preview, last_message_at "
             "FROM agents WHERE session_id IS NOT NULL "
             # Hide meta-agent sessions hosted on synthetic projects
-            # (e.g. AI triage on `.xylo-internal`).
+            # (e.g. AI triage on `.tidier-internal`).
             "AND project NOT LIKE '.%' "
         )
         params: tuple = ()
@@ -271,7 +271,7 @@ def session_list(project: str = "") -> str:
 
 @server.tool()
 def session_read(session_id: str, max_turns: int = 50) -> str:
-    """Read a previous Xylocopa conversation by session ID or agent ID.
+    """Read a previous Tidier conversation by session ID or agent ID.
 
     Returns formatted conversation turns (user prompts, agent responses,
     system events). Reads the curated display file (small, already stripped
@@ -284,7 +284,7 @@ def session_read(session_id: str, max_turns: int = 50) -> str:
     """
     db = _get_db()
     if db is None:
-        return "Xylocopa database not found. Is the orchestrator running?"
+        return "Tidier database not found. Is the orchestrator running?"
 
     try:
         row = _lookup_agent(db, session_id)
@@ -302,7 +302,7 @@ def session_read(session_id: str, max_turns: int = 50) -> str:
     project_path = row["path"]
 
     # Try display file first — curated, ~6-12% of raw JSONL size
-    display_path = os.path.join(XYLOCOPA_ROOT, "data", "display", f"{agent_id}.jsonl")
+    display_path = os.path.join(TIDIER_ROOT, "data", "display", f"{agent_id}.jsonl")
     if os.path.isfile(display_path):
         return _read_from_display(
             display_path, agent_name, project_name, actual_session_id, max_turns,
@@ -454,7 +454,7 @@ def _read_from_jsonl(
 
 @server.tool()
 def session_tail(session_id: str, max_turns: int = 10) -> str:
-    """Read just the latest few turns of a xylocopa session.
+    """Read just the latest few turns of a Tidier session.
 
     Same backend as session_read but optimized for "what just happened" —
     smaller default turn cap. Use session_read when you need fuller history.
@@ -491,7 +491,7 @@ def task_create(
     effort: str = "",
     priority: int = 0,
 ) -> str:
-    """Create a task in the Xylocopa inbox.
+    """Create a task in the Tidier inbox.
 
     It waits there (status INBOX) until the user starts it in the web app, or
     task_dispatch does. The agent that then works on it sees only the title and
@@ -602,7 +602,7 @@ def task_update(
     effort: str = "",
     priority: int | None = None,
 ) -> str:
-    """Update fields on an existing Xylocopa task.
+    """Update fields on an existing Tidier task.
 
     Only fields you pass (non-empty for strings, non-None for priority) are
     updated. Status is intentionally NOT mutable here — use task_dispatch to
@@ -746,7 +746,7 @@ def task_dispatch(task_id: str) -> str:
 
 @server.tool()
 def task_list(project: str = "", status: str = "", limit: int = 30) -> str:
-    """List Xylocopa tasks, optionally filtered by project and status.
+    """List Tidier tasks, optionally filtered by project and status.
 
     Results are ordered by created_at DESC.
 
@@ -758,7 +758,7 @@ def task_list(project: str = "", status: str = "", limit: int = 30) -> str:
     """
     db = _get_db()
     if db is None:
-        return "Xylocopa database not found. Is the orchestrator running?"
+        return "Tidier database not found. Is the orchestrator running?"
 
     if limit < 1:
         limit = 1
@@ -820,7 +820,7 @@ def task_get(task_id: str) -> str:
     """
     db = _get_db()
     if db is None:
-        return "Xylocopa database not found. Is the orchestrator running?"
+        return "Tidier database not found. Is the orchestrator running?"
 
     try:
         row = db.execute(
@@ -880,7 +880,7 @@ def task_counts(project: str = "") -> str:
     """
     db = _get_db()
     if db is None:
-        return "Xylocopa database not found. Is the orchestrator running?"
+        return "Tidier database not found. Is the orchestrator running?"
 
     try:
         if project:
@@ -972,7 +972,7 @@ def _project_row(db: sqlite3.Connection, name: str) -> sqlite3.Row | None:
 
 
 def _registry_path() -> str:
-    return os.path.join(XYLOCOPA_ROOT, "project-configs", "registry.yaml")
+    return os.path.join(TIDIER_ROOT, "project-configs", "registry.yaml")
 
 
 def _registry_append(entry: dict) -> None:
@@ -987,7 +987,7 @@ def _registry_append(entry: dict) -> None:
 
 @server.tool()
 def project_list(include_archived: bool = False) -> str:
-    """List all xylocopa projects.
+    """List all Tidier projects.
 
     Args:
         include_archived: If True, include archived (soft-deleted) projects too.
@@ -995,11 +995,11 @@ def project_list(include_archived: bool = False) -> str:
     """
     db = _get_db()
     if db is None:
-        return "Xylocopa database not found. Is the orchestrator running?"
+        return "Tidier database not found. Is the orchestrator running?"
 
     try:
         # `.` prefix is reserved for synthetic system projects (e.g.
-        # `.xylo-internal` hosts AI triage). Hide them from the MCP-facing
+        # `.tidier-internal` hosts AI triage). Hide them from the MCP-facing
         # list — agents calling project_list shouldn't see internal hosts.
         if include_archived:
             rows = db.execute(
@@ -1043,7 +1043,7 @@ def project_get(name: str) -> str:
     """
     db = _get_db()
     if db is None:
-        return "Xylocopa database not found. Is the orchestrator running?"
+        return "Tidier database not found. Is the orchestrator running?"
 
     try:
         row = _project_row(db, name)
@@ -1098,7 +1098,7 @@ def project_create(
     git_url: str = "",
     description: str = "",
 ) -> str:
-    """Register a new project in xylocopa.
+    """Register a new project in Tidier.
 
     The project's directory is created if it is missing, and set up like
     project_scaffold does: a CLAUDE.md that the user wrote is rewritten there.
@@ -1116,7 +1116,7 @@ def project_create(
     Args:
         name: Project name (required, alphanumeric + . _ -).
         path: Filesystem path. Defaults to {name} in the projects folder,
-            ~/xylocopa-projects unless .env names another one.
+            ~/tidier-projects unless .env names another one.
         git_url: Optional git remote URL (recorded as metadata).
         description: Optional project description.
     """
@@ -1216,20 +1216,20 @@ def project_create(
 
 @server.tool()
 def project_scaffold(name: str) -> str:
-    """Set up a project's CLAUDE.md, PROGRESS.md and .gitignore for Xylocopa.
+    """Set up a project's CLAUDE.md, PROGRESS.md and .gitignore for Tidier.
 
-    Files that Xylocopa made before (with the template header) stay as they
+    Files that Tidier made before (with the template header) stay as they
     are. A CLAUDE.md or PROGRESS.md that somebody wrote is rewritten: the text
     of CLAUDE.md moves under "## Project-Specific Rules", or into README.md if
     it has more than 40 lines. If the project has a CLAUDE.md of its own and
     the user didn't ask for this, ask them first.
 
     Args:
-        name: Project name (must exist in xylocopa).
+        name: Project name (must exist in tidier).
     """
     db = _get_db()
     if db is None:
-        return "Xylocopa database not found. Is the orchestrator running?"
+        return "Tidier database not found. Is the orchestrator running?"
 
     try:
         row = _project_row(db, name)
@@ -1273,11 +1273,11 @@ def project_regenerate_claude_md(name: str) -> str:
     proposes changes, and the user accepts them.
 
     Args:
-        name: Project name (must exist in xylocopa).
+        name: Project name (must exist in tidier).
     """
     db = _get_db()
     if db is None:
-        return "Xylocopa database not found. Is the orchestrator running?"
+        return "Tidier database not found. Is the orchestrator running?"
 
     try:
         row = _project_row(db, name)
@@ -1306,7 +1306,7 @@ def project_regenerate_claude_md(name: str) -> str:
 
 @server.tool()
 def agent_list(project: str = "", status: str = "", limit: int = 30) -> str:
-    """List xylocopa agents, optionally filtered by project and status.
+    """List Tidier agents, optionally filtered by project and status.
 
     Results are ordered by last_message_at DESC (most recently active first).
 
@@ -1318,7 +1318,7 @@ def agent_list(project: str = "", status: str = "", limit: int = 30) -> str:
     """
     db = _get_db()
     if db is None:
-        return "Xylocopa database not found. Is the orchestrator running?"
+        return "Tidier database not found. Is the orchestrator running?"
 
     if limit < 1:
         limit = 1
@@ -1327,7 +1327,7 @@ def agent_list(project: str = "", status: str = "", limit: int = 30) -> str:
 
     try:
         # Hide meta-agents hosted on synthetic projects (e.g. AI triage on
-        # `.xylo-internal`). They aren't user-launched agents and shouldn't
+        # `.tidier-internal`). They aren't user-launched agents and shouldn't
         # appear in the MCP-facing list.
         clauses: list[str] = ["project NOT LIKE '.%'"]
         params: list = []
@@ -1388,7 +1388,7 @@ def agent_get(agent_id: str) -> str:
     """
     db = _get_db()
     if db is None:
-        return "Xylocopa database not found. Is the orchestrator running?"
+        return "Tidier database not found. Is the orchestrator running?"
 
     try:
         row = _lookup_agent(db, agent_id)
@@ -1448,11 +1448,11 @@ _PROBE_MAX_HOURS = 24 * 7  # 1 week
 def _probe_public_base() -> str:
     """Return the URL prefix for the probe trigger endpoint.
 
-    Honors `XYLOCOPA_PUBLIC_URL` if set (e.g. for remote-callable triggers
+    Honors `TIDIER_PUBLIC_URL` if set (e.g. for remote-callable triggers
     behind a reverse proxy); otherwise falls back to the local backend
     PORT. Trailing slash is stripped.
     """
-    pub = os.environ.get("XYLOCOPA_PUBLIC_URL", "").strip().rstrip("/")
+    pub = os.environ.get("TIDIER_PUBLIC_URL", "").strip().rstrip("/")
     if pub:
         return pub
     port = os.environ.get("PORT", str(brand.PORTS["backend"])).strip()
@@ -1474,7 +1474,7 @@ def probe_create(
 
     Args:
         agent_id: The chat to wake: its whole agent id, not a prefix. Your
-            own is in $XY_AGENT_ID.
+            own is in $TIDIER_AGENT_ID.
         message: Text the chat will see when the probe fires (max 4,000
             characters). Say what has happened and what to do then, e.g.
             "The nightly export is through. Check the CSV files."
@@ -1678,14 +1678,14 @@ def probe_update(
 
 @server.tool()
 def system_health() -> str:
-    """Check Xylocopa's database and registry file, and count what is in them.
+    """Check Tidier's database and registry file, and count what is in them.
 
     Verifies that the database file exists and is readable, the registry
     file is parseable, and reports total counts for projects/tasks/agents.
-    It doesn't ask the server, so it says OK also when Xylocopa isn't running.
+    It doesn't ask the server, so it says OK also when Tidier isn't running.
     A task that stays PENDING for more than a minute is a sign of that.
     """
-    parts = ["# Xylocopa health"]
+    parts = ["# Tidier health"]
 
     # DB check
     if not os.path.isfile(DB_PATH):
@@ -1727,7 +1727,7 @@ def system_health() -> str:
         except Exception as e:
             parts.append(f"- registry: PARSE-ERROR ({e})")
 
-    parts.append(f"- xylocopa_root: `{XYLOCOPA_ROOT}`")
+    parts.append(f"- tidier_root: `{TIDIER_ROOT}`")
     return "\n".join(parts)
 
 
@@ -1767,8 +1767,8 @@ def _webapp_resolve_agent(sess, agent_id: str = ""):
     """Resolve the calling agent → (Agent, error_string).
 
     Order: explicit agent_id → $TMUX_PANE pane match (authoritative, same
-    rationale as hook resolution — XY_AGENT_ID leaks via env inheritance
-    into unrelated panes) → $XY_AGENT_ID as fallback.
+    rationale as hook resolution — TIDIER_AGENT_ID leaks via env inheritance
+    into unrelated panes) → $TIDIER_AGENT_ID as fallback.
     """
     from models import Agent
 
@@ -1782,13 +1782,13 @@ def _webapp_resolve_agent(sess, agent_id: str = ""):
         a = sess.query(Agent).filter(Agent.tmux_pane == pane).first()
         if a is not None:
             return a, None
-    env_id = os.environ.get("XY_AGENT_ID", "").strip()
+    env_id = os.environ.get("TIDIER_AGENT_ID", "").strip()
     if env_id:
         a = sess.get(Agent, env_id)
         if a is not None:
             return a, None
     return None, ("Error: could not identify the calling agent "
-                  "(no TMUX_PANE / XY_AGENT_ID match). Pass agent_id explicitly.")
+                  "(no TMUX_PANE / TIDIER_AGENT_ID match). Pass agent_id explicitly.")
 
 
 def _port_proxy_sig(project: str, port: int) -> str:
@@ -2039,7 +2039,7 @@ def _dropbox_sync_dir() -> str:
     """Resolve the Dropbox sync data directory."""
     return os.environ.get(
         "DROPBOX_SYNC_DIR",
-        os.path.join(XYLOCOPA_ROOT, "data", "dropbox"),
+        os.path.join(TIDIER_ROOT, "data", "dropbox"),
     )
 
 
@@ -2194,7 +2194,7 @@ def dropbox_count(project: str) -> str:
 
     db = _get_db()
     if db is None:
-        return "Xylocopa database not found. Is the orchestrator running?"
+        return "Tidier database not found. Is the orchestrator running?"
 
     try:
         row = db.execute(

@@ -305,8 +305,8 @@ def _find_claude_pid_for_session(
         logger.debug("_find_claude_pid_for_session: cwd scan failed: %s", e)
         return None
 
-    # Not the agents of Xylocopa, which can work in the same folder: they always
-    # have XY_AGENT_ID in their environment (set via send-keys before claude
+    # Not the agents of Tidier, which can work in the same folder: they always
+    # have TIDIER_AGENT_ID in their environment (set via send-keys before claude
     # launches), user terminal sessions don't.
     from route_helpers import agent_id_in_environ
     unmanaged = []
@@ -2909,7 +2909,7 @@ class AgentDispatcher:
                     parts.append(summary or "There is no summary of the previous attempt yet.")
             if previous_agent_id:
                 parts.append(
-                    "\nThe conversation of that attempt: xylocopa MCP tool "
+                    "\nThe conversation of that attempt: tidier MCP tool "
                     f'`session_read(session_id="{previous_agent_id}")`. '
                     + ("Look there for details that the summary leaves out."
                        if known else "Read it before you start.")
@@ -3721,7 +3721,7 @@ class AgentDispatcher:
         (e.g. after /clear or context compaction).
 
         Relies solely on the SessionStart hook signal file written by:
-        - Managed agents: hook has XY_AGENT_ID → writes signal directly
+        - Managed agents: hook has TIDIER_AGENT_ID → writes signal directly
         - Detected agents: hook handler checks pane ownership → writes signal
         """
         from route_helpers import find_session_signal
@@ -4549,7 +4549,7 @@ class AgentDispatcher:
                     if agent.created_at < self._started_at:
                         graceful_kill_tmux_agent(None, agent.id)
                         self.error_agent_cleanup(
-                            db, agent, "Xylocopa was restarted while this agent was starting",
+                            db, agent, "Tidier was restarted while this agent was starting",
                             emit=False, cancel_tasks=False,
                         )
                     continue

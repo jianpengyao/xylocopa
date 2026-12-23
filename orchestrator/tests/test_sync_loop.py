@@ -591,7 +591,7 @@ async def test_no_message_is_sent_at_a_rate_limit(loop, monkeypatch):
     monkeypatch.setattr("agent_dispatcher.send_tmux_message", lambda pane, text: sent.append(text) or True)
     monkeypatch.setattr("agent_dispatcher.capture_tmux_pane", lambda pane: "")
     monkeypatch.setattr("agent_dispatcher._build_tmux_claude_map", lambda: {
-        "%5": {"is_orchestrator": False, "session_name": f"xy-{loop.id[:8]}", "cwd": str(loop.path)}})
+        "%5": {"is_orchestrator": False, "session_name": f"td-{loop.id[:8]}", "cwd": str(loop.path)}})
     db = loop.session()
     db.get(Agent, loop.id).tmux_pane = "%5"
     db.commit()

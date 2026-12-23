@@ -10,7 +10,7 @@ import {
   setAuthSession,
   withTimeout,
 } from "../lib/api";
-import beeLogo from "../assets/xylocopa-bee.svg";
+import beeLogo from "../assets/logo.svg";
 import { APP_NAME } from "../lib/brand";
 
 // Same minimum as the server (set-password / change-password).

@@ -31,7 +31,7 @@ def raw_project(db_engine, tmp_path):
                    max_concurrent=2, default_model="claude-opus-4-7"))
     db.commit()
     db.close()
-    uploads = tmp_path / ".xylocopa" / "uploads"
+    uploads = tmp_path / ".tidier" / "uploads"
     uploads.mkdir(parents=True)
     for name, content in {**SANDBOXED, **PLAIN}.items():
         (tmp_path / name).write_bytes(content.encode("latin-1"))

@@ -1,4 +1,4 @@
-"""Xylocopa finds its agents again by their processes: after a restart, and when
+"""Tidier finds its agents again by their processes: after a restart, and when
 Claude was started or ended in the terminal. Real tmux, and a program named "claude"."""
 
 import asyncio
@@ -74,10 +74,10 @@ IDLE, BUSY, STOPPED, ERROR = AgentStatus.IDLE, AgentStatus.EXECUTING, AgentStatu
 
 @pytest.mark.anyio
 @pytest.mark.parametrize("before, session, after", [
-    (IDLE, "xy-aaaa1111", IDLE),
-    (BUSY, "xy-aaaa1111", BUSY),
-    (STOPPED, "xy-aaaa1111", IDLE),  # stopped by mistake
-    (ERROR, "xy-aaaa1111", ERROR),
+    (IDLE, "td-aaaa1111", IDLE),
+    (BUSY, "td-aaaa1111", BUSY),
+    (STOPPED, "td-aaaa1111", IDLE),  # stopped by mistake
+    (ERROR, "td-aaaa1111", ERROR),
 ])
 async def test_a_restart_goes_on_with_agents_that_still_run(
         db_session, dispatcher, claude, add_agent, tmp_path, before, session, after):
@@ -94,7 +94,7 @@ async def test_a_restart_goes_on_with_agents_that_still_run(
 @pytest.mark.parametrize("pane_left", [True, False], ids=["claude ended", "tmux ended"])
 async def test_a_restart_stops_agents_that_have_ended(
         db_session, dispatcher, claude, add_agent, launches, tmp_path, status, pane_left):
-    pane = launches._create("xy-aaaa1111", str(tmp_path), "claude") if pane_left else "%9999"
+    pane = launches._create("td-aaaa1111", str(tmp_path), "claude") if pane_left else "%9999"
     task = Task(id="task1", title="t", project_name="app", status=TaskStatus.EXECUTING)
     db_session.add(task)
     db_session.commit()
@@ -117,7 +117,7 @@ async def test_an_agent_never_gets_the_pane_of_another_one(
         db_session, dispatcher, claude, add_agent, tmp_path, other):
     """A new tmux server counts its panes from %0 again: the number of an agent
     that has ended can now be that of another agent."""
-    pane = claude.pane("xy-bbbb1111", tmp_path / "app")
+    pane = claude.pane("td-bbbb1111", tmp_path / "app")
     ended = add_agent(A, pane=pane)
     runs = add_agent(B, other, pane=pane, spoke=60)
     dispatcher._recover_agents()
@@ -129,8 +129,8 @@ async def test_an_agent_never_gets_the_pane_of_another_one(
 async def test_a_second_claude_in_the_tmux_session_of_an_agent(
         db_session, dispatcher, claude, add_agent, tmp_path):
     """The user split its window. That one can be an agent, too."""
-    pane = claude.pane("xy-aaaa1111", tmp_path / "app")
-    second = claude.pane("second", tmp_path / "app", beside="xy-aaaa1111")
+    pane = claude.pane("td-aaaa1111", tmp_path / "app")
+    second = claude.pane("second", tmp_path / "app", beside="td-aaaa1111")
     first, adopted = add_agent(A, pane=pane), add_agent(B, pane=second)
     dispatcher._recover_agents()
     assert _state(db_session, dispatcher, first) == (IDLE, pane, True)
@@ -147,7 +147,7 @@ async def _tick(d, db):
 @pytest.mark.parametrize("other", [IDLE, BUSY])
 async def test_of_two_agents_with_one_pane_the_right_one_stays(
         db_session, dispatcher, claude, add_agent, tmp_path, other):
-    pane = claude.pane("xy-bbbb1111", tmp_path / "app")
+    pane = claude.pane("td-bbbb1111", tmp_path / "app")
     ended = add_agent(A, pane=pane)
     runs = add_agent(B, other, pane=pane, spoke=60)
     await _tick(dispatcher, db_session)
@@ -177,7 +177,7 @@ def _waiting(agent_id, text, **fields):
 @pytest.mark.parametrize("scheduled", [False, True])
 async def test_a_message_is_not_typed_into_the_claude_of_another_agent(
         db_session, dispatcher, claude, add_agent, tmp_path, scheduled):
-    pane = claude.pane("xy-bbbb1111", tmp_path / "app")
+    pane = claude.pane("td-bbbb1111", tmp_path / "app")
     fields = {"status": "scheduled", "scheduled_at": "2026-12-22T08:00:06+00:00"} if scheduled else {}
     for agent_id in (A, B):
         add_agent(agent_id, pane=pane)
@@ -187,15 +187,15 @@ async def test_a_message_is_not_typed_into_the_claude_of_another_agent(
     else:
         await dispatcher.dispatch_pending_message(A)
         await dispatcher.dispatch_pending_message(B)
-    await until(lambda: claude.typed("xy-bbbb1111"))
-    assert claude.typed("xy-bbbb1111") == [f"for {B}"]
+    await until(lambda: claude.typed("td-bbbb1111"))
+    assert claude.typed("td-bbbb1111") == [f"for {B}"]
 
 
 @pytest.mark.anyio
 @pytest.mark.parametrize("known", [True, False], ids=["resumed", "first start"])
 async def test_an_agent_that_the_user_starts_again_in_its_terminal(
         db_session, dispatcher, claude, add_agent, tmp_path, known):
-    """Its session is new to Xylocopa if it was stopped before Claude had one: then
+    """Its session is new to Tidier if it was stopped before Claude had one: then
     the SessionStart hook has left it in a file."""
     from route_helpers import session_signal_path
     agent = add_agent(A, STOPPED)
@@ -208,9 +208,9 @@ async def test_an_agent_that_the_user_starts_again_in_its_terminal(
     await _tick(dispatcher, db_session)
     assert _state(db_session, dispatcher, agent) == (STOPPED, None, False)
 
-    pane = claude.pane("xy-aaaa1111", tmp_path / "app")
+    pane = claude.pane("td-aaaa1111", tmp_path / "app")
     claude.pane("mine", tmp_path / "app")
-    claude.pane("xy-bbbb1111", tmp_path)  # not in a project
+    claude.pane("td-bbbb1111", tmp_path)  # not in a project
     await _tick(dispatcher, db_session)
     assert _state(db_session, dispatcher, agent) == (IDLE, pane, True)
     assert agent.session_id == f"sid-{A}"
@@ -221,9 +221,9 @@ async def test_an_agent_that_the_user_starts_again_in_its_terminal(
 async def test_the_button_that_looks_for_ended_agents(
         client, db_session, dispatcher, claude, add_agent, launches, tmp_path):
     now = datetime.now(timezone.utc)
-    app, shell = str(tmp_path / "app"), launches._create("xy-shell000", str(tmp_path), "claude")
+    app, shell = str(tmp_path / "app"), launches._create("td-shell000", str(tmp_path), "claude")
     agents = {
-        "runs": add_agent("runs00000000", BUSY, pane=claude.pane("xy-runs0000", app)),
+        "runs": add_agent("runs00000000", BUSY, pane=claude.pane("td-runs0000", app)),
         "claude ended": add_agent("shell0000000", BUSY, pane=shell),
         "pane ended": add_agent("nopane000000", pane="%9999"),
         "another's pane": add_agent("wrong0000000", pane=None),
@@ -239,7 +239,7 @@ async def test_the_button_that_looks_for_ended_agents(
     db_session.expire_all()
     assert {name for name, agent in agents.items() if agent.status != STOPPED} == {"runs", "wrote lately", "starts"}
     assert agents["claude ended"].tmux_pane is None
-    assert "xy-shell000" in launches.sessions()
+    assert "td-shell000" in launches.sessions()
 
 
 @pytest.mark.anyio
@@ -252,6 +252,6 @@ async def test_a_project_inside_another_one(db_session, dispatcher, claude, add_
     agent = add_agent(A, STOPPED, project="inner", worktree="fix")
     old = session_cache.session_source_dir(str(tmp_path / "app"))
     os.renames(os.path.join(old, f"sid-{A}.jsonl"), os.path.join(session_cache.session_source_dir(str(cwd)), f"sid-{A}.jsonl"))
-    pane = claude.pane("xy-aaaa1111", cwd)
+    pane = claude.pane("td-aaaa1111", cwd)
     await _tick(dispatcher, db_session)
     assert _state(db_session, dispatcher, agent) == (IDLE, pane, True)

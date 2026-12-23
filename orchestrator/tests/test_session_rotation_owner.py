@@ -16,7 +16,7 @@ from tests.test_session_rotation import NEW, OLD, _hook, _stop, _switch, _text, 
 @pytest.mark.parametrize("owner", ["another agent", "system"])
 async def test_a_session_of_somebody_else_is_not_taken_over(world, owner):
     """The user picks with /resume what another agent said, or a program that
-    Xylocopa started to write a summary reports its session."""
+    Tidier started to write a summary reports its session."""
     await world.start()
     world.write(NEW, _user("u2", "other work", 10), _text("a2", "Other answer.", 11), _stop("s2", 12))
     if owner == "system":

@@ -14,8 +14,8 @@ import env_file
 import route_helpers
 
 SECRET = {"OPENAI_API_KEY": "s1", "VAPID_PRIVATE_KEY": "s2", "SOME_BOT_TOKEN": "s3",
-          "XY_RSS_LEAK_PROBE_URL": "s4"}
-STALE = {"XY_AGENT_ID": "old", "XY_HOOK_NONCE": "old", "CLAUDE_CODE_SESSION_ID": "old",
+          "TIDIER_RSS_LEAK_PROBE_URL": "s4"}
+STALE = {"TIDIER_AGENT_ID": "old", "TIDIER_HOOK_NONCE": "old", "CLAUDE_CODE_SESSION_ID": "old",
          "CLAUDE_CODE_MESSAGING_TOKEN": "old"}
 KEPT = {"ANTHROPIC_API_KEY": "k1", "AWS_SECRET_ACCESS_KEY": "k2", "CLAUDE_CONFIG_DIR": "k3",
         "CC_MODEL": "k4", "HF_TOKEN": "k5"}

@@ -33,7 +33,7 @@ async def asgi_request(app, method: str, raw_path: str, headers=(), body: bytes 
         "query_string": query.encode("latin-1"),
         "headers": [(k.lower().encode("latin-1"), v.encode("latin-1")) for k, v in headers],
         "client": client,
-        "server": ("127.0.0.1", 8080),
+        "server": ("127.0.0.1", 8440),
     }
     pending = [{"type": "http.request", "body": body, "more_body": False}]
     done = anyio.Event()

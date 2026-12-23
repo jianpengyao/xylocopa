@@ -5,7 +5,7 @@
 socket just detaches that tmux client; the underlying session keeps running.
 
 ``/ws/terminal-shell`` does the same for a plain shell that is not tied to an
-agent: the shared ``xylocopa-shell`` session, started on the first connect.
+agent: the shared ``tidier-shell`` session, started on the first connect.
 
 Protocol:
   client -> server (text/JSON):  {"type": "input",  "data": "<keys>"}
@@ -190,7 +190,7 @@ async def terminal_ws(ws: WebSocket, agent_id: str):
 
 @router.websocket("/ws/terminal-shell")
 async def shell_terminal_ws(ws: WebSocket):
-    """A shell not tied to any agent: the shared ``xylocopa-shell`` session.
+    """A shell not tied to any agent: the shared ``tidier-shell`` session.
 
     It keeps running after the socket closes, like an agent's session.
     """

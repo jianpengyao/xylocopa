@@ -28,8 +28,8 @@ import outside_changes
 from models import (Agent, AgentMode, AgentStatus, Base, Message, MessageRole, MessageStatus,
                     Project, Task, TaskStatus)
 
-PORT = 8092
-HOST = "127.0.0.1:8092"
+PORT = 8441
+HOST = "127.0.0.1:8441"
 ANTHROPIC_IP = "160.79.105.7"
 
 
@@ -140,7 +140,7 @@ def test_missing_or_wrong_token_is_401(token):
         r = _rpc(c, "tools/list")
         assert r.status_code == 401
         assert r.headers["www-authenticate"].startswith("Bearer")
-        assert _rpc(c, "tools/list", token="xyr_wrong").status_code == 401
+        assert _rpc(c, "tools/list", token="tdr_wrong").status_code == 401
         assert _rpc(c, "tools/list", headers={"Authorization": token}).status_code == 401
 
 
@@ -183,7 +183,7 @@ def test_repeated_bad_tokens_throttled(token):
     with _client(allow_cidrs="any") as c:
         hdr = {"X-Forwarded-For": "203.0.113.9"}
         for _ in range(mcp_remote.AUTH_FAIL_LIMIT):
-            assert _rpc(c, "tools/list", token="xyr_guess", headers=hdr).status_code == 401
+            assert _rpc(c, "tools/list", token="tdr_guess", headers=hdr).status_code == 401
         # Locked out for that IP, even with the right token …
         assert _rpc(c, "tools/list", token=token, headers=hdr).status_code == 429
         # … but not for others.
@@ -197,7 +197,7 @@ def test_shared_anthropic_egress_never_throttled(token):
     with _client() as c:
         hdr = {"X-Forwarded-For": ANTHROPIC_IP}
         for _ in range(mcp_remote.AUTH_FAIL_LIMIT + 5):
-            assert _rpc(c, "tools/list", token="xyr_guess", headers=hdr).status_code == 401
+            assert _rpc(c, "tools/list", token="tdr_guess", headers=hdr).status_code == 401
         assert _rpc(c, "tools/list", token=token, headers=hdr).status_code == 200
 
 
@@ -340,7 +340,7 @@ def test_approval_card_is_read_out_but_cannot_be_answered(token, remote_db, back
   old checkpoints (2 items in {tmp_path}, 2 files, 4.0 KB)
     ckpt_1: 1 file, 2.0 KB, last changed just now
     ckpt_2: 1 file, 2.0 KB, last changed just now
-  Only the user can answer this card, with Allow or Deny in the Xylocopa web UI
+  Only the user can answer this card, with Allow or Deny in the Tidier web UI
 """ in waiting
     assert reply.startswith("Only the user can answer this card") and backend == []
 
@@ -371,7 +371,7 @@ def test_question_of_a_supervised_agent(token, remote_db):
         assert "  approval card: Bash: npm install && npm test\n" in _waiting(c, token)
 
 
-# -- is Xylocopa there? ------------------------------------------------------
+# -- is Tidier there? ------------------------------------------------------
 
 @pytest.fixture(params=["up", "down"])
 def backend_state(request, monkeypatch):
@@ -408,12 +408,12 @@ def test_health_and_dispatch_notice_a_missing_backend(token, remote_db, backend_
         assert "`t2inbox000001`" in _call(c, token, "task_list", {"status": "PENDING"})
     queued = "Task t2inbox000001 (later) queued for dispatch."
     if backend_state == "up":
-        assert "# Xylocopa health\n- backend: OK\n- db: OK" in health
+        assert "# Tidier health\n- backend: OK\n- db: OK" in health
         assert first == f"{queued} The orchestrator will spawn an agent within a few seconds."
         assert again == "Task t2inbox000001 is already PENDING; awaiting dispatch."
     else:
-        assert "- backend: DOWN. The Xylocopa backend doesn't answer" in health and "\n- db: OK" in health
-        assert first.startswith(f"{queued} The Xylocopa backend doesn't answer") and "few seconds" not in first
+        assert "- backend: DOWN. The Tidier backend doesn't answer" in health and "\n- db: OK" in health
+        assert first.startswith(f"{queued} The Tidier backend doesn't answer") and "few seconds" not in first
         assert first.endswith("queued tasks start only once it is back.") and "doesn't answer" in again
 
 
@@ -556,7 +556,7 @@ def test_signed_out_bridge_session_stays_out(remote_db, fake_http):
     assert len(_bridge_rows(remote_db)) == 1   # no new session minted
 
 
-def test_signed_out_bridge_session_stays_out_when_xylocopa_forgets_it(remote_db, token, monkeypatch):
+def test_signed_out_bridge_session_stays_out_when_tidier_forgets_it(remote_db, token, monkeypatch):
     """The real session store: 30 days after a sign-out the next login deletes the
     row, and the stored token is unknown instead of signed out."""
     import auth_store
@@ -604,10 +604,10 @@ def test_serves_without_secrets(tmp_path, monkeypatch):
     env = tmp_path / "dot-env"
     env.write_text("OPENAI_API_KEY=s1\nVAPID_PRIVATE_KEY=s2\nANTHROPIC_API_KEY=s3\nAUTH_SESSION_MAX_DAYS=30\n")
     monkeypatch.setattr(env_file, "ENV_PATH", str(env))
-    for name, value in {"OPENAI_API_KEY": "s1", "HF_TOKEN": "s4", "XY_AGENT_ID": "s5", "XY_HOOK_NONCE": "s6",
-                        "CLAUDE_CODE_MESSAGING_TOKEN": "s7", "XY_REMOTE_MCP_TIER": "read"}.items():
+    for name, value in {"OPENAI_API_KEY": "s1", "HF_TOKEN": "s4", "TIDIER_AGENT_ID": "s5", "TIDIER_HOOK_NONCE": "s6",
+                        "CLAUDE_CODE_MESSAGING_TOKEN": "s7", "TIDIER_REMOTE_MCP_TIER": "read"}.items():
         monkeypatch.setenv(name, value)
-    monkeypatch.delenv("XY_REMOTE_MCP_NO_SECRETS", raising=False)
+    monkeypatch.delenv("TIDIER_REMOTE_MCP_NO_SECRETS", raising=False)
     started = []
 
     def execve(path, argv, env):
@@ -622,15 +622,15 @@ def test_serves_without_secrets(tmp_path, monkeypatch):
     assert not {"s1", "s2", "s3", "s4", "s5", "s6", "s7"} & set(env.values())
     # Empty, not missing: python-dotenv doesn't overwrite what is there.
     assert {env[name] for name in ("OPENAI_API_KEY", "VAPID_PRIVATE_KEY", "ANTHROPIC_API_KEY")} == {""}
-    assert env["XY_REMOTE_MCP_TIER"] == "read" and env["PATH"] == os.environ["PATH"]
-    assert "XY_REMOTE_MCP_NO_SECRETS" in env  # so that it isn't started a third time
+    assert env["TIDIER_REMOTE_MCP_TIER"] == "read" and env["PATH"] == os.environ["PATH"]
+    assert "TIDIER_REMOTE_MCP_NO_SECRETS" in env  # so that it isn't started a third time
 
 
 @pytest.mark.parametrize("setting, folder", [
-    (None, "/box/logs"), ("my-logs", "/box/my-logs"), ("/var/log/xylocopa", "/var/log/xylocopa")])
+    (None, "/box/logs"), ("my-logs", "/box/my-logs"), ("/var/log/tidier", "/var/log/tidier")])
 def test_logs_go_where_the_settings_say(setting, folder):
     """The same folder as that of the backend (log_config.py)."""
-    env = {**os.environ, "XYLOCOPA_ROOT": "/box", "LOG_DIR": setting}
+    env = {**os.environ, "TIDIER_ROOT": "/box", "LOG_DIR": setting}
     done = subprocess.run([sys.executable, "-c", "import mcp_remote; print(mcp_remote.LOG_DIR)"],
                           env={k: v for k, v in env.items() if v is not None}, capture_output=True, text=True,
                           timeout=30, check=True, cwd=os.path.dirname(mcp_remote.__file__))
@@ -639,15 +639,15 @@ def test_logs_go_where_the_settings_say(setting, folder):
 
 @pytest.mark.skipif(shutil.which("node") is None, reason="needs node")
 @pytest.mark.parametrize("settings, expect", [
-    ("PORT=8080\n", None),
-    ("XY_REMOTE_MCP_PUBLIC_HOST=\nXY_REMOTE_MCP_TIER=act\n", None),
-    ("PORT=8081\nOPENAI_API_KEY=s1\nXY_REMOTE_MCP_PUBLIC_HOST=box.example.ts.net\nXY_REMOTE_MCP_TIER=act\n", {
-        "PORT": "8081", "XY_REMOTE_MCP_PUBLIC_HOST": "box.example.ts.net", "XY_REMOTE_MCP_TIER": "act",
-        "XY_REMOTE_MCP_PORT": "", "XY_REMOTE_MCP_ALLOW_CIDRS": ""}),
-    ("XY_REMOTE_MCP_PUBLIC_HOST=  # my workstation\n", None),
-    ("XY_REMOTE_MCP_PUBLIC_HOST=box.example.ts.net  # my workstation\nXY_REMOTE_MCP_TIER=read # for now\n", {
-        "PORT": "8080", "XY_REMOTE_MCP_PUBLIC_HOST": "box.example.ts.net", "XY_REMOTE_MCP_TIER": "read",
-        "XY_REMOTE_MCP_PORT": "", "XY_REMOTE_MCP_ALLOW_CIDRS": ""}),
+    ("PORT=8440\n", None),
+    ("TIDIER_REMOTE_MCP_PUBLIC_HOST=\nTIDIER_REMOTE_MCP_TIER=act\n", None),
+    ("PORT=8081\nOPENAI_API_KEY=s1\nTIDIER_REMOTE_MCP_PUBLIC_HOST=box.example.ts.net\nTIDIER_REMOTE_MCP_TIER=act\n", {
+        "PORT": "8081", "TIDIER_REMOTE_MCP_PUBLIC_HOST": "box.example.ts.net", "TIDIER_REMOTE_MCP_TIER": "act",
+        "TIDIER_REMOTE_MCP_PORT": "", "TIDIER_REMOTE_MCP_ALLOW_CIDRS": ""}),
+    ("TIDIER_REMOTE_MCP_PUBLIC_HOST=  # my workstation\n", None),
+    ("TIDIER_REMOTE_MCP_PUBLIC_HOST=box.example.ts.net  # my workstation\nTIDIER_REMOTE_MCP_TIER=read # for now\n", {
+        "PORT": "8440", "TIDIER_REMOTE_MCP_PUBLIC_HOST": "box.example.ts.net", "TIDIER_REMOTE_MCP_TIER": "read",
+        "TIDIER_REMOTE_MCP_PORT": "", "TIDIER_REMOTE_MCP_ALLOW_CIDRS": ""}),
 ])
 def test_runs_only_if_the_settings_have_its_host(tmp_path, settings, expect):
     for name in ("ecosystem.config.cjs", "brand.json"):
@@ -656,5 +656,5 @@ def test_runs_only_if_the_settings_have_its_host(tmp_path, settings, expect):
     done = subprocess.run(["node", "-p", "JSON.stringify(require('./ecosystem.config.cjs').apps)"], cwd=tmp_path,
                           capture_output=True, text=True, timeout=30, check=True)
     apps = {app["name"]: app for app in json.loads(done.stdout)}
-    assert list(apps)[:2] == ["xylocopa-backend", "xylocopa-frontend"]
-    assert apps.get("xylocopa-remote-mcp", {}).get("env") == expect
+    assert list(apps)[:2] == ["tidier-backend", "tidier-frontend"]
+    assert apps.get("tidier-remote-mcp", {}).get("env") == expect

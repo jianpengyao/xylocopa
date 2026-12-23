@@ -20,8 +20,8 @@ def tele(tmp_path, monkeypatch):
     monkeypatch.setattr(_t, "INSTALL_ID_FILE", tmp_path / "install_id")
     monkeypatch.setattr(_t, "CONFIG_FILE", tmp_path / "config.yaml")
 
-    monkeypatch.delenv("XYLOCOPA_TELEMETRY", raising=False)
-    monkeypatch.setenv("XYLOCOPA_TELEMETRY_ENDPOINT", "https://example.invalid/v1/event")
+    monkeypatch.delenv("TIDIER_TELEMETRY", raising=False)
+    monkeypatch.setenv("TIDIER_TELEMETRY_ENDPOINT", "https://example.invalid/v1/event")
 
     class _SyncThread:
         def __init__(self, target=None, daemon=None, name=None):
@@ -74,7 +74,7 @@ def test_install_id_is_stable_across_calls(tele, mock_urlopen):
 # ---- Opt-out paths ----
 
 def test_disabled_by_env_var(tele, mock_urlopen, monkeypatch):
-    monkeypatch.setenv("XYLOCOPA_TELEMETRY", "0")
+    monkeypatch.setenv("TIDIER_TELEMETRY", "0")
     tele.record_heartbeat()
     assert mock_urlopen.call_count == 0
     assert not tele.INSTALL_ID_FILE.exists()
@@ -82,7 +82,7 @@ def test_disabled_by_env_var(tele, mock_urlopen, monkeypatch):
 
 @pytest.mark.parametrize("val", ["false", "False", "off", "no"])
 def test_disabled_by_env_var_various_values(tele, mock_urlopen, monkeypatch, val):
-    monkeypatch.setenv("XYLOCOPA_TELEMETRY", val)
+    monkeypatch.setenv("TIDIER_TELEMETRY", val)
     tele.record_heartbeat()
     assert mock_urlopen.call_count == 0
 
@@ -96,7 +96,7 @@ def test_disabled_by_config_file(tele, mock_urlopen):
 
 
 def test_empty_endpoint_skips_send(tele, mock_urlopen, monkeypatch):
-    monkeypatch.setenv("XYLOCOPA_TELEMETRY_ENDPOINT", "")
+    monkeypatch.setenv("TIDIER_TELEMETRY_ENDPOINT", "")
     tele.record_heartbeat()
     assert mock_urlopen.call_count == 0
     assert tele.INSTALL_ID_FILE.exists()
@@ -117,7 +117,7 @@ def test_network_error_is_swallowed(tele, monkeypatch):
 # ---- Payload shape ----
 
 def test_default_endpoint_used_when_env_unset(tele, mock_urlopen, monkeypatch):
-    monkeypatch.delenv("XYLOCOPA_TELEMETRY_ENDPOINT", raising=False)
+    monkeypatch.delenv("TIDIER_TELEMETRY_ENDPOINT", raising=False)
     tele.record_heartbeat()
     assert mock_urlopen.call_count == 1
     req = mock_urlopen.call_args[0][0]
@@ -148,7 +148,7 @@ def test_content_type_and_user_agent_set(tele, mock_urlopen):
     req = mock_urlopen.call_args[0][0]
     assert req.headers.get("Content-type") == "application/json"
     ua = req.headers.get("User-agent", "")
-    assert ua.startswith("Xylocopa/")
+    assert ua.startswith("Tidier/")
 
 
 def test_payload_contains_no_user_content(tele, mock_urlopen):
@@ -176,7 +176,7 @@ def test_get_status_default(tele):
 
 
 def test_get_status_env_locked(tele, monkeypatch):
-    monkeypatch.setenv("XYLOCOPA_TELEMETRY", "0")
+    monkeypatch.setenv("TIDIER_TELEMETRY", "0")
     s = tele.get_status()
     assert s["enabled"] is False
     assert s["env_locked"] is True

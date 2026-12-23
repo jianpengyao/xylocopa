@@ -266,7 +266,7 @@ def delete_backup(name: str):
 # ── Restore ──
 
 def _check_database(path: str):
-    """Raise ValueError unless this is a whole database of Xylocopa."""
+    """Raise ValueError unless this is a whole database of Tidier."""
     problem = "the tables of projects, agents, messages and tasks are missing"
     with contextlib.closing(sqlite3.connect(path)) as conn:
         try:
@@ -276,7 +276,7 @@ def _check_database(path: str):
         except sqlite3.DatabaseError as e:
             problem = str(e)
     if problem != "ok":
-        raise ValueError(f"The backup has no whole Xylocopa database: {problem}")
+        raise ValueError(f"The backup has no whole Tidier database: {problem}")
 
 
 def _keep_present_state(name: str):

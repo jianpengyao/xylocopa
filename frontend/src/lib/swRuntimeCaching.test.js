@@ -12,7 +12,7 @@ function matches(route, url, request) {
   return false;
 }
 
-const ORIGIN = "https://100.64.0.10:3000";
+const ORIGIN = "https://100.64.0.10:8439";
 const req = (path, mode = "cors", method = "GET") => {
   const url = new URL(path, ORIGIN);
   return { url, request: { url: url.href, mode, method, destination: "" } };
@@ -91,7 +91,7 @@ describe("service worker runtimeCaching routes", () => {
       const key = (path) => keyers[0].cacheKeyWillBeUsed({ request: { url: new URL(path, ORIGIN).href }, mode: "read" });
       expect(await key("/api/thumbs/proj/a.png?token=abc.def&tile=1&_v=1700000000.5"))
         .toBe(`${ORIGIN}/api/thumbs/proj/a.png?tile=1&_v=1700000000.5`);
-      expect(await key("/api/files/proj/v.mp4.thumb.jpg?ticket=xyt_1&token=t")).toBe(`${ORIGIN}/api/files/proj/v.mp4.thumb.jpg`);
+      expect(await key("/api/files/proj/v.mp4.thumb.jpg?ticket=tdt_1&token=t")).toBe(`${ORIGIN}/api/files/proj/v.mp4.thumb.jpg`);
       // Two token generations map to one cache entry.
       expect(await key("/api/thumbs/p/x.png?token=old&_v=2")).toBe(await key("/api/thumbs/p/x.png?_v=2&token=new"));
     }

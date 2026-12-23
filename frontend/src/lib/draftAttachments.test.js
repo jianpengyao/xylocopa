@@ -14,7 +14,7 @@ describe("draft attachment cache", () => {
     setMedia("m.jwt");
     const cached = draftAttachmentForCache({
       id: "a1",
-      uploadedPath: "/h/.xylocopa/uploads/ab_shot.png",
+      uploadedPath: "/h/.tidier/uploads/ab_shot.png",
       originalName: "shot.png",
       size: 12,
       file: { type: "image/png" },
@@ -22,7 +22,7 @@ describe("draft attachment cache", () => {
       uploading: false,
     });
     expect(cached).toEqual({
-      id: "a1", uploadedPath: "/h/.xylocopa/uploads/ab_shot.png", originalName: "shot.png", size: 12, mimeType: "image/png",
+      id: "a1", uploadedPath: "/h/.tidier/uploads/ab_shot.png", originalName: "shot.png", size: 12, mimeType: "image/png",
     });
     expect(JSON.stringify(cached)).not.toContain("token");
   });
@@ -30,7 +30,7 @@ describe("draft attachment cache", () => {
   it("rebuilds an image preview from the path with the current media token", () => {
     setMedia("m.now");
     const att = restoreDraftAttachment(
-      { id: "a1", uploadedPath: "/h/.xylocopa/uploads/ab_shot.png", mimeType: "image/png" },
+      { id: "a1", uploadedPath: "/h/.tidier/uploads/ab_shot.png", mimeType: "image/png" },
       chatUrl,
     );
     expect(att).toMatchObject({ id: "a1", uploading: false, file: null, previewUrl: "/api/uploads/ab_shot.png?token=m.now" });
@@ -40,12 +40,12 @@ describe("draft attachment cache", () => {
     setMedia("m.now");
     const legacy = {
       id: "a1",
-      uploadedPath: "/h/xylocopa-projects/p/.xylocopa/uploads/ab_shot.png",
+      uploadedPath: "/h/tidier-projects/p/.tidier/uploads/ab_shot.png",
       mimeType: "image/png",
-      thumbnailUrl: "/api/files/p/.xylocopa/uploads/ab_shot.png?token=OLD.SESSION.JWT",
+      thumbnailUrl: "/api/files/p/.tidier/uploads/ab_shot.png?token=OLD.SESSION.JWT",
     };
     const att = restoreDraftAttachment(legacy, attachmentUrl);
-    expect(att.previewUrl).toBe("/api/files/p/.xylocopa/uploads/ab_shot.png?token=m.now");
+    expect(att.previewUrl).toBe("/api/files/p/.tidier/uploads/ab_shot.png?token=m.now");
     expect(att).not.toHaveProperty("thumbnailUrl");
     expect(JSON.stringify(att)).not.toContain("OLD.SESSION");
   });
@@ -56,7 +56,7 @@ describe("draft attachment cache", () => {
   });
 
   it("non-images get no preview", () => {
-    const att = restoreDraftAttachment({ id: "a2", uploadedPath: "/h/.xylocopa/uploads/r.pdf", mimeType: "application/pdf" }, chatUrl);
+    const att = restoreDraftAttachment({ id: "a2", uploadedPath: "/h/.tidier/uploads/r.pdf", mimeType: "application/pdf" }, chatUrl);
     expect(att.previewUrl).toBeNull();
   });
 });

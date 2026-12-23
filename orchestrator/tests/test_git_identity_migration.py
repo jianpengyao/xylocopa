@@ -1,4 +1,4 @@
-"""Tests for the legacy AgentHive → Xylocopa git identity migration.
+"""Tests for the legacy AgentHive → Tidier git identity migration.
 
 Pre-rebrand orchestrators wrote ``user.name=AgentHive`` /
 ``user.email=agenthive@localhost`` into each managed repo's ``.git/config``.
@@ -35,8 +35,8 @@ def _default_identity(monkeypatch):
     monkeypatch.delenv("GIT_USER_EMAIL", raising=False)
 
 
-def test_default_identity_is_xylocopa():
-    assert git_identity() == ("Xylocopa", "xylocopa@localhost")
+def test_default_identity_is_tidier():
+    assert git_identity() == ("Tidier", "tidier@localhost")
 
 
 def test_identity_env_override(monkeypatch):
@@ -50,10 +50,10 @@ def test_migrates_legacy_agenthive_identity(tmp_path):
     gm = GitManager()
 
     assert gm.migrate_legacy_identity(str(repo)) is True
-    assert _git(repo, "config", "--local", "user.name") == "Xylocopa"
-    assert _git(repo, "config", "--local", "user.email") == "xylocopa@localhost"
+    assert _git(repo, "config", "--local", "user.name") == "Tidier"
+    assert _git(repo, "config", "--local", "user.email") == "tidier@localhost"
     # The effective author for a future commit is the new identity.
-    assert _git(repo, "var", "GIT_AUTHOR_IDENT").startswith("Xylocopa <xylocopa@localhost>")
+    assert _git(repo, "var", "GIT_AUTHOR_IDENT").startswith("Tidier <tidier@localhost>")
 
     # Idempotent: second run is a no-op.
     assert gm.migrate_legacy_identity(str(repo)) is False
@@ -62,7 +62,7 @@ def test_migrates_legacy_agenthive_identity(tmp_path):
 def test_migrates_name_only_when_email_custom(tmp_path):
     repo = _repo(tmp_path, "mixed", user_name="AgentHive", user_email="me@example.com")
     assert GitManager().migrate_legacy_identity(str(repo)) is True
-    assert _git(repo, "config", "--local", "user.name") == "Xylocopa"
+    assert _git(repo, "config", "--local", "user.name") == "Tidier"
     assert _git(repo, "config", "--local", "user.email") == "me@example.com"
 
 
@@ -107,14 +107,14 @@ def test_linked_worktree_inherits_migrated_identity(tmp_path):
     assert _git(wt, "var", "GIT_AUTHOR_IDENT").startswith("AgentHive <agenthive@localhost>")
 
     assert GitManager().migrate_legacy_identity(str(repo)) is True
-    assert _git(wt, "var", "GIT_AUTHOR_IDENT").startswith("Xylocopa <xylocopa@localhost>")
+    assert _git(wt, "var", "GIT_AUTHOR_IDENT").startswith("Tidier <tidier@localhost>")
 
 
 def test_set_identity_used_by_merge(tmp_path):
     repo = _repo(tmp_path, "merge", user_name="AgentHive", user_email="agenthive@localhost")
     GitManager().set_identity(str(repo))
-    assert _git(repo, "config", "--local", "user.name") == "Xylocopa"
-    assert _git(repo, "config", "--local", "user.email") == "xylocopa@localhost"
+    assert _git(repo, "config", "--local", "user.name") == "Tidier"
+    assert _git(repo, "config", "--local", "user.email") == "tidier@localhost"
 
 
 def test_startup_migration_walks_db_projects(tmp_path, db_engine, db_session, monkeypatch):
@@ -133,8 +133,8 @@ def test_startup_migration_walks_db_projects(tmp_path, db_engine, db_session, mo
 
     monkeypatch.setattr(main_mod, "SessionLocal", sessionmaker(bind=db_engine))
     assert main_mod._migrate_legacy_git_identity(GitManager()) == 2
-    assert _git(legacy, "config", "--local", "user.name") == "Xylocopa"
-    assert _git(archived, "config", "--local", "user.name") == "Xylocopa"
+    assert _git(legacy, "config", "--local", "user.name") == "Tidier"
+    assert _git(archived, "config", "--local", "user.name") == "Tidier"
     assert _git(custom, "config", "--local", "user.name") == "me"
     # second run: nothing left to do
     assert main_mod._migrate_legacy_git_identity(GitManager()) == 0

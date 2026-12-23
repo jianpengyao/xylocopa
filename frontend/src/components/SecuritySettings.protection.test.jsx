@@ -43,7 +43,7 @@ const SETTINGS = (over = {}) => ({
 const OFF = (over = {}) => SETTINGS({ auth_disabled: true, env_file_disable_auth: true, ...over });
 const SESSIONS = () => ({ sessions: [], current_id: null, auth_disabled: true });
 const TURNED_ON = (over = {}) => ({
-  token: "xys_fresh", session_id: "s9", expires_at: 1e10, idle_timeout_minutes: 30,
+  token: "tds_fresh", session_id: "s9", expires_at: 1e10, idle_timeout_minutes: 30,
   expires_minutes: 30, media_token: "m.fresh", media_expires_at: 1e10, settings: SETTINGS(),
   protection: SETTINGS(), ...over,
 });
@@ -157,7 +157,7 @@ describe("Password protection card: off", () => {
   });
 
   it("wrong password (403): inline detail, still off, nobody signed out", async () => {
-    localStorage.setItem("cc-auth-token", "xys_old");
+    localStorage.setItem("cc-auth-token", "tds_old");
     api.setAuthProtection.mockRejectedValue(httpError(403, "Password is wrong"));
     renderCard({ authDisabled: true });
     await openForm();
@@ -168,7 +168,7 @@ describe("Password protection card: off", () => {
     expect(within(card()).getByLabelText("Password")).toHaveValue("nope-nope"); // form stays open
     expect(refresh).not.toHaveBeenCalled();
     expect(mockNavigate).not.toHaveBeenCalled();
-    expect(localStorage.getItem("cc-auth-token")).toBe("xys_old");
+    expect(localStorage.getItem("cc-auth-token")).toBe("tds_old");
   });
 
   it.each([
@@ -194,7 +194,7 @@ describe("Password protection card: on", () => {
   });
 
   it("shows on; Turn off sends the password and switches the app to auth-off in place", async () => {
-    localStorage.setItem("cc-auth-token", "xys_me");
+    localStorage.setItem("cc-auth-token", "tds_me");
     api.setAuthProtection.mockResolvedValue({ settings: OFF() });
     renderCard({ authDisabled: false });
     expect(within(card()).getByText(/Password protection is on \(DISABLE_AUTH=0\)/)).toBeInTheDocument();
@@ -209,11 +209,11 @@ describe("Password protection card: on", () => {
     expect(await screen.findByText("Password protection is off")).toBeInTheDocument();
     expect(refresh).toHaveBeenCalledTimes(1);
     expect(mockNavigate).not.toHaveBeenCalled();
-    expect(localStorage.getItem("cc-auth-token")).toBe("xys_me"); // sessions are kept
+    expect(localStorage.getItem("cc-auth-token")).toBe("tds_me"); // sessions are kept
   });
 
   it("Turn off with a wrong password: 403 inline, still on, still signed in", async () => {
-    localStorage.setItem("cc-auth-token", "xys_me");
+    localStorage.setItem("cc-auth-token", "tds_me");
     api.setAuthProtection.mockRejectedValue(httpError(403, "Password is wrong"));
     renderCard({ authDisabled: false });
     await openForm();
@@ -222,7 +222,7 @@ describe("Password protection card: on", () => {
     expect(await within(card()).findByRole("alert")).toHaveTextContent("Password is wrong");
     expect(theSwitch()).toHaveAttribute("aria-checked", "true");
     expect(screen.getByRole("button", { name: "Sign out" })).toBeInTheDocument();
-    expect(localStorage.getItem("cc-auth-token")).toBe("xys_me");
+    expect(localStorage.getItem("cc-auth-token")).toBe("tds_me");
     expect(mockNavigate).not.toHaveBeenCalled();
   });
 

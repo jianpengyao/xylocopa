@@ -77,7 +77,7 @@ class TestDefaultRules:
 
 
 class TestSyncignoreFile:
-    """Test reading .xylocopa-syncignore from project path."""
+    """Test reading .tidier-syncignore from project path."""
 
     def test_reads_syncignore(self, tmp_path):
         (tmp_path / SYNCIGNORE_FILENAME).write_text("*.log\n# comment\ntmp/\n")

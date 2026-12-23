@@ -1,12 +1,12 @@
 """Per-agent session history — file-backed.
 
-Each xylo agent owns multiple CC sessions over its lifetime (rotated
+Each Tidier agent owns multiple CC sessions over its lifetime (rotated
 on /compact, /clear, manual restart). Anthropic's `usage` block is
-per-turn within one CLI session; to compute xylo lifetime spend we
+per-turn within one CLI session; to compute Tidier lifetime spend we
 must persist a summary of each completed session before it gets GC'd.
 
 Storage layout:
-  ~/.xylocopa/agent-sessions/<agent_id>.jsonl
+  ~/.tidier/agent-sessions/<agent_id>.jsonl
     {"session_id": "...", "project_path": "...", "worktree": "...",
      "started_at": "...", "ended_at": "...", "end_reason": "compact|clear|stopped",
      "model": "claude-opus-4-7", "usage": {input, output, cache_create, cache_read},
@@ -35,10 +35,10 @@ from growing_file import GrowingFile
 logger = logging.getLogger(__name__)
 
 
-XYLOCOPA_DATA_DIR = os.path.expanduser(
-    os.environ.get("XYLOCOPA_DATA_DIR", f"~/{brand.NOW.folder}")
+TIDIER_DATA_DIR = os.path.expanduser(
+    os.environ.get("TIDIER_DATA_DIR", f"~/{brand.NOW.folder}")
 )
-HISTORY_DIR = os.path.join(XYLOCOPA_DATA_DIR, "agent-sessions")
+HISTORY_DIR = os.path.join(TIDIER_DATA_DIR, "agent-sessions")
 
 
 def _history_file(agent_id: str) -> str:

@@ -109,7 +109,7 @@ async def test_an_interrupt_ends_the_turn_and_closes_the_question(claude):  # no
     ('"Question 1?"="Something else", "Question 2?"="Blue"', {"1": 1}),
     (DISMISSED, None),
 ])
-async def test_an_answer_that_was_given_while_xylocopa_was_off(claude, answer, chosen):  # noqa: F811
+async def test_an_answer_that_was_given_while_tidier_was_off(claude, answer, chosen):  # noqa: F811
     """The question and its answer are both in the transcript when it is read. The
     card has no text. It came after everything that Claude said later."""
     assert await shows(claude, calls("t2", "AskUserQuestion", questions=QUESTIONS), result("r2", "t2", answer)

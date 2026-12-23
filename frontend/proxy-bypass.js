@@ -4,7 +4,7 @@ import path from 'node:path'
 // (unit-tested in src/lib/proxyBypass.test.js).
 //
 // /api/hooks/* is the agent hook channel. Claude Code's HTTP hooks and
-// hooks/session-start.sh call http://localhost:PORT directly over loopback,
+// hooks/tidier-session-start.sh call http://localhost:PORT directly over loopback,
 // never through this HTTPS proxy, so the proxy refuses the prefix: returning
 // false makes Vite answer 404 (HTTP) or end the socket with a 404 (WebSocket
 // upgrade) without contacting the backend.

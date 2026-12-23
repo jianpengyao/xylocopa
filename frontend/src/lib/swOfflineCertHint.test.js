@@ -12,7 +12,7 @@ import { fillBrand } from "./brand";
 // Same harness as swOfflinePage.test.js: read the page out of the worker,
 // mount its markup into jsdom and run its inline script with fakes.
 const WORKER = fillBrand(fs.readFileSync(path.resolve(process.cwd(), "public/sw-navigation.js"), "utf8"));
-const DIAG = "xy-offline-diag";
+const DIAG = "td-offline-diag";
 const IPHONE_UA = "Mozilla/5.0 (iPhone; CPU iPhone OS 27_0_1 like Mac OS X) AppleWebKit/605.1.15 (KHTML, like Gecko) Version/27.0.1 Mobile/15E148 Safari/604.1";
 const DESKTOP_MODE_UA = "Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) AppleWebKit/605.1.15 (KHTML, like Gecko) Version/27.0.1 Safari/605.1.15";
 const IOS_PATH = "Settings → General → About → Certificate Trust Settings → turn on full trust for “mkcert”";
@@ -30,7 +30,7 @@ async function readOfflineHtml() {
   );
   let responded = null;
   listeners.fetch({
-    request: { url: "https://127.0.0.1:3000/agents", mode: "navigate", method: "GET", destination: "document" },
+    request: { url: "https://127.0.0.1:8439/agents", mode: "navigate", method: "GET", destination: "document" },
     respondWith: (p) => { responded = Promise.resolve(p); },
   });
   return (await responded).text();
@@ -216,7 +216,7 @@ describe("offline page certificate hint", () => {
     expect(page.hint.textContent).toContain("does not trust the server’s certificate");
   });
 
-  it("counts fast failures in xy-offline-diag", async () => {
+  it("counts fast failures in td-offline-diag", async () => {
     const page = mount({ userAgent: IPHONE_UA, maxTouchPoints: 5 });
     await failNext(page);
     await failNext(page, { after: 2500 });

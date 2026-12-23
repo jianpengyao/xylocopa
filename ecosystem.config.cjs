@@ -1,4 +1,4 @@
-// Xylocopa — pm2 process configuration
+// Tidier — pm2 process configuration
 // Usage:  pm2 start ecosystem.config.cjs
 //         pm2 stop   ecosystem.config.cjs
 //         pm2 logs
@@ -97,10 +97,10 @@ module.exports = {
 // A setting that isn't in .env is passed on as an empty value: on a restart from
 // the web UI the backend's own environment, with the former value, comes first.
 const remoteMcp = Object.fromEntries(['PUBLIC_HOST', 'TIER', 'PORT', 'ALLOW_CIDRS'].map(name => {
-  const key = `XY_REMOTE_MCP_${name}`;
+  const key = `TIDIER_REMOTE_MCP_${name}`;
   return [key, (dotenv[key] || '').replace(/(^|\s)\s*#.*$/, '').trim()];  // without a comment behind the value
 }));
-if (remoteMcp.XY_REMOTE_MCP_PUBLIC_HOST) {
+if (remoteMcp.TIDIER_REMOTE_MCP_PUBLIC_HOST) {
   module.exports.apps.push({
     name: `${brand.slug}-remote-mcp`,
     cwd: path.join(ROOT, 'orchestrator'),

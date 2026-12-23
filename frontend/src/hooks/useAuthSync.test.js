@@ -35,13 +35,13 @@ describe("useAuthSync (cross-tab)", () => {
 
   it("token set in another tab while on /login → /", () => {
     mountAt("/login");
-    otherTab("cc-auth-token", "xys_new");
+    otherTab("cc-auth-token", "tds_new");
     expect(mockNavigate).toHaveBeenCalledWith("/", { replace: true });
   });
 
   it("token replaced while signed in here: nothing to do", () => {
     mountAt("/agents");
-    otherTab("cc-auth-token", "xys_new");
+    otherTab("cc-auth-token", "tds_new");
     expect(mockNavigate).not.toHaveBeenCalled();
   });
 

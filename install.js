@@ -1,9 +1,9 @@
 #!/usr/bin/env node
 /**
- * Xylocopa — cross-platform interactive installer (Linux + macOS)
+ * Tidier — cross-platform interactive installer (Linux + macOS)
  *
  * Usage:
- *   npx create-xylocopa           ← one-liner (clones repo + full setup)
+ *   npx create-tidier           ← one-liner (clones repo + full setup)
  *   node install.js               ← run inside an existing clone
  *   curl … | bash → setup.sh      ← bash bootstrap → this script
  */
@@ -122,7 +122,7 @@ async function setWebPassword(port, fport) {
 
   const openWarning = () => {
     warn('No web UI password yet. Until one is set, anyone who can reach this machine');
-    warn(`can use Xylocopa — open https://localhost:${fport} now and set it there.`);
+    warn(`can use Tidier — open https://localhost:${fport} now and set it there.`);
   };
   if (!process.stdin.isTTY) {
     openWarning();
@@ -224,7 +224,7 @@ function failWithInstallHint(missingCmds) {
 async function main() {
   console.log(`
   ${B}==========================================${R}
-  ${B}      Xylocopa Interactive Installer${R}
+  ${B}      Tidier Interactive Installer${R}
   ${B}==========================================${R}
   Platform: ${PLATFORM === 'darwin' ? 'macOS' : 'Linux'}
   Node:     ${process.version}
@@ -246,13 +246,13 @@ async function main() {
     ROOT = path.resolve(installDir);
 
     if (fs.existsSync(path.join(ROOT, 'orchestrator', 'main.py'))) {
-      info(`Xylocopa already cloned at ${ROOT}`);
+      info(`Tidier already cloned at ${ROOT}`);
     } else {
       if (!which('git')) {
         warn('git is required to clone the repository but was not found');
         failWithInstallHint(['git']);
       }
-      info(`Cloning Xylocopa to ${ROOT}...`);
+      info(`Cloning Tidier to ${ROOT}...`);
       run(`git clone https://github.com/${brand.repo}.git "${ROOT}"`);
       info('Repository cloned');
     }
@@ -467,7 +467,7 @@ async function main() {
     info('Claude credentials found');
   } else {
     warn('No Claude credentials detected');
-    console.log(`  ${DIM}Xylocopa needs an authenticated Claude CLI to run agents.${R}`);
+    console.log(`  ${DIM}Tidier needs an authenticated Claude CLI to run agents.${R}`);
     if (which('claude')) {
       if (await confirm('Run "claude" now to authenticate?')) {
         console.log(`\n  ${DIM}This will open a browser window for OAuth login.${R}`);
@@ -475,7 +475,7 @@ async function main() {
         run('claude --version', { allowFail: true });  // triggers auth flow
         info('Check complete');
       } else {
-        warn('Skipped — run "claude" manually before starting Xylocopa');
+        warn('Skipped — run "claude" manually before starting Tidier');
       }
     } else {
       warn('Install Claude CLI first, then run "claude" to authenticate');
@@ -506,7 +506,7 @@ async function main() {
   `);
 
   step(9, 'Launch');
-  const startNow = await confirm('Start Xylocopa now?');
+  const startNow = await confirm('Start Tidier now?');
   if (startNow) {
     process.chdir(ROOT);
     run(`bash "${path.join(ROOT, 'run.sh')}" start`);

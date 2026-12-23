@@ -60,7 +60,7 @@ function isAppCss(root) {
 
 export default function scalablePx() {
   return {
-    postcssPlugin: 'xy-scalable-px',
+    postcssPlugin: 'td-scalable-px',
     Once(root) {
       if (!isAppCss(root)) return
       root.walkDecls((decl) => {

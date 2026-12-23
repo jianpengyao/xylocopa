@@ -30,7 +30,7 @@ export function prefetchHeavyChunks() {
     // a parallel import() would cache the chunk in HTTP but lazy() still
     // creates a fresh Promise on first render and suspends for one frame.
     // Window-bridge avoids a circular import between App.jsx and this file.
-    const reg = (typeof window !== "undefined" && window.__xylocopa_preloaders) || null;
+    const reg = (typeof window !== "undefined" && window.__tidier_preloaders) || null;
     if (!reg) return;
     Object.values(reg).forEach((preload) => {
       try { preload()?.catch?.(() => {}); } catch { /* ignore */ }

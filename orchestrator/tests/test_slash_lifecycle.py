@@ -1,7 +1,7 @@
 """Tests for slash command lifecycle polarity + COMMANDS shape.
 
 These tests guard the two structural decisions made when collapsing
-xylocopa's slash-command catalog:
+tidier's slash-command catalog:
 
   (1) COMMANDS lists *only* lifecycle exceptions (commands whose
       completed_by ≠ Stop, or whose delivered_by ≠ USP).  Adding a
@@ -10,7 +10,7 @@ xylocopa's slash-command catalog:
   (2) completes_on_stop() defaults to True for unrecognized commands.
       The old polarity (`return False` for unknowns) silently stranded
       model-invoking commands in EXECUTING when Claude Code shipped
-      a new slash command before xylocopa learned about it.
+      a new slash command before Tidier learned about it.
 
 If either of these regresses, the symptom is: "I sent /<new-cmd> from
 the web UI and it shows EXECUTING forever, never completing."
@@ -66,7 +66,7 @@ class TestCompletesOnStopPolarity:
         """The polarity flip — this is the whole point of the change.
 
         If this regresses, every Claude-Code-added command (which
-        xylocopa doesn't yet know about) gets stuck EXECUTING after
+        Tidier doesn't yet know about) gets stuck EXECUTING after
         Stop fires."""
         assert completes_on_stop("/totally-new-cmd") is True
         assert completes_on_stop("/schedule something") is True

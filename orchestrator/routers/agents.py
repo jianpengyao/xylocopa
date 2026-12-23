@@ -173,71 +173,71 @@ _DEFAULT_AGENT_HOOKS_JSON = """\
     },
     {
       "hooks": [{"type": "http", "url": "{{BASE_URL}}/agent-tool-activity",
-                 "headers": {"X-Agent-Id": "$XY_AGENT_ID"},
-                 "allowedEnvVars": ["XY_AGENT_ID"]}]
+                 "headers": {"X-Agent-Id": "$TIDIER_AGENT_ID"},
+                 "allowedEnvVars": ["TIDIER_AGENT_ID"]}]
     },
     {
       "hooks": [{"type": "http", "url": "{{BASE_URL}}/agent-permission",
-                 "headers": {"X-Agent-Id": "$XY_AGENT_ID"},
-                 "allowedEnvVars": ["XY_AGENT_ID"],
+                 "headers": {"X-Agent-Id": "$TIDIER_AGENT_ID"},
+                 "allowedEnvVars": ["TIDIER_AGENT_ID"],
                  "timeout": 86400}]
     }
   ],
   "PostToolUse": [
     {"hooks": [{"type": "http", "url": "{{BASE_URL}}/agent-tool-activity",
-                "headers": {"X-Agent-Id": "$XY_AGENT_ID"},
-                "allowedEnvVars": ["XY_AGENT_ID"]}]}
+                "headers": {"X-Agent-Id": "$TIDIER_AGENT_ID"},
+                "allowedEnvVars": ["TIDIER_AGENT_ID"]}]}
   ],
   "PostToolUseFailure": [
     {"hooks": [{"type": "http", "url": "{{BASE_URL}}/agent-tool-activity",
-                "headers": {"X-Agent-Id": "$XY_AGENT_ID"},
-                "allowedEnvVars": ["XY_AGENT_ID"]}]}
+                "headers": {"X-Agent-Id": "$TIDIER_AGENT_ID"},
+                "allowedEnvVars": ["TIDIER_AGENT_ID"]}]}
   ],
   "SubagentStart": [
     {"hooks": [{"type": "http", "url": "{{BASE_URL}}/agent-tool-activity",
-                "headers": {"X-Agent-Id": "$XY_AGENT_ID"},
-                "allowedEnvVars": ["XY_AGENT_ID"]}]}
+                "headers": {"X-Agent-Id": "$TIDIER_AGENT_ID"},
+                "allowedEnvVars": ["TIDIER_AGENT_ID"]}]}
   ],
   "SubagentStop": [
     {"hooks": [{"type": "http", "url": "{{BASE_URL}}/agent-tool-activity",
-                "headers": {"X-Agent-Id": "$XY_AGENT_ID"},
-                "allowedEnvVars": ["XY_AGENT_ID"]}]}
+                "headers": {"X-Agent-Id": "$TIDIER_AGENT_ID"},
+                "allowedEnvVars": ["TIDIER_AGENT_ID"]}]}
   ],
   "PreCompact": [
     {"hooks": [{"type": "http", "url": "{{BASE_URL}}/agent-tool-activity",
-                "headers": {"X-Agent-Id": "$XY_AGENT_ID"},
-                "allowedEnvVars": ["XY_AGENT_ID"]}]}
+                "headers": {"X-Agent-Id": "$TIDIER_AGENT_ID"},
+                "allowedEnvVars": ["TIDIER_AGENT_ID"]}]}
   ],
   "PostCompact": [
     {"hooks": [{"type": "http", "url": "{{BASE_URL}}/agent-post-compact",
-                "headers": {"X-Agent-Id": "$XY_AGENT_ID"},
-                "allowedEnvVars": ["XY_AGENT_ID"]}]}
+                "headers": {"X-Agent-Id": "$TIDIER_AGENT_ID"},
+                "allowedEnvVars": ["TIDIER_AGENT_ID"]}]}
   ],
   "PermissionRequest": [
     {"hooks": [{"type": "http", "url": "{{BASE_URL}}/agent-permission-request",
-                "headers": {"X-Agent-Id": "$XY_AGENT_ID"},
-                "allowedEnvVars": ["XY_AGENT_ID"],
+                "headers": {"X-Agent-Id": "$TIDIER_AGENT_ID"},
+                "allowedEnvVars": ["TIDIER_AGENT_ID"],
                 "timeout": 86400}]}
   ],
   "Stop": [
     {"hooks": [{"type": "http", "url": "{{BASE_URL}}/agent-stop",
-                "headers": {"X-Agent-Id": "$XY_AGENT_ID"},
-                "allowedEnvVars": ["XY_AGENT_ID"]}]}
+                "headers": {"X-Agent-Id": "$TIDIER_AGENT_ID"},
+                "allowedEnvVars": ["TIDIER_AGENT_ID"]}]}
   ],
   "StopFailure": [
     {"hooks": [{"type": "http", "url": "{{BASE_URL}}/agent-stop",
-                "headers": {"X-Agent-Id": "$XY_AGENT_ID"},
-                "allowedEnvVars": ["XY_AGENT_ID"]}]}
+                "headers": {"X-Agent-Id": "$TIDIER_AGENT_ID"},
+                "allowedEnvVars": ["TIDIER_AGENT_ID"]}]}
   ],
   "SessionEnd": [
     {"hooks": [{"type": "http", "url": "{{BASE_URL}}/agent-session-end",
-                "headers": {"X-Agent-Id": "$XY_AGENT_ID"},
-                "allowedEnvVars": ["XY_AGENT_ID"]}]}
+                "headers": {"X-Agent-Id": "$TIDIER_AGENT_ID"},
+                "allowedEnvVars": ["TIDIER_AGENT_ID"]}]}
   ],
   "UserPromptSubmit": [
     {"hooks": [{"type": "http", "url": "{{BASE_URL}}/agent-user-prompt",
-                "headers": {"X-Agent-Id": "$XY_AGENT_ID"},
-                "allowedEnvVars": ["XY_AGENT_ID"]}]}
+                "headers": {"X-Agent-Id": "$TIDIER_AGENT_ID"},
+                "allowedEnvVars": ["TIDIER_AGENT_ID"]}]}
   ]
 }
 """
@@ -253,7 +253,7 @@ def _load_agent_hooks_template(base_url: str, hook_script: str) -> dict:
 
 
 def _agent_hooks() -> dict:
-    """The hooks that Xylocopa puts into every project's settings.local.json."""
+    """The hooks that Tidier puts into every project's settings.local.json."""
     base_url = f"http://localhost:{PORT}/api/hooks"
 
     hook_script = os.path.join(
@@ -305,7 +305,7 @@ def _write_agent_hooks_config(project_path: str, approve_mcp_servers: bool = Fal
 
 
 def _write_mcp_config(project_path: str):
-    """Write .mcp.json to give agents access to the Xylocopa MCP server.
+    """Write .mcp.json to give agents access to the Tidier MCP server.
 
     For our own repository, we skip — the committed .mcp.json
     with a relative path is preferred.  For other projects, we write an
@@ -334,7 +334,7 @@ def _without_own_session_hook(groups: list) -> list:
     """The SessionStart hooks that the user or another program added."""
     def is_own(hook):
         path = os.path.normpath(str(hook.get("command")))
-        return path.endswith("/orchestrator/hooks/session-start.sh")
+        return path.endswith("/orchestrator/hooks/tidier-session-start.sh")
 
     return [group for group in groups if not any(is_own(hook) for hook in group.get("hooks", []))]
 
@@ -343,13 +343,13 @@ def _write_global_session_hook():
     """Write SessionStart hook to ~/.claude/settings.json (global).
 
     This ensures ALL claude processes on this machine fire the hook,
-    regardless of which project they're in or whether Xylocopa started
+    regardless of which project they're in or whether Tidier started
     them.  The hook script tries HTTP POST to the orchestrator and falls
     back to writing a local file when the orchestrator is offline.
     """
     hook_script = os.path.join(
         os.path.dirname(os.path.abspath(__file__)),
-        "..", "hooks", "session-start.sh",
+        "..", "hooks", "tidier-session-start.sh",
     )
 
     own = {"hooks": [{"type": "command", "command": hook_script}]}
@@ -970,7 +970,7 @@ async def _launch_tmux_background(
             except OSError as _e:
                 logger.debug("read early SessionStart signal: %s", _e)
 
-        # SessionStart hook is mandatory infrastructure (xylocopa installs
+        # SessionStart hook is mandatory infrastructure (Tidier installs
         # it into ~/.claude/settings.json on startup). If it doesn't fire
         # within this window something is broken — surface that as a hard
         # error rather than silently stalling launch with a JSONL scan.
@@ -1326,7 +1326,7 @@ async def adopt_unlinked_session(
         if agent.status in (AgentStatus.STOPPED, AgentStatus.ERROR):
             agent.status = AgentStatus.IDLE
         agent.cli_sync = True
-        # The bound pane was not launched by xylocopa and carries no hook
+        # The bound pane was not launched by Tidier and carries no hook
         # nonce; drop the stored one so its hooks are not refused.
         hook_auth.forget_nonce(agent.id, db)
     else:
@@ -1555,7 +1555,7 @@ async def convert_and_adopt_unlinked_session(
     return AgentOut.model_validate(agent)
 
 
-# Where hooks/session-start.sh leaves its events while the backend doesn't run.
+# Where hooks/tidier-session-start.sh leaves its events while the backend doesn't run.
 PENDING_UNLINKED_DIR = f"/tmp/{brand.NOW.prefix}pending-unlinked"
 
 
@@ -3617,7 +3617,7 @@ async def answer_agent_interactive(
             # Build updatedInput payload: {questions: [...], answers: {q_text: label}}
             answers = _chosen_labels(card)
             updated_input = {"questions": card.get("questions", []), "answers": answers}
-            pm.respond(pending_id, "allow", reason="Answered from Xylocopa", updated_input=updated_input)
+            pm.respond(pending_id, "allow", reason="Answered from Tidier", updated_input=updated_input)
             logger.info("AskUserQuestion resolved via updatedInput for agent %s: %s", agent_id[:8], list(answers.keys()))
             return {"detail": "ok", "method": "updatedInput"}
         else:

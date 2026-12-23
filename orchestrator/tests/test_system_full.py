@@ -151,11 +151,11 @@ async def test_notification_settings_roundtrip(client):
 
 @pytest.mark.anyio
 async def test_health_service_name(client):
-    """Health endpoint should return service='xylocopa'."""
+    """Health endpoint should return service='tidier'."""
     resp = await client.get("/api/health")
     assert resp.status_code == 200
     data = resp.json()
-    assert data["service"] == "xylocopa"
+    assert data["service"] == "tidier"
 
 
 @pytest.mark.anyio

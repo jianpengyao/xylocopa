@@ -86,7 +86,7 @@ def parse_jsonl_metadata(jsonl_path: str) -> dict | None:
     # Detect subagent JSONLs by path: <parent_sid>/subagents/agent-<aid>.jsonl
     # CC writes the PARENT's session_id into entries' `sessionId` field for
     # these — so we can't use that. The unique key is the entry-level
-    # `agentId` (matches xylocopa subagent row's `claude_agent_id`).
+    # `agentId` (matches Tidier subagent row's `claude_agent_id`).
     fname = os.path.basename(jsonl_path)
     parent_dir = os.path.basename(os.path.dirname(jsonl_path))
     is_subagent = (parent_dir == "subagents" and fname.startswith("agent-")
@@ -266,7 +266,7 @@ def discover_project_sessions(
 def find_owner_for_top_session(session_id: str, session_dir: str) -> str | None:
     """Read the ``<session_dir>/<session_id>.owner`` sidecar.
 
-    Returns the owning xylo agent_id or ``None`` if the sidecar is missing
+    Returns the owning Tidier agent_id or ``None`` if the sidecar is missing
     or malformed. Mirrors :func:`agent_dispatcher._read_session_owner` but
     kept self-contained to avoid pulling that module's heavy import graph
     into the discovery code path.

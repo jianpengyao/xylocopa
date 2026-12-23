@@ -1,19 +1,27 @@
 {
-  "name": "Xylocopa",
-  "slug": "xylocopa",
+  "name": "Tidier",
+  "slug": "tidier",
   "env": [
-    "XYLOCOPA",
-    "XY"
+    "TIDIER"
   ],
-  "short": "xy",
+  "short": "td",
   "ports": {
-    "page": 3000,
-    "backend": 8080,
-    "remote": 8092
+    "page": 8439,
+    "backend": 8440,
+    "remote": 8441
   },
   "repo": "jianpengyao/xylocopa",
-  "internal_project": ".xylo-internal",
   "previous": [
+    {
+      "name": "Xylocopa",
+      "slug": "xylocopa",
+      "env": [
+        "XYLOCOPA",
+        "XY"
+      ],
+      "short": "xy",
+      "internal_project": ".xylo-internal"
+    },
     {
       "name": "AgentHive",
       "slug": "agenthive",

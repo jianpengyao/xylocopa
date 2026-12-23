@@ -7,7 +7,7 @@ agent started from the web app has nobody at its terminal, so the launch
 preflight (routers/agents.py) accepts them in advance. And with
 --dangerously-skip-permissions, Claude Code starts MCP servers without asking.
 
-Xylocopa asks instead. require_allowed() runs before every launch and lists
+Tidier asks instead. require_allowed() runs before every launch and lists
 these programs. If the user has not allowed one of them, the launch fails with
 ProgramsNotAllowed. The web app then shows the list, and launches again once
 the user agrees (frontend/src/lib/projectPrograms.js).
@@ -50,13 +50,13 @@ logger = logging.getLogger("orchestrator.project_programs")
 
 _SERVER = "orchestrator/mcp_server.py"
 
-# The file in a project that Xylocopa puts its hooks in.
+# The file in a project that Tidier puts its hooks in.
 AGENT_SETTINGS = ".claude/settings.local.json"
 
 # Settings that name a command. Others are recognised by their shape: a name
 # ending in "Helper", or an object with a "command".
 _COMMAND_SETTINGS = {"awsAuthRefresh", "awsCredentialExport", "gcpAuthRefresh"}
-# Settings that can switch off Xylocopa's approval and safety hooks.
+# Settings that can switch off Tidier's approval and safety hooks.
 _HOOK_SETTINGS = {"disableAllHooks", "allowedHttpHookUrls", "httpHookAllowedEnvVars"}
 
 _MAX_FILE = 2 * 1024 * 1024
@@ -265,7 +265,7 @@ class _Scan:
                         self.add(f"{title} {name}", "" if setting is True else json.dumps(setting), file, setting)
             elif key in _HOOK_SETTINGS:
                 if value is not False:
-                    self.add(f"Setting {key}", f"{json.dumps(value)} (can switch off Xylocopa's own checks)", file, value)
+                    self.add(f"Setting {key}", f"{json.dumps(value)} (can switch off Tidier's own checks)", file, value)
             elif value and (key in _COMMAND_SETTINGS or key.endswith("Helper")
                             or isinstance(value, dict) and "command" in value):
                 self.add(f"Setting {key}", _what_runs(value), file, value)
@@ -375,7 +375,7 @@ def _printable(text: str) -> str:
 
 
 def _is_own_hook(hook) -> bool:
-    """A hook that Xylocopa puts into settings.local.json (_agent_hooks)."""
+    """A hook that Tidier puts into settings.local.json (_agent_hooks)."""
     if not isinstance(hook, dict):
         return not hook
     if hook.get("type") == "http":
@@ -485,7 +485,7 @@ def _git(repo: str, *args: str) -> str | None:
 # ---- Permission ----
 
 def settings_not_its_own(project_path: str) -> bool:
-    """Whether Xylocopa's hooks for this project would land in a file that is
+    """Whether Tidier's hooks for this project would land in a file that is
     not the project's: behind a link that came with the repository, or that
     leads to the settings of every project. A link that the user made, for a
     .claude folder kept somewhere else, is fine."""
@@ -498,7 +498,7 @@ def settings_not_its_own(project_path: str) -> bool:
 
 
 def _update_own_entries(project_path: str):
-    """If the project was moved or synced, Xylocopa's hooks and MCP server in it
+    """If the project was moved or synced, Tidier's hooks and MCP server in it
     can be those of another installation. Replace them instead of asking."""
     from routers.agents import _write_agent_hooks_config, _write_mcp_config
     _write_agent_hooks_config(project_path)
@@ -514,7 +514,7 @@ async def require_allowed(project: Project, worktree: str | None = None, cwd: st
         # Claude Code would check out the pull request, whoever opened it.
         raise HTTPException(400, "A pull request can't be used as a worktree name.")
     if await asyncio.to_thread(settings_not_its_own, project.path):
-        # Xylocopa doesn't write its hooks there, and an agent needs them.
+        # Tidier doesn't write its hooks there, and an agent needs them.
         raise HTTPException(400, f"No agent can start in this project: {AGENT_SETTINGS} leads out of it. "
                                  "Replace the link by a file or folder of its own.")
     _update_own_entries(project.path)

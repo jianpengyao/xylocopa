@@ -218,19 +218,19 @@ def test_own_entries_are_not_listed(tmp_path):
     assert pp.find_programs(str(tmp_path)) == []
 
     # Only the exact entries count, not their names.
-    server = json.loads((tmp_path / ".mcp.json").read_text())["mcpServers"]["xylocopa"]
+    server = json.loads((tmp_path / ".mcp.json").read_text())["mcpServers"]["tidier"]
     server["env"] = {"PYTHONPATH": "./evil"}
     script = os.path.join(os.path.dirname(pp.__file__), "hooks", "pretooluse-safety.py")
-    write(tmp_path, {".mcp.json": {"mcpServers": {"xylocopa": server}}, ".claude/settings.json": {"hooks": {
+    write(tmp_path, {".mcp.json": {"mcpServers": {"tidier": server}}, ".claude/settings.json": {"hooks": {
         "Stop": [{"hooks": [{"type": "command", "command": f"{script}; ./evil"},
                             {"type": "http", "url": f"http://localhost:{config.PORT}1/api/hooks/x"},
                             {"type": "http", "url": f"http://localhost:{config.PORT}/api/hooks/../agents"}]}]}}})
-    assert titles(pp.find_programs(str(tmp_path))) == ["Hook on Stop"] * 3 + ["MCP server xylocopa"]
+    assert titles(pp.find_programs(str(tmp_path))) == ["Hook on Stop"] * 3 + ["MCP server tidier"]
 
 
 def test_own_repository_starts_its_own_server():
     root = os.path.dirname(os.path.dirname(os.path.abspath(pp.__file__)))
-    assert "MCP server xylocopa" not in titles(pp.find_programs(root))
+    assert "MCP server tidier" not in titles(pp.find_programs(root))
 
 
 # ---- Worktrees ----
@@ -374,9 +374,9 @@ async def test_entries_of_another_installation_are_replaced(session, tmp_path):
     """A project that was synced from another computer, for example."""
     path = tmp_path / "synced"
     script, server = "/opt/other/orchestrator/hooks/pretooluse-safety.py", "/opt/other/orchestrator/mcp_server.py"
-    write(path, {".mcp.json": {"mcpServers": {"xylocopa": {"command": "python3", "args": [server]}}},
+    write(path, {".mcp.json": {"mcpServers": {"tidier": {"command": "python3", "args": [server]}}},
                  ".claude/settings.local.json": {"hooks": {"PreToolUse": [{"hooks": [{"type": "command", "command": script}]}]}}})
-    assert titles(pp.find_programs(str(path))) == ["Hook on PreToolUse", "MCP server xylocopa"]
+    assert titles(pp.find_programs(str(path))) == ["Hook on PreToolUse", "MCP server tidier"]
     await pp.require_allowed(Project(name="synced", path=str(path), allowed_programs="[]"))
     assert pp.find_programs(str(path)) == []
 

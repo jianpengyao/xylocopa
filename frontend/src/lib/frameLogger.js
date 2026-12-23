@@ -1,7 +1,7 @@
 // Frame-by-frame DOM mutation logger.
 //
-// Toggle on:  localStorage.setItem("xy:frame-log", "1"); location.reload();
-// Toggle off: localStorage.removeItem("xy:frame-log"); location.reload();
+// Toggle on:  localStorage.setItem("td:frame-log", "1"); location.reload();
+// Toggle off: localStorage.removeItem("td:frame-log"); location.reload();
 //
 // Listens to MutationObserver on document.body (subtree, attributes,
 // childList) and ResizeObserver on document.body. Each animation frame,

@@ -75,7 +75,7 @@ def _ticket_http(token: str) -> str:
                        headers={"host": HOST[1], "authorization": f"Bearer {token}"})
     assert r.status_code == 200, r.text
     body = r.json()
-    assert body["expires_in"] == 30 and body["ticket"].startswith("xyt_")
+    assert body["expires_in"] == 30 and body["ticket"].startswith("tdt_")
     return body["ticket"]
 
 
@@ -136,7 +136,7 @@ def test_status_valid_ticket_opens_and_is_single_use(Session):
 
 def test_status_unknown_and_expired_tickets_close_invalid(Session):
     _token, sid = _new_session(Session)
-    with _connect("/ws/status?ticket=xyt_not-a-real-ticket") as ws:
+    with _connect("/ws/status?ticket=tdt_not-a-real-ticket") as ws:
         assert _close_of(ws) == (4001, "invalid")
     stale = _ticket_for(sid, now=time.time() - config.WS_TICKET_TTL_S - 1)
     with _connect(f"/ws/status?ticket={stale}") as ws:
@@ -166,7 +166,7 @@ def test_status_ticket_route_needs_a_session(Session):
 
 def test_reject_logs_never_carry_the_ticket(Session, caplog):
     caplog.set_level(logging.INFO)
-    with _connect("/ws/status?ticket=xyt_SECRETTICKETVALUE") as ws:
+    with _connect("/ws/status?ticket=tdt_SECRETTICKETVALUE") as ws:
         assert _close_of(ws) == (4001, "invalid")
     assert "WS_AUTH_REJECT reason=invalid /ws/status" in caplog.text
     assert "SECRETTICKETVALUE" not in caplog.text
@@ -176,7 +176,7 @@ def test_store_error_closes_1011_not_4001(Session, monkeypatch):
     def _boom(_db):
         raise OperationalError("SELECT", {}, Exception("database is locked"))
     monkeypatch.setattr(ws_auth, "get_password_hash", _boom)
-    with _connect("/ws/status?ticket=xyt_whatever") as ws:
+    with _connect("/ws/status?ticket=tdt_whatever") as ws:
         code, _reason = _close_of(ws)
     assert code == 1011
 
@@ -304,7 +304,7 @@ def fake_terminal(Session, monkeypatch):
         spawned.append(session)
         return proc, master.detach()
 
-    monkeypatch.setattr(terminal, "_resolve_tmux_session", lambda agent: "xy-wsauth00")
+    monkeypatch.setattr(terminal, "_resolve_tmux_session", lambda agent: "td-wsauth00")
     monkeypatch.setattr(terminal, "_spawn_attach_client", _spawn)
     yield {"proc": proc, "far": far, "spawned": spawned}
     far.close()
@@ -315,7 +315,7 @@ def test_terminal_without_ticket_closes_4001_before_agent_lookup(fake_terminal, 
                         lambda agent: pytest.fail("agent lookup reached"))
     with _connect(f"/ws/terminal/{AGENT_ID}") as ws:
         assert _close_of(ws) == (4001, "missing")
-    with _connect(f"/ws/terminal/{AGENT_ID}?ticket=xyt_bogus") as ws:
+    with _connect(f"/ws/terminal/{AGENT_ID}?ticket=tdt_bogus") as ws:
         assert _close_of(ws) == (4001, "invalid")
     assert fake_terminal["spawned"] == []
 
@@ -330,7 +330,7 @@ def test_terminal_valid_ticket_attaches_then_revoke_closes_4001(Session, fake_te
         assert _recv(ws)["text"] == '{"type": "pong"}'
         _revoke(Session, sid)
         assert _close_of(ws) == (4001, "revoked")
-    assert fake_terminal["spawned"] == ["xy-wsauth00"]
+    assert fake_terminal["spawned"] == ["td-wsauth00"]
     # The handler's finally detached (reaped) the tmux client.
     deadline = time.time() + 5
     while not fake_terminal["proc"].reaped and time.time() < deadline:
@@ -360,7 +360,7 @@ def test_terminal_open_when_auth_disabled(Session, fake_terminal, monkeypatch):
     with _connect(f"/ws/terminal/{AGENT_ID}") as ws:
         ws.send_text('{"type": "ping"}')
         assert _recv(ws)["text"] == '{"type": "pong"}'
-    assert fake_terminal["spawned"] == ["xy-wsauth00"]
+    assert fake_terminal["spawned"] == ["td-wsauth00"]
 
 
 def test_ws_auth_reads_session_factory_at_call_time(Session, monkeypatch):

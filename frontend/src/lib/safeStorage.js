@@ -2,12 +2,12 @@
 //
 // localStorage throws QuotaExceededError ("The quota has been exceeded" on
 // Safari/Firefox) once full — historically caused by the unbounded
-// persisted detail caches (xy:*-cache:v1) accumulating one entry per agent
+// persisted detail caches (td:*-cache:v1) accumulating one entry per agent
 // ever seen. When that happens, user-critical writes (chat drafts, voice
 // transcripts, diverge prefills) were silently dropped.
 //
 // safeSetItem retries after evicting advisory data, largest key first:
-//   - xy:*-cache* persisted detail caches (rebuilt from the backend on use),
+//   - td:*-cache* persisted detail caches (rebuilt from the backend on use),
 //     also those left from a previous name of the app
 //   - draft:*:attachments chips (files are already uploaded server-side)
 // Real drafts (draft:*) and auth/settings keys are never evicted.

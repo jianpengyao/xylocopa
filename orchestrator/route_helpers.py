@@ -104,7 +104,7 @@ def clean_tmux_server_env() -> None:
 
 def session_signal_path(agent_id: str) -> str:
     """The SessionStart signal file of an agent, written by the SessionStart
-    hook (hooks/session-start.sh names it, too) and consumed by the dispatcher."""
+    hook (hooks/tidier-session-start.sh names it, too) and consumed by the dispatcher."""
     return os.path.join(tempfile.gettempdir(), f"{brand.NOW.prefix}{agent_id}.newsession")
 
 
@@ -259,7 +259,7 @@ def create_tmux_claude_session(
     env_setup += " && export CLAUDE_CODE_ENABLE_PROMPT_SUGGESTION=false"
     # Suppress CC's "Resume from summary?" interactive menu on resume of old/large
     # sessions. The menu's default ("1. Resume from summary") triggers /compact, and
-    # any tmux send-keys Enter from xylocopa's dispatch path lands on it instead of
+    # any tmux send-keys Enter from tidier's dispatch path lands on it instead of
     # the input box — silently losing the queued message and rewriting the session.
     # AND-gated: breaking either threshold suppresses the menu; we set both for
     # defense in depth against env name churn.
@@ -384,7 +384,7 @@ def sanitize_worktree_name(name: str) -> str:
     name = re.sub(r"-+", "-", name).strip("-")
     if not name:
         return "task"
-    # Drop adjacent duplicate tokens: "active-xylo-xylo-3dgs" -> "active-xylo-3dgs".
+    # Drop adjacent duplicate tokens: "active-tidier-tidier-3dgs" -> "active-tidier-3dgs".
     tokens: list[str] = []
     for tok in name.split("-"):
         if tok and (not tokens or tokens[-1] != tok):

@@ -35,7 +35,7 @@ def starting(db_session, tmp_path, launches):
     db_session.flush()
     agent = Agent(id="aaaa11112222", project="app", name="Task: Tables", status=AgentStatus.STARTING, task_id="task1",
                   created_at=datetime.now(timezone.utc) - timedelta(minutes=1),
-                  tmux_pane=launches._create("xy-aaaa1111", str(tmp_path), "claude"))
+                  tmux_pane=launches._create("td-aaaa1111", str(tmp_path), "claude"))
     db_session.add(agent)
     db_session.flush()
     task.agent_id = agent.id
@@ -110,7 +110,7 @@ async def test_a_restart_goes_on_with_an_agent_that_has_its_session(db_session, 
     db_session.commit()
     pane, synced = starting.tmux_pane, []
     monkeypatch.setattr("agent_dispatcher._build_tmux_claude_map",
-                        lambda: {pane: {"is_orchestrator": False, "session_name": "xy-aaaa1111"}})
+                        lambda: {pane: {"is_orchestrator": False, "session_name": "td-aaaa1111"}})
     monkeypatch.setattr("agent_dispatcher._is_cli_session_alive", lambda path, pane: True)
     monkeypatch.setattr(dispatcher, "start_session_sync", lambda agent_id, *args: synced.append(agent_id))
 
@@ -120,7 +120,7 @@ async def test_a_restart_goes_on_with_an_agent_that_has_its_session(db_session, 
     assert (starting.status, starting.tmux_pane) == (AgentStatus.STARTING, pane)
     assert synced == [starting.id]
     assert db_session.get(Task, "task1").status == TaskStatus.EXECUTING
-    assert launches.sessions() == ["xy-aaaa1111"]
+    assert launches.sessions() == ["td-aaaa1111"]
 
 
 @pytest.mark.anyio
@@ -134,7 +134,7 @@ async def test_a_second_try_of_the_recovery_leaves_new_agents_alone(db_session, 
     db_session.expire_all()
     assert starting.status == AgentStatus.STARTING
     assert db_session.get(Task, "task1").status == TaskStatus.EXECUTING
-    assert launches.sessions() == ["xy-aaaa1111"]
+    assert launches.sessions() == ["td-aaaa1111"]
 
 
 def test_no_start_in_another_folder(tmp_path):
@@ -142,6 +142,6 @@ def test_no_start_in_another_folder(tmp_path):
     from fastapi import HTTPException
     from route_helpers import create_tmux_claude_session
     with pytest.raises(HTTPException, match="Project folder not found"):
-        create_tmux_claude_session("xy-nofolder", str(tmp_path / "usb" / "app"), "sleep 100")
+        create_tmux_claude_session("td-nofolder", str(tmp_path / "usb" / "app"), "sleep 100")
     sessions = subprocess.run(["tmux", "list-sessions", "-F", "#{session_name}"], capture_output=True, text=True)
-    assert "xy-nofolder" not in sessions.stdout
+    assert "td-nofolder" not in sessions.stdout

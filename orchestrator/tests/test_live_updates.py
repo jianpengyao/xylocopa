@@ -118,7 +118,7 @@ async def test_a_question_makes_a_push_unless_the_user_looks_at_it(
 
 @pytest.mark.anyio
 async def test_no_push_while_the_user_is_in_the_tmux_window(db_session, dispatcher, launches, agent, tmp_path):
-    agent.tmux_pane = launches._create("xy-aaaa1111", str(tmp_path), "claude")
+    agent.tmux_pane = launches._create("td-aaaa1111", str(tmp_path), "claude")
     db_session.commit()
 
     def look():
@@ -127,11 +127,11 @@ async def test_no_push_while_the_user_is_in_the_tmux_window(db_session, dispatch
 
     assert not look()
     terminal, inside = pty.openpty()
-    user = subprocess.Popen(["tmux", "attach", "-t", "xy-aaaa1111"], stdin=inside, stdout=inside, stderr=inside,
+    user = subprocess.Popen(["tmux", "attach", "-t", "td-aaaa1111"], stdin=inside, stdout=inside, stderr=inside,
                             env={**os.environ, "TERM": "xterm"}, start_new_session=True)
     try:
         await until(look)
-        subprocess.run(["tmux", "new-window", "-t", "xy-aaaa1111", "sleep 100"], check=True)
+        subprocess.run(["tmux", "new-window", "-t", "td-aaaa1111", "sleep 100"], check=True)
         assert not look()  # in another window of the session
     finally:
         user.kill()

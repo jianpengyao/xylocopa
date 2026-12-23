@@ -108,7 +108,7 @@
             // Injected here (mid-<head>) it lands BEFORE the bundled CSS,
             // which is what lets html.eink / html.no-glass still win ties.
             var css=localStorage.getItem(SHORT+":custom-theme-css");
-            if(css){var st=document.createElement("style");st.id="xy-custom-theme";st.textContent=css;document.head.appendChild(st);}
+            if(css){var st=document.createElement("style");st.id="td-custom-theme";st.textContent=css;document.head.appendChild(st);}
           }
         }
         var mc=localStorage.getItem(SHORT+":themecolor-"+base)||(base==="dark"?"#030712":"#ffffff");
@@ -122,7 +122,7 @@
             var lw=document.documentElement.clientWidth||innerWidth;
             if(ts>1&&lw)ts=Math.max(1,Math.min(ts,lw/320));
             ts=Math.round(ts*1000)/1000;
-            if(ts!==1)document.documentElement.style.setProperty("--xy-text-scale",String(ts));
+            if(ts!==1)document.documentElement.style.setProperty("--td-text-scale",String(ts));
           }
         } catch(_){}
       })();

@@ -1,16 +1,16 @@
 #!/bin/bash
 # SessionStart hook: notifies the orchestrator about ALL session starts.
 # Installed globally (~/.claude/settings.json) so every claude process
-# is detected, whether or not Xylocopa spawned it.
+# is detected, whether or not Tidier spawned it.
 #
 # Two modes:
-#   Managed (XY_AGENT_ID set): session rotation signal for existing agent
+#   Managed (TIDIER_AGENT_ID set): session rotation signal for existing agent
 #   Unmanaged: pending-session entry for user to confirm in the UI
 #
 # Tries HTTP POST first; falls back to local file when orchestrator is offline.
 #
-# Port resolution: XY_PORT > repo .env > 8080.  Unmanaged (user-launched)
-# sessions don't inherit XY_PORT, so we fall back to reading PORT from the
+# Port resolution: TIDIER_PORT > repo .env > 8440.  Unmanaged (user-launched)
+# sessions don't inherit TIDIER_PORT, so we fall back to reading PORT from the
 # orchestrator's .env file located relative to this script.
 
 PAYLOAD=$(cat)
@@ -21,7 +21,7 @@ SUBAGENT=$(echo "$PAYLOAD" | python3 -c "import sys,json; print(json.load(sys.st
 [ -n "$SUBAGENT" ] && exit 0
 export SESSION_SOURCE=$(echo "$PAYLOAD" | python3 -c "import sys,json; print(json.load(sys.stdin).get('source',''))" 2>/dev/null)
 
-PORT="${XY_PORT:-}"
+PORT="${TIDIER_PORT:-}"
 if [ -z "$PORT" ]; then
   SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" 2>/dev/null && pwd)"
   ENV_FILE="${SCRIPT_DIR}/../../.env"
@@ -29,13 +29,13 @@ if [ -z "$PORT" ]; then
     PORT=$(grep -E '^[[:space:]]*PORT=' "$ENV_FILE" | head -n1 | sed -E 's/^[[:space:]]*PORT=//' | tr -d '"' | tr -d "'" | tr -d '[:space:]')
   fi
 fi
-PORT="${PORT:-8080}"
-AGENT_ID="${XY_AGENT_ID:-}"
+PORT="${PORT:-8440}"
+AGENT_ID="${TIDIER_AGENT_ID:-}"
 
 # Try HTTP POST to orchestrator. The hook nonce reaches curl on stdin
 # (-H @-), never in argv: /proc/<pid>/cmdline is world-readable. An empty
 # header value is not sent.
-HTTP_CODE=$(printf 'X-Xy-Hook-Nonce: %s\n' "${XY_HOOK_NONCE:-}" | curl -sf -o /dev/null -w "%{http_code}" \
+HTTP_CODE=$(printf 'X-Hook-Nonce: %s\n' "${TIDIER_HOOK_NONCE:-}" | curl -sf -o /dev/null -w "%{http_code}" \
   -X POST "http://localhost:${PORT}/api/hooks/agent-session-start" \
   -H "Content-Type: application/json" \
   -H "X-Agent-Id: ${AGENT_ID}" \
@@ -51,10 +51,10 @@ HTTP_CODE=$(printf 'X-Xy-Hook-Nonce: %s\n' "${XY_HOOK_NONCE:-}" | curl -sf -o /d
 
 if [ -n "$AGENT_ID" ]; then
   # Managed agent: signal file for session rotation detection
-  echo "$SESSION_ID" > "/tmp/xy-${AGENT_ID}.newsession" 2>/dev/null
+  echo "$SESSION_ID" > "/tmp/td-${AGENT_ID}.newsession" 2>/dev/null
 else
   # Unmanaged session: stash full event so backend can replay on refresh
-  mkdir -p "/tmp/xy-pending-unlinked" 2>/dev/null
+  mkdir -p "/tmp/td-pending-unlinked" 2>/dev/null
   export TMUX_SESSION_NAME=$(tmux display-message -t "${TMUX_PANE:-}" -p '#{session_name}' 2>/dev/null)
   # Outside tmux there is no pane that tells the sessions apart
   export PANE_KEY=$(printf '%s' "${TMUX_PANE:-$SESSION_ID}" | tr -d '%/')
@@ -69,7 +69,7 @@ data = {
     "source": os.environ.get("SESSION_SOURCE", ""),
     "ts": time.time(),
 }
-with open("/tmp/xy-pending-unlinked/pane-" + key + ".json", "w") as f:
+with open("/tmp/td-pending-unlinked/pane-" + key + ".json", "w") as f:
     json.dump(data, f)
 ' 2>/dev/null
 fi

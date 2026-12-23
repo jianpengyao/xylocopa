@@ -72,8 +72,8 @@ def _resolve_session_dir_name(project_path: str) -> str:
     can discover newly created directories.
 
     Project paths are realpath-normalized first so symlinked projects
-    (e.g. xylocopa self-hosting via ``~/xylocopa-projects/xylocopa →
-    /home/.../xylocopa``) resolve to the same directory Claude Code itself
+    (e.g. Tidier self-hosting via ``~/tidier-projects/tidier →
+    /home/.../tidier``) resolve to the same directory Claude Code itself
     writes to.  Without this, ``.owner`` sidecars and successor-session
     JSONL lookups land in symlink-form encoding while Claude CLI writes
     JSONLs under realpath-form encoding, silently breaking
@@ -153,7 +153,7 @@ def migrate_session_dirs(project_path: str) -> bool:
     """Take over the Claude session folder of a project that was moved.
 
     When a project is registered at a new path (e.g. moved from
-    ~/Work/mast3r to ~/xylocopa-projects/mast3r), the old session
+    ~/Work/mast3r to ~/tidier-projects/mast3r), the old session
     directory under ~/.claude/projects/ still uses the old path encoding.
 
     A folder qualifies only if its transcripts name a path with the same last part

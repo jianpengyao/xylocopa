@@ -19,7 +19,7 @@ from routers import preview
 PAGES = [
     "app/index.html", "app/data.json", "app/my.keys.js", "app/environment.json", "app/keyboard.csv",
     "app/.assets/a.css", ".well-known/x", ".tmp/plot.html",
-    ".claude/worktrees/w1/app/index.html", ".xylocopa/uploads/ab12_report.html",
+    ".claude/worktrees/w1/app/index.html", ".tidier/uploads/ab12_report.html",
     ".github/pages/index.html", ".gitbook/assets/plan.svg",
 ]
 SECRETS = [
@@ -99,8 +99,8 @@ async def test_page_stays_in_its_project(page, folder):
 
 
 @pytest.mark.anyio
-async def test_page_can_not_read_xylocopas_own_data(client, db_session):
-    """Xylocopa's folder can be a project, too."""
+async def test_page_can_not_read_tidiers_own_data(client, db_session):
+    """Tidier's folder can be a project, too."""
     db_session.add(Project(name="self", display_name="Self", path=config._PROJECT_ROOT))
     db_session.commit()
     token = (await client.post("/api/preview/token", json={"project": "self"})).json()["token"]
@@ -142,8 +142,8 @@ async def service(client, folder, db_session):
 
 
 @pytest.mark.anyio
-async def test_service_can_not_change_xylocopas_address(client, service):
-    """The browser would apply these headers to all of Xylocopa: clear-site-data removes the login."""
+async def test_service_can_not_change_tidiers_address(client, service):
+    """The browser would apply these headers to all of Tidier: clear-site-data removes the login."""
     address, _ = service
     response = await client.get(address + "/")
     assert response.status_code == 200 and response.text == "content"

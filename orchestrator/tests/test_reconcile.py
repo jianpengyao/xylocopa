@@ -144,7 +144,7 @@ def test_what_the_report_names(world, db_session, capsys, launches):
     (world / "elsewhere").mkdir()
     add(db_session, "outside", world / "elsewhere")
     (world / "configs" / "registry.yaml").write_text("projects:\n- name: app\n- name: forgotten\n")
-    for session in ("xy-app-agen", "xy-00000000", "mine"):  # of an agent, of none, the user's own
+    for session in ("td-app-agen", "td-00000000", "mine"):  # of an agent, of none, the user's own
         launches._create(session, str(world), "claude")
 
     capsys.readouterr()
@@ -155,9 +155,9 @@ def test_what_the_report_names(world, db_session, capsys, launches):
                  f"Dead symlinks: 1\n    - {projects}/dead",
                  "yaml entries missing from DB: 1\n    - forgotten",
                  "DB active rows missing from yaml: 1\n    - outside",
-                 "Stale managed tmux sessions: 1\n    - xy-00000000",
+                 "Stale managed tmux sessions: 1\n    - td-00000000",
                  "Trash entries older than 30d: 1\n    - old  (40.0d)"):
         assert line in out
     reconcile.main(["--trash-days", "50"])
     assert "Trash entries older than 50d: 0" in capsys.readouterr().out
-    assert {"xy-00000000", "mine"} <= set(launches.sessions())
+    assert {"td-00000000", "mine"} <= set(launches.sessions())

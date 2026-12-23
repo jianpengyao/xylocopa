@@ -1,4 +1,4 @@
-"""Shared pytest fixtures for Xylocopa backend tests."""
+"""Shared pytest fixtures for Tidier backend tests."""
 
 import os
 import shutil
@@ -13,7 +13,7 @@ sys.path.insert(0, os.path.join(os.path.dirname(__file__), ".."))
 os.environ["DISABLE_AUTH"] = "1"
 # Everything the server writes goes to a folder of this run, never to the data of
 # the running server or the user's ~/.claude. config.py reads these before .env.
-RUN_DIR = tempfile.mkdtemp(prefix="xylocopa-test-")
+RUN_DIR = tempfile.mkdtemp(prefix="tidier-test-")
 os.environ["DB_PATH"] = os.path.join(RUN_DIR, "server.db")
 os.environ.setdefault("GIT_CONFIG_GLOBAL", os.path.expanduser("~/.gitconfig"))
 for _name in ("HOME", "PROJECTS_DIR", "HOST_PROJECTS_DIR", "PROJECT_CONFIGS_PATH", "UPLOADS_DIR",
@@ -27,7 +27,7 @@ os.environ["CLAUDE_BIN"] = "true"
 os.environ["OPENAI_API_KEY"] = ""
 # A tmux server of their own: tests start real sessions, and the user's agents
 # run on the normal server. Short, because a socket path has at most 107 characters.
-TMUX_DIR = tempfile.mkdtemp(prefix="xy-tmux-", dir="/tmp")
+TMUX_DIR = tempfile.mkdtemp(prefix="td-tmux-", dir="/tmp")
 os.environ["TMUX_TMPDIR"] = TMUX_DIR
 os.environ.pop("TMUX", None)
 

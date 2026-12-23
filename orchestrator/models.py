@@ -1,4 +1,4 @@
-"""Database models for Xylocopa."""
+"""Database models for Tidier."""
 
 import enum
 import uuid
@@ -561,7 +561,7 @@ class WebApp(Base):
 
 class CCSession(Base):
     """A single Claude Code conversation session — either top-level (the
-    xylo agent's own CLI session, possibly one of many across /compact
+    Tidier agent's own CLI session, possibly one of many across /compact
     /clear rotations) or a sub-session spawned by Task tool invocation
     inside another CC session.
 
@@ -569,8 +569,8 @@ class CCSession(Base):
     Sub-session: parent_session_id points to the calling CC session,
                  is_subagent_session = True
 
-    agent_id always points to the OWNING xylo agent. For sub-sessions
-    that's the same xylo agent that issued the Task tool call (xylo
+    agent_id always points to the OWNING Tidier agent. For sub-sessions
+    that's the same Tidier agent that issued the Task tool call (Tidier
     "subagent" rows themselves have session_id=None — they're metadata,
     not session owners).
 

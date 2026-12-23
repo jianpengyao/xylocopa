@@ -8,7 +8,7 @@ line, and writing the result as a fresh `<new_sid>.jsonl` that
 The forked transcript ends with a standard CC interrupt marker
 ("[Request interrupted by user]") — a fork IS an interruption: the
 conversation was cut at that point and waits for the user's new direction.
-The marker doubles as the idle signal for xylocopa's status derivation
+The marker doubles as the idle signal for tidier's status derivation
 (sync parses it as kind="interrupt" → agent stays IDLE), so the state
 machine converges from JSONL truth alone with no out-of-band status write.
 

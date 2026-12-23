@@ -6,15 +6,15 @@ forged hook for a managed agent, so each launch gets a random nonce:
 
 - Launch (route_helpers.create_tmux_claude_session): the nonce is written to
   a 0600 file in a 0700 dir, its sha256 is stored in agent_hook_nonces, and
-  the pane's setup line runs ``export XY_HOOK_NONCE="$(cat f)" && rm -f f``.
+  the pane's setup line runs ``export TIDIER_HOOK_NONCE="$(cat f)" && rm -f f``.
   The value never appears in argv, tmux scrollback or shell history. If the
   shell has not consumed the file after 10 s, the file and the row are
   dropped (fail-open: the agent becomes legacy).
-- Header: every http hook carries ``X-Xy-Hook-Nonce: $XY_HOOK_NONCE``
-  (inject_header; Claude Code interpolates it because XY_HOOK_NONCE is in
-  allowedEnvVars), and session-start.sh sends it from the environment.
+- Header: every http hook carries ``X-Hook-Nonce: $TIDIER_HOOK_NONCE``
+  (inject_header; Claude Code interpolates it because TIDIER_HOOK_NONCE is in
+  allowedEnvVars), and tidier-session-start.sh sends it from the environment.
 - Check (routers/hooks._resolve_agent_for_hook): no row = legacy / unmanaged
-  agent, pass. Matching header, pass. Otherwise 403 when XY_HOOK_NONCE_MODE
+  agent, pass. Matching header, pass. Otherwise 403 when TIDIER_HOOK_NONCE_MODE
   is "enforce" and auth is on; else a HOOK_NONCE_MISMATCH log line (at most
   once per agent per 10 min) and pass. Mode "off" skips the check.
 
@@ -46,7 +46,7 @@ from auth_store import AgentHookNonce
 logger = logging.getLogger("orchestrator.auth")
 
 NONCE_ENV = brand.NOW.var("HOOK_NONCE")
-NONCE_HEADER = "X-Xy-Hook-Nonce"
+NONCE_HEADER = "X-Hook-Nonce"
 MODES = ("enforce", "log", "off")
 
 # Header values that mean "no nonce": Claude Code sends "" for an unset or
@@ -74,8 +74,8 @@ def _hash(nonce: str) -> str:
 
 
 def mode() -> str:
-    """XY_HOOK_NONCE_MODE; an unknown value falls back to log-only."""
-    m = config.XY_HOOK_NONCE_MODE
+    """TIDIER_HOOK_NONCE_MODE; an unknown value falls back to log-only."""
+    m = config.TIDIER_HOOK_NONCE_MODE
     return m if m in MODES else "log"
 
 
@@ -177,7 +177,7 @@ def _verify_consumed(agent_id: str, path: str, nonce_hash: str) -> None:
 
 
 def forget_nonce(agent_id: str, db) -> None:
-    """Drop an agent's nonce row (no commit). For a pane xylocopa did not
+    """Drop an agent's nonce row (no commit). For a pane Tidier did not
     launch being bound to the agent: its hooks carry no nonce."""
     auth_store._ready(db)
     db.execute(sa_delete(AgentHookNonce).where(AgentHookNonce.agent_id == agent_id))
@@ -185,7 +185,7 @@ def forget_nonce(agent_id: str, db) -> None:
 
 def inject_header(hooks: dict) -> dict:
     """Copy of a hooks config where every http hook sends the nonce header
-    and allows $XY_HOOK_NONCE to be interpolated. Pure."""
+    and allows $TIDIER_HOOK_NONCE to be interpolated. Pure."""
     out = copy.deepcopy(hooks)
     for entries in out.values():
         if not isinstance(entries, list):

@@ -238,15 +238,15 @@ async def test_a_failed_clone_changes_nothing(client, home, db_session, known, m
 
 @pytest.mark.anyio
 async def test_the_internal_project_repairs_itself(client, home, register, db_session):
-    """Xylocopa's own agents run in it. It is set up at every start and never shown."""
-    folder = home / "projects" / ".xylo-internal"
+    """Tidier's own agents run in it. It is set up at every start and never shown."""
+    folder = home / "projects" / ".tidier-internal"
     rp.ensure_internal_project(db_session)
     tools = json.loads((folder / ".mcp.json").read_text())
-    server, = tools["mcpServers"]["xylocopa"]["args"]
+    server, = tools["mcpServers"]["tidier"]["args"]
     assert os.path.isfile(server)
 
     (folder / "CLAUDE.md").write_text("changed by the user")
-    project = db_session.get(Project, ".xylo-internal")
+    project = db_session.get(Project, ".tidier-internal")
     project.archived, project.path = True, "/moved"
     db_session.commit()
     for broken in ("{", "{}"):

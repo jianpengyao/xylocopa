@@ -126,13 +126,13 @@ def test_session_start_script(tmp_path, extra, sent):
 
     server = http.server.HTTPServer(("127.0.0.1", 0), Handler)
     threading.Thread(target=server.serve_forever, daemon=True).start()
-    script = os.path.join(os.path.dirname(os.path.dirname(__file__)), "hooks", "session-start.sh")
+    script = os.path.join(os.path.dirname(os.path.dirname(__file__)), "hooks", "tidier-session-start.sh")
     try:
         subprocess.run(["bash", script], input=json.dumps({"session_id": SID, "source": "compact", **extra}).encode(),
-                       env={"PATH": os.environ["PATH"], "HOME": str(tmp_path), "XY_PORT": str(server.server_port),
-                            "XY_AGENT_ID": "subcompact01"}, cwd=tmp_path, timeout=20, check=True)
+                       env={"PATH": os.environ["PATH"], "HOME": str(tmp_path), "TIDIER_PORT": str(server.server_port),
+                            "TIDIER_AGENT_ID": "subcompact01"}, cwd=tmp_path, timeout=20, check=True)
     finally:
         server.shutdown()
         server.server_close()
     assert seen == ([{"session_id": SID, "source": "compact"}] if sent else [])
-    assert not os.path.exists("/tmp/xy-subcompact01.newsession")
+    assert not os.path.exists("/tmp/td-subcompact01.newsession")

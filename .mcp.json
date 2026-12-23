@@ -1,6 +1,6 @@
 {
   "mcpServers": {
-    "xylocopa": {
+    "tidier": {
       "command": "python3",
       "args": ["orchestrator/mcp_server.py"]
     }

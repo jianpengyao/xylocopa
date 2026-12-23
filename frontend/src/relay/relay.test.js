@@ -33,8 +33,8 @@ describe("relay.js", () => {
     });
 
     it("decodes percent-encoded values", () => {
-      expect(parseParams("#return=https%3A%2F%2Flocalhost%3A3000")).toEqual({
-        return: "https://localhost:3000",
+      expect(parseParams("#return=https%3A%2F%2Flocalhost%3A8439")).toEqual({
+        return: "https://localhost:8439",
       });
     });
   });
@@ -48,28 +48,28 @@ describe("relay.js", () => {
 
     it("allows http localhost variants", () => {
       expect(isAllowedReturn("http://localhost")).toBe(true);
-      expect(isAllowedReturn("http://localhost:3000")).toBe(true);
+      expect(isAllowedReturn("http://localhost:8439")).toBe(true);
       expect(isAllowedReturn("http://127.0.0.1")).toBe(true);
-      expect(isAllowedReturn("http://127.0.0.1:8080")).toBe(true);
+      expect(isAllowedReturn("http://127.0.0.1:8440")).toBe(true);
       expect(isAllowedReturn("http://[::1]")).toBe(true);
-      expect(isAllowedReturn("http://[::1]:3000")).toBe(true);
+      expect(isAllowedReturn("http://[::1]:8439")).toBe(true);
     });
 
     it("allows http *.local", () => {
       expect(isAllowedReturn("http://mybox.local")).toBe(true);
-      expect(isAllowedReturn("http://mybox.local:3000")).toBe(true);
+      expect(isAllowedReturn("http://mybox.local:8439")).toBe(true);
     });
 
     it("allows http private-range IPs", () => {
       // 10.x
       expect(isAllowedReturn("http://10.0.0.1")).toBe(true);
-      expect(isAllowedReturn("http://10.255.255.255:3000")).toBe(true);
+      expect(isAllowedReturn("http://10.255.255.255:8439")).toBe(true);
       // 172.16-31.x
       expect(isAllowedReturn("http://172.16.0.1")).toBe(true);
-      expect(isAllowedReturn("http://172.31.255.255:3000")).toBe(true);
+      expect(isAllowedReturn("http://172.31.255.255:8439")).toBe(true);
       // 192.168.x
       expect(isAllowedReturn("http://192.168.0.1")).toBe(true);
-      expect(isAllowedReturn("http://192.168.1.100:3000")).toBe(true);
+      expect(isAllowedReturn("http://192.168.1.100:8439")).toBe(true);
     });
 
     it("rejects http public addresses", () => {
@@ -127,15 +127,15 @@ describe("relay.js", () => {
     });
 
     it("returns 'start' when hash has valid return + authorize", () => {
-      const hash = "#return=https%3A%2F%2Flocalhost%3A3000&authorize=https%3A%2F%2Fwww.dropbox.com%2Foauth2%2Fauthorize%3Fclient_id%3Dabc";
+      const hash = "#return=https%3A%2F%2Flocalhost%3A8439&authorize=https%3A%2F%2Fwww.dropbox.com%2Foauth2%2Fauthorize%3Fclient_id%3Dabc";
 
       const result = decide({ hash, search: "", storage });
 
       expect(result.action).toBe("start");
       expect(result.authorize).toBe("https://www.dropbox.com/oauth2/authorize?client_id=abc");
-      expect(result.origin).toBe("https://localhost:3000");
+      expect(result.origin).toBe("https://localhost:8439");
       // Side effect: stored the origin
-      expect(storage._data[STORAGE_KEY]).toBe("https://localhost:3000");
+      expect(storage._data[STORAGE_KEY]).toBe("https://localhost:8439");
     });
 
     it("'start' rejects invalid return origin", () => {
@@ -147,19 +147,19 @@ describe("relay.js", () => {
     });
 
     it("'start' rejects invalid authorize URL", () => {
-      const hash = "#return=https%3A%2F%2Flocalhost%3A3000&authorize=https%3A%2F%2Fevil.com%2Fsteal";
+      const hash = "#return=https%3A%2F%2Flocalhost%3A8439&authorize=https%3A%2F%2Fevil.com%2Fsteal";
 
       const result = decide({ hash, search: "", storage });
       expect(result.action).toBe("idle");
     });
 
     it("returns 'return' when search has code and storage has valid origin", () => {
-      storage._data[STORAGE_KEY] = "https://mybox.local:3000";
+      storage._data[STORAGE_KEY] = "https://mybox.local:8439";
 
       const result = decide({ hash: "", search: "?code=abc123&state=xyz", storage });
 
       expect(result.action).toBe("return");
-      expect(result.url).toBe("https://mybox.local:3000/api/dropbox/callback?code=abc123&state=xyz");
+      expect(result.url).toBe("https://mybox.local:8439/api/dropbox/callback?code=abc123&state=xyz");
       // Side effect: storage cleared
       expect(storage._data[STORAGE_KEY]).toBeUndefined();
     });
@@ -180,12 +180,12 @@ describe("relay.js", () => {
     });
 
     it("returns 'return' when search has error (not just code)", () => {
-      storage._data[STORAGE_KEY] = "https://localhost:3000";
+      storage._data[STORAGE_KEY] = "https://localhost:8439";
 
       const result = decide({ hash: "", search: "?error=access_denied&error_description=denied", storage });
 
       expect(result.action).toBe("return");
-      expect(result.url).toBe("https://localhost:3000/api/dropbox/callback?error=access_denied&error_description=denied");
+      expect(result.url).toBe("https://localhost:8439/api/dropbox/callback?error=access_denied&error_description=denied");
     });
 
     it("returns 'ask' when search has code but no stored origin", () => {
@@ -221,7 +221,7 @@ describe("relay.js", () => {
       };
 
       // Start: should still return start action but storage.setItem fails silently
-      const hash = "#return=https%3A%2F%2Flocalhost%3A3000&authorize=https%3A%2F%2Fwww.dropbox.com%2Foauth2%2Fauthorize%3Fclient_id%3Dabc";
+      const hash = "#return=https%3A%2F%2Flocalhost%3A8439&authorize=https%3A%2F%2Fwww.dropbox.com%2Foauth2%2Fauthorize%3Fclient_id%3Dabc";
       const result = decide({ hash, search: "", storage: throwStorage });
       expect(result.action).toBe("start");
 

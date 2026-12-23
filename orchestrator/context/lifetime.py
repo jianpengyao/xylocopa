@@ -1,4 +1,4 @@
-"""Lifetime spend across all CC sessions ever owned by a xylo agent.
+"""Lifetime spend across all CC sessions ever owned by a Tidier agent.
 
 Source of truth: the ``cc_sessions`` DB table (populated by rotation
 hooks, the sync engine, and the reconcile sweep). For agents that

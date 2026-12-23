@@ -39,7 +39,7 @@ async def test_a_task_with_a_reminder_can_be_sorted(prompt):
 
 @pytest.mark.anyio
 async def test_tools_in_the_prompt_exist(prompt):
-    tools = set(re.findall(r"mcp__xylocopa__(\w+)", prompt))
+    tools = set(re.findall(r"mcp__tidier__(\w+)", prompt))
     assert {"task_update", "task_dispatch"} <= tools
     assert all(callable(getattr(mcp_server, name, None)) for name in tools)
 

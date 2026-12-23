@@ -322,7 +322,7 @@ def test_dispatch_picks_up_pending_tasks(db_session, proj, dispatcher, launches)
     assert (t.status, t.agent_id, t.error_message) == (TaskStatus.EXECUTING, agent.id, None)
     assert t.started_at is not None
     assert (agent.status, agent.task_id, agent.worktree) == (AgentStatus.STARTING, t.id, t.worktree_name)
-    assert launches.sessions() == [f"xy-{agent.id[:8]}"]
+    assert launches.sessions() == [f"td-{agent.id[:8]}"]
 
 
 @pytest.fixture()

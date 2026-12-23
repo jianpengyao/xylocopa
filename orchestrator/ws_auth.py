@@ -4,7 +4,7 @@ HTTP middleware never sees WebSocket handshakes, so /ws/status and
 /ws/terminal/{agent_id} authorize in-endpoint. A browser cannot set an
 Authorization header on a WebSocket, so it first trades its session for a
 30 s single-use ticket (POST /api/auth/ws-ticket) and opens
-``/ws/...?ticket=xyt_...``.
+``/ws/...?ticket=tdt_...``.
 
 Close codes (contract shared with the frontend):
   4001 + reason  missing / invalid / expired / revoked / idle. The client
@@ -120,7 +120,7 @@ def _check(ctx: auth_store.WsAuthCtx) -> str | None:
 async def _watch(ws: WebSocket, ctx: auth_store.WsAuthCtx, on_fail) -> None:
     path = ws.scope.get("path", "")
     while True:
-        # Read per iteration: tests and XY_WS_AUTH_RECHECK_S tune it.
+        # Read per iteration: tests and TIDIER_WS_AUTH_RECHECK_S tune it.
         await asyncio.sleep(config.WS_AUTH_RECHECK_S)
         if auth_disabled():
             # Protection switched off at runtime: nothing to enforce (and no

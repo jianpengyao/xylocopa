@@ -44,7 +44,7 @@ router = APIRouter(tags=["preview"])
 PREVIEW_TOKEN_TTL_MINUTES = 12 * 60
 
 # Lower case, and compared with every part of a path. Other hidden folders are
-# open: pages lie in .claude/worktrees and .xylocopa/uploads, too.
+# open: pages lie in .claude/worktrees and .tidier/uploads, too.
 _SECRET_NAMES = (
     ".env*", "*.env", ".git", ".git.*", ".git-credentials*", ".gitconfig*", ".gitmodules", ".mcp.json", "settings.local.json",
     ".ssh", "id_rsa*", "id_ed25519*", "id_ecdsa*", "*.pem", "*.key", "*.p12", "*.pfx", ".gnupg",
@@ -54,7 +54,7 @@ _SECRET_NAMES = (
 )
 # Babylon.js keeps the light of a 3D scene in files that end in .env, too.
 _BABYLON_ENV = b"\x86\x16\x87\x96\xf6\xd6\x96\x36"
-# Xylocopa's folder can be a project as well. Its database holds the chats of all
+# Tidier's folder can be a project as well. Its database holds the chats of all
 # projects and the key that signs the tokens.
 _OWN_DATA = (
     os.path.realpath(DB_PATH),
@@ -88,8 +88,8 @@ _PREVIEW_HEADERS = {
 #    filters by e.source === iframe.contentWindow.
 _CONSOLE_CAPTURE_JS = """<script>
 (function () {
-  if (window.__xyConsoleHooked) return;
-  window.__xyConsoleHooked = true;
+  if (window.__tdConsoleHooked) return;
+  window.__tdConsoleHooked = true;
   function memStorage() {
     var mem = {};
     return {
@@ -154,7 +154,7 @@ _CONSOLE_CAPTURE_JS = """<script>
     var text = parts.join(" ");
     if (text.length > MAX_LEN) text = text.slice(0, MAX_LEN) + "…";
     try {
-      window.parent.postMessage({ __xy_preview: 1, kind: "console", level: level, text: text, ts: Date.now() }, "*");
+      window.parent.postMessage({ __td_preview: 1, kind: "console", level: level, text: text, ts: Date.now() }, "*");
     } catch (e) {}
   }
   ["log", "info", "warn", "error", "debug"].forEach(function (m) {
@@ -277,7 +277,7 @@ _HOP_BY_HOP = {
 }
 # Stripped from upstream responses: hop-by-hop, length/encoding (httpx hands
 # us decoded bytes), framing headers we override with _PREVIEW_HEADERS, and
-# what the browser would apply to the whole address and so to Xylocopa itself
+# what the browser would apply to the whole address and so to Tidier itself
 # ("clear-site-data" would remove the login and unsent drafts).
 _STRIP_RESP = _HOP_BY_HOP | {
     "content-length", "content-encoding", "content-security-policy",

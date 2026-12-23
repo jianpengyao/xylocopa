@@ -6,7 +6,7 @@ module is the only writer for ``cc_sessions``. It is intentionally
 idempotent — re-running on the same disk state is a no-op until tokens
 or end timestamps grow.
 
-For each xylo agent we:
+For each Tidier agent we:
 
 1. List all JSONLs in the agent's project (and any worktree subdir).
 2. For each top-level JSONL (``parent_jsonl_uuid is None``), check the
@@ -18,7 +18,7 @@ For each xylo agent we:
    ``ended_at`` grew.
 
 Subagents (``Agent.is_subagent == True``) are skipped — they are
-metadata rows that share the parent xylo agent's CC session and don't
+metadata rows that share the parent Tidier agent's CC session and don't
 own their own JSONL.
 """
 from __future__ import annotations
@@ -146,7 +146,7 @@ def reconcile_agent(
     *,
     db: SASession | None = None,
 ) -> dict[str, int]:
-    """Sweep one xylo agent's JSONLs into ``cc_sessions``.
+    """Sweep one Tidier agent's JSONLs into ``cc_sessions``.
 
     For each JSONL in the agent's project (+ any worktree subdir):
 
@@ -227,7 +227,7 @@ def reconcile_agent(
         # Path-linked subagent JSONLs (from <parent_sid>/subagents/agent-*.jsonl):
         # parent_session_id is authoritative from the directory layout —
         # if that parent is owned, the subagent JSONL belongs to the same
-        # xylo agent.
+        # Tidier agent.
         for md in all_md:
             if not md.get("is_subagent_session"):
                 continue
@@ -321,7 +321,7 @@ def reconcile_agent(
 
 
 def reconcile_all(*, db: SASession | None = None) -> dict[str, int]:
-    """Iterate every non-subagent xylo agent and call :func:`reconcile_agent`.
+    """Iterate every non-subagent Tidier agent and call :func:`reconcile_agent`.
 
     Returns aggregated counts keyed identically to :func:`reconcile_agent`,
     plus an ``agents`` count.

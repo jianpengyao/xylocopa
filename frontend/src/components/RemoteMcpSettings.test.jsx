@@ -14,7 +14,7 @@ import * as api from "../lib/api";
 const HOST = "machine.tail1234.ts.net";
 const ago = (s) => new Date(Date.now() - s * 1000).toISOString();
 const STATUS = ({ tailscale, ...over } = {}) => ({
-  enabled: false, running: false, applied: true, running_tier: null, public_host: "", url: "", tier: "inbox", port: 8092,
+  enabled: false, running: false, applied: true, running_tier: null, public_host: "", url: "", tier: "inbox", port: 8441,
   token_created_at: null, last_used_at: null, last_refused_at: null,
   tailscale: { installed: true, command: "sudo tailscale", host: HOST, published: false, in_the_way: "", others: [], ...tailscale },
   ...over,
@@ -39,14 +39,14 @@ describe("Claude Duet setup", () => {
   it("starts with nothing done, and shows the command to run", async () => {
     await show(STATUS(), "Set up");
     expect(done()).toEqual([false, false, false, false]);
-    expect(screen.getByText("sudo tailscale funnel --bg 8092")).toBeInTheDocument();
+    expect(screen.getByText("sudo tailscale funnel --bg 8441")).toBeInTheDocument();
     expect(screen.getByLabelText("Address")).toHaveValue(HOST);
     expect(screen.getByRole("radio", { name: /Add tasks/ })).toBeChecked();
   });
 
   it("warns before the command replaces what is published now", async () => {
-    await show(STATUS({ tailscale: { in_the_way: "http://127.0.0.1:3000" } }), "Set up");
-    expect(screen.getByText("http://127.0.0.1:3000")).toBeInTheDocument();
+    await show(STATUS({ tailscale: { in_the_way: "http://127.0.0.1:8439" } }), "Set up");
+    expect(screen.getByText("http://127.0.0.1:8439")).toBeInTheDocument();
     expect(screen.getByText(/replaces that/)).toBeInTheDocument();
   });
 
@@ -67,20 +67,20 @@ describe("Claude Duet setup", () => {
   });
 
   it("shows an error of the server", async () => {
-    api.setRemoteMcp.mockRejectedValue(new Error("Saved. Restart Xylocopa to apply it."));
+    api.setRemoteMcp.mockRejectedValue(new Error("Saved. Restart Tidier to apply it."));
     await show(STATUS(), "Set up");
     fireEvent.click(screen.getByRole("button", { name: "Turn on" }));
-    expect(await screen.findByRole("alert")).toHaveTextContent("Restart Xylocopa");
+    expect(await screen.findByRole("alert")).toHaveTextContent("Restart Tidier");
   });
 
   it("shows a new token until the steps are closed", async () => {
-    api.createRemoteMcpToken.mockResolvedValue({ token: "xyr_abc" });
+    api.createRemoteMcpToken.mockResolvedValue({ token: "tdr_abc" });
     await show(ON({ token_created_at: null }), "Continue");
     fireEvent.click(screen.getByRole("button", { name: "Create token" }));
-    expect(await screen.findByText("xyr_abc")).toBeInTheDocument();
+    expect(await screen.findByText("tdr_abc")).toBeInTheDocument();
     fireEvent.click(screen.getByRole("button", { name: "Close" }));
     fireEvent.click(screen.getByRole("button", { name: "Continue" }));
-    expect(screen.queryByText("xyr_abc")).toBeNull();
+    expect(screen.queryByText("tdr_abc")).toBeNull();
   });
 
   it("asks before it replaces a token", async () => {
@@ -137,13 +137,13 @@ describe("Claude Duet setup", () => {
   });
 
   it("isn't connected any more once the address leads elsewhere", async () => {
-    await show(ON({ last_used_at: ago(90), tailscale: { published: false, in_the_way: "http://127.0.0.1:3000" } }), "Open");
+    await show(ON({ last_used_at: ago(90), tailscale: { published: false, in_the_way: "http://127.0.0.1:8439" } }), "Open");
     expect(screen.getByText("Not reachable")).toBeInTheDocument();
     expect(done()).toEqual([false, true, true, true]);
   });
 
   it("names what is public at the same address", async () => {
-    await show(ON({ tailscale: { others: ["/app → http://127.0.0.1:3000"] } }), "Continue");
+    await show(ON({ tailscale: { others: ["/app → http://127.0.0.1:8439"] } }), "Continue");
     expect(screen.getByText(/public at the same address, too: \/app/)).toBeInTheDocument();
     expect(screen.queryByText(/nothing else/)).toBeNull();
   });

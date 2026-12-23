@@ -1,7 +1,7 @@
 """Centralized writers for the cc_sessions table.
 
 The ``cc_sessions`` table tracks one Claude Code conversation session per
-row — either a top-level CLI session owned by a xylo agent (possibly one
+row — either a top-level CLI session owned by a Tidier agent (possibly one
 of many across /compact /clear rotations) or a sub-session spawned via
 the Task tool inside another CC session.
 

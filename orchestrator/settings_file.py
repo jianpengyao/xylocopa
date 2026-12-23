@@ -1,4 +1,4 @@
-"""Changes to JSON settings that Xylocopa shares with Claude Code and the user."""
+"""Changes to JSON settings that Tidier shares with Claude Code and the user."""
 
 import errno
 import json

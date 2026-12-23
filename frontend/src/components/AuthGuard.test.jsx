@@ -151,7 +151,7 @@ describe("AuthGuard boot check", () => {
   });
 
   it("refresh() after DISABLE_AUTH was flipped off turns auth on in place, with a media token", async () => {
-    localStorage.setItem("cc-auth-token", "xys_tab");
+    localStorage.setItem("cc-auth-token", "tds_tab");
     checkQueue = [
       () => res(200, { ...AUTHED(), auth_disabled: true, session: null, media_token: null, media_expires_at: null }),
       () => res(200, AUTHED()),
@@ -169,19 +169,19 @@ describe("AuthGuard boot check", () => {
   });
 
   it("idle: keeps the token, flags the lock and goes to /login with the reason", async () => {
-    localStorage.setItem("cc-auth-token", "xys_a");
+    localStorage.setItem("cc-auth-token", "tds_a");
     checkQueue = [() => res(200, { ...AUTHED(), authenticated: false, reason: "idle", session: null, media_token: null })];
     renderGuard();
     await act(async () => { await Promise.resolve(); });
     await vi.waitFor(() => expect(mockNavigate).toHaveBeenCalled());
     expect(mockNavigate).toHaveBeenCalledWith("/login", { replace: true, state: { reason: "idle" } });
-    expect(localStorage.getItem("cc-auth-token")).toBe("xys_a");
+    expect(localStorage.getItem("cc-auth-token")).toBe("tds_a");
     expect(localStorage.getItem("cc-auth-locked")).toBe("idle");
     expect(screen.queryByText("app content")).toBeNull();
   });
 
   it("revoked: drops the token and goes to /login with the reason", async () => {
-    localStorage.setItem("cc-auth-token", "xys_a");
+    localStorage.setItem("cc-auth-token", "tds_a");
     checkQueue = [() => res(200, { ...AUTHED(), authenticated: false, reason: "revoked", session: null, media_token: null })];
     renderGuard();
     await vi.waitFor(() => expect(mockNavigate).toHaveBeenCalledWith("/login", { replace: true, state: { reason: "revoked" } }));
@@ -189,29 +189,29 @@ describe("AuthGuard boot check", () => {
   });
 
   it("503 'Auth store unavailable' shows the reconnect screen and keeps the token", async () => {
-    localStorage.setItem("cc-auth-token", "xys_a");
+    localStorage.setItem("cc-auth-token", "tds_a");
     checkQueue = [() => res(503, { detail: "Auth store unavailable" })];
     renderGuard();
     expect(await screen.findByText("Reconnecting to server...")).toBeInTheDocument();
-    expect(localStorage.getItem("cc-auth-token")).toBe("xys_a");
+    expect(localStorage.getItem("cc-auth-token")).toBe("tds_a");
     expect(mockNavigate).not.toHaveBeenCalled();
   });
 });
 
 describe("AuthGuard while signed in", () => {
   it("auth-expired navigates to /login with the reason (api.js already handled the token)", async () => {
-    localStorage.setItem("cc-auth-token", "xys_a");
+    localStorage.setItem("cc-auth-token", "tds_a");
     checkQueue = [() => res(200, AUTHED())];
     renderGuard();
     await screen.findByText("app content");
     act(() => { window.dispatchEvent(new CustomEvent("auth-expired", { detail: { reason: "revoked" } })); });
     expect(mockNavigate).toHaveBeenCalledWith("/login", { replace: true, state: { reason: "revoked" } });
     // The listener itself no longer touches the token.
-    expect(localStorage.getItem("cc-auth-token")).toBe("xys_a");
+    expect(localStorage.getItem("cc-auth-token")).toBe("tds_a");
   });
 
   it("re-mints the media token on resume once less than 2 h are left", async () => {
-    localStorage.setItem("cc-auth-token", "xys_a");
+    localStorage.setItem("cc-auth-token", "tds_a");
     checkQueue = [() => res(200, { ...AUTHED(), media_expires_at: Date.now() / 1000 + 3 * 3600 })];
     renderGuard();
     await screen.findByText("app content");

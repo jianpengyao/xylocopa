@@ -17,19 +17,19 @@ describe("safeSetItem", () => {
   });
 
   it("evicts advisory caches and retries on quota error", () => {
-    localStorage.setItem("xy:agent-brief-cache:v1", "B".repeat(100));
+    localStorage.setItem("td:agent-brief-cache:v1", "B".repeat(100));
     localStorage.setItem("draft:chat:other", "keep me");
     const orig = Storage.prototype.setItem;
     // Simulate a full store: the target write throws until the big
     // advisory cache has been evicted.
     vi.spyOn(Storage.prototype, "setItem").mockImplementation(function (k, v) {
-      if (k === "draft:chat:x" && localStorage.getItem("xy:agent-brief-cache:v1") !== null) {
+      if (k === "draft:chat:x" && localStorage.getItem("td:agent-brief-cache:v1") !== null) {
         throw quotaErr();
       }
       return orig.call(this, k, v);
     });
     expect(safeSetItem("draft:chat:x", "hi")).toBe(true);
-    expect(localStorage.getItem("xy:agent-brief-cache:v1")).toBe(null); // evicted
+    expect(localStorage.getItem("td:agent-brief-cache:v1")).toBe(null); // evicted
     expect(localStorage.getItem("draft:chat:other")).toBe("keep me"); // untouched
     expect(localStorage.getItem("draft:chat:x")).toBe("hi");
   });
@@ -59,13 +59,13 @@ describe("safeSetItem", () => {
   });
 
   it("does not evict on non-quota errors", () => {
-    localStorage.setItem("xy:agent-brief-cache:v1", "cache");
+    localStorage.setItem("td:agent-brief-cache:v1", "cache");
     vi.spyOn(Storage.prototype, "setItem").mockImplementation(() => {
       const e = new Error("SecurityError");
       e.name = "SecurityError";
       throw e;
     });
     expect(safeSetItem("draft:chat:x", "hi")).toBe(false);
-    expect(localStorage.getItem("xy:agent-brief-cache:v1")).toBe("cache");
+    expect(localStorage.getItem("td:agent-brief-cache:v1")).toBe("cache");
   });
 });

@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
-"""Standalone test for the xylocopa MCP server tools.
+"""Standalone test for the tidier MCP server tools.
 
-Sets up a temporary XYLOCOPA_ROOT with an empty DB + registry, imports the
+Sets up a temporary TIDIER_ROOT with an empty DB + registry, imports the
 MCP server module (which picks up the env var), exercises every tool's
 happy path + at least one error path, and tears down the temp dir.
 
@@ -40,8 +40,8 @@ def _expect_not_in(name: str, needle: str, haystack: str) -> None:
 
 def main() -> int:
     # --- temp env setup (must happen BEFORE importing mcp_server) ---
-    temp_root = tempfile.mkdtemp(prefix="xy-mcp-test-")
-    print(f"# Temp XYLOCOPA_ROOT = {temp_root}")
+    temp_root = tempfile.mkdtemp(prefix="td-mcp-test-")
+    print(f"# Temp TIDIER_ROOT = {temp_root}")
 
     try:
         os.makedirs(os.path.join(temp_root, "data"))
@@ -61,7 +61,7 @@ def main() -> int:
         Base.metadata.create_all(engine)
         engine.dispose()
 
-        os.environ["XYLOCOPA_ROOT"] = temp_root
+        os.environ["TIDIER_ROOT"] = temp_root
 
         import mcp_server as mcp
 

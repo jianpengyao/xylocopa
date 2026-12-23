@@ -10,7 +10,7 @@ logger = logging.getLogger("orchestrator")
 
 
 def ensure_git_exclude(proj_path: str) -> None:
-    """Ensure ``.xylocopa/`` is listed in the repo's git exclude file.
+    """Ensure ``.tidier/`` is listed in the repo's git exclude file.
 
     Only acts when ``<proj_path>/.git`` exists (regular dir or worktree
     gitdir file).  Uses ``git rev-parse --git-path info/exclude`` to find

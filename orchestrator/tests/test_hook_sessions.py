@@ -115,7 +115,7 @@ def _runs(word):
 async def test_claudes_own_workers_are_not_offered(terminal, process, worker):
     """To adopt one would end it and go on with its session in a new terminal."""
     if worker == "of an agent":
-        process("sleep 60; :", NEW, XY_AGENT_ID="aaaa11112222")
+        process("sleep 60; :", NEW, TIDIER_AGENT_ID="aaaa11112222")
     elif worker == "of the daemon":
         process('(exec -a claude bash -c "sleep 60; :" "$SID"); :', "daemon", "run", SID=NEW)
     if worker != "fork":
@@ -126,7 +126,7 @@ async def test_claudes_own_workers_are_not_offered(terminal, process, worker):
 @pytest.mark.anyio
 async def test_the_users_own_claude_is_offered_beside_workers(terminal, process):
     """A process that only mentions the session is none of its own."""
-    process("sleep 60; :", f"look at {NEW}", XY_AGENT_ID="aaaa11112222")
+    process("sleep 60; :", f"look at {NEW}", TIDIER_AGENT_ID="aaaa11112222")
     await until(lambda: _runs(NEW))
     assert len(await terminal()) == 1
 
@@ -136,7 +136,7 @@ async def test_the_users_own_claude_is_offered_beside_workers(terminal, process)
 async def test_the_agent_goes_on_in_a_fork_of_its_session(claude, process, resumed, follows):  # noqa: F811
     """Claude Code's daemon compacts so: the old transcript never grows again."""
     old = claude.transcript() if resumed == "its session" else claude.transcript("another")
-    process("sleep 60; :", "--fork-session", "--resume", old, NEW, XY_AGENT_ID=claude.id)
+    process("sleep 60; :", "--fork-session", "--resume", old, NEW, TIDIER_AGENT_ID=claude.id)
     await until(lambda: _runs(NEW))
     claude.write(user("u2", "Go on"), says("a2", "I do."), turn_end("s2"), path=claude.transcript(NEW))
     await claude.hook("SessionStart", session=NEW, pane="", source="startup")

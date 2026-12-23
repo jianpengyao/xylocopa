@@ -73,7 +73,7 @@ async def _answer(manager, asked, decision):
 
 @pytest.mark.anyio
 async def test_unanswered_request_is_denied(manager, monkeypatch):
-    monkeypatch.setenv("XY_PERMISSION_TIMEOUT", "0")
+    monkeypatch.setenv("TIDIER_PERMISSION_TIMEOUT", "0")
     assert await _ask() == {"hookEventName": "PreToolUse", "permissionDecision": "deny",
                             "permissionDecisionReason": "Permission request timed out"}
 
@@ -81,7 +81,7 @@ async def test_unanswered_request_is_denied(manager, monkeypatch):
 @pytest.mark.anyio
 @pytest.mark.parametrize("decision", ["allow", "deny"])
 async def test_answered_request(manager, monkeypatch, decision):
-    monkeypatch.setenv("XY_PERMISSION_TIMEOUT", "20")
+    monkeypatch.setenv("TIDIER_PERMISSION_TIMEOUT", "20")
     reply = await _answer(manager, asyncio.create_task(_ask()), decision)
     assert (reply["hookEventName"], reply["permissionDecision"]) == ("PreToolUse", decision)
 
@@ -110,7 +110,7 @@ async def test_locked_database_does_not_stop_others(locked_database):
 
 @pytest.mark.anyio
 async def test_claude_codes_own_question_is_answered_once_the_user_has_agreed(manager, monkeypatch):
-    monkeypatch.setenv("XY_PERMISSION_TIMEOUT", "20")
+    monkeypatch.setenv("TIDIER_PERMISSION_TIMEOUT", "20")
     await _answer(manager, asyncio.create_task(_ask()), "allow")
     assert await _claude_code_asks(tool_use_id=None) == {"behavior": "allow"}
     assert manager.get_pending(AGENT_ID) == []
@@ -122,7 +122,7 @@ async def test_claude_codes_own_question_is_answered_once_the_user_has_agreed(ma
 ])
 async def test_claude_codes_own_question_goes_to_the_user(manager, monkeypatch, decision, answer):
     """The permission hook did not get through, or the call it allowed has ended."""
-    monkeypatch.setenv("XY_PERMISSION_TIMEOUT", "20")
+    monkeypatch.setenv("TIDIER_PERMISSION_TIMEOUT", "20")
     asked = asyncio.create_task(_claude_code_asks())
     assert await _answer(manager, asked, decision) == answer
 

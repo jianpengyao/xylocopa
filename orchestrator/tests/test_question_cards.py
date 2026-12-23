@@ -38,7 +38,7 @@ def world(tmp_path, monkeypatch):
     keys = []
     monkeypatch.setattr("agent_dispatcher.verify_tmux_pane", lambda pane: True)
     monkeypatch.setattr("agent_dispatcher.send_tmux_keys", lambda pane, sent, **k: keys.append(sent) or True)
-    monkeypatch.setenv("XY_PERMISSION_TIMEOUT", "20")
+    monkeypatch.setenv("TIDIER_PERMISSION_TIMEOUT", "20")
     db = Session()
     db.add(Project(name="p", display_name="p", path=str(tmp_path)))
     db.commit()
@@ -207,7 +207,7 @@ async def test_nobody_waits_for_the_answer(world, monkeypatch, ends):
         return {"type": "http.disconnect"}
 
     monkeypatch.setattr("starlette.requests.Request.receive", property(lambda self: lambda: receive(self)))
-    monkeypatch.setenv("XY_PERMISSION_TIMEOUT", "20" if ends == "gone" else "1")
+    monkeypatch.setenv("TIDIER_PERMISSION_TIMEOUT", "20" if ends == "gone" else "1")
     hook = await ask(world)
     await tap(0, 1)
     if ends == "gone":

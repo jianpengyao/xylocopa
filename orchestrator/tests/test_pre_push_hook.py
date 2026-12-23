@@ -29,8 +29,8 @@ def repo(tmp_path, monkeypatch):
     git(work, "remote", "add", "origin", str(tmp_path / "remote"))
     os.symlink(os.path.abspath(HOOK), work / ".git" / "hooks" / "pre-push")
     (work / ".gitignore").write_text(".env\ndata/\ncerts/\n")
-    (work / ".env").write_text(f"PORT=8080\nMY_API_KEY={SECRET}\nVAPID_PUBLIC_KEY=BPublicValue0123456789\n"
-                               f"XY_REMOTE_MCP_PUBLIC_HOST={HOST}\n")
+    (work / ".env").write_text(f"PORT=8440\nMY_API_KEY={SECRET}\nVAPID_PUBLIC_KEY=BPublicValue0123456789\n"
+                               f"TIDIER_REMOTE_MCP_PUBLIC_HOST={HOST}\n")
     commit(work, "start", readme="hello")
     assert push(work)[0] == 0
     return work

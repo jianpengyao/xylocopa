@@ -1,8 +1,8 @@
 {
-  "name": "xylocopa-frontend",
+  "name": "tidier-frontend",
   "private": true,
   "version": "0.21.0",
-  "description": "Xylocopa frontend — multi-agent orchestration dashboard",
+  "description": "Tidier frontend — multi-agent orchestration dashboard",
   "type": "module",
   "scripts": {
     "dev": "vite",

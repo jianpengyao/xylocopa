@@ -34,14 +34,14 @@ def _resolve_agent_for_hook(request: Request, body: dict) -> str:
       2. session_id → DB (cli_sync=True only). Covers adopted CLI agents
          that may not have a pane on record yet during the adopt window.
 
-    Why not trust X-Agent-Id: it is populated from $XY_AGENT_ID, which
+    Why not trust X-Agent-Id: it is populated from $TIDIER_AGENT_ID, which
     leaks through env inheritance into unrelated panes (e.g. a user's
     `tmux new -s cc`). Honouring the leaked value misroutes the hook to
     a stale agent and silently breaks unmanaged adopt detection.
 
     Returns the agent_id or "" when no authoritative match exists.
 
-    A resolved agent's per-launch hook nonce (X-Xy-Hook-Nonce, hook_auth.py)
+    A resolved agent's per-launch hook nonce (X-Hook-Nonce, hook_auth.py)
     is then checked: a mismatch raises 403 in enforce mode with auth on, and
     is only logged otherwise. It never returns "" on a mismatch, which would
     send agent-session-start down the unmanaged path.
@@ -79,7 +79,7 @@ def _is_subprocess_session(agent_id: str, hook_session_id: str, request: Request
     """Return True if a hook is from a Claude Code subprocess, not the main agent.
 
     When Claude Code's Agent tool spawns ``claude -p`` subprocesses, they
-    inherit XY_AGENT_ID and fire hooks with the parent agent's ID.
+    inherit TIDIER_AGENT_ID and fire hooks with the parent agent's ID.
     These must be ignored to prevent session theft and false state changes.
 
     Checks if the hook's session_id differs from the agent's tracked
@@ -444,7 +444,7 @@ async def hook_agent_session_end(request: Request):
     Agent-id resolution goes through _resolve_agent_for_hook — pane → DB
     is authoritative, session_id → DB (cli_sync only) is the fallback. The
     X-Agent-Id header is intentionally ignored (env-leak-immune). Brand-new
-    claude sessions xylocopa has never seen do not match either path, so
+    claude sessions Tidier has never seen do not match either path, so
     the handler early-returns and no destructive action fires.
     """
     try:
@@ -458,7 +458,7 @@ async def hook_agent_session_end(request: Request):
                        (body.get("session_id") if isinstance(body, dict) else "") or "")
         return {}
 
-    # Guard: ignore hooks from subprocess sessions (Agent tool inherits XY_AGENT_ID)
+    # Guard: ignore hooks from subprocess sessions (Agent tool inherits TIDIER_AGENT_ID)
     hook_sid = body.get("session_id", "") if isinstance(body, dict) else ""
     if _is_subprocess_session(agent_id, hook_sid, request):
         logger.info("hook_agent_session_end: ignoring subprocess session %s for agent %s",
@@ -573,7 +573,7 @@ async def hook_agent_user_prompt(request: Request):
                        (body.get("session_id") if isinstance(body, dict) else "") or "")
         return {}
 
-    # Guard: ignore hooks from subprocess sessions (Agent tool inherits XY_AGENT_ID)
+    # Guard: ignore hooks from subprocess sessions (Agent tool inherits TIDIER_AGENT_ID)
     hook_sid = body.get("session_id", "") if isinstance(body, dict) else ""
     if _is_subprocess_session(agent_id, hook_sid, request):
         logger.info("hook_agent_user_prompt: ignoring subprocess session %s for agent %s",
@@ -666,7 +666,7 @@ async def hook_agent_stop(request: Request):
                        (body.get("session_id") if isinstance(body, dict) else "") or "")
         return {}
 
-    # Guard: ignore hooks from subprocess sessions (Agent tool inherits XY_AGENT_ID)
+    # Guard: ignore hooks from subprocess sessions (Agent tool inherits TIDIER_AGENT_ID)
     hook_sid = body.get("session_id", "") if isinstance(body, dict) else ""
     if _is_subprocess_session(agent_id, hook_sid, request):
         logger.info("hook_agent_stop: ignoring subprocess session %s for agent %s",
@@ -1329,7 +1329,7 @@ async def _handle_ask_user_question(request, agent_id: str, tool_input: dict, to
     })
 
     # Block until user answers (reuse permission timeout)
-    _perm_timeout = int(os.getenv("XY_PERMISSION_TIMEOUT") or "7200")
+    _perm_timeout = int(os.getenv("TIDIER_PERMISSION_TIMEOUT") or "7200")
     answered = asyncio.ensure_future(pm.wait_for_decision(req.id))
     gone = asyncio.ensure_future(request.receive())  # after the body comes "http.disconnect"
     try:
@@ -1355,7 +1355,7 @@ async def _handle_ask_user_question(request, agent_id: str, tool_input: dict, to
         return {"hookSpecificOutput": {
             "hookEventName": "PreToolUse",
             "permissionDecision": "allow",
-            "permissionDecisionReason": reason or "Answered from Xylocopa web UI",
+            "permissionDecisionReason": reason or "Answered from Tidier web UI",
             "updatedInput": updated_input,
         }}
     else:
@@ -1392,7 +1392,7 @@ async def hook_agent_permission(request: Request):
         return {"hookSpecificOutput": {
             "hookEventName": "PreToolUse",
             "permissionDecision": "deny",
-            "permissionDecisionReason": "Xylocopa could not check this call because of an error of its own. "
+            "permissionDecisionReason": "Tidier could not check this call because of an error of its own. "
                                         "Nothing was run. Wait a moment and try again.",
         }}
 
@@ -1595,7 +1595,7 @@ async def _ask_with_card(request: Request, pm, req, agent_name: str, agent_proje
     })
 
     # Block until user responds, with configurable timeout (default 2h)
-    _perm_timeout = int(os.getenv("XY_PERMISSION_TIMEOUT") or "7200")
+    _perm_timeout = int(os.getenv("TIDIER_PERMISSION_TIMEOUT") or "7200")
     answered = asyncio.ensure_future(req.event.wait())
     gone = asyncio.ensure_future(request.receive())  # after the body comes "http.disconnect"
     try:
@@ -1672,7 +1672,7 @@ async def hook_agent_outside_change(request: Request):
     finally:
         db.close()
     if not agent:
-        return {"allow": False, "reason": "the user has to agree to this in Xylocopa, which doesn't manage "
+        return {"allow": False, "reason": "the user has to agree to this in Tidier, which doesn't manage "
                                           "this session. Nothing was changed. Ask the user to do it."}
 
     changes = outside_changes.from_hook(body["changes"])
@@ -1721,7 +1721,7 @@ async def _show_result(record: outside_changes.Record, agent_id: str, body: dict
 
 
 async def _show_edit(request: Request, record: outside_changes.Record, agent_id: str, body: dict):
-    """After an edit in XY_SAFETY_ASK_DIRS: show it on the card for its folder."""
+    """After an edit in TIDIER_SAFETY_ASK_DIRS: show it on the card for its folder."""
     from database import SessionLocal
     from websocket import emit_metadata_update
     call_id, tool_input = body.get("tool_use_id", ""), body.get("tool_input") or {}
@@ -1889,12 +1889,12 @@ def _internal_worker_lineage(session_id: str) -> str | None:
     tmux session (phantom sessions "out of nowhere").
 
     Walk /proc for the live process carrying this session id, then inspect
-    it and its ancestors: XY_AGENT_ID in the environment means the tree
+    it and its ancestors: TIDIER_AGENT_ID in the environment means the tree
     descends from a managed agent; a ``claude daemon`` / ``bg-pty-host`` /
     ``--bg-spare`` ancestor means a daemon worker. Neither is adoptable.
 
     Returns ``{"reason": str, "agent_id": str | None,
-    "resumed_session": str | None}`` — *agent_id* is the XY_AGENT_ID found
+    "resumed_session": str | None}`` — *agent_id* is the TIDIER_AGENT_ID found
     in the lineage, *resumed_session* the session id this process resumes
     (``--fork-session --resume <jsonl>``: daemon-side auto-compact forks the
     agent's own conversation onto a new id). Returns None when nothing
@@ -2070,7 +2070,7 @@ async def hook_agent_session_start(request: Request):
             return {}
 
         # Guard: ignore SessionStart from subprocesses (Agent tool inherits
-        # XY_AGENT_ID).  Accept if awaiting_rotation (set by SessionEnd)
+        # TIDIER_AGENT_ID).  Accept if awaiting_rotation (set by SessionEnd)
         # or if this is a /clear rotation.
         if source != "clear":
             ad_check = getattr(request.app.state, "agent_dispatcher", None)

@@ -62,7 +62,7 @@ function stubTicketFetch() {
     if (url === "/api/debug/auth-diag") return Promise.resolve(res(200, { ok: true }));
     if (url !== "/api/auth/ws-ticket") return Promise.resolve(res(404, {}));
     ticketCalls.push({ url, opts });
-    const handler = ticketQueue.shift() || (() => res(200, { ticket: `xyt_${++ticketNo}`, expires_in: 30 }));
+    const handler = ticketQueue.shift() || (() => res(200, { ticket: `tdt_${++ticketNo}`, expires_in: 30 }));
     return Promise.resolve().then(handler);
   }));
 }
@@ -89,7 +89,7 @@ describe("TerminalOverlay auth (tickets, 4001)", () => {
     hidden = false;
     Object.defineProperty(document, "hidden", { configurable: true, get: () => hidden });
     localStorage.clear();
-    localStorage.setItem("cc-auth-token", "xys_tab");
+    localStorage.setItem("cc-auth-token", "tds_tab");
     stubTicketFetch();
     expired = [];
     window.addEventListener("auth-expired", onExpired);
@@ -110,11 +110,11 @@ describe("TerminalOverlay auth (tickets, 4001)", () => {
     expect(sockets()).toHaveLength(0);
     await flush();
     expect(ticketCalls).toHaveLength(1);
-    expect(ticketCalls[0].opts.headers.Authorization).toBe("Bearer xys_tab");
+    expect(ticketCalls[0].opts.headers.Authorization).toBe("Bearer tds_tab");
     expect(sockets()).toHaveLength(1);
     const url = new URL(sockets()[0].url);
     expect(url.pathname).toBe("/ws/terminal/agent0001");
-    expect(url.searchParams.get("ticket")).toBe("xyt_1");
+    expect(url.searchParams.get("ticket")).toBe("tdt_1");
     expect(sockets()[0].url).not.toContain("token=");
   });
 
@@ -127,7 +127,7 @@ describe("TerminalOverlay auth (tickets, 4001)", () => {
     expect(screen.getByText("Session locked — sign in again")).toBeInTheDocument();
     expect(expired).toEqual([{ reason: "idle" }]);
     expect(localStorage.getItem("cc-auth-locked")).toBe("idle");
-    expect(localStorage.getItem("cc-auth-token")).toBe("xys_tab");
+    expect(localStorage.getItem("cc-auth-token")).toBe("tds_tab");
     await advance(10000);
     act(() => document.dispatchEvent(new Event("visibilitychange")));
     await flush();
@@ -156,9 +156,9 @@ describe("TerminalOverlay auth (tickets, 4001)", () => {
     await advance(800);
     expect(ticketCalls).toHaveLength(2);
     expect(sockets()).toHaveLength(2);
-    expect(sockets()[1].url).toContain("ticket=xyt_2");
+    expect(sockets()[1].url).toContain("ticket=tdt_2");
     expect(expired).toEqual([]);
-    expect(localStorage.getItem("cc-auth-token")).toBe("xys_tab");
+    expect(localStorage.getItem("cc-auth-token")).toBe("tds_tab");
   });
 
   it.each([
@@ -211,7 +211,7 @@ describe("TerminalOverlay auth (tickets, 4001)", () => {
 
   it("resume during a ticket fetch does not start a second connect", async () => {
     let release;
-    ticketQueue.push(() => new Promise((r) => { release = () => r(res(200, { ticket: "xyt_slow", expires_in: 30 })); }));
+    ticketQueue.push(() => new Promise((r) => { release = () => r(res(200, { ticket: "tdt_slow", expires_in: 30 })); }));
     renderOverlay();
     await flush();
     act(() => document.dispatchEvent(new Event("visibilitychange")));
@@ -220,7 +220,7 @@ describe("TerminalOverlay auth (tickets, 4001)", () => {
     release();
     await flush();
     expect(sockets()).toHaveLength(1);
-    expect(sockets()[0].url).toContain("ticket=xyt_slow");
+    expect(sockets()[0].url).toContain("ticket=tdt_slow");
   });
 
   it("4001 on a bare socket (auth was off) re-runs the auth check; a ticket socket's does not", async () => {

@@ -31,7 +31,7 @@ def dispatcher(db_engine, monkeypatch):
 def _agent(db, launches, tmp_path, agent_id, **fields):
     """An agent at work, in its tmux session."""
     agent = Agent(id=agent_id, project="app", name="a", status=AgentStatus.EXECUTING, session_id=f"sid-{agent_id}",
-                  tmux_pane=launches._create(f"xy-{agent_id[:8]}", str(tmp_path), "claude"), **fields)
+                  tmux_pane=launches._create(f"td-{agent_id[:8]}", str(tmp_path), "claude"), **fields)
     db.add(agent)
     db.flush()
     db.add(Message(agent_id=agent_id, role=MessageRole.USER, content="Fix it", status=MessageStatus.EXECUTING))
@@ -61,7 +61,7 @@ def _done(db, dispatcher, launches, agent, sync) -> set:
         Message.agent_id == agent.id, Message.role == MessageRole.SYSTEM)]
     assert reasons in ([], ["It broke"])
     done = {
-        "tmux killed": f"xy-{agent.id[:8]}" not in launches.sessions(),
+        "tmux killed": f"td-{agent.id[:8]}" not in launches.sessions(),
         "told the pages": "emit_agent_update" in dispatcher.events,
         "said why": bool(reasons),
         "prompt failed": prompt.status == MessageStatus.FAILED,

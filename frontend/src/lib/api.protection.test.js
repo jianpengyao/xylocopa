@@ -17,7 +17,7 @@ const SETTINGS_ON = {
 };
 const SETTINGS_OFF = { ...SETTINGS_ON, auth_disabled: true, env_file_disable_auth: true };
 const TURNED_ON = {
-  token: "xys_fresh",
+  token: "tds_fresh",
   session_id: "s9",
   expires_at: 1e10,
   idle_timeout_minutes: 30,
@@ -78,7 +78,7 @@ describe("setAuthProtection", () => {
     expect(bodyOf(apiCalls()[0])).toEqual({ enabled: true, password: "pw-123456", device_label: "Mac · Chrome" });
     expect(r.settings).toEqual(SETTINGS_ON);
     // Stored like a login: token, media token, login timestamp (grace window).
-    expect(api.getAuthToken()).toBe("xys_fresh");
+    expect(api.getAuthToken()).toBe("tds_fresh");
     expect(api.getMediaToken()).toBe("m.fresh");
     expect(api.getLoginTs()).toBeGreaterThan(Date.now() - 5000);
   });
@@ -93,13 +93,13 @@ describe("setAuthProtection", () => {
   });
 
   it("turning off sends the password with the session as Bearer and keeps that session", async () => {
-    const api = await load({ token: "xys_me" });
+    const api = await load({ token: "tds_me" });
     stubFetch(() => res(200, { settings: SETTINGS_OFF }));
     const r = await api.setAuthProtection({ enabled: false, password: "pw-123456", device_label: "ignored" });
     expect(bodyOf(apiCalls()[0])).toEqual({ enabled: false, password: "pw-123456" });
-    expect(apiCalls()[0].opts.headers.Authorization).toBe("Bearer xys_me");
+    expect(apiCalls()[0].opts.headers.Authorization).toBe("Bearer tds_me");
     expect(r).toEqual({ settings: SETTINGS_OFF });
-    expect(api.getAuthToken()).toBe("xys_me");
+    expect(api.getAuthToken()).toBe("tds_me");
   });
 
   it.each([
@@ -107,14 +107,14 @@ describe("setAuthProtection", () => {
     [429, "Too many failed attempts. Try again in 42s."],
     [500, "Could not update .env: Permission denied"],
   ])("a %i rejects with the server detail and never logs anyone out", async (status, detail) => {
-    const api = await load({ token: "xys_me" });
+    const api = await load({ token: "tds_me" });
     stubFetch(() => res(status, { detail }));
     const err = await api.setAuthProtection({ enabled: false, password: "nope" }).catch((e) => e);
     expect(err).not.toBeInstanceOf(api.AuthError);
     expect(err.message).toBe(detail);
     expect(err.status).toBe(status);
     expect(expired).toEqual([]);
-    expect(api.getAuthToken()).toBe("xys_me");
+    expect(api.getAuthToken()).toBe("tds_me");
   });
 
   it("a failed turn-on stores nothing", async () => {
@@ -142,7 +142,7 @@ describe("token-less requests racing a turn-on", () => {
     expect(expired).toEqual([]);
     answer();
     await turningOn;
-    expect(api.getAuthToken()).toBe("xys_fresh");
+    expect(api.getAuthToken()).toBe("tds_fresh");
     expect(expired).toEqual([]);
   });
 

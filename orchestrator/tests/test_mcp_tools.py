@@ -41,7 +41,7 @@ def world(db_session, db_engine, tmp_path, monkeypatch):
     (root / "data").mkdir(parents=True)
     (root / "data" / "display").symlink_to(os.environ["DISPLAY_DIR"])
     (root / "project-configs").mkdir()
-    monkeypatch.setattr(mcp_server, "XYLOCOPA_ROOT", str(root))
+    monkeypatch.setattr(mcp_server, "TIDIER_ROOT", str(root))
     monkeypatch.setattr(mcp_server, "DB_PATH", db_engine.url.database)
     monkeypatch.setattr(mcp_server, "_WriteSession", None)
     monkeypatch.setattr(mcp_server, "CLAUDE_HOME", str(tmp_path / "claude"))
@@ -49,15 +49,15 @@ def world(db_session, db_engine, tmp_path, monkeypatch):
     monkeypatch.setattr("display_writer._pre_sent_index", {})
     monkeypatch.setattr("display_writer._pre_sent_index_ready", set())
     monkeypatch.setenv("PORT", "1")  # nobody listens there
-    for name in ("TMUX_PANE", "XY_AGENT_ID", "XYLOCOPA_PUBLIC_URL"):
+    for name in ("TMUX_PANE", "TIDIER_AGENT_ID", "TIDIER_PUBLIC_URL"):
         monkeypatch.delenv(name, raising=False)
-    for name in ("app", "web", "old", ".xylo-internal"):
+    for name in ("app", "web", "old", ".tidier-internal"):
         (tmp_path / name).mkdir()
         db_session.add(Project(name=name, display_name=name, path=str(tmp_path / name), archived=name == "old"))
     db_session.flush()
     for id, project, status in ((APP, "app", AgentStatus.IDLE), (WEB, "web", AgentStatus.EXECUTING),
                                 ("cccc11112222", "web", AgentStatus.STOPPED),
-                                ("dddd11112222", ".xylo-internal", AgentStatus.IDLE)):
+                                ("dddd11112222", ".tidier-internal", AgentStatus.IDLE)):
         db_session.add(Agent(id=id, project=project, name=f"agent {id[:4]}", status=status,
                              session_id=f"sid-{id[:4]}", last_message_preview=f"says {id[:4]}", last_message_at=PAST))
     db_session.commit()
@@ -81,7 +81,7 @@ def test_over_stdio(world, tmp_path):
 
     async def talk():
         params = StdioServerParameters(command=sys.executable, args=[mcp_server.__file__], cwd=str(tmp_path),
-                                       env={**os.environ, "XYLOCOPA_ROOT": str(tmp_path / "none")})
+                                       env={**os.environ, "TIDIER_ROOT": str(tmp_path / "none")})
         async with stdio_client(params) as streams, ClientSession(*streams) as session:
             await session.initialize()
             tools = (await session.list_tools()).tools
@@ -102,7 +102,7 @@ def test_over_stdio(world, tmp_path):
 ])
 def test_without_a_database(world, monkeypatch, tool, arguments):
     monkeypatch.setattr(mcp_server, "DB_PATH", str(world / "none.db"))
-    assert call(tool, **arguments).startswith("Xylocopa database not found")
+    assert call(tool, **arguments).startswith("Tidier database not found")
     assert not (world / "none.db").exists()
 
 
@@ -130,7 +130,7 @@ def test_health(world):
 
 @pytest.mark.parametrize("cwd, project", [
     ("app", "app"), ("app/.claude/worktrees/one", "app"), ("app/part", "part"), ("link", "linked"),
-    ("app-two", None), (".xylo-internal", None), (".", None),
+    ("app-two", None), (".tidier-internal", None), (".", None),
 ])
 def test_task_goes_to_the_project_of_the_agents_folder(world, db_session, monkeypatch, cwd, project):
     for folder in ("app/.claude/worktrees/one", "app/part", "app-two", "real"):
@@ -145,7 +145,7 @@ def test_task_goes_to_the_project_of_the_agents_folder(world, db_session, monkey
     answer = call("task_create", title="Fix it", description="All of it", model="claude-opus-5-6", effort="low")
     task = db_session.query(Task).one_or_none()
     if project is None:
-        assert answer.startswith("Could not infer project") and task is None and ".xylo-internal," not in answer
+        assert answer.startswith("Could not infer project") and task is None and ".tidier-internal," not in answer
         return
     assert task.id in answer and f"`{project} (inferred from cwd)`" in answer
     assert (task.project_name, task.title, task.description, task.model, task.effort, task.status) == (
@@ -246,7 +246,7 @@ def test_lists_and_counts_of_tasks(world, db_session):
 
 def test_which_projects_an_agent_sees(world):
     names = call("project_list")
-    assert "**app**" in names and "old" not in names and "xylo-internal" not in names
+    assert "**app**" in names and "old" not in names and "tidier-internal" not in names
     assert "**old** [ARCHIVED]" in call("project_list", include_archived=True)
     assert "agents: 2 total, 1 active" in call("project_get", name="web")
     for tool, argument in (("project_get", "name"), ("dropbox_count", "project")):
@@ -428,9 +428,9 @@ def test_when_a_probe_ends(world, db_session, given, stored):
 # ---- Web apps ----
 
 @pytest.mark.parametrize("env, agent", [
-    ({"TMUX_PANE": "%7"}, WEB), ({"XY_AGENT_ID": APP}, APP), ({}, None),
+    ({"TMUX_PANE": "%7"}, WEB), ({"TIDIER_AGENT_ID": APP}, APP), ({}, None),
     # The variable goes on to other panes, the pane doesn't
-    ({"TMUX_PANE": "%7", "XY_AGENT_ID": APP}, WEB), ({"TMUX_PANE": "%9", "XY_AGENT_ID": "none"}, None),
+    ({"TMUX_PANE": "%7", "TIDIER_AGENT_ID": APP}, WEB), ({"TMUX_PANE": "%9", "TIDIER_AGENT_ID": "none"}, None),
 ])
 def test_the_card_goes_to_the_chat_of_the_caller(world, db_session, monkeypatch, env, agent):
     db_session.get(Agent, WEB).tmux_pane = "%7"

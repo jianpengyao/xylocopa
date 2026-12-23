@@ -22,7 +22,7 @@
 #     append a follow-up commit then move the tag
 #   - git push && git push --tags
 #   - gh release create v<version> --notes "..."
-#   - cd frontend && npx vite build && pm2 reload xylocopa-frontend
+#   - cd frontend && npx vite build && pm2 reload tidier-frontend
 
 set -euo pipefail
 
@@ -104,6 +104,6 @@ Next steps:
   3. git push origin master
      git push origin v${NEW}        (jsDelivr CDN won't serve icons until tag is pushed!)
   4. gh release create v${NEW} --notes "..."
-  5. cd frontend && npx vite build && pm2 reload xylocopa-frontend
+  5. cd frontend && npx vite build && pm2 reload tidier-frontend
 
 EOF

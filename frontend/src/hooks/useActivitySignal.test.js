@@ -48,7 +48,7 @@ const onExpired = (e) => expired.push(e.detail);
 beforeEach(() => {
   vi.useFakeTimers();
   localStorage.clear();
-  localStorage.setItem("cc-auth-token", "xys_a");
+  localStorage.setItem("cc-auth-token", "tds_a");
   localStorage.setItem("cc-login-ts", String(Date.now() - 60 * MIN));
   checkBody = { authenticated: true, reason: null };
   pingReply = () => res(200, { ok: true, idle_timeout_minutes: 30, idle_remaining_s: 1800 });
@@ -141,7 +141,7 @@ describe("useActivitySignal", () => {
     setVisibility("visible");
     await flush();
     expect(expired).toEqual([{ reason: "idle" }]);
-    expect(localStorage.getItem("cc-auth-token")).toBe("xys_a");
+    expect(localStorage.getItem("cc-auth-token")).toBe("tds_a");
     expect(localStorage.getItem("cc-auth-locked")).toBe("idle");
   });
 
@@ -150,7 +150,7 @@ describe("useActivitySignal", () => {
     fireGesture();
     await act(async () => { await vi.advanceTimersByTimeAsync(120 * MIN); });
     await flush();
-    expect(localStorage.getItem("cc-auth-token")).toBe("xys_a");
+    expect(localStorage.getItem("cc-auth-token")).toBe("tds_a");
     expect(localStorage.getItem("cc-last-activity")).toBeNull();
     expect(expired).toEqual([]);
   });

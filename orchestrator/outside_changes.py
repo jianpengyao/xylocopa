@@ -2,13 +2,13 @@
 
 A command in which the agent says why, in a comment `# ask user: <reason>`,
 needs the user's consent. The safety hook (hooks/pretooluse-safety.py) finds it,
-asks Xylocopa (routers/hooks.py, hook_agent_outside_change) and waits. It blocks
+asks Tidier (routers/hooks.py, hook_agent_outside_change) and waits. It blocks
 the call unless the answer is "allow". A whole cleanup is one such command: its
 card lists what would be deleted, grouped by reason. After the call, PostToolUse
 writes into the card what became of it. If it stopped halfway, the agent can go on
 without another card.
 
-An edit in XY_SAFETY_ASK_DIRS runs at once. For each folder in there that an
+An edit in TIDIER_SAFETY_ASK_DIRS runs at once. For each folder in there that an
 agent edits, a card in its chat shows what it has changed.
 """
 

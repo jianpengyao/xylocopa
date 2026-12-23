@@ -62,9 +62,9 @@ describe("bufferText", () => {
       { text: "" },
       { text: "   " },
       { text: "" },
-      { text: "[xylocopa-0:bash*      16:16 11-Dec-26" },
+      { text: "[tidier-0:bash*      16:16 11-Dec-26" },
     ]));
-    expect(text).toBe("$ echo hi\nhi\n\n[xylocopa-0:bash*      16:16 11-Dec-26");
+    expect(text).toBe("$ echo hi\nhi\n\n[tidier-0:bash*      16:16 11-Dec-26");
   });
 });
 

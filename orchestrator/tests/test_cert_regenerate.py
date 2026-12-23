@@ -39,11 +39,11 @@ def _mkcert_calls(calls):
     ["-cert-file=/tmp/pwned"],
     ["-install"],
     ["-"],
-    ["xylocopa", "--help"],
+    ["tidier", "--help"],
     ["host-"],
     [".host"],
     ["a b"],
-    ["xylocopa\n"],
+    ["tidier\n"],
     ["*.example.com"],
     [""],
     [7],
@@ -61,7 +61,7 @@ async def test_rejects_bad_dns_names(client, fake_proc, dns):
                                 # IPv6 zone IDs: ipaddress accepts any text after "%"
                                 "fe80::1%eth0", "fe80::1%a b", "fe80::1%\n", "fe80::1%x\x00"])
 async def test_rejects_bad_ips(client, fake_proc, ip):
-    resp = await client.post("/api/cert/regenerate", json={"ips": [ip], "dns": ["xylocopa"]})
+    resp = await client.post("/api/cert/regenerate", json={"ips": [ip], "dns": ["tidier"]})
     assert resp.status_code == 400
     assert "invalid IP" in resp.json()["detail"]
     assert fake_proc == []
@@ -79,7 +79,7 @@ async def test_argv_separates_flags_from_names(client, fake_proc):
     """The CertGuidePage request builds the same SAN list as before, with "--"
     between mkcert's flags and the positional names."""
     resp = await client.post("/api/cert/regenerate",
-                             json={"ips": ["100.64.0.10"], "dns": ["xylocopa", "localhost"]})
+                             json={"ips": ["100.64.0.10"], "dns": ["tidier", "localhost"]})
     assert resp.status_code == 200 and resp.json() == {"ok": True}
 
     (argv,) = _mkcert_calls(fake_proc)
@@ -90,9 +90,9 @@ async def test_argv_separates_flags_from_names(client, fake_proc):
         "-cert-file", os.path.join(certs_dir, "selfsigned.crt"),
         "-key-file", os.path.join(certs_dir, "selfsigned.key"),
         "--",
-        "xylocopa", "localhost", "127.0.0.1", "100.64.0.10",
+        "tidier", "localhost", "127.0.0.1", "100.64.0.10",
     ]
-    assert ["pm2", "reload", "xylocopa-frontend"] in fake_proc
+    assert ["pm2", "reload", "tidier-frontend"] in fake_proc
 
 
 @pytest.mark.anyio

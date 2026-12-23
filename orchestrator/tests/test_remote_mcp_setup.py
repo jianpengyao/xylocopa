@@ -32,10 +32,10 @@ def setup(tmp_path, monkeypatch):
     """An installation of its own, with stand-ins for pm2 and tailscale."""
     monkeypatch.setattr(env_file, "ENV_PATH", str(tmp_path / ".env"))
     monkeypatch.setattr(remote_mcp, "STATE_DIR", str(tmp_path / "state"))
-    monkeypatch.setenv("XY_REMOTE_MCP_STATE_DIR", str(tmp_path / "state"))
+    monkeypatch.setenv("TIDIER_REMOTE_MCP_STATE_DIR", str(tmp_path / "state"))
     monkeypatch.setattr(remote_mcp, "MAC_APP", str(tmp_path / "no-app"))
     monkeypatch.setattr(remote_mcp, "_serving", lambda port: serving(tmp_path))
-    (tmp_path / ".env").write_text("PORT=8080\nOPENAI_API_KEY=\n")
+    (tmp_path / ".env").write_text("PORT=8440\nOPENAI_API_KEY=\n")
     (tmp_path / "pm2").write_text(f"""#!/bin/sh
 echo "$*" >> {tmp_path}/called
 env > {tmp_path}/environment
@@ -58,7 +58,7 @@ def serving(path):
     """What /healthz says: the settings from when the process started."""
     if not (path / "running").exists():
         return None
-    read = lambda name: env_file.read_key(str(path / "running"), f"XY_REMOTE_MCP_{name}")  # noqa: E731
+    read = lambda name: env_file.read_key(str(path / "running"), f"TIDIER_REMOTE_MCP_{name}")  # noqa: E731
     return {"ok": True, "tier": read("TIER"), "public_host": read("PUBLIC_HOST")}
 
 
@@ -90,7 +90,7 @@ def test_levels_are_those_of_the_endpoint():
 async def test_nothing_is_set_up(setup):
     status = await remote_mcp.remote_mcp_status()
     assert status["enabled"] is status["running"] is False
-    assert status["url"] == "" and status["tier"] == "inbox" and status["port"] == 8092
+    assert status["url"] == "" and status["tier"] == "inbox" and status["port"] == 8441
     assert status["token_created_at"] is status["last_used_at"] is status["last_refused_at"] is None
     assert status["applied"] is True and status["running_tier"] is None
     assert status["tailscale"] == TAILSCALE
@@ -103,10 +103,10 @@ async def test_on_starts_only_this_process(setup, monkeypatch):
     assert status["enabled"] and status["running"] and status["tier"] == "act"
     assert status["url"] == f"https://{HOST}/mcp"
     ecosystem = os.path.join(remote_mcp.ROOT, "ecosystem.config.cjs")
-    assert called(setup) == [f"startOrRestart {ecosystem} --only xylocopa-remote-mcp --update-env", "save"]
+    assert called(setup) == [f"startOrRestart {ecosystem} --only tidier-remote-mcp --update-env", "save"]
     assert "OPENAI_API_KEY" not in (setup / "environment").read_text()
     text = (setup / ".env").read_text()
-    assert f"XY_REMOTE_MCP_PUBLIC_HOST={HOST}\n" in text and "XY_REMOTE_MCP_TIER=act\n" in text and "PORT=8080\n" in text
+    assert f"TIDIER_REMOTE_MCP_PUBLIC_HOST={HOST}\n" in text and "TIDIER_REMOTE_MCP_TIER=act\n" in text and "PORT=8440\n" in text
 
 
 @pytest.mark.anyio
@@ -117,7 +117,7 @@ async def test_off_keeps_token_and_level(setup):
     status = await remote_mcp.change_remote_mcp(Request({"enabled": False}))
     assert status["enabled"] is status["running"] is False
     assert status["tier"] == "dispatch" and status["token_created_at"]
-    assert called(setup)[2:] == ["delete xylocopa-remote-mcp", "save"]
+    assert called(setup)[2:] == ["delete tidier-remote-mcp", "save"]
     # Off is off, also if it wasn't on.
     assert (await remote_mcp.change_remote_mcp(Request({"enabled": False})))["enabled"] is False
 
@@ -141,7 +141,7 @@ async def test_without_pm2_it_says_what_still_runs(setup):
     async def refused(request):
         with pytest.raises(HTTPException) as error:
             await remote_mcp.change_remote_mcp(request)
-        assert error.value.status_code == 503 and "Restart Xylocopa" in error.value.detail
+        assert error.value.status_code == 503 and "Restart Tidier" in error.value.detail
         status = await remote_mcp.remote_mcp_status()
         assert status["applied"] is False
         return status["enabled"], status["tier"], status["running_tier"]
@@ -159,7 +159,7 @@ async def test_without_pm2_it_says_what_still_runs(setup):
 
 @pytest.mark.anyio
 async def test_a_comment_isnt_a_host(setup):
-    (setup / ".env").write_text("XY_REMOTE_MCP_PUBLIC_HOST=box.example.com  # my workstation\n")
+    (setup / ".env").write_text("TIDIER_REMOTE_MCP_PUBLIC_HOST=box.example.com  # my workstation\n")
     assert (await remote_mcp.remote_mcp_status())["public_host"] == "box.example.com"
     assert (await remote_mcp.change_remote_mcp(Request({"enabled": False})))["enabled"] is False
 
@@ -195,9 +195,9 @@ async def test_token_is_only_in_the_answer(setup, caplog):
 
 @pytest.mark.anyio
 @pytest.mark.parametrize("target, funnel, published, in_the_way", [
-    ("http://127.0.0.1:8092", True, True, ""), ("http://localhost:8092/", True, True, ""),
-    ("http://127.0.0.1:8092", False, False, ""),  # `tailscale serve`: only for the tailnet
-    ("https+insecure://localhost:3000", True, False, "https+insecure://localhost:3000"), ("http://127.0.0.1:80920", True, False, "http://127.0.0.1:80920"),
+    ("http://127.0.0.1:8441", True, True, ""), ("http://localhost:8441/", True, True, ""),
+    ("http://127.0.0.1:8441", False, False, ""),  # `tailscale serve`: only for the tailnet
+    ("https+insecure://localhost:8439", True, False, "https+insecure://localhost:8439"), ("http://127.0.0.1:84410", True, False, "http://127.0.0.1:84410"),
 ])
 async def test_what_tailscale_publishes(setup, target, funnel, published, in_the_way):
     tailscale(setup, target, funnel)
@@ -215,9 +215,9 @@ async def test_tailscale_that_is_off_or_broken(setup):
 
 @pytest.mark.anyio
 async def test_what_else_is_public_with_it(setup):
-    tailscale(setup, "http://127.0.0.1:8092", app="http://127.0.0.1:3000")
+    tailscale(setup, "http://127.0.0.1:8441", app="http://127.0.0.1:8439")
     found = (await remote_mcp.remote_mcp_status())["tailscale"]
-    assert found["published"] is True and found["others"] == ["/app → http://127.0.0.1:3000"]
+    assert found["published"] is True and found["others"] == ["/app → http://127.0.0.1:8439"]
 
 
 @pytest.mark.anyio
@@ -249,9 +249,9 @@ async def test_when_claude_was_last_here(setup, monkeypatch):
         assert client.get("/healthz", headers={"Host": HOST}).json() == {"ok": True, "tier": "read", "public_host": HOST}
         assert await times() == (None, None)  # Claude's first look, before it has the key
         assert await times(token, ip="") == (None, None)  # from this computer
-        assert await times("xyr_wrong", ip="203.0.113.5") == (None, None)  # a stranger
+        assert await times("tdr_wrong", ip="203.0.113.5") == (None, None)  # a stranger
         assert await times(token, method={"jsonrpc": "2.0"}) == (None, None)  # 400
-        used, refused = await times("xyr_wrong")
+        used, refused = await times("tdr_wrong")
         assert used is None and datetime.fromisoformat(refused).utcoffset() == timedelta(0)
         used, _ = await times(token)
         assert used > refused

@@ -6,17 +6,17 @@
 // each preset's id, base, and preview swatches. The "custom" palette is
 // user-authored: 6 core colors + base are stored in localStorage, the full
 // ~20-token set is derived here, compiled to CSS, and injected as a
-// <style id="xy-custom-theme"> that sits BEFORE the bundled stylesheet
+// <style id="td-custom-theme"> that sits BEFORE the bundled stylesheet
 // (html.theme-custom at (0,1,1) beats .dark/:root by specificity, while
 // html.eink / html.no-glass — same specificity, later source — still win).
 //
 // Storage:
-//   xylocopa-theme        — base mode "light" | "dark" (pre-existing key)
-//   xy:palette-light      — palette id chosen for the light base
-//   xy:palette-dark       — palette id chosen for the dark base
-//   xy:custom-theme       — JSON {base, colors:{page,surface,heading,body,edge}}
-//   xy:custom-theme-css   — derived CSS, injected pre-paint by index.html
-//   xy:themecolor-<base>  — active page color, for the pre-paint meta tag
+//   tidier-theme        — base mode "light" | "dark" (pre-existing key)
+//   td:palette-light      — palette id chosen for the light base
+//   td:palette-dark       — palette id chosen for the dark base
+//   td:custom-theme       — JSON {base, colors:{page,surface,heading,body,edge}}
+//   td:custom-theme-css   — derived CSS, injected pre-paint by index.html
+//   td:themecolor-<base>  — active page color, for the pre-paint meta tag
 //
 // The sun/moon toggle keeps its meaning: it flips between the palette you
 // chose for light and the one you chose for dark.
@@ -238,10 +238,10 @@ function buildCustomCss(cfg) {
 // (same specificity) still beat html.theme-custom.
 function ensureCustomStyle(css) {
   if (typeof document === "undefined") return;
-  let el = document.getElementById("xy-custom-theme");
+  let el = document.getElementById("td-custom-theme");
   if (!el) {
     el = document.createElement("style");
-    el.id = "xy-custom-theme";
+    el.id = "td-custom-theme";
     document.head.prepend(el);
   }
   // No arg → rebuild from config rather than trusting the stored CSS: a

@@ -106,7 +106,7 @@ describe("DeviceNotifBell", () => {
   });
 
   it("server state wins over the cached state", async () => {
-    localStorage.setItem("xylocopa-push-device", JSON.stringify({ agents_enabled: true }));
+    localStorage.setItem("tidier-push-device", JSON.stringify({ agents_enabled: true }));
     installPushEnv({ permission: "granted", subscribed: true, device: { agents_enabled: false } });
     const { bell, lib } = await renderBell();
     expect(bell).toHaveAttribute("data-state", "on");
@@ -120,7 +120,7 @@ describe("DeviceNotifBell", () => {
     const { bell } = await renderBell();
     expect(bell).toHaveAttribute("data-state", "unsupported");
     fireEvent.click(bell);
-    expect(await screen.findByText("Add Xylocopa to your Home Screen to get notifications")).toBeInTheDocument();
+    expect(await screen.findByText("Add Tidier to your Home Screen to get notifications")).toBeInTheDocument();
     expect(env.requestPermission).not.toHaveBeenCalled();
     expect(env.posts()).toEqual([]);
   });
@@ -132,14 +132,14 @@ describe("DeviceNotifBell", () => {
     expect(bell).toHaveAttribute("data-state", "denied");
     expect(bell.className).toMatch(/opacity-40/); // dimmed, unlike muted
     fireEvent.click(bell);
-    expect(await screen.findByText(/Settings › Notifications › Xylocopa/)).toBeInTheDocument();
+    expect(await screen.findByText(/Settings › Notifications › Tidier/)).toBeInTheDocument();
     expect(env.requestPermission).not.toHaveBeenCalled();
     expect(env.posts()).toEqual([]);
   });
 
   it.each([
     ["Mac Safari tab", MAC_SAFARI_UA, false, /Safari › Settings › Websites › Notifications/],
-    ["Mac Dock web app", MAC_SAFARI_UA, true, /System Settings › Notifications › Xylocopa/],
+    ["Mac Dock web app", MAC_SAFARI_UA, true, /System Settings › Notifications › Tidier/],
     ["other desktop browsers", LINUX_CHROME_UA, false, /Allow notifications for this site in your browser's site settings/],
   ])("denied hint for %s", async (_name, ua, standalone, hint) => {
     vi.spyOn(navigator, "userAgent", "get").mockReturnValue(ua);

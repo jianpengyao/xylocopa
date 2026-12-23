@@ -694,11 +694,11 @@ async def batch_process_tasks(request: Request, db: Session = Depends(get_db)):
         tasks_data.append(task_dict)
 
     # Triage is a meta/global agent — host it on the synthetic
-    # `.xylo-internal` placeholder so it doesn't pollute any user
+    # `.tidier-internal` placeholder so it doesn't pollute any user
     # project's agents/sessions list.  The placeholder's path
-    # (`<PROJECTS_DIR>/.xylo-internal/`) carries its own absolute-path
+    # (`<PROJECTS_DIR>/.tidier-internal/`) carries its own absolute-path
     # `.mcp.json` so triage gets the orchestrator MCP tools regardless of
-    # how/where xylocopa itself is installed.  Bootstrapped at startup by
+    # how/where Tidier itself is installed.  Bootstrapped at startup by
     # routers.projects.ensure_internal_project (also runs lazily here as a
     # safety net for first-call-before-startup-completes edge cases).
     from routers.projects import (
@@ -708,7 +708,7 @@ async def batch_process_tasks(request: Request, db: Session = Depends(get_db)):
     host_project = INTERNAL_PROJECT_NAME
 
     # Tool and parameter names have to match mcp_server.py: it ignores unknown parameters.
-    prompt = f"""Triage the Xylocopa inbox below: make each task clear, give it a project, and start the ones that are ready. The tasks were noted down quickly. Each will be carried out by an agent that sees only the task and the project.
+    prompt = f"""Triage the Tidier inbox below: make each task clear, give it a project, and start the ones that are ready. The tasks were noted down quickly. Each will be carried out by an agent that sees only the task and the project.
 
 For each task:
 - Title: clear, specific and actionable, under 80 characters. Keep a good title unchanged.
@@ -726,10 +726,10 @@ Inbox:
 
 First show the user what you propose for each task: title, project, whether it is ready, and the full new description where you rewrite it, because it replaces the user's own text. Where a task could mean different things or belong to several projects, ask instead of guessing. Change nothing until the user agrees.
 
-Then use the xylocopa MCP tools, and no other way to reach the orchestrator:
-- `mcp__xylocopa__task_update` with task_id and only the fields that change (title, description, project).
-- `mcp__xylocopa__task_dispatch` for each task that is ready. An agent starts on it within seconds.
-- `mcp__xylocopa__session_list` and `mcp__xylocopa__session_read` if a task refers to earlier work, `mcp__xylocopa__task_create` if one has to be split.
+Then use the tidier MCP tools, and no other way to reach the orchestrator:
+- `mcp__tidier__task_update` with task_id and only the fields that change (title, description, project).
+- `mcp__tidier__task_dispatch` for each task that is ready. An agent starts on it within seconds.
+- `mcp__tidier__session_list` and `mcp__tidier__session_read` if a task refers to earlier work, `mcp__tidier__task_create` if one has to be split.
 
 At the end, say briefly what you changed and started, and what is still open."""
 

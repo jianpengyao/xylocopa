@@ -3435,7 +3435,7 @@ function AgentChat({ id, embedded, onClose, onNavigateAgent }) {
     };
 
     // --- KB debug logging: batch samples and flush to backend ---
-    // Off by default (localStorage "xy:kb-log" = "1" to enable): it POSTed
+    // Off by default (localStorage "td:kb-log" = "1" to enable): it POSTed
     // one sample per animation frame while the composer had focus, i.e.
     // continuously on a Mac (logs/kb-debug.log reached 13 MB).
     const kbDebug = (() => { try { return localStorage.getItem(named("kb-log")) === "1"; } catch { return false; } })();
@@ -3982,7 +3982,7 @@ function AgentChat({ id, embedded, onClose, onNavigateAgent }) {
   }, [id, agent?.project, agent?.session_id, agent?.id]);
 
   // Debug: POST rendered message state + DOM elements to backend every 1s
-  // Enable via localStorage: localStorage.setItem("xy:debug-frontend-state", "1")
+  // Enable via localStorage: localStorage.setItem("td:debug-frontend-state", "1")
   useEffect(() => {
     if (!id || !messages?.length) return;
     if (localStorage.getItem(named("debug-frontend-state")) !== "1") return;

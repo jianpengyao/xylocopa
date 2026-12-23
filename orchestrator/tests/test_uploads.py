@@ -15,13 +15,13 @@ from uploads import ensure_git_exclude
 
 
 def test_exclude_added_to_git_repo(tmp_path):
-    """After ensure_git_exclude, .git/info/exclude contains `.xylocopa/`."""
+    """After ensure_git_exclude, .git/info/exclude contains `.tidier/`."""
     subprocess.run(["git", "init", str(tmp_path)], capture_output=True, check=True)
     ensure_git_exclude(str(tmp_path))
     exclude = tmp_path / ".git" / "info" / "exclude"
     assert exclude.exists()
     lines = exclude.read_text().splitlines()
-    assert ".xylocopa/" in lines
+    assert ".tidier/" in lines
 
 
 def test_exclude_idempotent(tmp_path):
@@ -31,7 +31,7 @@ def test_exclude_idempotent(tmp_path):
     ensure_git_exclude(str(tmp_path))
     exclude = tmp_path / ".git" / "info" / "exclude"
     lines = exclude.read_text().splitlines()
-    assert lines.count(".xylocopa/") == 1
+    assert lines.count(".tidier/") == 1
 
 
 def test_exclude_no_git(tmp_path):
@@ -64,7 +64,7 @@ def test_exclude_worktree(tmp_path):
     exclude = main_git_dir / "info" / "exclude"
     assert exclude.exists()
     lines = exclude.read_text().splitlines()
-    assert ".xylocopa/" in lines
+    assert ".tidier/" in lines
 
 
 # ── Upload endpoint (ASGI client) ─────────────────────────────────────
@@ -72,7 +72,7 @@ def test_exclude_worktree(tmp_path):
 
 @pytest.mark.anyio
 async def test_upload_with_project(client, db_engine, tmp_path):
-    """Upload with a valid project stores in <project>/.xylocopa/uploads/."""
+    """Upload with a valid project stores in <project>/.tidier/uploads/."""
     Session = sessionmaker(bind=db_engine, autoflush=False, expire_on_commit=False)
     db = Session()
     db.add(Project(
@@ -100,7 +100,7 @@ async def test_upload_with_project(client, db_engine, tmp_path):
     # File actually on disk in the project dir
     assert os.path.isfile(body["path"])
     assert body["path"].startswith(str(tmp_path))
-    assert "/.xylocopa/uploads/" in body["path"]
+    assert "/.tidier/uploads/" in body["path"]
     # Filename is sanitised (hex prefix)
     assert body["filename"] == os.path.basename(body["path"])
     assert "_" in body["filename"]  # <12hex>_<name>
@@ -135,7 +135,7 @@ async def test_upload_no_project_global(client, db_engine):
 
 @pytest.mark.anyio
 async def test_upload_git_exclude_written(client, db_engine, tmp_path):
-    """Upload to a git-init'd project adds .xylocopa/ to git exclude."""
+    """Upload to a git-init'd project adds .tidier/ to git exclude."""
     subprocess.run(["git", "init", str(tmp_path)], capture_output=True, check=True)
     Session = sessionmaker(bind=db_engine, autoflush=False, expire_on_commit=False)
     db = Session()
@@ -170,8 +170,8 @@ async def test_upload_git_exclude_written(client, db_engine, tmp_path):
     exclude = tmp_path / ".git" / "info" / "exclude"
     assert exclude.exists()
     lines = exclude.read_text().splitlines()
-    assert ".xylocopa/" in lines
-    assert lines.count(".xylocopa/") == 1
+    assert ".tidier/" in lines
+    assert lines.count(".tidier/") == 1
 
 
 # ── Serving project uploads via /api/files/ ────────────────────────────
@@ -179,7 +179,7 @@ async def test_upload_git_exclude_written(client, db_engine, tmp_path):
 
 @pytest.mark.anyio
 async def test_serve_project_upload(client, db_engine, tmp_path):
-    """GET /api/files/<project>/.xylocopa/uploads/<name> returns the bytes."""
+    """GET /api/files/<project>/.tidier/uploads/<name> returns the bytes."""
     Session = sessionmaker(bind=db_engine, autoflush=False, expire_on_commit=False)
     db = Session()
     db.add(Project(
@@ -193,12 +193,12 @@ async def test_serve_project_upload(client, db_engine, tmp_path):
     db.close()
 
     # Create the upload file manually
-    upload_dir = tmp_path / ".xylocopa" / "uploads"
+    upload_dir = tmp_path / ".tidier" / "uploads"
     upload_dir.mkdir(parents=True)
     upload_file = upload_dir / "abc123_photo.png"
     upload_file.write_bytes(b"\x89PNG\r\n\x1a\nfake")
 
-    resp = await client.get("/api/files/serve-proj/.xylocopa/uploads/abc123_photo.png")
+    resp = await client.get("/api/files/serve-proj/.tidier/uploads/abc123_photo.png")
     assert resp.status_code == 200
     assert resp.content == b"\x89PNG\r\n\x1a\nfake"
 
@@ -222,7 +222,7 @@ async def test_storage_counts_project_uploads(client, db_engine, tmp_path, monke
     db.close()
 
     # Create a file in the project's upload dir
-    upload_dir = tmp_path / ".xylocopa" / "uploads"
+    upload_dir = tmp_path / ".tidier" / "uploads"
     upload_dir.mkdir(parents=True)
     (upload_dir / "test_file.txt").write_bytes(b"x" * 100)
 
@@ -236,12 +236,12 @@ async def test_storage_counts_project_uploads(client, db_engine, tmp_path, monke
     assert uploads_cat["size_bytes"] >= 100
 
 
-# ── Project tree hides .xylocopa ───────────────────────────────────────
+# ── Project tree hides .tidier ───────────────────────────────────────
 
 
 @pytest.mark.anyio
-async def test_tree_hides_xylocopa_dir(client, db_engine, tmp_path):
-    """.xylocopa/ must not appear in GET /api/projects/{name}/tree."""
+async def test_tree_hides_tidier_dir(client, db_engine, tmp_path):
+    """.tidier/ must not appear in GET /api/projects/{name}/tree."""
     Session = sessionmaker(bind=db_engine, autoflush=False, expire_on_commit=False)
     db = Session()
     db.add(Project(
@@ -254,8 +254,8 @@ async def test_tree_hides_xylocopa_dir(client, db_engine, tmp_path):
     db.commit()
     db.close()
 
-    # Create the .xylocopa dir and a normal dir
-    (tmp_path / ".xylocopa" / "uploads").mkdir(parents=True)
+    # Create the .tidier dir and a normal dir
+    (tmp_path / ".tidier" / "uploads").mkdir(parents=True)
     (tmp_path / "src").mkdir()
     (tmp_path / "src" / "main.py").write_text("pass")
 
@@ -263,7 +263,7 @@ async def test_tree_hides_xylocopa_dir(client, db_engine, tmp_path):
     assert resp.status_code == 200
     tree = resp.json()["tree"]
     names = [item["name"] for item in tree]
-    assert ".xylocopa" not in names
+    assert ".tidier" not in names
     assert "src" in names
 
 
@@ -401,7 +401,7 @@ def test_is_outside_path(monkeypatch, path, outside):
 async def test_upload_does_not_follow_a_link_out_of_the_project(client, db_session, tmp_path):
     (tmp_path / "app").mkdir()
     (tmp_path / "elsewhere").mkdir()
-    (tmp_path / "app" / ".xylocopa").symlink_to("../elsewhere")
+    (tmp_path / "app" / ".tidier").symlink_to("../elsewhere")
     db_session.add(Project(name="app", display_name="App", path=str(tmp_path / "app")))
     db_session.commit()
     resp = await client.post("/api/upload", files={"file": ("a.txt", b"a", "text/plain")}, data={"project": "app"})

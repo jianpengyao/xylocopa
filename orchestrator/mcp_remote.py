@@ -1,6 +1,6 @@
 #!/usr/bin/env python3
-"""Remote MCP endpoint for Xylocopa — lets Claude Duet / claude.ai custom
-connectors read (and optionally queue) Xylocopa work over the internet.
+"""Remote MCP endpoint for Tidier — lets Claude Duet / claude.ai custom
+connectors read (and optionally queue) Tidier work over the internet.
 
 This is a separate, opt-in process. It does not touch the backend: it
 reuses the tool functions of the stdio server (mcp_server.py), which read
@@ -25,14 +25,14 @@ Every request passes three gates before it reaches MCP:
 
 Tool tiers (--tier): read < inbox < dispatch < act. Nothing at any tier
 can delete, stop or archive anything. `act` adds agent_send / agent_answer,
-which call Xylocopa's own HTTP API on loopback as a dedicated session
+which call Tidier's own HTTP API on loopback as a dedicated session
 ("Claude Duet (remote MCP)" in the web UI's session list — sign it out
 there to cut them off).
 
-With XY_REMOTE_MCP_PUBLIC_HOST in .env, run.sh starts it together with the
+With TIDIER_REMOTE_MCP_PUBLIC_HOST in .env, run.sh starts it together with the
 backend (docs/remote-mcp.md). By hand, from the repo root:
     .venv/bin/python orchestrator/mcp_remote.py new-token
-    .venv/bin/python orchestrator/mcp_remote.py serve --public-host HOST [--port 8092] [--tier inbox]
+    .venv/bin/python orchestrator/mcp_remote.py serve --public-host HOST [--port 8441] [--tier inbox]
     .venv/bin/python orchestrator/mcp_remote.py revoke
     .venv/bin/python orchestrator/mcp_remote.py bridge-reset
 """
@@ -70,9 +70,9 @@ import mcp_server as base  # noqa: E402
 # Paths and defaults
 # ---------------------------------------------------------------------------
 
-STATE_DIR = (os.environ.get("XY_REMOTE_MCP_STATE_DIR")
-             or os.path.join(base.XYLOCOPA_ROOT, "data", "remote_mcp"))
-LOG_DIR = os.path.join(base.XYLOCOPA_ROOT, os.environ.get("LOG_DIR", "logs"))  # as in log_config.py
+STATE_DIR = (os.environ.get("TIDIER_REMOTE_MCP_STATE_DIR")
+             or os.path.join(base.TIDIER_ROOT, "data", "remote_mcp"))
+LOG_DIR = os.path.join(base.TIDIER_ROOT, os.environ.get("LOG_DIR", "logs"))  # as in log_config.py
 MCP_PATH = "/mcp"
 DEFAULT_PORT = brand.PORTS["remote"]
 TOKEN_PREFIX = brand.NOW.duet_token  # an older token stays valid, only its hash counts
@@ -90,19 +90,19 @@ _RPC_METHOD_RE = re.compile(r'"method"\s*:\s*"([^"]{1,64})"')
 
 TIERS = ("read", "inbox", "dispatch", "act")
 
-# The `act` tools drive agents through Xylocopa's own HTTP API (loopback),
+# The `act` tools drive agents through Tidier's own HTTP API (loopback),
 # signed in with a dedicated session that shows up — and can be signed
 # out — in the web UI's session list like any other device.
-BACKEND_URL = (os.environ.get("XY_BACKEND_URL")
+BACKEND_URL = (os.environ.get("TIDIER_BACKEND_URL")
                or f"http://127.0.0.1:{os.environ.get('PORT', brand.PORTS['backend'])}")
 BRIDGE_LABEL = "Claude Duet (remote MCP)"
-BRIDGE_USER_AGENT = "xylocopa-remote-mcp"
+BRIDGE_USER_AGENT = "tidier-remote-mcp"
 SEND_PREFIX = "[via Claude Duet] "
 MAX_SEND_CHARS = 4000
 MAX_CARD_CHARS = 6000  # of an approval card; the web UI shows all of it
 MAX_TEXT_CHARS = 1000  # of a question, or of an option's label or description
 
-logger = logging.getLogger("xylocopa.mcp_remote")
+logger = logging.getLogger("tidier.mcp_remote")
 
 
 def _token_file() -> str:
@@ -243,7 +243,7 @@ def _http(method: str, path: str, body: dict | None, token: str):
     except urllib.error.HTTPError as e:
         status, headers, raw = e.code, e.headers, e.read()
     except (urllib.error.URLError, OSError) as e:
-        raise BridgeError(f"Xylocopa backend unreachable at {BACKEND_URL}: {e}") from e
+        raise BridgeError(f"Tidier backend unreachable at {BACKEND_URL}: {e}") from e
     try:
         parsed = json.loads(raw) if raw else {}
     except ValueError:
@@ -260,7 +260,7 @@ def _backend_down() -> str:
     except urllib.error.HTTPError:
         pass
     except OSError as e:
-        return (f"The Xylocopa backend doesn't answer at {BACKEND_URL} ({e}): agents get no "
+        return (f"The Tidier backend doesn't answer at {BACKEND_URL} ({e}): agents get no "
                 "messages, and queued tasks start only once it is back.")
     return ""
 
@@ -271,7 +271,7 @@ def backend_call(method: str, path: str, body: dict | None = None):
     An idle-locked or expired bridge session is replaced (the old one is
     signed out). A session the user signed out in the web UI stays out:
     `mcp_remote.py bridge-reset` is the way back. "invalid" means signed out,
-    too: Xylocopa forgets a session 30 days after that (auth_store.purge_stale).
+    too: Tidier forgets a session 30 days after that (auth_store.purge_stale).
     """
     state = _load_bridge() or _create_bridge_session()
     reason = ""
@@ -282,7 +282,7 @@ def backend_call(method: str, path: str, body: dict | None = None):
         reason = headers.get("x-auth-reason", "")
         if reason in ("revoked", "invalid"):
             raise BridgeError(
-                "The Claude Duet session was signed out in Xylocopa or is no longer "
+                "The Claude Duet session was signed out in Tidier or is no longer "
                 "known there. To allow it again, run `mcp_remote.py bridge-reset` on "
                 "the workstation.")
         if attempt == 0 and reason in ("idle", "expired", "missing"):
@@ -294,7 +294,7 @@ def backend_call(method: str, path: str, body: dict | None = None):
             state = _create_bridge_session()
             continue
         break
-    raise BridgeError(f"Xylocopa refused the bridge session ({reason or status}).")
+    raise BridgeError(f"Tidier refused the bridge session ({reason or status}).")
 
 
 # ---------------------------------------------------------------------------
@@ -540,7 +540,7 @@ def _card_lines(card: dict) -> list[str]:
         questions = it.get("questions") or []
         which = "question" if len(card["open"]) == len(questions) else "question that is still open"
         lines = [head, f"  question card `{card['tool_use_id']}` — reply with agent_answer "
-                       f"(one option number per {which}), or in the Xylocopa web UI"]
+                       f"(one option number per {which}), or in the Tidier web UI"]
         for qi, q in enumerate(questions):
             if qi not in card["open"]:
                 chosen, options = it["selected_indices"][str(qi)], q.get("options") or []
@@ -555,7 +555,7 @@ def _card_lines(card: dict) -> list[str]:
                 lines.append(f"     {oi}. {_one_line(opt.get('label'))}" + (f" — {desc}" if desc else ""))
         return lines
     if card["type"] == "exit_plan_mode":
-        return [head, "  wants its plan approved — approve in the Xylocopa web UI"]
+        return [head, "  wants its plan approved — approve in the Tidier web UI"]
     review = it.get("review") or {}
     asked = review.get("title") or ": ".join(filter(None, [it.get("tool_name") or "a tool", it.get("summary")]))
     asked = " ".join(asked.split())
@@ -565,11 +565,11 @@ def _card_lines(card: dict) -> list[str]:
     text = "\n".join(f"  {line}" for line in [f"approval card: {asked}", *lines])
     if len(text) > MAX_CARD_CHARS:
         text = f"{text[:MAX_CARD_CHARS]}\n  … the rest is on the card"
-    return [head, text, "  Only the user can answer this card, with Allow or Deny in the Xylocopa web UI"]
+    return [head, text, "  Only the user can answer this card, with Allow or Deny in the Tidier web UI"]
 
 
 def attention_summary(project: str = "") -> str:
-    """What needs the user's attention in Xylocopa right now.
+    """What needs the user's attention in Tidier right now.
 
     Lists agents waiting for an answer (each question with its numbered
     options, each approval card with what would be deleted and why), live
@@ -578,14 +578,14 @@ def attention_summary(project: str = "") -> str:
     TIMEOUT in the last 7 days, and INBOX tasks that could not start, with
     the reason), plus INBOX / queued counts. Start here, then
     use session_tail on an agent to read what it said. Approval cards can only
-    be answered by the user, in Xylocopa.
+    be answered by the user, in Tidier.
 
     Args:
         project: Limit to one project (optional).
     """
     db = base._get_db()
     if db is None:
-        return "Xylocopa database not found. Is the orchestrator running?"
+        return "Tidier database not found. Is the orchestrator running?"
 
     proj_sql, proj_args = ("", ())
     if project:
@@ -638,7 +638,7 @@ def attention_summary(project: str = "") -> str:
     running = [r for r in agents if r["status"] in ("EXECUTING", "STARTING")]
     idle = [r for r in agents if r["status"] == "IDLE" and not (r["unread_count"] or 0)]
 
-    out = ["# Xylocopa — needs attention" + (f" ({project})" if project else "")]
+    out = ["# Tidier — needs attention" + (f" ({project})" if project else "")]
     out.append(f"\n## Waiting for your answer ({len(cards)})")
     for card in cards:
         out += _card_lines(card)
@@ -673,10 +673,10 @@ def task_create(
     effort: str = "",
     priority: int = 0,
 ) -> str:
-    """Create a task in a project's Xylocopa INBOX.
+    """Create a task in a project's Tidier INBOX.
 
     The task does not run: it waits in the INBOX until the user queues it
-    in the Xylocopa web UI (or task_dispatch is called, if that tool is
+    in the Tidier web UI (or task_dispatch is called, if that tool is
     available). Use project_list to find project names.
 
     Args:
@@ -704,7 +704,7 @@ def task_dispatch(task_id: str) -> str:
 
 
 def system_health() -> str:
-    """Lightweight liveness check for the xylocopa orchestrator.
+    """Lightweight liveness check for the Tidier orchestrator.
 
     Asks the backend for a sign of life, verifies that the database file exists
     and is readable and the registry file is parseable, and reports total counts
@@ -724,7 +724,7 @@ def _resolve_live_agent(identifier: str):
         return None, "Give the agent id (at least 6 characters) — see attention_summary or agent_list."
     db = base._get_db()
     if db is None:
-        return None, "Xylocopa database not found."
+        return None, "Tidier database not found."
     try:
         rows = db.execute(
             "SELECT id, name, project, status FROM agents "
@@ -744,7 +744,7 @@ def _resolve_live_agent(identifier: str):
     row = rows[0]
     if row["status"] not in _LIVE_STATUSES:
         return None, (f"Agent **{row['name']}** is {row['status']}; it can't take messages. "
-                      "Resume it in the Xylocopa web UI first.")
+                      "Resume it in the Tidier web UI first.")
     return row, None
 
 
@@ -753,7 +753,7 @@ def _clean_text(text: str) -> str:
 
 
 def agent_send(agent_id: str, message: str) -> str:
-    """Send a message to a running Xylocopa agent, as if the user typed it in
+    """Send a message to a running Tidier agent, as if the user typed it in
     that agent's chat. The agent sees it prefixed with "[via Claude Duet]".
 
     Agents run with full permissions on the user's workstation, so a message
@@ -782,7 +782,7 @@ def agent_send(agent_id: str, message: str) -> str:
     except BridgeError as e:
         return str(e)
     if status >= 400:
-        return f"Xylocopa did not accept the message ({status}): {data.get('detail', data)}"
+        return f"Tidier did not accept the message ({status}): {data.get('detail', data)}"
     when = ("queued — it is mid-turn, so it will read this when the turn ends"
             if row["status"] == "EXECUTING" else "delivered")
     return (f"Message to **{row['name']}** ({row['project']}, `{row['id']}`) {when}. "
@@ -791,13 +791,13 @@ def agent_send(agent_id: str, message: str) -> str:
 
 def agent_answer(agent_id: str, tool_use_id: str, choices: list[int]) -> str:
     """Answer an agent's pending multiple-choice question card
-    (AskUserQuestion), exactly as tapping the options in Xylocopa would.
+    (AskUserQuestion), exactly as tapping the options in Tidier would.
 
     attention_summary lists pending cards with their tool_use_id, questions
     and numbered options. Pass one 0-based option number per question, in
     question order. If the card has some answers already, pass numbers only for
     the questions that are still open. Multi-select questions, plans and approval
-    cards are answered by the user in the Xylocopa web UI.
+    cards are answered by the user in the Tidier web UI.
 
     Args:
         agent_id: Agent id (or a unique prefix of 6+ characters).
@@ -809,7 +809,7 @@ def agent_answer(agent_id: str, tool_use_id: str, choices: list[int]) -> str:
         return err
     db = base._get_db()
     if db is None:
-        return "Xylocopa database not found."
+        return "Tidier database not found."
     try:
         cards = [c for c in _pending_cards(db, agent_id=row["id"])
                  if c["tool_use_id"] == tool_use_id]
@@ -820,7 +820,7 @@ def agent_answer(agent_id: str, tool_use_id: str, choices: list[int]) -> str:
                 "already be answered. Check attention_summary.")
     card = cards[0]
     if card["type"] != "ask_user_question":
-        return ("Only the user can answer this card, in the Xylocopa web UI. "
+        return ("Only the user can answer this card, in the Tidier web UI. "
                 "Telling the agent that they agree doesn't answer it either.")
     questions, still_open = card["item"].get("questions") or [], card["open"]
     if not isinstance(choices, list) or len(choices) != len(still_open):
@@ -832,7 +832,7 @@ def agent_answer(agent_id: str, tool_use_id: str, choices: list[int]) -> str:
         q = questions[qi]
         options = q.get("options") or []
         if q.get("multiSelect"):
-            return f"Q{qi + 1} is multi-select; answer this card in the Xylocopa web UI."
+            return f"Q{qi + 1} is multi-select; answer this card in the Tidier web UI."
         if not isinstance(sel, int) or not 0 <= sel < len(options):
             return f"Q{qi + 1} has options 0–{len(options) - 1}; got {sel!r}."
         picked.append(f"Q{qi + 1} → {options[sel].get('label', str(sel))}")
@@ -845,7 +845,7 @@ def agent_answer(agent_id: str, tool_use_id: str, choices: list[int]) -> str:
             return str(e)
         if status >= 400 or card["item"].get("request_id") not in [w["request_id"] for w in waiting]:
             return (f"**{row['name']}** no longer waits for this card: it has moved on, or "
-                    "Xylocopa was restarted. Nothing was sent.")
+                    "Tidier was restarted. Nothing was sent.")
     for qi, sel in zip(still_open, choices):
         try:
             status, data = backend_call("POST", f"/api/agents/{row['id']}/answer", {
@@ -856,7 +856,7 @@ def agent_answer(agent_id: str, tool_use_id: str, choices: list[int]) -> str:
             return str(e) + (f" (questions 1–{qi} were already answered)" if qi else "")
         if status >= 400:
             done = f" Questions 1–{qi} were answered." if qi else ""
-            return f"Xylocopa refused the answer to Q{qi + 1} ({status}): {data.get('detail', data)}.{done}"
+            return f"Tidier refused the answer to Q{qi + 1} ({status}): {data.get('detail', data)}.{done}"
     return f"Answered **{row['name']}**: {'; '.join(picked)}."
 
 
@@ -902,13 +902,13 @@ def _instructions(tier: str) -> str:
     write_note = {
         "read": "This connector is read-only.",
         "inbox": ("task_create / task_update put work in a project's INBOX; "
-                  "nothing runs until the user queues it in the Xylocopa web UI."),
+                  "nothing runs until the user queues it in the Tidier web UI."),
         "dispatch": ("task_create / task_update put work in a project's INBOX; "
-                     "task_dispatch queues a task and Xylocopa starts a Claude Code "
+                     "task_dispatch queues a task and Tidier starts a Claude Code "
                      "agent for it within seconds — dispatch only when the user asked "
                      "for the task to run."),
         "act": ("task_create / task_update put work in a project's INBOX; "
-                "task_dispatch queues a task and Xylocopa starts an agent for it "
+                "task_dispatch queues a task and Tidier starts an agent for it "
                 "within seconds — dispatch only when the user asked for the task to run. "
                 "agent_send relays the user's words to a running agent and "
                 "agent_answer picks options on an agent's question card. Agents run "
@@ -916,15 +916,15 @@ def _instructions(tier: str) -> str:
                 "what the user asked for, to the agent they meant."),
     }[tier]
     return (
-        "Xylocopa is the user's self-hosted manager for Claude Code agents running "
+        "Tidier is the user's self-hosted manager for Claude Code agents running "
         "on their workstation: each agent is a Claude Code session in a project, and "
-        "tasks are queued work that Xylocopa turns into agents. Start with "
+        "tasks are queued work that Tidier turns into agents. Start with "
         "attention_summary to see what needs the user (finished agents with unread "
         "replies, questions and failed tasks); use agent_get or session_tail to read what "
         "an agent said. " + write_note + " An approval card asks whether an agent may "
         "delete something: tell the user what it lists and why, and that only they can "
-        "answer it, in the Xylocopa web UI. No tool here can delete, stop or archive "
-        "anything; for those, the user uses the Xylocopa web UI, too."
+        "answer it, in the Tidier web UI. No tool here can delete, stop or archive "
+        "anything; for those, the user uses the Tidier web UI, too."
     )
 
 
@@ -969,7 +969,7 @@ def build_app(tier: str = "inbox", public_host: str | None = None,
 # CLI
 # ---------------------------------------------------------------------------
 
-_NO_SECRETS = "XY_REMOTE_MCP_NO_SECRETS"  # set in the environment made below
+_NO_SECRETS = "TIDIER_REMOTE_MCP_NO_SECRETS"  # set in the environment made below
 
 
 def _without_secrets() -> dict[str, str]:
@@ -1009,7 +1009,7 @@ def _setup_logging() -> None:
 
 
 def main(argv=None) -> int:
-    p = argparse.ArgumentParser(description="Xylocopa remote MCP endpoint (Claude connectors)")
+    p = argparse.ArgumentParser(description="Tidier remote MCP endpoint (Claude connectors)")
     sub = p.add_subparsers(dest="cmd", required=True)
     sub.add_parser("new-token", help="create a bearer token (replaces any existing one)")
     sub.add_parser("revoke", help="delete the token (every request is refused until "
@@ -1017,11 +1017,11 @@ def main(argv=None) -> int:
     sub.add_parser("bridge-reset", help="sign out the bridge session the act tools use; "
                    "the next act call signs in a fresh one")
     s = sub.add_parser("serve", help="serve MCP on 127.0.0.1")
-    s.add_argument("--port", type=int, default=int(os.environ.get("XY_REMOTE_MCP_PORT") or DEFAULT_PORT))
-    s.add_argument("--public-host", default=os.environ.get("XY_REMOTE_MCP_PUBLIC_HOST", ""),
+    s.add_argument("--port", type=int, default=int(os.environ.get("TIDIER_REMOTE_MCP_PORT") or DEFAULT_PORT))
+    s.add_argument("--public-host", default=os.environ.get("TIDIER_REMOTE_MCP_PUBLIC_HOST", ""),
                    help="public hostname the proxy serves (Host header allowlist)")
-    s.add_argument("--tier", choices=TIERS, default=os.environ.get("XY_REMOTE_MCP_TIER") or "inbox")
-    s.add_argument("--allow-cidrs", default=os.environ.get("XY_REMOTE_MCP_ALLOW_CIDRS") or "anthropic",
+    s.add_argument("--tier", choices=TIERS, default=os.environ.get("TIDIER_REMOTE_MCP_TIER") or "inbox")
+    s.add_argument("--allow-cidrs", default=os.environ.get("TIDIER_REMOTE_MCP_ALLOW_CIDRS") or "anthropic",
                    help="'anthropic' (default), 'any', or comma-separated CIDRs")
     args = p.parse_args(argv)
 

@@ -25,7 +25,7 @@ def serve(db_session, sample_project):
         with socket.socket() as s:
             s.bind(("127.0.0.1", 0))
             port = s.getsockname()[1]
-        env = {k: v for k, v in os.environ.items() if k != "XY_AGENT_ID"}
+        env = {k: v for k, v in os.environ.items() if k != "TIDIER_AGENT_ID"}
         server = subprocess.Popen([sys.executable, "-m", "http.server", str(port), "--bind", "127.0.0.1"],
                                   env=env | variables, stderr=subprocess.DEVNULL)
         started.append(server)
@@ -51,12 +51,12 @@ def reap(request, db_session):
 
 
 def test_the_agents_own_server_ends(serve, reap):
-    server, port = serve(XY_AGENT_ID=AGENT)
+    server, port = serve(TIDIER_AGENT_ID=AGENT)
     assert reap() == [port]
     server.wait(timeout=10)
 
 
-@pytest.mark.parametrize("variables", [{}, {"XY_AGENT_ID": "bbbb33334444"}], ids=["the user's", "another agent's"])
+@pytest.mark.parametrize("variables", [{}, {"TIDIER_AGENT_ID": "bbbb33334444"}], ids=["the user's", "another agent's"])
 def test_other_servers_on_a_port_it_once_used_stay(serve, reap, variables):
     server, _ = serve(**variables)
     assert reap() == []
@@ -68,15 +68,15 @@ def test_when_nothing_can_be_found_out_it_stays(serve, reap, monkeypatch):
     def denied(process):
         raise psutil.AccessDenied(process.pid)
 
-    server, _ = serve(XY_AGENT_ID=AGENT)
+    server, _ = serve(TIDIER_AGENT_ID=AGENT)
     monkeypatch.setattr(psutil.Process, "environ", denied)
     assert reap() == []
     with pytest.raises(subprocess.TimeoutExpired):
         server.wait(timeout=0.3)
 
 
-def test_the_ports_of_xylocopa_itself_stay(serve, reap, monkeypatch):
-    server, port = serve(XY_AGENT_ID=AGENT)
+def test_the_ports_of_tidier_itself_stay(serve, reap, monkeypatch):
+    server, port = serve(TIDIER_AGENT_ID=AGENT)
     monkeypatch.setattr(webapp_reaper, "_PROTECTED_PORTS", {port})
     assert reap() == []
     with pytest.raises(subprocess.TimeoutExpired):

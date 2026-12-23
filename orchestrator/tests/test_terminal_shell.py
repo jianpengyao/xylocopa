@@ -49,7 +49,7 @@ def fake_shell(Session, monkeypatch):
 def test_shell_without_ticket_closes_4001_before_starting_a_shell(fake_shell):
     with _connect("/ws/terminal-shell") as ws:
         assert _close_of(ws) == (4001, "missing")
-    with _connect("/ws/terminal-shell?ticket=xyt_bogus") as ws:
+    with _connect("/ws/terminal-shell?ticket=tdt_bogus") as ws:
         assert _close_of(ws) == (4001, "invalid")
     assert fake_shell["ensured"] == 0
     assert fake_shell["spawned"] == []
@@ -70,7 +70,7 @@ def test_shell_attaches_to_the_shared_session_then_revoke_closes_4001(Session, f
         assert _recv(ws)["text"] == '{"type": "pong"}'
         _revoke(Session, sid)
         assert _close_of(ws) == (4001, "revoked")
-    assert fake_shell["spawned"] == ["xylocopa-shell"]
+    assert fake_shell["spawned"] == ["tidier-shell"]
     # Closing the socket only detaches the tmux client; the session lives on.
     deadline = time.time() + 5
     while not fake_shell["proc"].reaped and time.time() < deadline:
@@ -93,7 +93,7 @@ def test_shell_start_failure_is_reported(Session, fake_shell, monkeypatch):
 
 
 def test_shell_session_name_is_not_an_agent_session():
-    # xy-/ah- sessions are agent sessions to cleanup and reconcile.
+    # td-/ah- sessions are agent sessions to cleanup and reconcile.
     assert not route_helpers.is_managed_tmux_session(terminal.SHELL_SESSION)
     assert route_helpers.tmux_session_to_agent_prefix(terminal.SHELL_SESSION) is None
 
@@ -116,14 +116,14 @@ class _FakeTmux:
             if self.create_rc == 0 or self.appears_anyway:
                 self.alive = True
             return subprocess.CompletedProcess(
-                cmd, self.create_rc, "", "duplicate session: xylocopa-shell" if self.create_rc else "")
+                cmd, self.create_rc, "", "duplicate session: tidier-shell" if self.create_rc else "")
         raise AssertionError(f"unexpected tmux call {cmd}")
 
 
 def test_ensure_shell_session_reuses_a_running_session(monkeypatch):
     tmux = _FakeTmux(alive=True)
     monkeypatch.setattr(terminal.subprocess, "run", tmux)
-    assert terminal._ensure_shell_session() == "xylocopa-shell"
+    assert terminal._ensure_shell_session() == "tidier-shell"
     assert [c[0][1] for c in tmux.calls] == ["has-session"]
 
 
@@ -131,16 +131,16 @@ def test_ensure_shell_session_starts_one_in_home(monkeypatch):
     tmux = _FakeTmux(alive=False)
     monkeypatch.setattr(terminal.subprocess, "run", tmux)
     monkeypatch.setenv("TMUX", "/tmp/tmux-1000/default,1,0")
-    assert terminal._ensure_shell_session() == "xylocopa-shell"
+    assert terminal._ensure_shell_session() == "tidier-shell"
     cmd, kwargs = tmux.calls[1]
-    assert cmd == ["tmux", "new-session", "-d", "-s", "xylocopa-shell", "-c", os.path.expanduser("~")]
+    assert cmd == ["tmux", "new-session", "-d", "-s", "tidier-shell", "-c", os.path.expanduser("~")]
     assert "TMUX" not in kwargs["env"]
 
 
 def test_ensure_shell_session_tolerates_a_concurrent_create(monkeypatch):
     tmux = _FakeTmux(alive=False, create_rc=1, appears_anyway=True)
     monkeypatch.setattr(terminal.subprocess, "run", tmux)
-    assert terminal._ensure_shell_session() == "xylocopa-shell"
+    assert terminal._ensure_shell_session() == "tidier-shell"
 
 
 def test_ensure_shell_session_raises_when_tmux_cannot_start_it(monkeypatch):

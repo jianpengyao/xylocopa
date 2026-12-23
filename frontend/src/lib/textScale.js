@@ -1,6 +1,6 @@
 // Text size (Settings > Text size): a per-device scale for the whole UI.
 //
-// The chosen scale lands on <html> as --xy-text-scale, which index.css turns
+// The chosen scale lands on <html> as --td-text-scale, which index.css turns
 // into the root font-size. Every rem follows: Tailwind's text, spacing and
 // radius scale, plus the px utilities that postcss-scalable-px.js rewrites
 // to rem. Media-query breakpoints don't move (rem there is the browser
@@ -74,8 +74,8 @@ export function applyTextScale(chosen = getTextScale()) {
   if (typeof document === "undefined") return 1;
   const eff = effectiveTextScale(chosen);
   const root = document.documentElement;
-  if (eff === 1) root.style.removeProperty("--xy-text-scale");
-  else root.style.setProperty("--xy-text-scale", String(eff));
+  if (eff === 1) root.style.removeProperty("--td-text-scale");
+  else root.style.setProperty("--td-text-scale", String(eff));
   applied = eff;
   return eff;
 }

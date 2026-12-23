@@ -25,8 +25,8 @@ async def test_an_agent_that_lost_its_pane_finds_it_by_its_name(
     """Two more run in the project. That was "ambiguous", and after half a minute
     the agent counted as ended, and its task as done, while it was at work."""
     claude.pane("mine", tmp_path / "app")
-    claude.pane("xy-bbbb1111", tmp_path / "app")  # starts, and is not in the database yet
-    pane = claude.pane("xy-aaaa1111", tmp_path / "app")
+    claude.pane("td-bbbb1111", tmp_path / "app")  # starts, and is not in the database yet
+    pane = claude.pane("td-aaaa1111", tmp_path / "app")
     agent = add_agent(A)
     await dispatcher._tick(db_session)
     assert (agent.status, agent.tmux_pane) == (AgentStatus.IDLE, pane)
@@ -35,7 +35,7 @@ async def test_an_agent_that_lost_its_pane_finds_it_by_its_name(
 @pytest.mark.anyio
 async def test_an_agent_without_a_pane_gets_none_of_another_agent(
         db_session, dispatcher, claude, add_agent, tmp_path):
-    claude.pane("xy-bbbb1111", tmp_path / "app")
+    claude.pane("td-bbbb1111", tmp_path / "app")
     agent = add_agent(A)
     db_session.add(Message(agent_id=A, role=MessageRole.USER, content="go on", status=MessageStatus.EXECUTING))
     db_session.commit()
@@ -66,11 +66,11 @@ async def test_a_scheduled_message_waits_if_the_pane_is_gone(
     _waiting(A, "later", status="scheduled", scheduled_at="2026-12-22T08:00:06+00:00")
     dispatcher._dispatch_tmux_scheduled(db_session)
     assert agent.tmux_pane is None
-    pane = claude.pane("xy-aaaa1111", tmp_path / "app")
+    pane = claude.pane("td-aaaa1111", tmp_path / "app")
     await dispatcher._tick(db_session)
     await dispatcher._tick(db_session)
-    await until(lambda: claude.typed("xy-aaaa1111"))
-    assert (agent.tmux_pane, claude.typed("xy-aaaa1111"), pre_sent_list(A)) == (pane, ["later"], [])
+    await until(lambda: claude.typed("td-aaaa1111"))
+    assert (agent.tmux_pane, claude.typed("td-aaaa1111"), pre_sent_list(A)) == (pane, ["later"], [])
 
 
 @pytest.mark.anyio

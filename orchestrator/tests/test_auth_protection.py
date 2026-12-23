@@ -45,8 +45,8 @@ LOGIN_KEYS = {"token", "session_id", "expires_at", "idle_timeout_minutes", "expi
 SETTINGS_KEYS = {"idle_timeout_minutes", "choices", "default_idle_timeout_minutes",
                  "session_max_days", "auth_disabled", "password_set"}
 PROTECTION_KEYS = {"auth_disabled", "password_set", "env_file_disable_auth", "env_file_in_sync"}
-ENV_OFF = ("# === Server ===\nPORT=8080\n\n# DISABLE_AUTH=1\nDISABLE_AUTH=1\n"
-           "CORS_ORIGINS=https://localhost:3000\n")
+ENV_OFF = ("# === Server ===\nPORT=8440\n\n# DISABLE_AUTH=1\nDISABLE_AUTH=1\n"
+           "CORS_ORIGINS=https://localhost:8439\n")
 ENV_ON = ENV_OFF.replace("\nDISABLE_AUTH=1\n", "\nDISABLE_AUTH=0\n")
 AGENT_ID = "protect000agent"
 
@@ -137,7 +137,7 @@ async def test_turn_on_while_off_returns_a_working_session(store, envfile, monke
     status, headers, body = await _protect(True, device_label="Desk")
     assert status == 200 and headers["cache-control"] == "no-store"
     assert set(body) == LOGIN_KEYS | {"settings", "protection"}
-    assert body["token"].startswith("xys_")
+    assert body["token"].startswith("tds_")
     assert set(body["settings"]) == SETTINGS_KEYS
     assert set(body["protection"]) == PROTECTION_KEYS
     assert body["settings"]["auth_disabled"] is False
@@ -161,7 +161,7 @@ async def test_turn_on_while_off_returns_a_working_session(store, envfile, monke
     assert check["authenticated"] is True and check["auth_disabled"] is False
 
     assert f"AUTH_PROTECTION on ip={LAN_IP} session={body['session_id']}" in caplog.text
-    for secret in (PASSWORD, "wrong-password", body["token"], "CORS_ORIGINS", "PORT=8080"):
+    for secret in (PASSWORD, "wrong-password", body["token"], "CORS_ORIGINS", "PORT=8440"):
         assert secret not in caplog.text
 
 
@@ -309,7 +309,7 @@ async def test_already_on(store, envfile, monkeypatch):
     envfile.unlink()
     _, _, st = await call("GET", "/api/auth/protection", token=s["token"])
     assert st["env_file_disable_auth"] is None and st["env_file_in_sync"] is True
-    envfile.write_text("PORT=8080\n")
+    envfile.write_text("PORT=8440\n")
     _, _, st = await call("GET", "/api/auth/protection", token=s["token"])
     assert st["env_file_disable_auth"] is None and st["env_file_in_sync"] is True
 
@@ -412,7 +412,7 @@ def test_route_is_not_auth_exempt():
 
 @pytest.mark.anyio
 async def test_hook_nonce_enforcement_follows_the_switch(store, envfile, monkeypatch):
-    monkeypatch.setattr(config, "XY_HOOK_NONCE_MODE", "enforce")
+    monkeypatch.setattr(config, "TIDIER_HOOK_NONCE_MODE", "enforce")
     hook_auth._last_logged.clear()
     _db(store, lambda db: hook_auth._upsert(db, AGENT_ID, hashlib.sha256(b"real-nonce").hexdigest()))
     req = SimpleNamespace(headers={}, url=SimpleNamespace(path="/api/hooks/agent-stop"))
@@ -438,7 +438,7 @@ def test_startup_follows_env_file(envfile, monkeypatch, caplog):
     assert "AUTH_PROTECTION on: process env disagreed with .env" in caplog.text
 
     monkeypatch.setenv("DISABLE_AUTH", "1")
-    envfile.write_text("PORT=8080\n# DISABLE_AUTH=0\n")  # no line: env left alone
+    envfile.write_text("PORT=8440\n# DISABLE_AUTH=0\n")  # no line: env left alone
     auth.sync_disable_auth_from_env_file()
     assert os.environ["DISABLE_AUTH"] == "1"
     envfile.unlink()
@@ -489,7 +489,7 @@ def fake_terminal(store, monkeypatch):
         db.close()
     master, far = socket.socketpair()
     proc = _FakeProc()
-    monkeypatch.setattr(terminal, "_resolve_tmux_session", lambda agent: "xy-protect0")
+    monkeypatch.setattr(terminal, "_resolve_tmux_session", lambda agent: "td-protect0")
     monkeypatch.setattr(terminal, "_spawn_attach_client", lambda session: (proc, master.detach()))
     yield proc
     far.close()

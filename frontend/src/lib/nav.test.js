@@ -11,8 +11,8 @@ describe("pageLevel", () => {
   });
 
   it("assigns level 1 to a specific project", () => {
-    expect(pageLevel("/projects/xylocopa")).toBe(1);
-    expect(pageLevel("/projects/xylocopa?tab=files")).toBe(1);
+    expect(pageLevel("/projects/tidier")).toBe(1);
+    expect(pageLevel("/projects/tidier?tab=files")).toBe(1);
   });
 
   it("assigns level 2 to specific agent and task pages", () => {

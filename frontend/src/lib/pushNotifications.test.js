@@ -90,13 +90,13 @@ describe("startup sync", () => {
   });
 
   it("server state wins over the localStorage cache", async () => {
-    localStorage.setItem("xylocopa-push-device", JSON.stringify({ agents_enabled: false }));
+    localStorage.setItem("tidier-push-device", JSON.stringify({ agents_enabled: false }));
     installPushEnv({ permission: "granted", subscribed: true, device: { agents_enabled: true } });
     const { startPushDeviceSync, getPushDeviceState } = await freshModule();
     expect(getPushDeviceState().state).toBe("muted"); // cache, before the first answer
     await startPushDeviceSync();
     expect(getPushDeviceState().state).toBe("on");
-    expect(JSON.parse(localStorage.getItem("xylocopa-push-device")).agents_enabled).toBe(true);
+    expect(JSON.parse(localStorage.getItem("tidier-push-device")).agents_enabled).toBe(true);
   });
 
   it("re-syncs when the app returns to the foreground", async () => {
@@ -146,8 +146,8 @@ describe("startup sync", () => {
     await startPushDeviceSync();
     expect(getPushDeviceState().state).toBe("on");
 
-    localStorage.setItem("xylocopa-push-device", JSON.stringify({ agents_enabled: false, tasks_enabled: true }));
-    window.dispatchEvent(new StorageEvent("storage", { key: "xylocopa-push-device" }));
+    localStorage.setItem("tidier-push-device", JSON.stringify({ agents_enabled: false, tasks_enabled: true }));
+    window.dispatchEvent(new StorageEvent("storage", { key: "tidier-push-device" }));
     expect(getPushDeviceState().state).toBe("muted");
   });
 
@@ -169,12 +169,12 @@ describe("startup sync", () => {
   });
 
   it("drops the cached device when permission was revoked", async () => {
-    localStorage.setItem("xylocopa-push-device", JSON.stringify({ agents_enabled: true }));
+    localStorage.setItem("tidier-push-device", JSON.stringify({ agents_enabled: true }));
     installPushEnv({ permission: "denied" });
     const { startPushDeviceSync, getPushDeviceState } = await freshModule();
     await startPushDeviceSync();
     expect(getPushDeviceState().state).toBe("denied");
-    expect(localStorage.getItem("xylocopa-push-device")).toBeNull();
+    expect(localStorage.getItem("tidier-push-device")).toBeNull();
   });
 });
 
@@ -193,7 +193,7 @@ describe("a subscription the server dropped (push service 404/410)", () => {
   });
 
   it("the fresh subscription keeps this device's last known mute", async () => {
-    localStorage.setItem("xylocopa-push-device",
+    localStorage.setItem("tidier-push-device",
       JSON.stringify({ agents_enabled: false, tasks_enabled: true, device_label: "Safari on Mac" }));
     const env = installPushEnv({ permission: "granted", subscribed: true, known: false });
     const { startPushDeviceSync, getPushDeviceState } = await freshModule();

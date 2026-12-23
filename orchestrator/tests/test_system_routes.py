@@ -69,7 +69,7 @@ async def test_usage_of_the_account(client, anthropic):
 
 @pytest.mark.anyio
 @pytest.mark.parametrize("answer, status", [
-    # A 401 would sign the user out of Xylocopa
+    # A 401 would sign the user out of Tidier
     (_refused(401), 502), (_refused(403), 502), (_refused(429), 429), (urllib.error.URLError("no network"), 502),
 ])
 async def test_usage_can_not_be_read(client, anthropic, answer, status):
@@ -136,7 +136,7 @@ async def test_processor_time_of_the_server(client):
     end = time.process_time() + 0.1
     while time.process_time() < end:
         pass
-    own = (await client.get("/api/system/stats")).json()["xylocopa"]
+    own = (await client.get("/api/system/stats")).json()["tidier"]
     assert own["cpu_pct"] > 5 and own["mem_mb"] > 10
 
 
@@ -157,7 +157,7 @@ def folders(tmp_path, monkeypatch):
 @pytest.mark.anyio
 async def test_what_takes_up_the_disk(client, db_session, folders):
     for size, folder in enumerate(("claude/projects/app", "backups/session-cache/app", "backups/backup_1", "data", "logs",
-                                   "uploads", "app/.xylocopa/uploads", "old/.xylocopa/uploads"), start=1):
+                                   "uploads", "app/.tidier/uploads", "old/.tidier/uploads"), start=1):
         _write(folders / folder, 10 ** size, "server.db")
     for name in ("app", "old"):
         db_session.add(Project(name=name, display_name=name, path=str(folders / name), archived=name == "old"))
@@ -218,7 +218,7 @@ async def test_only_agents_that_nobody_used_for_long_are_deleted(client, db_sess
     db_session.add_all([StarredSession(session_id="sid-starred", project="app"),
                         Task(id="t", title="T", project_name="app", status=TaskStatus.COMPLETE, agent_id="old")])
     db_session.commit()
-    launches._create("xy-has-tmux", "", "")
+    launches._create("td-has-tmux", "", "")
 
     url = "/api/system/stale-agents"
     assert (await client.post(f"{url}/clean?max_age_days=0")).status_code == 422
@@ -289,7 +289,7 @@ async def test_certificate(client, certs):
 
 @pytest.mark.anyio
 @pytest.mark.parametrize("query, headers, host", [
-    ("?host=192.0.2.7", {}, "192.0.2.7"), ("", {"Origin": "https://localhost:3000"}, "localhost"), ("", {}, "localhost"),
+    ("?host=192.0.2.7", {}, "192.0.2.7"), ("", {"Origin": "https://localhost:8439"}, "localhost"), ("", {}, "localhost"),
     ("?host=</string><key>x", {}, "</string><key>x"),
 ])
 async def test_icon_for_the_home_screen(client, monkeypatch, query, headers, host):

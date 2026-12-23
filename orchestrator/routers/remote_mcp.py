@@ -34,7 +34,7 @@ PROCESS = f"{brand.NOW.slug}-remote-mcp"  # in ecosystem.config.cjs
 TIERS = ("read", "inbox", "dispatch", "act")
 DEFAULT_TIER = "inbox"
 DEFAULT_PORT = brand.PORTS["remote"]
-STATE_DIR = os.environ.get("XY_REMOTE_MCP_STATE_DIR") or os.path.join(ROOT, "data", "remote_mcp")
+STATE_DIR = os.environ.get("TIDIER_REMOTE_MCP_STATE_DIR") or os.path.join(ROOT, "data", "remote_mcp")
 MAC_APP = "/Applications/Tailscale.app/Contents/MacOS/Tailscale"
 
 _HOST = re.compile(r"(?=.{4,253}$)([a-z0-9]([a-z0-9-]{0,61}[a-z0-9])?\.)+[a-z][a-z0-9-]*[a-z0-9]")
@@ -43,7 +43,7 @@ _change = asyncio.Lock()
 
 
 def _setting(name: str) -> str:
-    value = (env_file.read_key(env_file.ENV_PATH, f"XY_REMOTE_MCP_{name}") or "").strip()
+    value = (env_file.read_key(env_file.ENV_PATH, f"TIDIER_REMOTE_MCP_{name}") or "").strip()
     return "" if value.startswith("#") else value  # only a comment, as in ecosystem.config.cjs
 
 
@@ -153,9 +153,9 @@ def _apply(host: str, tier: str) -> bool:
     """Write it to .env, then have pm2 start, restart or stop the process."""
     try:
         if host:
-            env_file.set_key(env_file.ENV_PATH, "XY_REMOTE_MCP_TIER", tier)
+            env_file.set_key(env_file.ENV_PATH, "TIDIER_REMOTE_MCP_TIER", tier)
         if host or _setting("PUBLIC_HOST"):
-            env_file.set_key(env_file.ENV_PATH, "XY_REMOTE_MCP_PUBLIC_HOST", host)
+            env_file.set_key(env_file.ENV_PATH, "TIDIER_REMOTE_MCP_PUBLIC_HOST", host)
     except OSError as error:
         logger.error("REMOTE_MCP can't write .env: %s", error)
         raise HTTPException(status_code=500, detail="Can't write the .env file") from error
@@ -176,9 +176,9 @@ async def _applied(patience: int) -> dict:
         if left:
             await asyncio.sleep(0.25)
     if serving is None:
-        raise HTTPException(status_code=503, detail="Saved, but it didn't start. Restart Xylocopa to apply it. "
+        raise HTTPException(status_code=503, detail="Saved, but it didn't start. Restart Tidier to apply it. "
                                                     "If that doesn't help, see logs/mcp-remote-error.log.")
-    raise HTTPException(status_code=503, detail=f"Saved, but what runs on port {port} didn't change. Restart Xylocopa to "
+    raise HTTPException(status_code=503, detail=f"Saved, but what runs on port {port} didn't change. Restart Tidier to "
                                                 "apply it. If you started that process by hand, stop it.")
 
 

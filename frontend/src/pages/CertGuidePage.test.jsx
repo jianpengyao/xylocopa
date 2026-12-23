@@ -38,38 +38,38 @@ const regenCall = () => calls.find((c) => c.url === "/api/cert/regenerate");
 
 describe("CertGuidePage regenerate", () => {
   it("sends the stored session as Bearer", async () => {
-    localStorage.setItem("cc-auth-token", "xys_me");
+    localStorage.setItem("cc-auth-token", "tds_me");
     regenAnswer = () => res(200, { skipped: true });
     await regenerate();
     expect(await screen.findByText("Already covered — no regen needed.")).toBeInTheDocument();
     const call = regenCall();
     expect(call.opts.method).toBe("POST");
-    expect(call.opts.headers.Authorization).toBe("Bearer xys_me");
+    expect(call.opts.headers.Authorization).toBe("Bearer tds_me");
     expect(call.opts.headers["Content-Type"]).toBe("application/json");
     expect(JSON.parse(call.opts.body)).toEqual({ ips: ["100.64.0.10"], dns: [...NAMES.map(({ slug }) => slug), "localhost"] });
   });
 
   it("a 401 is shown inline with a sign-in link; nothing is cleared or dispatched", async () => {
-    localStorage.setItem("cc-auth-token", "xys_stale");
+    localStorage.setItem("cc-auth-token", "tds_stale");
     const expired = vi.fn();
     window.addEventListener("auth-expired", expired);
     regenAnswer = () => res(401, { detail: "Not authenticated" });
     await regenerate();
     expect(await screen.findByText(/Sign in first to regenerate the certificate/)).toBeInTheDocument();
     expect(screen.getByRole("link", { name: "Sign in" })).toHaveAttribute("href", "/login");
-    expect(localStorage.getItem("cc-auth-token")).toBe("xys_stale");
+    expect(localStorage.getItem("cc-auth-token")).toBe("tds_stale");
     expect(expired).not.toHaveBeenCalled();
     window.removeEventListener("auth-expired", expired);
   });
 
   it("even a session 401 (X-Auth-Reason) stays inline on this public page", async () => {
-    localStorage.setItem("cc-auth-token", "xys_revoked");
+    localStorage.setItem("cc-auth-token", "tds_revoked");
     const expired = vi.fn();
     window.addEventListener("auth-expired", expired);
     regenAnswer = () => res(401, { detail: "Session revoked" }, { "X-Auth-Reason": "revoked" });
     await regenerate();
     expect(await screen.findByText(/Sign in first to regenerate the certificate/)).toBeInTheDocument();
-    expect(localStorage.getItem("cc-auth-token")).toBe("xys_revoked");
+    expect(localStorage.getItem("cc-auth-token")).toBe("tds_revoked");
     expect(expired).not.toHaveBeenCalled();
     window.removeEventListener("auth-expired", expired);
   });

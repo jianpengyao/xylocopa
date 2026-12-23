@@ -16,13 +16,13 @@ import env_file
 
 SAMPLE = (
     "# === General ===\n"
-    "PORT=8080\n"
+    "PORT=8440\n"
     "\n"
     "# DISABLE_AUTH=1\n"
-    "CORS_ORIGINS=https://localhost:3000\n"
+    "CORS_ORIGINS=https://localhost:8439\n"
     "DISABLE_AUTH=1\n"
     "  # trailing comment block\n"
-    "VAPID_SUBJECT=mailto:xylocopa@example.com\n"
+    "VAPID_SUBJECT=mailto:tidier@example.com\n"
 )
 
 
@@ -79,7 +79,7 @@ def test_similar_keys_are_not_matched(tmp_path):
 
 
 def test_insert_right_after_the_auth_header(tmp_path):
-    raw = "PORT=8080\n\n# === Auth ===\n# DISABLE_AUTH=1\nAUTH_TIMEOUT_MINUTES=30\n\n# === Other ===\nX=1\n"
+    raw = "PORT=8440\n\n# === Auth ===\n# DISABLE_AUTH=1\nAUTH_TIMEOUT_MINUTES=30\n\n# === Other ===\nX=1\n"
     p = _write(tmp_path / ".env", raw.encode())
     env_file.set_key(p, "DISABLE_AUTH", "0")
     assert (tmp_path / ".env").read_text() == raw.replace(
@@ -93,8 +93,8 @@ def test_insert_after_auth_header_on_last_line_without_newline(tmp_path):
 
 
 @pytest.mark.parametrize("raw, expected", [
-    (b"PORT=8080\n# DISABLE_AUTH=1\n", b"PORT=8080\n# DISABLE_AUTH=1\nDISABLE_AUTH=0\n"),
-    (b"PORT=8080", b"PORT=8080\nDISABLE_AUTH=0"),
+    (b"PORT=8440\n# DISABLE_AUTH=1\n", b"PORT=8440\n# DISABLE_AUTH=1\nDISABLE_AUTH=0\n"),
+    (b"PORT=8440", b"PORT=8440\nDISABLE_AUTH=0"),
     (b"A=1\r\nB=2\r\n", b"A=1\r\nB=2\r\nDISABLE_AUTH=0\r\n"),
     (b"", b"DISABLE_AUTH=0\n"),
 ])

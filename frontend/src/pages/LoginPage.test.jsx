@@ -23,7 +23,7 @@ const CHECK = (over = {}) => ({
   server_time: Date.now() / 1000, ...over,
 });
 const LOGIN_RESPONSE = {
-  token: "xys_new", session_id: "s2", expires_at: 1e10, idle_timeout_minutes: 30, expires_minutes: 30,
+  token: "tds_new", session_id: "s2", expires_at: 1e10, idle_timeout_minutes: 30, expires_minutes: 30,
   media_token: "m.new", media_expires_at: Date.now() / 1000 + 43200,
 };
 
@@ -96,7 +96,7 @@ describe("LoginPage subtitle", () => {
   });
 
   it("falls back to the stored lock flag when the check did not say", async () => {
-    localStorage.setItem("cc-auth-token", "xys_a");
+    localStorage.setItem("cc-auth-token", "tds_a");
     localStorage.setItem("cc-auth-locked", "idle");
     checkBody = CHECK({ reason: null, idle_timeout_minutes: 5 });
     renderLogin();
@@ -112,7 +112,7 @@ describe("LoginPage subtitle", () => {
 
 describe("LoginPage submit", () => {
   it("logs in with the old token as Bearer and the device label, then stores the session", async () => {
-    localStorage.setItem("cc-auth-token", "xys_locked");
+    localStorage.setItem("cc-auth-token", "tds_locked");
     localStorage.setItem("cc-auth-locked", "idle");
     vi.spyOn(navigator, "userAgent", "get").mockReturnValue(
       "Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/126.0.0.0 Safari/537.36",
@@ -124,23 +124,23 @@ describe("LoginPage submit", () => {
     await act(async () => { fireEvent.click(screen.getByRole("button", { name: "Unlock" })); });
 
     const [login] = posts("/api/auth/login");
-    expect(login.opts.headers.Authorization).toBe("Bearer xys_locked");
+    expect(login.opts.headers.Authorization).toBe("Bearer tds_locked");
     expect(JSON.parse(login.opts.body)).toEqual({ password: "correct-horse", device_label: "Mac · Chrome" });
-    expect(localStorage.getItem("cc-auth-token")).toBe("xys_new");
+    expect(localStorage.getItem("cc-auth-token")).toBe("tds_new");
     expect(JSON.parse(localStorage.getItem("cc-media-token")).token).toBe("m.new");
     expect(localStorage.getItem("cc-auth-locked")).toBeNull();
     expect(mockNavigate).toHaveBeenCalledWith("/", { replace: true });
   });
 
   it("a wrong password shows the server's message and logs nobody out", async () => {
-    localStorage.setItem("cc-auth-token", "xys_locked");
+    localStorage.setItem("cc-auth-token", "tds_locked");
     loginReply = () => res(401, { detail: "Wrong password" });
     renderLogin({ reason: "idle" });
     await screen.findByPlaceholderText("Password");
     typePassword("nope-nope");
     await act(async () => { fireEvent.click(screen.getByRole("button", { name: "Unlock" })); });
     expect(await screen.findByText("Wrong password")).toBeInTheDocument();
-    expect(localStorage.getItem("cc-auth-token")).toBe("xys_locked");
+    expect(localStorage.getItem("cc-auth-token")).toBe("tds_locked");
     expect(expired).toEqual([]);
     expect(mockNavigate).not.toHaveBeenCalled();
   });
@@ -160,7 +160,7 @@ describe("LoginPage submit", () => {
     await act(async () => { fireEvent.click(screen.getByRole("button", { name: "Set Password" })); });
     const [setup] = posts("/api/auth/set-password");
     expect(JSON.parse(setup.opts.body).password).toBe("eight888");
-    expect(localStorage.getItem("cc-auth-token")).toBe("xys_new");
+    expect(localStorage.getItem("cc-auth-token")).toBe("tds_new");
     expect(mockNavigate).toHaveBeenCalledWith("/", { replace: true });
   });
 });

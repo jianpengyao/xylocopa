@@ -46,7 +46,7 @@ def Session(tmp_path, monkeypatch):
     monkeypatch.setattr("routers.hooks.SessionLocal", Session)
     monkeypatch.setenv("XDG_RUNTIME_DIR", str(tmp_path / "run"))
     os.makedirs(tmp_path / "run", mode=0o700)
-    monkeypatch.setattr(config, "XY_HOOK_NONCE_MODE", "enforce")
+    monkeypatch.setattr(config, "TIDIER_HOOK_NONCE_MODE", "enforce")
     hook_auth._last_logged.clear()
     return Session
 
@@ -84,7 +84,7 @@ def _http_hooks(hooks: dict):
 
 def test_inject_header_on_bundled_default():
     raw = agents_router._DEFAULT_AGENT_HOOKS_JSON
-    hooks = json.loads(raw.replace("{{BASE_URL}}", "http://localhost:8080/api/hooks")
+    hooks = json.loads(raw.replace("{{BASE_URL}}", "http://localhost:8440/api/hooks")
                        .replace("{{HOOK_SCRIPT}}", "/x/pretooluse-safety.py"))
     before = json.loads(json.dumps(hooks))
     out = hook_auth.inject_header(hooks)
@@ -92,9 +92,9 @@ def test_inject_header_on_bundled_default():
     http = list(_http_hooks(out))
     assert len(http) == len(list(_http_hooks(before))) > 10
     for hook in http:
-        assert hook["headers"]["X-Xy-Hook-Nonce"] == "$XY_HOOK_NONCE"
-        assert hook["headers"]["X-Agent-Id"] == "$XY_AGENT_ID"
-        assert hook["allowedEnvVars"] == ["XY_AGENT_ID", "XY_HOOK_NONCE"]
+        assert hook["headers"]["X-Hook-Nonce"] == "$TIDIER_HOOK_NONCE"
+        assert hook["headers"]["X-Agent-Id"] == "$TIDIER_AGENT_ID"
+        assert hook["allowedEnvVars"] == ["TIDIER_AGENT_ID", "TIDIER_HOOK_NONCE"]
     # Command hooks and other fields untouched; idempotent.
     assert out["PreToolUse"][0] == before["PreToolUse"][0]
     perm = out["PreToolUse"][2]["hooks"][0]
@@ -106,17 +106,17 @@ def test_inject_header_on_live_template_shape():
     """The on-disk template adds a Notification hook and may lack headers."""
     live = {
         "Notification": [{"matcher": "permission_prompt", "hooks": [
-            {"type": "http", "url": "http://localhost:8080/api/hooks/agent-permission-request",
-             "headers": {"X-Agent-Id": "$XY_AGENT_ID"}, "allowedEnvVars": ["XY_AGENT_ID"]}]}],
-        "Stop": [{"hooks": [{"type": "http", "url": "http://localhost:8080/api/hooks/agent-stop"}]}],
+            {"type": "http", "url": "http://localhost:8440/api/hooks/agent-permission-request",
+             "headers": {"X-Agent-Id": "$TIDIER_AGENT_ID"}, "allowedEnvVars": ["TIDIER_AGENT_ID"]}]}],
+        "Stop": [{"hooks": [{"type": "http", "url": "http://localhost:8440/api/hooks/agent-stop"}]}],
         "PreToolUse": [{"matcher": "Bash", "hooks": [{"type": "command", "command": "x"}]}],
         "weird": "not-a-list",
     }
     out = hook_auth.inject_header(live)
     assert out["Notification"][0]["hooks"][0]["headers"] == {
-        "X-Agent-Id": "$XY_AGENT_ID", "X-Xy-Hook-Nonce": "$XY_HOOK_NONCE"}
-    assert out["Stop"][0]["hooks"][0]["headers"] == {"X-Xy-Hook-Nonce": "$XY_HOOK_NONCE"}
-    assert out["Stop"][0]["hooks"][0]["allowedEnvVars"] == ["XY_HOOK_NONCE"]
+        "X-Agent-Id": "$TIDIER_AGENT_ID", "X-Hook-Nonce": "$TIDIER_HOOK_NONCE"}
+    assert out["Stop"][0]["hooks"][0]["headers"] == {"X-Hook-Nonce": "$TIDIER_HOOK_NONCE"}
+    assert out["Stop"][0]["hooks"][0]["allowedEnvVars"] == ["TIDIER_HOOK_NONCE"]
     assert out["PreToolUse"] == live["PreToolUse"] and out["weird"] == "not-a-list"
 
 
@@ -127,8 +127,8 @@ def test_written_project_hooks_carry_the_header(tmp_path, monkeypatch):
     agents_router._write_agent_hooks_config(str(tmp_path))
     written = json.loads((tmp_path / ".claude" / "settings.local.json").read_text())
     hook = written["hooks"]["Stop"][0]["hooks"][0]
-    assert hook["headers"]["X-Xy-Hook-Nonce"] == "$XY_HOOK_NONCE"
-    assert "XY_HOOK_NONCE" in hook["allowedEnvVars"]
+    assert hook["headers"]["X-Hook-Nonce"] == "$TIDIER_HOOK_NONCE"
+    assert "TIDIER_HOOK_NONCE" in hook["allowedEnvVars"]
 
 
 # ---- launch hand-off ----
@@ -146,7 +146,7 @@ class _Recorder:
 def _launch(monkeypatch, agent_id=AGENT_ID):
     rec = _Recorder()
     monkeypatch.setattr(route_helpers._sp, "run", rec)
-    pane = route_helpers.create_tmux_claude_session("xy-nonce000", "/tmp", "claude", agent_id=agent_id)
+    pane = route_helpers.create_tmux_claude_session("td-nonce000", "/tmp", "claude", agent_id=agent_id)
     assert pane == "%77"
     setup = [c for c in rec.calls if c[:2] == ["tmux", "send-keys"]][0][4]
     return rec, setup
@@ -161,21 +161,21 @@ def test_launch_hands_nonce_over_through_a_0600_file(Session, monkeypatch):
     rec, setup = _launch(monkeypatch)
     assert setup.startswith(" unset CLAUDECODE")  # leading space: no history
     path = _file_from(setup)
-    assert setup.endswith(f' && export XY_HOOK_NONCE="$(cat {path})" && rm -f {path}')
+    assert setup.endswith(f' && export TIDIER_HOOK_NONCE="$(cat {path})" && rm -f {path}')
     nonce = open(path).read()
     assert len(nonce) >= 32
     # The secret itself is in no tmux argv.
     assert not any(nonce in arg for argv in rec.calls for arg in argv)
     assert stat.S_IMODE(os.stat(path).st_mode) == 0o600
     assert stat.S_IMODE(os.stat(os.path.dirname(path)).st_mode) == 0o700
-    assert os.path.dirname(path) == os.path.join(os.environ["XDG_RUNTIME_DIR"], "xylocopa")
+    assert os.path.dirname(path) == os.path.join(os.environ["XDG_RUNTIME_DIR"], "tidier")
     assert _row(Session).nonce_hash == hashlib.sha256(nonce.encode()).hexdigest()
     os.unlink(path)
 
 
 def test_launch_without_agent_id_registers_nothing(Session, monkeypatch):
     rec, setup = _launch(monkeypatch, agent_id=None)
-    assert "XY_HOOK_NONCE" not in setup
+    assert "TIDIER_HOOK_NONCE" not in setup
     assert _row(Session) is None
 
 
@@ -221,13 +221,13 @@ def test_register_fails_open_on_file_or_db_error(Session, monkeypatch, tmp_path)
         raise OperationalError("INSERT", {}, Exception("database is locked"))
     monkeypatch.setattr(hook_auth, "_session_local", _locked)
     assert hook_auth.register_nonce(AGENT_ID) is None
-    assert os.listdir(tmp_path / "run" / "xylocopa") == []  # file removed again
+    assert os.listdir(tmp_path / "run" / "tidier") == []  # file removed again
 
 
 def test_nonce_dir_refuses_a_symlink(tmp_path, monkeypatch):
     run = tmp_path / "run2"
     run.mkdir(mode=0o700)
-    (run / "xylocopa").symlink_to(tmp_path)
+    (run / "tidier").symlink_to(tmp_path)
     monkeypatch.setenv("XDG_RUNTIME_DIR", str(run))
     with pytest.raises(OSError):
         hook_auth.nonce_dir()
@@ -235,20 +235,20 @@ def test_nonce_dir_refuses_a_symlink(tmp_path, monkeypatch):
 
 def test_mode_defaults_to_enforce():
     # Spike A0's result; .env is kept out so only the code default counts.
-    env = {k: v for k, v in os.environ.items() if k != "XY_HOOK_NONCE_MODE"}
+    env = {k: v for k, v in os.environ.items() if k != "TIDIER_HOOK_NONCE_MODE"}
     out = subprocess.run(
         [sys.executable, "-c", "import dotenv; dotenv.load_dotenv = lambda *a, **k: None; "
-                               "import config; print(config.XY_HOOK_NONCE_MODE)"],
+                               "import config; print(config.TIDIER_HOOK_NONCE_MODE)"],
         cwd=os.path.dirname(config.__file__), env=env, capture_output=True, text=True, timeout=30)
     assert out.stdout.strip() == "enforce", out.stderr
 
 
 def test_nonce_is_stripped_from_subprocess_env():
-    assert "XY_HOOK_NONCE" in route_helpers.SUBPROCESS_STRIP_VARS
+    assert "TIDIER_HOOK_NONCE" in route_helpers.SUBPROCESS_STRIP_VARS
 
 
 def _run_session_start(tmp_path, nonce: str | None):
-    """Run hooks/session-start.sh against a stub server with the real curl
+    """Run hooks/tidier-session-start.sh against a stub server with the real curl
     behind a wrapper that records curl's argv. → (request headers, argv)."""
     seen = {}
 
@@ -273,10 +273,10 @@ def _run_session_start(tmp_path, nonce: str | None):
         f'#!/bin/bash\nprintf "%s\\n" "$@" > {shlex.quote(str(argv_file))}\nexec {real_curl} "$@"\n')
     (bindir / "curl").chmod(0o755)
     env = {"PATH": f"{bindir}:{os.environ['PATH']}", "HOME": str(tmp_path),
-           "XY_PORT": str(server.server_port), "XY_AGENT_ID": AGENT_ID, "TMUX_PANE": PANE}
+           "TIDIER_PORT": str(server.server_port), "TIDIER_AGENT_ID": AGENT_ID, "TMUX_PANE": PANE}
     if nonce is not None:
-        env["XY_HOOK_NONCE"] = nonce
-    script = os.path.join(os.path.dirname(route_helpers.__file__), "hooks", "session-start.sh")
+        env["TIDIER_HOOK_NONCE"] = nonce
+    script = os.path.join(os.path.dirname(route_helpers.__file__), "hooks", "tidier-session-start.sh")
     try:
         subprocess.run(["bash", script], input=b'{"session_id":"s-1","source":"startup"}',
                        env=env, cwd=str(tmp_path), timeout=20, check=True)
@@ -284,14 +284,14 @@ def _run_session_start(tmp_path, nonce: str | None):
         server.shutdown()
         server.server_close()
         # A non-200 would have left the offline fallback signal file.
-        if os.path.exists(f"/tmp/xy-{AGENT_ID}.newsession"):
-            os.unlink(f"/tmp/xy-{AGENT_ID}.newsession")
+        if os.path.exists(f"/tmp/td-{AGENT_ID}.newsession"):
+            os.unlink(f"/tmp/td-{AGENT_ID}.newsession")
     return seen.get("headers", {}), argv_file.read_text()
 
 
 def test_session_start_sends_the_nonce_but_never_in_argv(tmp_path):
     headers, argv = _run_session_start(tmp_path, NONCE)
-    assert headers["X-Xy-Hook-Nonce"] == NONCE
+    assert headers["X-Hook-Nonce"] == NONCE
     assert headers["X-Agent-Id"] == AGENT_ID and headers["X-Tmux-Pane"] == PANE
     # /proc/<curl pid>/cmdline is world-readable: the secret must not be there.
     assert NONCE not in argv and "X-Agent-Id: " + AGENT_ID in argv
@@ -299,7 +299,7 @@ def test_session_start_sends_the_nonce_but_never_in_argv(tmp_path):
 
 def test_session_start_without_a_nonce_sends_no_header(tmp_path):
     headers, _ = _run_session_start(tmp_path, None)
-    assert "X-Xy-Hook-Nonce" not in headers
+    assert "X-Hook-Nonce" not in headers
     assert headers["X-Agent-Id"] == AGENT_ID
 
 
@@ -313,14 +313,14 @@ def test_no_row_passes(Session, monkeypatch):
 def test_matching_header_passes(Session, monkeypatch):
     monkeypatch.delenv("DISABLE_AUTH", raising=False)
     _store(Session)
-    hook_auth.check(_req({"X-Xy-Hook-Nonce": NONCE}), AGENT_ID)
+    hook_auth.check(_req({"X-Hook-Nonce": NONCE}), AGENT_ID)
 
 
-@pytest.mark.parametrize("value", [None, "", "$XY_HOOK_NONCE", "${XY_HOOK_NONCE}", "wrong-value"])
+@pytest.mark.parametrize("value", [None, "", "$TIDIER_HOOK_NONCE", "${TIDIER_HOOK_NONCE}", "wrong-value"])
 def test_mismatch_enforced_with_auth_on(Session, monkeypatch, caplog, value):
     monkeypatch.delenv("DISABLE_AUTH", raising=False)
     _store(Session)
-    headers = {} if value is None else {"X-Xy-Hook-Nonce": value}
+    headers = {} if value is None else {"X-Hook-Nonce": value}
     caplog.set_level(logging.WARNING, logger="orchestrator.auth")
     with pytest.raises(HTTPException) as exc:
         hook_auth.check(_req(headers), AGENT_ID)
@@ -335,23 +335,23 @@ def test_mismatch_logged_only_under_disable_auth(Session, monkeypatch, caplog):
     monkeypatch.setenv("DISABLE_AUTH", "1")
     _store(Session)
     caplog.set_level(logging.WARNING, logger="orchestrator.auth")
-    hook_auth.check(_req({"X-Xy-Hook-Nonce": "$XY_HOOK_NONCE"}), AGENT_ID)
+    hook_auth.check(_req({"X-Hook-Nonce": "$TIDIER_HOOK_NONCE"}), AGENT_ID)
     hook_auth.check(_req(), AGENT_ID)  # throttled: once per agent per 10 min
     assert caplog.text.count("HOOK_NONCE_MISMATCH agent=nonce000 kind=missing") == 1
 
 
 def test_log_mode_passes_with_auth_on(Session, monkeypatch, caplog):
     monkeypatch.delenv("DISABLE_AUTH", raising=False)
-    monkeypatch.setattr(config, "XY_HOOK_NONCE_MODE", "log")
+    monkeypatch.setattr(config, "TIDIER_HOOK_NONCE_MODE", "log")
     _store(Session)
     caplog.set_level(logging.WARNING, logger="orchestrator.auth")
-    hook_auth.check(_req({"X-Xy-Hook-Nonce": "nope"}), AGENT_ID)
+    hook_auth.check(_req({"X-Hook-Nonce": "nope"}), AGENT_ID)
     assert "HOOK_NONCE_MISMATCH agent=nonce000 kind=wrong" in caplog.text
 
 
 def test_unknown_mode_is_log_only(Session, monkeypatch):
     monkeypatch.delenv("DISABLE_AUTH", raising=False)
-    monkeypatch.setattr(config, "XY_HOOK_NONCE_MODE", "enforced-typo")
+    monkeypatch.setattr(config, "TIDIER_HOOK_NONCE_MODE", "enforced-typo")
     assert hook_auth.mode() == "log"
     _store(Session)
     hook_auth.check(_req(), AGENT_ID)
@@ -359,7 +359,7 @@ def test_unknown_mode_is_log_only(Session, monkeypatch):
 
 def test_mode_off_skips_the_lookup(Session, monkeypatch):
     monkeypatch.delenv("DISABLE_AUTH", raising=False)
-    monkeypatch.setattr(config, "XY_HOOK_NONCE_MODE", "off")
+    monkeypatch.setattr(config, "TIDIER_HOOK_NONCE_MODE", "off")
     monkeypatch.setattr(hook_auth, "_session_local", lambda: pytest.fail("DB read in mode off"))
     hook_auth.check(_req(), AGENT_ID)
 
@@ -409,7 +409,7 @@ def hook_env(Session, monkeypatch):
 async def _hook(pane: str, nonce: str | None = None, content_type: str = "application/json"):
     headers = [("x-tmux-pane", pane)]
     if nonce is not None:
-        headers.append(("x-xy-hook-nonce", nonce))
+        headers.append(("x-hook-nonce", nonce))
     return await call("POST", "/api/hooks/agent-session-end", ip="127.0.0.1", headers=headers,
                       body=b'{"session_id": "s-1", "reason": "other"}', content_type=content_type)
 
@@ -445,7 +445,7 @@ async def test_route_enforce_on_session_id_resolution(hook_env):
         db.close()
 
     async def _by_sid(nonce=None):
-        headers = [] if nonce is None else [("x-xy-hook-nonce", nonce)]
+        headers = [] if nonce is None else [("x-hook-nonce", nonce)]
         return (await call("POST", "/api/hooks/agent-session-end", ip="127.0.0.1", headers=headers,
                            json={"session_id": "sid-nonce-1", "reason": "other"}))[0]
 

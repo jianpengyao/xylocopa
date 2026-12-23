@@ -38,7 +38,7 @@ function renderCard() {
 }
 
 beforeEach(() => {
-  localStorage.setItem("cc-auth-token", "xys_me");
+  localStorage.setItem("cc-auth-token", "tds_me");
   api.fetchAuthSettings.mockResolvedValue({
     idle_timeout_minutes: 30, choices: [0, 30], default_idle_timeout_minutes: 30,
     session_max_days: 90, auth_disabled: false, password_set: true,

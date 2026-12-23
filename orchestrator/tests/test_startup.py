@@ -24,9 +24,9 @@ def home(db_session, tmp_path, monkeypatch):
     monkeypatch.setenv("PATH", f"{programs}:{os.environ['PATH']}")
     monkeypatch.setenv("HOME", str(home))
     monkeypatch.setattr("config.CLAUDE_HOME", str(home / ".claude"))
-    monkeypatch.setenv("XYLOCOPA_TELEMETRY_ENDPOINT", "")
+    monkeypatch.setenv("TIDIER_TELEMETRY_ENDPOINT", "")
     for name, file in (("TELEMETRY_DIR", "."), ("INSTALL_ID_FILE", "install_id"), ("CONFIG_FILE", "config.yaml")):
-        monkeypatch.setattr(telemetry, name, home / ".xylocopa" / file)
+        monkeypatch.setattr(telemetry, name, home / ".tidier" / file)
     with socket.socket() as free:
         free.bind(("127.0.0.1", 0))
         monkeypatch.setattr(main, "PORT", free.getsockname()[1])
@@ -61,7 +61,7 @@ async def test_starts_serves_and_ends(home, client, db_session, tmp_path):
         assert [p["name"] for p in (await client.get("/api/projects")).json()] == ["app"]
     # Agents of the project report to this server, and so do sessions the user starts
     assert (tmp_path / "app" / ".mcp.json").exists() and (tmp_path / "app" / ".claude").is_dir()
-    assert "session-start.sh" in (home / ".claude" / "settings.json").read_text()
+    assert "tidier-session-start.sh" in (home / ".claude" / "settings.json").read_text()
     # Nothing goes on without the server
     await _until(lambda: asyncio.all_tasks() == before)
     assert not dispatcher.running

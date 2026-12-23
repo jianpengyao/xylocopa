@@ -232,7 +232,7 @@ async def test_memory_report(auth_on, _password_db, client, headers, expected):
 # rebuilt as f"{scheme}://{host}{path}", so a "?" or "#" in Host (smuggled in
 # an IPv6 zone ID, which ipaddress accepts) shortened request.url.path to ""
 # — "not /api/" — and auth was skipped while the router still ran the route.
-ZONE_ID_HOSTS = ["fe80::1%?", "fe80::1%#", "::1%?", "[fe80::1%?]:3000"]
+ZONE_ID_HOSTS = ["fe80::1%?", "fe80::1%#", "::1%?", "[fe80::1%?]:8439"]
 
 
 @pytest.mark.anyio

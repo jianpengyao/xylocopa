@@ -241,7 +241,7 @@ async def test_convert_moves_the_session_into_tmux(
     assert not platform.pid_exists(claude.pid)
     agent = db_session.query(Agent).one()
     assert (agent.session_id, agent.status) == (SID, AgentStatus.IDLE)
-    assert f"xy-{agent.id[:8]}" in launches.sessions()
+    assert f"td-{agent.id[:8]}" in launches.sessions()
     # `--resume` fails for a session without a message
     assert (f"--resume {SID}" if has_talked else f"--session-id {SID}") in launches.commands[0]
     assert synced == [(agent.id, SID, str(tmp_path / "app/sub"))]
@@ -252,7 +252,7 @@ async def test_convert_moves_the_session_into_tmux(
 
 @pytest.mark.anyio
 @pytest.mark.parametrize("other", [
-    dict(env="XY_AGENT_ID=aaaa11112222"),                      # an agent of Xylocopa
+    dict(env="TIDIER_AGENT_ID=aaaa11112222"),                      # an agent of Tidier
     dict(program="tail", argument="-F .claude/settings.json"),  # just has "claude" in its command line
 ])
 async def test_convert_ends_no_other_program_of_the_project(client, db_session, tmp_path, synced, terminal, other):
@@ -268,7 +268,7 @@ async def test_convert_ends_no_other_program_of_the_project(client, db_session, 
 
 @pytest.mark.anyio
 async def test_convert_finds_the_users_claude_next_to_an_agent(client, tmp_path, synced, terminal):
-    agent, users = await terminal(env="XY_AGENT_ID=aaaa11112222"), await terminal()
+    agent, users = await terminal(env="TIDIER_AGENT_ID=aaaa11112222"), await terminal()
     await _found(client, tmp_path / "app")
     entry, = await _shown(client)
     assert (await _press(client, entry, "convert-and-adopt")).status_code == 200
@@ -316,7 +316,7 @@ async def test_convert_when_tmux_fails(client, db_session, tmp_path, synced, lau
     assert db_session.query(Agent).count() == 0 and len(await _shown(client)) == 1
 
 
-# ---- Found while Xylocopa was not running ----
+# ---- Found while Tidier was not running ----
 
 @pytest.fixture()
 def stash(tmp_path):
@@ -383,10 +383,10 @@ async def test_replay_with_nothing_left_behind(client, tmp_path, synced):
 
 def test_sessions_outside_tmux_are_all_kept_while_the_server_is_off(tmp_path):
     """All had the same file, so only the last one was found at the next start."""
-    script = (Path(__file__).parents[1] / "hooks" / "session-start.sh").read_text()
-    (tmp_path / "hook.sh").write_text(script.replace("/tmp/xy-pending-unlinked", str(tmp_path / "stash")))
+    script = (Path(__file__).parents[1] / "hooks" / "tidier-session-start.sh").read_text()
+    (tmp_path / "hook.sh").write_text(script.replace("/tmp/td-pending-unlinked", str(tmp_path / "stash")))
     for session, pane in (("s-1", ""), ("s-2", ""), ("s-3", "%7"), ("s-4", "%7")):
-        env = {"PATH": os.environ["PATH"], "HOME": str(tmp_path), "XY_PORT": "1", "TMUX_TMPDIR": str(tmp_path)}
+        env = {"PATH": os.environ["PATH"], "HOME": str(tmp_path), "TIDIER_PORT": "1", "TMUX_TMPDIR": str(tmp_path)}
         subprocess.run(["bash", str(tmp_path / "hook.sh")], input=json.dumps({"session_id": session, "source": "startup"}),
                        env={**env, "TMUX_PANE": pane} if pane else env, cwd=tmp_path, text=True, timeout=20, check=True)
     kept = [json.loads(file.read_text())["session_id"] for file in (tmp_path / "stash").iterdir()]

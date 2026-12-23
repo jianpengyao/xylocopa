@@ -38,7 +38,7 @@ def viewing_week(
     Response shape:
     {
       "days": [{"date": "2026-04-14", "seconds": 1234, "by_project": {"p": 800, ...}}, ...],
-      "projects": [{"project": "xylocopa", "seconds": 4500, "session_count": 3}, ...],
+      "projects": [{"project": "tidier", "seconds": 4500, "session_count": 3}, ...],
       "total_seconds": 12345
     }
     """

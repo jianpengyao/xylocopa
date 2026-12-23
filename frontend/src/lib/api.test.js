@@ -12,7 +12,7 @@ const res = (status, body = {}, headers = {}) => ({
 });
 
 const LOGIN_RESPONSE = {
-  token: "xys_new",
+  token: "tds_new",
   session_id: "s2",
   expires_at: 1e10,
   idle_timeout_minutes: 30,
@@ -68,7 +68,7 @@ afterEach(() => {
 
 describe("401 handling", () => {
   it("a 401 with X-Auth-Reason clears the session and dispatches auth-expired once", async () => {
-    const { api } = await load({ token: "xys_a", media: { token: "m", exp: Date.now() / 1000 + 3600 } });
+    const { api } = await load({ token: "tds_a", media: { token: "m", exp: Date.now() / 1000 + 3600 } });
     stubFetch(() => res(401, { detail: "Session revoked" }, { "X-Auth-Reason": "revoked" }));
     const err = await api.fetchProjects().catch((e) => e);
     expect(err).toBeInstanceOf(api.AuthError);
@@ -80,39 +80,39 @@ describe("401 handling", () => {
   });
 
   it("a 401 without X-Auth-Reason is a plain error and never logs out", async () => {
-    const { api } = await load({ token: "xys_a" });
+    const { api } = await load({ token: "tds_a" });
     stubFetch(() => res(401, { detail: "Invalid preview token" }));
     const err = await api.mintPreviewToken("proj").catch((e) => e);
     expect(err).not.toBeInstanceOf(api.AuthError);
     expect(err.message).toBe("Invalid preview token");
     expect(err.status).toBe(401);
     expect(expired).toEqual([]);
-    expect(localStorage.getItem("cc-auth-token")).toBe("xys_a");
+    expect(localStorage.getItem("cc-auth-token")).toBe("tds_a");
   });
 
   it("a wrong current password on change-password (403) keeps the session", async () => {
-    const { api } = await load({ token: "xys_a" });
+    const { api } = await load({ token: "tds_a" });
     stubFetch(() => res(403, { detail: "Current password is wrong" }));
     const err = await api.authChangePassword("bad", "new-password-1").catch((e) => e);
     expect(err.message).toBe("Current password is wrong");
     expect(err.status).toBe(403);
     expect(expired).toEqual([]);
-    expect(localStorage.getItem("cc-auth-token")).toBe("xys_a");
+    expect(localStorage.getItem("cc-auth-token")).toBe("tds_a");
   });
 
   it("a clear refused by the post-login grace window does not dispatch", async () => {
-    const { api } = await load({ token: "xys_a", loginAgoMs: 1000 });
+    const { api } = await load({ token: "tds_a", loginAgoMs: 1000 });
     stubFetch(() => res(401, { detail: "Session revoked" }, { "X-Auth-Reason": "revoked" }));
     await expect(api.fetchProjects()).rejects.toBeInstanceOf(api.AuthError);
     expect(expired).toEqual([]);
-    expect(localStorage.getItem("cc-auth-token")).toBe("xys_a");
+    expect(localStorage.getItem("cc-auth-token")).toBe("tds_a");
   });
 
   it("clearAuthToken(reason, {force:true}) ignores the grace window (deliberate sign-out)", async () => {
-    const { api } = await load({ token: "xys_a", loginAgoMs: 500, media: { token: "m", exp: Date.now() / 1000 + 3600 } });
+    const { api } = await load({ token: "tds_a", loginAgoMs: 500, media: { token: "m", exp: Date.now() / 1000 + 3600 } });
     stubFetch(() => res(200, {}));
     expect(api.clearAuthToken("logout")).toBe(false);
-    expect(localStorage.getItem("cc-auth-token")).toBe("xys_a");
+    expect(localStorage.getItem("cc-auth-token")).toBe("tds_a");
     expect(api.clearAuthToken("logout", { force: true })).toBe(true);
     expect(localStorage.getItem("cc-auth-token")).toBeNull();
     expect(localStorage.getItem("cc-media-token")).toBeNull();
@@ -120,30 +120,30 @@ describe("401 handling", () => {
   });
 
   it("idle keeps the token, flags the lock and dispatches with the reason", async () => {
-    const { api } = await load({ token: "xys_a" });
+    const { api } = await load({ token: "tds_a" });
     stubFetch(() => res(401, { detail: "Locked after inactivity" }, { "X-Auth-Reason": "idle" }));
     const err = await api.fetchProjects().catch((e) => e);
     expect(err.reason).toBe("idle");
     expect(expired).toEqual([{ reason: "idle" }]);
-    expect(localStorage.getItem("cc-auth-token")).toBe("xys_a");
+    expect(localStorage.getItem("cc-auth-token")).toBe("tds_a");
     expect(localStorage.getItem("cc-auth-locked")).toBe("idle");
     expect(api.getAuthLockReason()).toBe("idle");
   });
 
   it("a 401 for a token replaced while the request was in flight is a no-op", async () => {
-    const { api } = await load({ token: "xys_old" });
+    const { api } = await load({ token: "tds_old" });
     stubFetch(() => {
       // A login completes while this request is on the wire.
-      localStorage.setItem("cc-auth-token", "xys_new");
+      localStorage.setItem("cc-auth-token", "tds_new");
       return res(401, { detail: "Session revoked" }, { "X-Auth-Reason": "revoked" });
     });
     await expect(api.fetchProjects()).rejects.toBeInstanceOf(api.AuthError);
     expect(expired).toEqual([]);
-    expect(localStorage.getItem("cc-auth-token")).toBe("xys_new");
+    expect(localStorage.getItem("cc-auth-token")).toBe("tds_new");
   });
 
   it("does not dispatch while already on /login, but still clears", async () => {
-    const { api } = await load({ token: "xys_a", path: "/login" });
+    const { api } = await load({ token: "tds_a", path: "/login" });
     stubFetch(() => res(401, { detail: "Session expired" }, { "X-Auth-Reason": "expired" }));
     await expect(api.fetchProjects()).rejects.toBeInstanceOf(api.AuthError);
     expect(expired).toEqual([]);
@@ -151,14 +151,14 @@ describe("401 handling", () => {
   });
 
   it("uploads (formDataRequest) route a session 401 the same way", async () => {
-    const { api } = await load({ token: "xys_a" });
+    const { api } = await load({ token: "tds_a" });
     stubFetch(() => res(401, { detail: "Session revoked" }, { "X-Auth-Reason": "revoked" }));
     await expect(api.uploadFile(new Blob(["x"]))).rejects.toBeInstanceOf(api.AuthError);
     expect(expired).toEqual([{ reason: "revoked" }]);
   });
 
   it("expireSession without a request token acts on the current token (WebSocket close)", async () => {
-    const { api } = await load({ token: "xys_a" });
+    const { api } = await load({ token: "tds_a" });
     stubFetch(() => res(200));
     await expect(api.expireSession("revoked", { source: "ws-status" })).rejects.toMatchObject({ reason: "revoked" });
     expect(expired).toEqual([{ reason: "revoked" }]);
@@ -168,7 +168,7 @@ describe("401 handling", () => {
 
 describe("X-User-Activity", () => {
   it("rides along only within 5 s of a user gesture", async () => {
-    const { api, activity } = await load({ token: "xys_a" });
+    const { api, activity } = await load({ token: "tds_a" });
     stubFetch(() => res(200, {}));
     await api.fetchProjects();
     expect(header(apiCalls()[0], "X-User-Activity")).toBeUndefined();
@@ -187,7 +187,7 @@ describe("X-User-Activity", () => {
   });
 
   it("authedFetch follows the gesture window; uploads and the ping always send it", async () => {
-    const { api, activity } = await load({ token: "xys_a" });
+    const { api, activity } = await load({ token: "tds_a" });
     stubFetch(() => res(200, {}));
     await api.authedFetch("/api/push/subscribe", { method: "POST" });
     expect(header(apiCalls()[0], "X-User-Activity")).toBeUndefined();
@@ -195,7 +195,7 @@ describe("X-User-Activity", () => {
     await api.authedFetch("/api/push/subscribe", { method: "POST" });
     expect(header(apiCalls()[1], "X-User-Activity")).toBe("1");
 
-    const { api: fresh } = await load({ token: "xys_a" });
+    const { api: fresh } = await load({ token: "tds_a" });
     stubFetch(() => res(200, {}));
     await fresh.uploadFile(new Blob(["x"]));
     await fresh.pingActivity();
@@ -203,7 +203,7 @@ describe("X-User-Activity", () => {
   });
 
   it("authCheck({activity:false}) never sends it, even right after a gesture", async () => {
-    const { api, activity } = await load({ token: "xys_a" });
+    const { api, activity } = await load({ token: "tds_a" });
     stubFetch(() => res(200, { authenticated: true }));
     activity.markUserGesture();
     await api.authCheck({ activity: false });
@@ -231,7 +231,7 @@ describe("X-User-Activity", () => {
 describe("withTimeout / authCheck", () => {
   it("abandons an auth check after 8 s with AuthTimeoutError and aborts the fetch", async () => {
     vi.useFakeTimers();
-    const { api } = await load({ token: "xys_a" });
+    const { api } = await load({ token: "tds_a" });
     let signal;
     stubFetch((url, opts) => new Promise((_, reject) => {
       signal = opts.signal;
@@ -270,12 +270,12 @@ describe("withTimeout / authCheck", () => {
   });
 
   it("passes the signal through authCheck to fetch and resolves normally", async () => {
-    const { api } = await load({ token: "xys_a" });
+    const { api } = await load({ token: "tds_a" });
     stubFetch(() => res(200, { authenticated: true }));
     const r = await api.withTimeout((s) => api.authCheck({ signal: s }), 8000);
     expect(r).toEqual({ authenticated: true });
     expect(apiCalls()[0].opts.signal).toBeInstanceOf(AbortSignal);
-    expect(header(apiCalls()[0], "Authorization")).toBe("Bearer xys_a");
+    expect(header(apiCalls()[0], "Authorization")).toBe("Bearer tds_a");
   });
 });
 
@@ -305,7 +305,7 @@ describe("media token", () => {
   });
 
   it("mintMediaToken stores the new token; a null token (auth off) clears it", async () => {
-    const { api } = await load({ token: "xys_a", media: { token: "m.old", exp: Date.now() / 1000 + 60 } });
+    const { api } = await load({ token: "tds_a", media: { token: "m.old", exp: Date.now() / 1000 + 60 } });
     const exp = Date.now() / 1000 + 43200;
     stubFetch(() => res(200, { token: "m.fresh", expires_at: exp, expires_in: 43200 }));
     await api.mintMediaToken();
@@ -330,9 +330,9 @@ describe("media token", () => {
   });
 
   it("mintMediaToken does not store a token minted for a session that was replaced meanwhile", async () => {
-    const { api } = await load({ token: "xys_old", media: { token: "m.keep", exp: Date.now() / 1000 + 3600 } });
+    const { api } = await load({ token: "tds_old", media: { token: "m.keep", exp: Date.now() / 1000 + 3600 } });
     stubFetch(() => {
-      localStorage.setItem("cc-auth-token", "xys_new");
+      localStorage.setItem("cc-auth-token", "tds_new");
       return res(200, { token: "m.stale", expires_at: Date.now() / 1000 + 43200, expires_in: 43200 });
     });
     await api.mintMediaToken();
@@ -342,23 +342,23 @@ describe("media token", () => {
 
 describe("session storage", () => {
   it("setAuthSession stores token + media token and drops the lock flag", async () => {
-    const { api } = await load({ token: "xys_old", locked: "idle" });
+    const { api } = await load({ token: "tds_old", locked: "idle" });
     api.setAuthSession(LOGIN_RESPONSE);
-    expect(api.getAuthToken()).toBe("xys_new");
+    expect(api.getAuthToken()).toBe("tds_new");
     expect(api.getMediaToken()).toBe("m.new");
     expect(api.getAuthLockReason()).toBeNull();
     expect(api.getLoginTs()).toBeGreaterThan(Date.now() - 1000);
   });
 
   it("setAuthToken (bare token) drops a media token of the previous session", async () => {
-    const { api } = await load({ token: "xys_old", media: { token: "m.old", exp: Date.now() / 1000 + 3600 } });
-    api.setAuthToken("xys_bare");
-    expect(api.getAuthToken()).toBe("xys_bare");
+    const { api } = await load({ token: "tds_old", media: { token: "m.old", exp: Date.now() / 1000 + 3600 } });
+    api.setAuthToken("tds_bare");
+    expect(api.getAuthToken()).toBe("tds_bare");
     expect(api.getMediaToken()).toBeNull();
   });
 
   it("clearAuthToken also clears the media token and the lock flag", async () => {
-    const { api } = await load({ token: "xys_a", locked: "idle", media: { token: "m", exp: Date.now() / 1000 + 3600 } });
+    const { api } = await load({ token: "tds_a", locked: "idle", media: { token: "m", exp: Date.now() / 1000 + 3600 } });
     stubFetch(() => res(200));
     expect(api.clearAuthToken("test")).toBe(true);
     expect(localStorage.getItem("cc-auth-token")).toBeNull();
@@ -369,13 +369,13 @@ describe("session storage", () => {
 
 describe("login / password wrappers", () => {
   it("login sends the stored (locked) token as Bearer and the device label", async () => {
-    const { api } = await load({ token: "xys_locked", locked: "idle" });
+    const { api } = await load({ token: "tds_locked", locked: "idle" });
     stubFetch(() => res(200, LOGIN_RESPONSE));
     const r = await api.authLogin("pw-123456", { deviceLabel: "iPhone · Safari" });
     expect(r).toEqual(LOGIN_RESPONSE);
     const call = apiCalls()[0];
     expect(call.url).toBe("/api/auth/login");
-    expect(header(call, "Authorization")).toBe("Bearer xys_locked");
+    expect(header(call, "Authorization")).toBe("Bearer tds_locked");
     expect(header(call, "Content-Type")).toBe("application/json");
     expect(JSON.parse(call.opts.body)).toEqual({ password: "pw-123456", device_label: "iPhone · Safari" });
   });
@@ -389,36 +389,36 @@ describe("login / password wrappers", () => {
   });
 
   it("a wrong password or lockout throws the server detail without any logout", async () => {
-    const { api } = await load({ token: "xys_a" });
+    const { api } = await load({ token: "tds_a" });
     stubFetch(() => res(401, { detail: "Wrong password" }));
     await expect(api.authLogin("nope")).rejects.toMatchObject({ message: "Wrong password", status: 401 });
     stubFetch(() => res(429, { detail: "Too many failed attempts. Try again in 42s." }, { "Retry-After": "42" }));
     await expect(api.authLogin("nope")).rejects.toMatchObject({ status: 429 });
     expect(expired).toEqual([]);
-    expect(localStorage.getItem("cc-auth-token")).toBe("xys_a");
+    expect(localStorage.getItem("cc-auth-token")).toBe("tds_a");
   });
 
   it("change-password stores the replacement session before resolving", async () => {
-    const { api } = await load({ token: "xys_old" });
+    const { api } = await load({ token: "tds_old" });
     stubFetch(() => res(200, { ...LOGIN_RESPONSE, revoked_sessions: 3 }));
     const r = await api.authChangePassword("old-password", "new-password-1");
     expect(r.revoked_sessions).toBe(3);
-    expect(api.getAuthToken()).toBe("xys_new");
+    expect(api.getAuthToken()).toBe("tds_new");
     expect(api.getMediaToken()).toBe("m.new");
     expect(JSON.parse(apiCalls()[0].opts.body)).toEqual({ current_password: "old-password", new_password: "new-password-1" });
-    expect(header(apiCalls()[0], "Authorization")).toBe("Bearer xys_old");
+    expect(header(apiCalls()[0], "Authorization")).toBe("Bearer tds_old");
   });
 
   it("set-password returns the LoginResponse and sends the device label", async () => {
     const { api } = await load();
     stubFetch(() => res(200, LOGIN_RESPONSE));
     const r = await api.authSetPassword("pw-123456", { deviceLabel: "Mac · Chrome" });
-    expect(r.token).toBe("xys_new");
+    expect(r.token).toBe("tds_new");
     expect(JSON.parse(apiCalls()[0].opts.body)).toEqual({ password: "pw-123456", device_label: "Mac · Chrome" });
   });
 
   it("session wrappers hit the contract endpoints", async () => {
-    const { api } = await load({ token: "xys_a" });
+    const { api } = await load({ token: "tds_a" });
     stubFetch(() => res(200, {}));
     await api.authLogout();
     await api.fetchAuthSessions();

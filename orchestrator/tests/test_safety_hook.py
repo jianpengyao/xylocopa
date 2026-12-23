@@ -32,7 +32,7 @@ ROOT = "/home/u/proj"  # doesn't exist: these checks go by the path alone
 @pytest.fixture(autouse=True)
 def _environment(tmp_path, monkeypatch):
     env = tmp_path / "dot-env"
-    env.write_text("XY_SAFETY_ALLOW_DIRS=/data/sets, cluster:/scratch/me\n")
+    env.write_text("TIDIER_SAFETY_ALLOW_DIRS=/data/sets, cluster:/scratch/me\n")
     monkeypatch.setattr(env_file, "ENV_PATH", str(env))
     monkeypatch.setenv("HOME", "/home/u")
     monkeypatch.setenv("CLAUDE_PROJECT_DIR", ROOT)
@@ -308,12 +308,12 @@ def test_worktrees_of_one_repository(tmp_path, monkeypatch):
     assert "uncommitted changes" in bash(f"cd {main} && git reset --hard", str(a))
 
 
-# ---- directories in XY_SAFETY_ASK_DIRS ----
+# ---- directories in TIDIER_SAFETY_ASK_DIRS ----
 
 @pytest.fixture
 def listed(tmp_path):
     def write(ask, allow=""):
-        (tmp_path / "dot-env").write_text(f"XY_SAFETY_ALLOW_DIRS={allow}\nXY_SAFETY_ASK_DIRS={ask}\n")
+        (tmp_path / "dot-env").write_text(f"TIDIER_SAFETY_ALLOW_DIRS={allow}\nTIDIER_SAFETY_ASK_DIRS={ask}\n")
     write("~/runs, cluster:/scratch/me")
     return write
 
@@ -341,7 +341,7 @@ def check(tool, value, cwd=ROOT):
     ("~", "", "/home/u/.claude/projects/-home-u-proj/memory/MEMORY.md", False),
 ])
 def test_the_innermost_directory_decides(listed, ask, allow, path, decides):
-    """Edits are free there, but Xylocopa lists them; deletes are for the agent's own work."""
+    """Edits are free there, but Tidier lists them; deletes are for the agent's own work."""
     listed(ask, allow)
     path = os.path.normpath(os.path.join(ROOT, path))
     assert bool(hook.WorkArea(ROOT).listed_dir(path)) == decides
@@ -417,7 +417,7 @@ def own(tmp_path, monkeypatch):
     monkeypatch.setattr(hook, "IN_TEMP", "")
     monkeypatch.delenv("TMPDIR", raising=False)
     monkeypatch.setattr(env_file, "ENV_PATH", str(tmp_path / "env"))
-    (tmp_path / "env").write_text(f"XY_SAFETY_ASK_DIRS={tmp_path}/runs,cluster:{tmp_path}/runs\n")
+    (tmp_path / "env").write_text(f"TIDIER_SAFETY_ASK_DIRS={tmp_path}/runs,cluster:{tmp_path}/runs\n")
     now, project, runs = time.time(), tmp_path / "proj", tmp_path / "runs"
     project.mkdir()
     ssh = tmp_path / "bin/ssh"
@@ -754,9 +754,9 @@ def test_less_than_10_gb_in_the_project(large, command):
 
 def test_where_more_than_10_gb_may_be_deleted(large, monkeypatch):
     """In temp and allowed directories, also if the project is in one of them."""
-    (large.path / "env").write_text(f"XY_SAFETY_ALLOW_DIRS={large.path}\n")
+    (large.path / "env").write_text(f"TIDIER_SAFETY_ALLOW_DIRS={large.path}\n")
     assert large.problem("rm -rf old") is None
-    (large.path / "env").write_text(f"XY_SAFETY_ALLOW_DIRS={large.path}/runs\n")
+    (large.path / "env").write_text(f"TIDIER_SAFETY_ALLOW_DIRS={large.path}/runs\n")
     assert large.problem("rm -rf old")
     monkeypatch.setattr(hook, "TEMP_DIRS", (f"{large.path}/proj",))
     assert large.problem("rm -rf old") is None
@@ -969,9 +969,9 @@ def test_the_reason_must_not_be_empty(command):
 
 
 @pytest.fixture
-def xylocopa(listed, monkeypatch, capsys):
+def tidier(listed, monkeypatch, capsys):
     """Runs the hook for a call that the user has to confirm, against a stand-in
-    for Xylocopa that gives these answers. None: it stops without answering,
+    for Tidier that gives these answers. None: it stops without answering,
     a number: it does so after that many seconds."""
     received = []
 
@@ -1008,24 +1008,24 @@ def xylocopa(listed, monkeypatch, capsys):
     return run
 
 
-def test_the_call_runs_if_the_user_allows_it(xylocopa, monkeypatch):
+def test_the_call_runs_if_the_user_allows_it(tidier, monkeypatch):
     monkeypatch.setenv("TMUX_PANE", "%7")
-    monkeypatch.setenv("XY_HOOK_NONCE", "n1")
-    assert xylocopa((200, '{"allow": true}')) == (0, "")
-    [(path, headers, body)] = xylocopa.received
+    monkeypatch.setenv("TIDIER_HOOK_NONCE", "n1")
+    assert tidier((200, '{"allow": true}')) == (0, "")
+    [(path, headers, body)] = tidier.received
     assert path == "/api/hooks/agent-outside-change"
-    assert (headers["X-Tmux-Pane"], headers["X-Xy-Hook-Nonce"]) == ("%7", "n1")
+    assert (headers["X-Tmux-Pane"], headers["X-Hook-Nonce"]) == ("%7", "n1")
     assert body == {"tool_name": "Bash", "tool_input": {"command": "# ask user: old\nrm -rf ~/runs/a"},
                     "cwd": ROOT, "tool_use_id": "t1",
                     "changes": [["delete", "/home/u/runs/a", "", "old"]]}
 
 
-def test_waiting_goes_on_after_a_restart_of_xylocopa(xylocopa):
-    assert xylocopa(None, (200, '{"allow": true}')) == (0, "")
-    assert len(xylocopa.received) == 2
+def test_waiting_goes_on_after_a_restart_of_tidier(tidier):
+    assert tidier(None, (200, '{"allow": true}')) == (0, "")
+    assert len(tidier.received) == 2
 
 
-def test_the_hook_ends_before_claude_code_cuts_it_off(xylocopa, monkeypatch):
+def test_the_hook_ends_before_claude_code_cuts_it_off(tidier, monkeypatch):
     """Claude Code runs the call when a hook takes longer than its entry allows."""
     waits = []
 
@@ -1036,7 +1036,7 @@ def test_the_hook_ends_before_claude_code_cuts_it_off(xylocopa, monkeypatch):
 
     monkeypatch.setattr(http.client, "HTTPConnection", Connection)
     monkeypatch.setattr(hook, "WAIT_SECONDS", 0.3)
-    code, stderr = xylocopa(0.1, 1.0)
+    code, stderr = tidier(0.1, 1.0)
     assert code == 2 and "hasn't answered" in stderr
     assert 0.3 >= waits[0] > waits[1] + 0.09  # the second only gets what is left
 
@@ -1051,8 +1051,8 @@ def test_the_hook_ends_before_claude_code_cuts_it_off(xylocopa, monkeypatch):
     ([(200, "")], "couldn't ask"),
     ([(200, '{"allow": "true", "reason": "Not true."}')], "Not true."),
 ])
-def test_anything_but_an_allow_blocks_the_call(xylocopa, answers, reason):
-    code, stderr = xylocopa(*answers)
+def test_anything_but_an_allow_blocks_the_call(tidier, answers, reason):
+    code, stderr = tidier(*answers)
     assert code == 2 and stderr.startswith("BLOCKED: ") and reason in stderr
 
 
@@ -1061,15 +1061,15 @@ def test_anything_but_an_allow_blocks_the_call(xylocopa, answers, reason):
     (["--ask"], "couldn't ask"),
     (["--ask", "http://localhost:1/"], "can't be reached"),
 ])
-def test_blocked_if_it_cannot_ask(xylocopa, arguments, reason):
-    code, stderr = xylocopa(arguments=arguments)
+def test_blocked_if_it_cannot_ask(tidier, arguments, reason):
+    code, stderr = tidier(arguments=arguments)
     assert code == 2 and reason in stderr
 
 
-def test_the_user_is_not_asked_about_a_blocked_call(xylocopa):
-    code, stderr = xylocopa(call=("Bash", {"command": "# ask user: old\nrm -rf ~/runs/a ~"}))
+def test_the_user_is_not_asked_about_a_blocked_call(tidier):
+    code, stderr = tidier(call=("Bash", {"command": "# ask user: old\nrm -rf ~/runs/a ~"}))
     assert code == 2 and "this project is inside it" in stderr
-    assert xylocopa.received == []
+    assert tidier.received == []
 
 
 # ---- the contract with Claude Code ----
@@ -1105,6 +1105,6 @@ def test_everything_else_is_silent():
 
 
 def test_needs_nothing_but_the_standard_library():
-    """It runs on the agent's python3, not in Xylocopa's venv."""
+    """It runs on the agent's python3, not in Tidier's venv."""
     payload = {"tool_name": "Bash", "tool_input": {"command": "rm -rf /"}, "cwd": ROOT}
     assert _run(payload, sys.executable, "-I", "-S", HOOK).returncode == 2

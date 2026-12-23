@@ -8,7 +8,7 @@ import config
 import env_file
 import push
 
-NEW_INSTALL = "PORT=8080\n# === Web Push (VAPID) ===\nVAPID_PRIVATE_KEY=\nVAPID_PUBLIC_KEY=\nVAPID_SUBJECT=mailto:a@example.com\n"
+NEW_INSTALL = "PORT=8440\n# === Web Push (VAPID) ===\nVAPID_PRIVATE_KEY=\nVAPID_PUBLIC_KEY=\nVAPID_SUBJECT=mailto:a@example.com\n"
 
 
 @pytest.fixture

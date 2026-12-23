@@ -157,7 +157,7 @@ function stubTicketFetch() {
     if (url === "/api/debug/auth-diag") return Promise.resolve(res(200, { ok: true }));
     if (url !== "/api/auth/ws-ticket") return Promise.resolve(res(404, { detail: "unexpected" }));
     ticketCalls.push({ url, opts });
-    const handler = ticketQueue.shift() || (() => res(200, { ticket: `xyt_${++ticketNo}`, expires_in: 30 }));
+    const handler = ticketQueue.shift() || (() => res(200, { ticket: `tdt_${++ticketNo}`, expires_in: 30 }));
     return new Promise((resolve, reject) => {
       opts.signal?.addEventListener("abort", () => reject(new DOMException("Aborted", "AbortError")));
       Promise.resolve().then(handler).then(resolve, reject);
@@ -178,7 +178,7 @@ describe("WebSocketProvider auth (tickets, 4001)", () => {
     vi.stubGlobal("WebSocket", MockWebSocket);
     Object.defineProperty(document, "visibilityState", { configurable: true, get: () => "visible" });
     localStorage.clear();
-    localStorage.setItem("cc-auth-token", "xys_tab");
+    localStorage.setItem("cc-auth-token", "tds_tab");
     stubTicketFetch();
     expired = [];
     window.addEventListener("auth-expired", onExpired);
@@ -196,27 +196,27 @@ describe("WebSocketProvider auth (tickets, 4001)", () => {
 
   it("fetches a ticket before opening, and puts only the ticket in the URL", async () => {
     let release;
-    ticketQueue.push(() => new Promise((r) => { release = () => r(res(200, { ticket: "xyt_1", expires_in: 30 })); }));
+    ticketQueue.push(() => new Promise((r) => { release = () => r(res(200, { ticket: "tdt_1", expires_in: 30 })); }));
     renderWithAuth();
     await flush();
     expect(ticketCalls).toHaveLength(1);
     expect(sockets()).toHaveLength(0);
     expect(ticketCalls[0].opts.method).toBe("POST");
-    expect(ticketCalls[0].opts.headers.Authorization).toBe("Bearer xys_tab");
+    expect(ticketCalls[0].opts.headers.Authorization).toBe("Bearer tds_tab");
     expect(ticketCalls[0].opts.headers["X-User-Activity"]).toBeUndefined();
     release();
     await flush();
     expect(sockets()).toHaveLength(1);
     const url = new URL(sockets()[0].url);
     expect(url.pathname).toBe("/ws/status");
-    expect(url.searchParams.get("ticket")).toBe("xyt_1");
+    expect(url.searchParams.get("ticket")).toBe("tdt_1");
     expect(url.searchParams.has("token")).toBe(false);
-    expect(sockets()[0].url).not.toContain("xys_");
+    expect(sockets()[0].url).not.toContain("tds_");
   });
 
   it("starts only one connect while a ticket is in flight", async () => {
     let release;
-    ticketQueue.push(() => new Promise((r) => { release = () => r(res(200, { ticket: "xyt_slow", expires_in: 30 })); }));
+    ticketQueue.push(() => new Promise((r) => { release = () => r(res(200, { ticket: "tdt_slow", expires_in: 30 })); }));
     renderWithAuth();
     await flush();
     // A resume and an online event during the fetch must not start another.
@@ -229,7 +229,7 @@ describe("WebSocketProvider auth (tickets, 4001)", () => {
     release();
     await flush();
     expect(sockets()).toHaveLength(1);
-    expect(sockets()[0].url).toContain("ticket=xyt_slow");
+    expect(sockets()[0].url).toContain("ticket=tdt_slow");
     expect(ticketCalls).toHaveLength(1);
   });
 
@@ -240,7 +240,7 @@ describe("WebSocketProvider auth (tickets, 4001)", () => {
     act(() => sockets()[0]._drop(4001, "idle"));
     await flush();
     expect(expired).toEqual([{ reason: "idle" }]);
-    expect(localStorage.getItem("cc-auth-token")).toBe("xys_tab");
+    expect(localStorage.getItem("cc-auth-token")).toBe("tds_tab");
     expect(localStorage.getItem("cc-auth-locked")).toBe("idle");
     advance(120000);
     act(() => { window.dispatchEvent(new Event("online")); });
@@ -268,15 +268,15 @@ describe("WebSocketProvider auth (tickets, 4001)", () => {
     renderWithAuth();
     await flush();
     act(() => sockets()[0]._open());
-    localStorage.setItem("cc-auth-token", "xys_newer");
+    localStorage.setItem("cc-auth-token", "tds_newer");
     act(() => sockets()[0]._drop(4001, "expired"));
     await flush();
     advance(1);
     await flush();
     expect(expired).toEqual([]);
-    expect(localStorage.getItem("cc-auth-token")).toBe("xys_newer");
+    expect(localStorage.getItem("cc-auth-token")).toBe("tds_newer");
     expect(ticketCalls).toHaveLength(2);
-    expect(ticketCalls[1].opts.headers.Authorization).toBe("Bearer xys_newer");
+    expect(ticketCalls[1].opts.headers.Authorization).toBe("Bearer tds_newer");
     expect(sockets()).toHaveLength(2);
   });
 
@@ -286,12 +286,12 @@ describe("WebSocketProvider auth (tickets, 4001)", () => {
     act(() => sockets()[0]._open());
     act(() => sockets()[0]._drop(4001, "invalid"));
     expect(expired).toEqual([]);
-    expect(localStorage.getItem("cc-auth-token")).toBe("xys_tab");
+    expect(localStorage.getItem("cc-auth-token")).toBe("tds_tab");
     advance(INITIAL_RECONNECT_MS);
     await flush();
     expect(ticketCalls).toHaveLength(2);
     expect(sockets()).toHaveLength(2);
-    expect(sockets()[1].url).toContain("ticket=xyt_2");
+    expect(sockets()[1].url).toContain("ticket=tdt_2");
     // Accepted-then-closed again: onopen fired, yet the delay keeps growing.
     act(() => sockets()[1]._open());
     act(() => sockets()[1]._drop(4001, "missing"));
@@ -312,7 +312,7 @@ describe("WebSocketProvider auth (tickets, 4001)", () => {
     advance(INITIAL_RECONNECT_MS);
     await flush();
     expect(sockets()).toHaveLength(2);
-    expect(sockets()[1].url).toContain("ticket=xyt_2");
+    expect(sockets()[1].url).toContain("ticket=tdt_2");
   });
 
   it("authDisabled: no ticket fetch, bare URL", () => {
@@ -362,7 +362,7 @@ describe("WebSocketProvider auth (tickets, 4001)", () => {
     expect(ticketCalls).toHaveLength(3);
     expect(sockets()).toHaveLength(1);
     expect(expired).toEqual([]);
-    expect(localStorage.getItem("cc-auth-token")).toBe("xys_tab");
+    expect(localStorage.getItem("cc-auth-token")).toBe("tds_tab");
   });
 
   it("a hung ticket fetch is abandoned after the handshake timeout and retried", async () => {
@@ -410,7 +410,7 @@ describe("WebSocketProvider auth (tickets, 4001)", () => {
     rerender(tree(AUTH_ON));
     await flush();
     expect(ticketCalls).toHaveLength(1);
-    expect(sockets()[sockets().length - 1].url).toContain("ticket=xyt_1");
+    expect(sockets()[sockets().length - 1].url).toContain("ticket=tdt_1");
   });
 
   it("4001 on a ticket socket does not re-run the auth check", async () => {
@@ -425,7 +425,7 @@ describe("WebSocketProvider auth (tickets, 4001)", () => {
 
   it("unmount during a ticket fetch opens no socket", async () => {
     let release;
-    ticketQueue.push(() => new Promise((r) => { release = () => r(res(200, { ticket: "xyt_late", expires_in: 30 })); }));
+    ticketQueue.push(() => new Promise((r) => { release = () => r(res(200, { ticket: "tdt_late", expires_in: 30 })); }));
     const { unmount } = renderWithAuth();
     await flush();
     expect(ticketCalls).toHaveLength(1);

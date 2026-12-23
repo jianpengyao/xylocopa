@@ -65,7 +65,7 @@ function renderCard({ authDisabled = false } = {}) {
 let cacheDelete;
 beforeEach(() => {
   localStorage.clear();
-  localStorage.setItem("cc-auth-token", "xys_me");
+  localStorage.setItem("cc-auth-token", "tds_me");
   api.fetchAuthSettings.mockResolvedValue(SETTINGS());
   api.fetchAuthSessions.mockResolvedValue(SESSIONS());
   cacheDelete = vi.fn(() => Promise.resolve(true));
@@ -137,7 +137,7 @@ describe("SecuritySettings", () => {
     await waitFor(() => expect(api.revokeAuthSession).toHaveBeenCalledWith("phone"));
     await waitFor(() => expect(within(screen.getByTestId("device-list")).getAllByRole("listitem")).toHaveLength(1));
     expect(api.fetchAuthSessions).toHaveBeenCalledTimes(2);
-    expect(localStorage.getItem("cc-auth-token")).toBe("xys_me");
+    expect(localStorage.getItem("cc-auth-token")).toBe("tds_me");
     expect(mockNavigate).not.toHaveBeenCalled();
   });
 
@@ -159,7 +159,7 @@ describe("SecuritySettings", () => {
     await waitFor(() => expect(api.revokeOtherSessions).toHaveBeenCalledTimes(1));
     expect(await screen.findByText("Signed out 1 other device")).toBeInTheDocument();
     await waitFor(() => expect(api.fetchAuthSessions).toHaveBeenCalledTimes(2));
-    expect(localStorage.getItem("cc-auth-token")).toBe("xys_me");
+    expect(localStorage.getItem("cc-auth-token")).toBe("tds_me");
   });
 
   it("change password: client-side checks, no request", async () => {
@@ -189,12 +189,12 @@ describe("SecuritySettings", () => {
     fireEvent.click(screen.getByRole("button", { name: "Change password" }));
     expect(await screen.findByText("Current password is wrong")).toBeInTheDocument();
     expect(api.authChangePassword).toHaveBeenCalledWith("wrong-password", "new-password-1", expect.objectContaining({}));
-    expect(localStorage.getItem("cc-auth-token")).toBe("xys_me");
+    expect(localStorage.getItem("cc-auth-token")).toBe("tds_me");
     expect(mockNavigate).not.toHaveBeenCalled();
   });
 
   it("change password success: toast, fields cleared, list and auth refreshed", async () => {
-    api.authChangePassword.mockResolvedValue({ token: "xys_new", revoked_sessions: 2 });
+    api.authChangePassword.mockResolvedValue({ token: "tds_new", revoked_sessions: 2 });
     renderCard();
     await screen.findByTestId("device-list");
     fireEvent.change(screen.getByLabelText("Current password"), { target: { value: "old-password" } });

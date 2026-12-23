@@ -10,16 +10,16 @@ describe('backendPort', () => {
   afterEach(() => fs.rmSync(dir, { recursive: true }))
 
   it.each([
-    ['PORT=8090\nFRONTEND_PORT=3000\n', '8090'],
+    ['PORT=8090\nFRONTEND_PORT=8439\n', '8090'],
     ['# PORT=1\nFRONTEND_PORT=3001\nPORT="8091" # backend\n', '8091'],
-    ['FRONTEND_PORT=3001\n', '8080'],
-    ['PORT=\n', '8080'],
+    ['FRONTEND_PORT=3001\n', '8440'],
+    ['PORT=\n', '8440'],
   ])('reads %j', (content, port) => {
     fs.writeFileSync(path.join(dir, '.env'), content)
     expect(backendPort(path.join(dir, '.env'))).toBe(port)
   })
 
   it('has a default without .env', () => {
-    expect(backendPort(path.join(dir, '.env'))).toBe('8080')
+    expect(backendPort(path.join(dir, '.env'))).toBe('8440')
   })
 })

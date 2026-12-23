@@ -5,7 +5,7 @@ import { describe, it, expect, vi, afterEach } from "vitest";
 // registrations to the device (orchestrator/auth_store.py).
 
 const LOGIN_RESPONSE = {
-  token: "xys_new", session_id: "s2", expires_at: Date.now() / 1000 + 86400,
+  token: "tds_new", session_id: "s2", expires_at: Date.now() / 1000 + 86400,
   idle_timeout_minutes: 30, expires_minutes: 30, media_token: "m.new",
   media_expires_at: Date.now() / 1000 + 3600,
 };
@@ -23,7 +23,7 @@ const apiCalls = () => calls.filter((c) => String(c.url).startsWith("/api/") && 
 async function load(stored) {
   vi.resetModules();
   localStorage.clear();
-  if (stored !== undefined) localStorage.setItem("xy:device-id", stored);
+  if (stored !== undefined) localStorage.setItem("td:device-id", stored);
   return import("./api");
 }
 
@@ -39,7 +39,7 @@ describe("deviceId", () => {
     const id = api.deviceId();
     expect(id).toMatch(/^[A-Za-z0-9_-]{8,64}$/);
     expect(api.deviceId()).toBe(id);
-    expect(localStorage.getItem("xy:device-id")).toBe(id);
+    expect(localStorage.getItem("td:device-id")).toBe(id);
   });
 
   it("reuses the stored id after a reload", async () => {
@@ -51,17 +51,17 @@ describe("deviceId", () => {
     const api = await load("bad id!");
     const id = api.deviceId();
     expect(id).not.toBe("bad id!");
-    expect(localStorage.getItem("xy:device-id")).toBe(id);
+    expect(localStorage.getItem("td:device-id")).toBe(id);
   });
 
   it("survives signing out", async () => {
     const api = await load("stored-device-1234");
     vi.spyOn(console, "warn").mockImplementation(() => {});
     stubFetch({});
-    localStorage.setItem("cc-auth-token", "xys_a");
+    localStorage.setItem("cc-auth-token", "tds_a");
     expect(api.clearAuthToken("test", { force: true })).toBe(true);
     expect(localStorage.getItem("cc-auth-token")).toBeNull();
-    expect(localStorage.getItem("xy:device-id")).toBe("stored-device-1234");
+    expect(localStorage.getItem("td:device-id")).toBe("stored-device-1234");
   });
 });
 

@@ -1,4 +1,4 @@
-"""Xylocopa — FastAPI entry point."""
+"""Tidier — FastAPI entry point."""
 
 import asyncio
 import logging
@@ -21,7 +21,7 @@ from sqlalchemy.exc import SQLAlchemyError
 from sqlalchemy.orm import Session
 
 import brand
-from config import BACKEND_HOST, CORS_ORIGINS, PORT, PROJECT_CONFIGS_PATH, CC_MODEL, VALID_MODELS, XY_ALLOWED_HOSTS
+from config import BACKEND_HOST, CORS_ORIGINS, PORT, PROJECT_CONFIGS_PATH, CC_MODEL, VALID_MODELS, TIDIER_ALLOWED_HOSTS
 from database import SessionLocal, init_db
 from log_config import LOG_DIR, setup_logging
 from models import Project, Task, TaskStatus, AgentStatus
@@ -228,7 +228,7 @@ async def lifespan(app: FastAPI):
             import sys
             sys.exit(1)
 
-    logger.info("Xylocopa starting up...")
+    logger.info("Tidier starting up...")
     _main_event_loop = asyncio.get_event_loop()
 
     # DISABLE_AUTH in .env is the source of truth (Monitor > Security
@@ -532,7 +532,7 @@ async def lifespan(app: FastAPI):
     # 3. WARNING on rapid growth (>200MB/min): smoke alarm. Lower than
     #    before (was 300MB) so we catch a steady leak before it OOMs.
     #
-    # Also fires the leak-alert probe (XY_RSS_LEAK_PROBE_URL) once when
+    # Also fires the leak-alert probe (TIDIER_RSS_LEAK_PROBE_URL) once when
     # we first cross 5GB so the diagnostic chat gets woken in real time.
     # Probe is single-fire by design; renew after each fire via probe_create.
     async def _rss_watch_loop():
@@ -544,7 +544,7 @@ async def lifespan(app: FastAPI):
         # Baseline log every 5 min. Cheap (1 line + 1 /proc read per tick).
         BASELINE_INTERVAL_S = 300
         last_baseline_at = 0.0
-        probe_url = os.environ.get("XY_RSS_LEAK_PROBE_URL", "").strip()
+        probe_url = os.environ.get("TIDIER_RSS_LEAK_PROBE_URL", "").strip()
         probe_fired = False
         while True:
             await asyncio.sleep(60)
@@ -638,7 +638,7 @@ async def lifespan(app: FastAPI):
                 logger.exception("Background task raised during shutdown")
     if agent_dispatch_task:
         agent_dispatcher.stop()
-    logger.info("Xylocopa shutting down...")
+    logger.info("Tidier shutting down...")
 
 
 def _check_frontend_dist_staleness():
@@ -697,7 +697,7 @@ def _migrate_legacy_git_identity(gm) -> int:
 # ---- App creation ----
 
 app = FastAPI(
-    title="Xylocopa",
+    title="Tidier",
     description="Multi-instance Claude Code orchestration system",
     version="0.2.0",
     lifespan=lifespan,
@@ -935,7 +935,7 @@ async def auth_middleware(request: Request, call_next):
 # http middlewares above never see — before auth, CORS and the routes.
 app.add_middleware(
     RequestGuardMiddleware,
-    allowed_hosts=XY_ALLOWED_HOSTS,
+    allowed_hosts=TIDIER_ALLOWED_HOSTS,
     cors_origins=CORS_ORIGINS,
     hook_port=PORT,
 )

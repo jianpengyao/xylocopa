@@ -97,7 +97,7 @@ describe("TerminalOverlay shell mode", () => {
     expect(MockWebSocket.instances).toHaveLength(1);
     expect(MockWebSocket.instances[0].url).toMatch(/\/ws\/terminal-shell$/);
     expect(screen.getByText("Terminal")).toBeInTheDocument();
-    expect(screen.getByText(/tmux xylocopa-shell/)).toBeInTheDocument();
+    expect(screen.getByText(/tmux tidier-shell/)).toBeInTheDocument();
   });
 
   it("still attaches an agent terminal to its agent", () => {

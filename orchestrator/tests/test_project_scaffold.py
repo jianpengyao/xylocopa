@@ -1,4 +1,4 @@
-"""CLAUDE.md, PROGRESS.md and README.md that Xylocopa writes into a project: what it
+"""CLAUDE.md, PROGRESS.md and README.md that Tidier writes into a project: what it
 finds out about the project, and that no text of the user gets lost."""
 
 import json
@@ -148,7 +148,7 @@ def test_generated_again_with_the_own_rules(app):
 def test_own_templates(app, tmp_path):
     """The user can edit them in the internal project; they are created with the default text."""
     scaffold_project("app", str(app))
-    templates = tmp_path / "projects" / ".xylo-internal" / "templates"
+    templates = tmp_path / "projects" / ".tidier-internal" / "templates"
     assert "## Universal Rules" in (templates / "claude-md-universal.md").read_text()
     fill(templates, {"claude-md-universal.md": "## House Rules\n- Tea at four\n",
                      "progress-md-template.md": "{{TEMPLATE_HEADER}}\n# {{PROJECT_NAME}}: our log\n"})
@@ -180,20 +180,20 @@ def test_a_folder_that_is_gone(app, tmp_path):
 
 
 def test_all_projects_at_once(app, tmp_path, monkeypatch):
-    """Xylocopa's own CLAUDE.md is written by hand and stays."""
-    own = tmp_path / "xylocopa"
+    """Tidier's own CLAUDE.md is written by hand and stays."""
+    own = tmp_path / "tidier"
     fill(own, {"CLAUDE.md": "by hand"})
-    monkeypatch.setenv("XYLOCOPA_ROOT", str(own))
+    monkeypatch.setenv("TIDIER_ROOT", str(own))
     registry = tmp_path / "registry.yaml"
     assert backfill_all_projects(str(registry)) == []
     fill(app, {"CLAUDE.md": "- My rule"})
     registry.write_text(json.dumps({"projects": [
-        {"name": "app", "path": str(app)}, {"name": "xylocopa", "path": str(own)},
+        {"name": "app", "path": str(app)}, {"name": "tidier", "path": str(own)},
         {"name": "gone", "path": str(tmp_path / "gone")}, {"name": "nowhere"},
     ]}))
     assert backfill_all_projects(str(registry)) == [
         {"project": "app", "claude_md": True, "progress_md": True},
-        {"project": "xylocopa", "claude_md": False, "progress_md": False, "skipped": "host"},
+        {"project": "tidier", "claude_md": False, "progress_md": False, "skipped": "host"},
     ]
     assert "- My rule" in (app / "CLAUDE.md").read_text()
     assert (own / "CLAUDE.md").read_text() == "by hand"

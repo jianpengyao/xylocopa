@@ -8,7 +8,7 @@ const root = () => document.documentElement;
 
 afterEach(() => {
   localStorage.clear();
-  root().style.removeProperty("--xy-text-scale");
+  root().style.removeProperty("--td-text-scale");
   root().style.fontSize = "";
 });
 
@@ -29,13 +29,13 @@ describe("clampTextScale", () => {
 describe("getTextScale", () => {
   it("defaults to 1 and reads the stored value", () => {
     expect(getTextScale()).toBe(1);
-    localStorage.setItem("xy:text-scale", "1.2");
+    localStorage.setItem("td:text-scale", "1.2");
     expect(getTextScale()).toBe(1.2);
   });
   it("sanitizes a bad stored value", () => {
-    localStorage.setItem("xy:text-scale", "abc");
+    localStorage.setItem("td:text-scale", "abc");
     expect(getTextScale()).toBe(1);
-    localStorage.setItem("xy:text-scale", "9");
+    localStorage.setItem("td:text-scale", "9");
     expect(getTextScale()).toBe(1.5);
   });
 });
@@ -72,15 +72,15 @@ describe("setTextScale", () => {
     window.addEventListener(TEXT_SCALE_EVENT, onChange);
     setTextScale(1.2);
     window.removeEventListener(TEXT_SCALE_EVENT, onChange);
-    expect(localStorage.getItem("xy:text-scale")).toBe("1.2");
-    expect(root().style.getPropertyValue("--xy-text-scale")).toBe("1.2");
+    expect(localStorage.getItem("td:text-scale")).toBe("1.2");
+    expect(root().style.getPropertyValue("--td-text-scale")).toBe("1.2");
     expect(onChange).toHaveBeenCalledTimes(1);
   });
   it("clears both at the default scale", () => {
     setTextScale(1.2);
     setTextScale(1);
-    expect(localStorage.getItem("xy:text-scale")).toBeNull();
-    expect(root().style.getPropertyValue("--xy-text-scale")).toBe("");
+    expect(localStorage.getItem("td:text-scale")).toBeNull();
+    expect(root().style.getPropertyValue("--td-text-scale")).toBe("");
   });
 });
 

@@ -1,4 +1,4 @@
-"""Xylocopa configuration — loaded from environment variables."""
+"""Tidier configuration — loaded from environment variables."""
 
 import os
 
@@ -133,7 +133,7 @@ MAX_BACKUPS = int(os.getenv("MAX_BACKUPS", "30"))
 DROPBOX_SYNC_DIR = _resolve(os.getenv("DROPBOX_SYNC_DIR", "data/dropbox"))
 
 # Project-registered Dropbox app (PKCE public client; the key is not a secret).
-# Filled in once the "xylocopa" app exists; empty means "not configured" until then.
+# Filled in once the "tidier" app exists; empty means "not configured" until then.
 DROPBOX_DEFAULT_APP_KEY = "zw5krsh35r7bxpr"
 DROPBOX_APP_KEY = os.getenv("DROPBOX_APP_KEY", "") or DROPBOX_DEFAULT_APP_KEY
 # Fixed return page registered on the project app. Users who bring their own app can
@@ -155,11 +155,11 @@ MEDIA_TOKEN_TTL_MINUTES = 720
 # One-time WebSocket handshake tickets (in memory, single use).
 WS_TICKET_TTL_S = 30
 # How often an open WebSocket re-checks its session (revoked / expired / idle).
-WS_AUTH_RECHECK_S = float(os.getenv("XY_WS_AUTH_RECHECK_S", "60"))
+WS_AUTH_RECHECK_S = float(os.getenv("TIDIER_WS_AUTH_RECHECK_S", "60"))
 # Per-agent hook nonce check: "enforce" (403 on mismatch while auth is on),
 # "log" (log only) or "off". enforce by default: Claude Code 2.1.306 was
-# verified to interpolate $XY_HOOK_NONCE into HTTP-hook headers.
-XY_HOOK_NONCE_MODE = os.getenv("XY_HOOK_NONCE_MODE", "enforce").strip().lower() or "enforce"
+# verified to interpolate $TIDIER_HOOK_NONCE into HTTP-hook headers.
+TIDIER_HOOK_NONCE_MODE = os.getenv("TIDIER_HOOK_NONCE_MODE", "enforce").strip().lower() or "enforce"
 # Login / change-password limiter (auth.LoginRateLimiter): lock only the
 # failing client after THRESHOLD failures, doubling from BASE up to MAX
 # seconds; an entry is forgotten after FORGET quiet seconds.
@@ -202,7 +202,7 @@ PROJECT_CONFIGS_PATH = _resolve(os.getenv("PROJECT_CONFIGS_PATH", "project-confi
 # VAPID (Web Push)
 VAPID_PRIVATE_KEY = os.getenv("VAPID_PRIVATE_KEY", "")
 VAPID_PUBLIC_KEY = os.getenv("VAPID_PUBLIC_KEY", "")
-VAPID_SUBJECT = os.getenv("VAPID_SUBJECT", "mailto:xylocopa@example.com")
+VAPID_SUBJECT = os.getenv("VAPID_SUBJECT", "mailto:tidier@example.com")
 
 # Uploads
 UPLOADS_DIR = os.path.expanduser(os.getenv("UPLOADS_DIR", f"~/{brand.NOW.uploads}"))
@@ -217,6 +217,6 @@ CORS_ORIGINS = [
 # Request guard (request_guard.py): Host names accepted in addition to IP
 # literals, localhost, this machine's hostname and *.ts.net. Comma-separated;
 # an entry starting with "." matches that domain and its subdomains.
-XY_ALLOWED_HOSTS = [
-    h.strip() for h in os.getenv("XY_ALLOWED_HOSTS", "").split(",") if h.strip()
+TIDIER_ALLOWED_HOSTS = [
+    h.strip() for h in os.getenv("TIDIER_ALLOWED_HOSTS", "").split(",") if h.strip()
 ]

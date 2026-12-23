@@ -7,7 +7,7 @@ import { fillBrand } from "./brand";
 // public/push-handler.js is a classic worker script (no exports). It runs here with the
 // parts of a service worker that it uses, as in swNavigation.test.js.
 const SCRIPT = fillBrand(fs.readFileSync(path.resolve(process.cwd(), "public/push-handler.js"), "utf8"));
-const ORIGIN = "https://100.64.0.10:3000";
+const ORIGIN = "https://100.64.0.10:8439";
 
 let listeners, windows, openWindow, registration, cacheNames, fetchMock;
 
@@ -110,7 +110,7 @@ describe("a push message", () => {
 
   it("is shown also if it can't be read, or the server can't be told", async () => {
     await send("push", { data: null });
-    expect(registration.showNotification).toHaveBeenCalledWith("Xylocopa", expect.objectContaining({
+    expect(registration.showNotification).toHaveBeenCalledWith("Tidier", expect.objectContaining({
       body: "An agent finished.", data: { url: "/", nid: undefined },
     }));
     expect(fetchMock).not.toHaveBeenCalled(); // nothing to name it by
@@ -123,7 +123,7 @@ describe("a push message", () => {
 
   it("clears the caches and removes the worker on a reset", async () => {
     await push({ type: "reset", nid: "n1" });
-    expect(registration.showNotification).toHaveBeenCalledExactlyOnceWith("Xylocopa", expect.objectContaining({
+    expect(registration.showNotification).toHaveBeenCalledExactlyOnceWith("Tidier", expect.objectContaining({
       body: "Reset done — please re-open the app",
     }));
     expect(cacheNames).toEqual([]);

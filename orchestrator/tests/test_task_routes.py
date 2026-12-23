@@ -223,8 +223,8 @@ async def test_an_agent_sorts_the_inbox(client, db_session, add, launches, no_di
     answer = await client.post("/api/v2/tasks/batch-process", json={"task_ids": chosen} if chosen else None)
     assert answer.status_code == 200
     agent = db_session.get(Agent, answer.json()["agent_id"])
-    assert (agent.project, agent.task_id) == (".xylo-internal", None)
-    assert f"xy-{agent.id[:8]}" in launches.sessions()
+    assert (agent.project, agent.task_id) == (".tidier-internal", None)
+    assert f"td-{agent.id[:8]}" in launches.sessions()
     prompt = db_session.query(Message).filter(Message.agent_id == agent.id).one().content
     tasks = json.loads(prompt.split("\nInbox:\n")[1].split("\n\nFirst show")[0])
     assert {task["id"] for task in tasks} == sorted_in

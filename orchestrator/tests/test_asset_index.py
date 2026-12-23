@@ -45,7 +45,7 @@ def _no_background_tile_warm(monkeypatch):
 @pytest.fixture()
 def env(tmp_path, db_session):
     """Project 'demo' on disk (+ worktree wt1) and a sibling project 'other'."""
-    base = tmp_path / "xylocopa-projects"
+    base = tmp_path / "tidier-projects"
     root = base / "demo"
     _touch(str(root / "out" / "plot.png"))
     _touch(str(root / "out" / "seen.png"))
@@ -133,7 +133,7 @@ def test_detect_widened(text, expected):
     "out/.thumbcache/a.png.thumb.jpg",
     "out/a.png.thumb.jpg",
     "out/.thumbcache/a.mp4.ios.mp4",
-    "/home/u/.xylocopa/uploads/abc_x.png",     # user upload
+    "/home/u/.tidier/uploads/abc_x.png",     # user upload
     "web/node_modules/pkg/logo.png",
     "repo/.git/x.png",
     "results/.../x.png",                       # elided
@@ -211,13 +211,13 @@ def test_resolve_relative_with_worktree(env):
 
 
 def test_resolve_symlinked_project_root(env, tmp_path):
-    real = tmp_path / "real-xylo"
+    real = tmp_path / "real-tidier"
     _touch(str(real / "shots" / "a.png"))
-    link = tmp_path / "xylocopa-projects" / "xylo"
+    link = tmp_path / "tidier-projects" / "tidier"
     os.symlink(real, link)
-    r = ai.Resolver({"xylo": str(link)})
-    via_link = r.resolve("xylo", None, str(link / "shots" / "a.png"))
-    via_real = r.resolve("xylo", None, str(real / "shots" / "a.png"))
+    r = ai.Resolver({"tidier": str(link)})
+    via_link = r.resolve("tidier", None, str(link / "shots" / "a.png"))
+    via_real = r.resolve("tidier", None, str(real / "shots" / "a.png"))
     assert via_link == via_real == "shots/a.png"
 
 
@@ -228,7 +228,7 @@ def test_resolve_legacy_agenthive_alias(env):
 
 
 def test_resolve_missing_project_dir_skipped(env):
-    r = ai.Resolver({"ghost": "/nonexistent/xylocopa-projects/ghost"})
+    r = ai.Resolver({"ghost": "/nonexistent/tidier-projects/ghost"})
     assert r.resolve("ghost", None, "out/a.png") is None
 
 

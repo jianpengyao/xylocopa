@@ -94,7 +94,7 @@ class Claude:
 
     async def hook(self, event, session=None, pane=PANE, **body):
         """Send an event to every address in the hooks of a project, at the same time."""
-        if event == "SessionStart":  # installed globally, as hooks/session-start.sh
+        if event == "SessionStart":  # installed globally, as hooks/tidier-session-start.sh
             routes = ["agent-session-start"]
         else:
             groups = json.loads(agents._DEFAULT_AGENT_HOOKS_JSON)[event]

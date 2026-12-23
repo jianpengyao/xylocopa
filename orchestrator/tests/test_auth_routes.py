@@ -59,7 +59,7 @@ async def test_login_gives_a_working_session(store):
         headers=[("user-agent", "Mozilla/5.0 (iPhone; CPU iPhone OS 18_0 like Mac OS X) Safari/604.1")])
     assert status == 200 and set(body) == LOGIN_KEYS
     assert headers["cache-control"] == "no-store"
-    assert body["token"].startswith("xys_")
+    assert body["token"].startswith("tds_")
     assert body["idle_timeout_minutes"] == body["expires_minutes"] == 30
     claims = peek_token(body["media_token"], _db_get(store, get_jwt_secret))
     assert claims["scope"] == "media" and claims["sid"] == body["session_id"]
@@ -111,7 +111,7 @@ async def test_lockout_is_per_ip_and_never_loopback(store, monkeypatch):
     assert status == 429 and len(calls) == n
     # G1: another IP is unaffected.
     status, _, body = await _login(PASSWORD, ip=IP_B)
-    assert status == 200 and body["token"].startswith("xys_")
+    assert status == 200 and body["token"].startswith("tds_")
     # G2: loopback is never locked (v4 and v6).
     for ip in ("127.0.0.1", "::1"):
         for _ in range(6):
@@ -355,7 +355,7 @@ async def test_change_password_without_session_is_ip_keyed_never_loopback(store,
     assert status == 429 and int(headers["retry-after"]) > 0
     status, _, body = await call("POST", "/api/auth/change-password", ip="127.0.0.1",
                                  json={"current_password": PASSWORD, "new_password": "new-pass-123"})
-    assert status == 200 and body["token"].startswith("xys_")
+    assert status == 200 and body["token"].startswith("tds_")
 
 
 # ---- logout / sessions ----
@@ -497,7 +497,7 @@ async def test_ws_ticket_and_media_token_shapes(store):
     _, _, s = await _login()
     status, headers, body = await call("POST", "/api/auth/ws-ticket", token=s["token"])
     assert status == 200 and headers["cache-control"] == "no-store"
-    assert body["ticket"].startswith("xyt_") and body["expires_in"] == 30
+    assert body["ticket"].startswith("tdt_") and body["expires_in"] == 30
     ctx = auth_store.consume_ws_ticket(body["ticket"])
     assert ctx.kind == "session" and ctx.session_id == s["session_id"]
 
@@ -531,7 +531,7 @@ async def test_disable_auth_shapes(store, monkeypatch):
     assert status == 200 and body == {"sessions": [], "current_id": None, "auth_disabled": True}
     # Login still works (creates a row) — the UI just never calls it.
     status, _, body = await _login()
-    assert status == 200 and body["token"].startswith("xys_")
+    assert status == 200 and body["token"].startswith("tds_")
     status, _, listing = await call("GET", "/api/auth/sessions", token=body["token"])
     assert listing["current_id"] == body["session_id"]
 

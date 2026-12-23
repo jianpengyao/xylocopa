@@ -78,7 +78,7 @@ _SKILL_TAG_RE = re.compile(r"\*\*\[Skill\]")
 
 def fetch_docs() -> str:
     req = urllib.request.Request(
-        DOCS_URL, headers={"User-Agent": "xylocopa-sync-slash-commands"}
+        DOCS_URL, headers={"User-Agent": "tidier-sync-slash-commands"}
     )
     with urllib.request.urlopen(req, timeout=20) as r:
         return r.read().decode("utf-8")

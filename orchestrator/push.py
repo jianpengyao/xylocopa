@@ -127,7 +127,7 @@ def send_test_push(endpoint: str) -> int:
     is unknown).
     """
     return _send_webpush(
-        "Xylocopa", "Notifications are on for this device", "/",
+        "Tidier", "Notifications are on for this device", "/",
         channel="test", endpoint=endpoint,
     )
 

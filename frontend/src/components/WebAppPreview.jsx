@@ -100,7 +100,7 @@ export default function WebAppPreview({ project, path, src: directSrc, filename,
       // The part before the colon may be any name the app has had.
       if (/^\w+:focus-preview$/.test(e.data)) { iframeRef.current?.focus(); return; }
       const d = e.data;
-      if (!d || d.__xy_preview !== 1 || d.kind !== "console") return;
+      if (!d || d.__td_preview !== 1 || d.kind !== "console") return;
       setLogs((prev) => [...prev.slice(-499), { level: d.level, text: String(d.text ?? "") }]);
     };
     window.addEventListener("message", onMessage);

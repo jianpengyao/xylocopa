@@ -20,7 +20,7 @@ function loadWorker({ fetchImpl }) {
 
 function navEvent(overrides = {}) {
   const request = {
-    url: "https://100.64.0.10:3000/agents/aaaa1111bbbb",
+    url: "https://100.64.0.10:8439/agents/aaaa1111bbbb",
     mode: "navigate",
     method: "GET",
     destination: "document",
@@ -69,7 +69,7 @@ describe("sw-navigation fetch handler", () => {
     const body = await res.text();
     expect(body).toContain("Reconnecting");
     expect(body).toContain("/api/health");      // native probe, bypasses the worker
-    expect(body).toContain("xy-offline-bounces"); // stuck-worker self-reset
+    expect(body).toContain("td-offline-bounces"); // stuck-worker self-reset
   });
 
   it("answers with the reconnecting page when fetch throws synchronously", async () => {

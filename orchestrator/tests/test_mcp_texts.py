@@ -19,7 +19,7 @@ from schemas import TaskCreate
 CUT = 4096
 
 SERVERS = {"local": mcp_server.server,
-           **{tier: mcp_remote.build_server(tier, None, 8092) for tier in mcp_remote.TIERS}}
+           **{tier: mcp_remote.build_server(tier, None, 8441) for tier in mcp_remote.TIERS}}
 TEXTS = {f"{name}: {tool.name if tool else 'instructions'}": tool.description if tool else server.instructions
          for name, server in SERVERS.items() for tool in (None, *server._tool_manager.list_tools())}
 LOCAL_TOOLS = {tool.name for tool in mcp_server.server._tool_manager.list_tools()}

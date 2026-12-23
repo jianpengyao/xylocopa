@@ -67,9 +67,9 @@ class TestBuildAuthorizeUrl:
         assert "redirect_uri" not in url
 
     def test_redirect_uri_appended_and_encoded(self):
-        uri = "https://localhost:3000/api/dropbox/callback"
+        uri = "https://localhost:8439/api/dropbox/callback"
         url = build_authorize_url("abc123test1", "CHAL", "S1", redirect_uri=uri)
-        assert "redirect_uri=https%3A%2F%2Flocalhost%3A3000%2Fapi%2Fdropbox%2Fcallback" in url
+        assert "redirect_uri=https%3A%2F%2Flocalhost%3A8439%2Fapi%2Fdropbox%2Fcallback" in url
 
 
 # ── TokenStore ──────────────────────────────────────────────────────────
@@ -370,12 +370,12 @@ class TestLinkFlow:
         """start() with redirect_uri returns mode='redirect' and includes redirect_uri."""
         store = TokenStore(str(tmp_path / "token.json"))
         flow = LinkFlow(store)
-        uri = "https://localhost:3000/api/dropbox/callback"
+        uri = "https://localhost:8439/api/dropbox/callback"
         result = flow.start("abcdefghij1234", redirect_uri=uri, return_to="/projects/x")
         assert result["mode"] == "redirect"
         assert result["redirect_uri"] == uri
         assert "redirect_uri=" in result["authorize_url"]
-        assert "localhost%3A3000" in result["authorize_url"]
+        assert "localhost%3A8439" in result["authorize_url"]
 
     def test_start_code_mode(self, tmp_path):
         """start() without redirect_uri returns mode='code'."""

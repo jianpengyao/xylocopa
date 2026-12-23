@@ -12,9 +12,9 @@ import { fillBrand } from "./brand";
 // vitest runs with cwd = frontend/ (see swNavigation.test.js).
 const WORKER = fillBrand(fs.readFileSync(path.resolve(process.cwd(), "public/sw-navigation.js"), "utf8"));
 
-const FLAG = "xy-offline-probe-ok";
-const BOUNCES = "xy-offline-bounces";
-const DIAG = "xy-offline-diag";
+const FLAG = "td-offline-probe-ok";
+const BOUNCES = "td-offline-bounces";
+const DIAG = "td-offline-diag";
 const CHECKING = "Checking the server…";
 const STILL_LOADING = "Still loading… trying again.";
 const CHECKING_RESET = "Checking the server before resetting…";
@@ -32,7 +32,7 @@ async function readOfflineHtml() {
   );
   let responded = null;
   listeners.fetch({
-    request: { url: "https://127.0.0.1:3000/agents", mode: "navigate", method: "GET", destination: "document" },
+    request: { url: "https://127.0.0.1:8439/agents", mode: "navigate", method: "GET", destination: "document" },
     respondWith: (p) => { responded = Promise.resolve(p); },
   });
   const res = await responded;
@@ -70,7 +70,7 @@ function makeFetch(mode) {
   return fn;
 }
 
-function mount({ onLine = true, fetchMode, serviceWorker = true, registrations, cacheNames = ["workbox-precache-v2-https://x/", "xy-runtime"] } = {}) {
+function mount({ onLine = true, fetchMode, serviceWorker = true, registrations, cacheNames = ["workbox-precache-v2-https://x/", "td-runtime"] } = {}) {
   document.body.innerHTML = MARKUP;
   const el = (id) => document.getElementById(id);
   const retryListen = vi.spyOn(el("retry"), "addEventListener");
@@ -383,7 +383,7 @@ describe("offline page reset", () => {
     expect(page.msg()).toBe("Resetting app data…");
     expect(page.navigator.serviceWorker.getRegistrations).toHaveBeenCalledTimes(1);
     for (const r of page.regs) expect(r.unregister).toHaveBeenCalledTimes(1);
-    expect(page.caches.delete.mock.calls.map((c) => c[0])).toEqual(["workbox-precache-v2-https://x/", "xy-runtime"]);
+    expect(page.caches.delete.mock.calls.map((c) => c[0])).toEqual(["workbox-precache-v2-https://x/", "td-runtime"]);
     expect(page.location.reload).toHaveBeenCalledTimes(1);
     const reloadOrder = page.location.reload.mock.invocationCallOrder[0];
     for (const r of page.regs) expect(r.unregister.mock.invocationCallOrder[0]).toBeLessThan(reloadOrder);
@@ -482,7 +482,7 @@ describe("offline page bounce detection", () => {
 });
 
 describe("offline page diagnostics", () => {
-  it("accumulates probes/timeouts/errors in localStorage xy-offline-diag across launches", async () => {
+  it("accumulates probes/timeouts/errors in localStorage td-offline-diag across launches", async () => {
     const t0 = Date.now();
     const page = mount();
     await advance(1000);

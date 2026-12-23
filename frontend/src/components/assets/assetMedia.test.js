@@ -45,7 +45,7 @@ describe("tileThumbUrl", () => {
   });
 
   it("never puts the session token in the URL", () => {
-    localStorage.setItem(TOKEN_KEY, "xys_session");
+    localStorage.setItem(TOKEN_KEY, "tds_session");
     const url = tileThumbUrl("proj", asset("out/a.png"));
     expect(url).toBe("/api/thumbs/proj/out/a.png?tile=1&_v=1700000000.5");
   });

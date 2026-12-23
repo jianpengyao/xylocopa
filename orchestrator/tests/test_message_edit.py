@@ -23,7 +23,7 @@ async def agent(db_session, tmp_path, launches, monkeypatch):
     monkeypatch.setattr(main.app.state, "agent_dispatcher", AgentDispatcher(MagicMock(spec=WorkerManager)), raising=False)
     monkeypatch.setattr("agent_dispatcher._query_insights_threadsafe", lambda *args: [])
     shutil.copy(shutil.which("cat"), tmp_path / "claude")
-    pane = subprocess.run(["tmux", "new-session", "-dP", "-F", "#{pane_id}", "-s", "xy-aaaa1111", f"{tmp_path}/claude; true"],
+    pane = subprocess.run(["tmux", "new-session", "-dP", "-F", "#{pane_id}", "-s", "td-aaaa1111", f"{tmp_path}/claude; true"],
                           check=True, capture_output=True, text=True).stdout.strip()
     await until(lambda: pane in _build_tmux_claude_map())
     db_session.add(Project(name="app", display_name="App", path=str(tmp_path)))

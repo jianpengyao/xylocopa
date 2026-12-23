@@ -17,8 +17,8 @@ import request_guard
 from request_guard import RequestGuardMiddleware, parse_origin, split_host
 from tests.asgi_helpers import asgi_request
 
-NODE_SHARE = "100.64.0.10:3000"          # iPhone PWA via Tailscale node share
-NODE_SHARE_ORIGIN = "https://100.64.0.10:3000"
+NODE_SHARE = "100.64.0.10:8439"          # iPhone PWA via Tailscale node share
+NODE_SHARE_ORIGIN = "https://100.64.0.10:8439"
 
 
 async def _ok(request):
@@ -54,24 +54,24 @@ async def _status(app, method, path, host=None, origin=None, extra=()):
 # ---- parsing ----
 
 def test_split_host_forms():
-    assert split_host("100.64.0.10:3000") == ("100.64.0.10", 3000)
-    assert split_host("LocalHost.:8080") == ("localhost", 8080)
-    assert split_host("[FD7A:115C:A1E0::1]:3000") == ("fd7a:115c:a1e0::1", 3000)
+    assert split_host("100.64.0.10:8439") == ("100.64.0.10", 8439)
+    assert split_host("LocalHost.:8440") == ("localhost", 8440)
+    assert split_host("[FD7A:115C:A1E0::1]:8439") == ("fd7a:115c:a1e0::1", 8439)
     assert split_host("[::1]") == ("::1", None)
     assert split_host("example.com:") == ("example.com", None)
     for bad in ("", "[::1", "[zz::1]:80", "[::1]x", "h:99999", "h:8o", "a b", "evil.com/x.ts.net", "u@h",
                 # unbracketed IPv6: not Host syntax, ambiguous with a port
-                "::1", "fe80::1", "::1:8080",
+                "::1", "fe80::1", "::1:8440",
                 # IPv6 zone IDs: ipaddress accepts "?"/"#" after the "%"
-                "fe80::1%eth0", "fe80::1%?", "::1%#", "[fe80::1%eth0]:3000", "[fe80::1%?]:3000"):
+                "fe80::1%eth0", "fe80::1%?", "::1%#", "[fe80::1%eth0]:8439", "[fe80::1%?]:8439"):
         assert split_host(bad) is None, bad
 
 
 def test_parse_origin_default_ports():
-    assert parse_origin("https://100.64.0.10:3000") == ("https", "100.64.0.10", 3000)
+    assert parse_origin("https://100.64.0.10:8439") == ("https", "100.64.0.10", 8439)
     assert parse_origin("https://box.ts.net") == ("https", "box.ts.net", 443)
     assert parse_origin("HTTP://LOCALHOST") == ("http", "localhost", 80)
-    assert parse_origin("https://[fd7a::1]:3000") == ("https", "fd7a::1", 3000)
+    assert parse_origin("https://[fd7a::1]:8439") == ("https", "fd7a::1", 8439)
     assert parse_origin("chrome-extension://abc") == ("chrome-extension", "abc", None)
     for bad in ("", "null", "not a url", "https://", "https://h:99999"):
         assert parse_origin(bad) is None, bad
@@ -82,12 +82,12 @@ def test_parse_origin_default_ports():
 @pytest.mark.anyio
 @pytest.mark.parametrize("host", [
     None,                                   # no Host header
-    NODE_SHARE, "127.0.0.1", "127.0.0.1:8080", "192.168.1.5:3000", "8.8.8.8",
-    "[::1]:8080", "[::1]", "[fd7a:115c:a1e0:ab12:4843:cd96:6263:f17d]:3000",
-    "localhost", "localhost:3000", "LOCALHOST:3000", "localhost.", "app.localhost:5173",
-    "box.dept.example.edu:3000", "BOX.DEPT.EXAMPLE.EDU", "box", "box.local:3000",
+    NODE_SHARE, "127.0.0.1", "127.0.0.1:8440", "192.168.1.5:8439", "8.8.8.8",
+    "[::1]:8440", "[::1]", "[fd7a:115c:a1e0:ab12:4843:cd96:6263:f17d]:8439",
+    "localhost", "localhost:8439", "LOCALHOST:8439", "localhost.", "app.localhost:5173",
+    "box.dept.example.edu:8439", "BOX.DEPT.EXAMPLE.EDU", "box", "box.local:8439",
     "box.dept.example.edu.local",
-    "machine.tail1234.ts.net", "machine.tail1234.ts.net:3000",
+    "machine.tail1234.ts.net", "machine.tail1234.ts.net:8439",
 ])
 async def test_host_allowed(host):
     status, body = await _status(_guarded(), "GET", "/api/health", host=host)
@@ -96,9 +96,9 @@ async def test_host_allowed(host):
 
 @pytest.mark.anyio
 @pytest.mark.parametrize("host", [
-    "evil.example", "evil.example:3000", "attacker.com", "ts.net.evil.com", "evilts.net",
+    "evil.example", "evil.example:8439", "attacker.com", "ts.net.evil.com", "evilts.net",
     "localhost.evil.com", "box.evil.com", "notbox", "[::1", "h:99999", "evil.com/x.ts.net",
-    "::1", "fe80::1%?", "fe80::1%#", "::1%?", "[fe80::1%?]:3000", "[::1%25x]:8080", "x?", "x#y",
+    "::1", "fe80::1%?", "fe80::1%#", "::1%?", "[fe80::1%?]:8439", "[::1%25x]:8440", "x?", "x#y",
 ])
 async def test_host_rejected(host):
     status, body = await _status(_guarded(), "GET", "/api/health", host=host)
@@ -120,10 +120,10 @@ async def test_host_rejected_for_every_method():
 
 @pytest.mark.anyio
 async def test_extra_allowed_hosts():
-    app = _guarded(allowed_hosts=["myhost.example", ".corp.example", "withport.example:3000", " "])
+    app = _guarded(allowed_hosts=["myhost.example", ".corp.example", "withport.example:8439", " "])
     for host, expected in [
-        ("myhost.example", 200), ("myhost.example:3000", 200), ("withport.example", 200),
-        ("a.corp.example", 200), ("a.b.corp.example:3000", 200), ("corp.example", 200),
+        ("myhost.example", 200), ("myhost.example:8439", 200), ("withport.example", 200),
+        ("a.corp.example", 200), ("a.b.corp.example:8439", 200), ("corp.example", 200),
         ("xcorp.example", 403), ("other.example", 403),
     ]:
         assert (await _status(app, "GET", "/", host=host))[0] == expected, host
@@ -141,7 +141,7 @@ async def test_allowed_hosts_wildcard():
 async def test_local_hostname_from_gethostname(monkeypatch):
     monkeypatch.setattr(request_guard.socket, "gethostname", lambda: "Box01.dept.example.edu")
     app = _guarded(hostname=None)
-    for host in ("box01.dept.example.edu:3000", "box01", "box01.local", "BOX01.LOCAL:3000"):
+    for host in ("box01.dept.example.edu:8439", "box01", "box01.local", "BOX01.LOCAL:8439"):
         assert (await _status(app, "GET", "/", host=host))[0] == 200, host
     assert (await _status(app, "GET", "/", host="box02.local"))[0] == 403
 
@@ -153,7 +153,7 @@ async def test_no_origin_allowed_for_unsafe_methods():
     """curl, Claude Code HTTP hooks (axios), the MCP server: no Origin header."""
     app = _guarded()
     for method in ("POST", "PUT", "PATCH", "DELETE"):
-        assert (await _status(app, method, "/api/hooks/agent-stop", host="localhost:8080"))[0] == 200
+        assert (await _status(app, method, "/api/hooks/agent-stop", host="localhost:8440"))[0] == 200
 
 
 @pytest.mark.anyio
@@ -176,19 +176,19 @@ async def test_send_beacon_same_origin_post():
 @pytest.mark.parametrize("host,origin,expected", [
     (NODE_SHARE, "https://evil.example", 403),
     (NODE_SHARE, "http://100.64.0.10:5173", 403),     # same host, other port
-    (NODE_SHARE, "https://100.64.0.11:3000", 403),
+    (NODE_SHARE, "https://100.64.0.11:8439", 403),
     ("localhost", "http://localhost", 200),
     ("localhost", "https://localhost", 200),
-    ("localhost", "http://localhost:3000", 403),
-    ("localhost:3000", "https://localhost:3000", 200),
+    ("localhost", "http://localhost:8439", 403),
+    ("localhost:8439", "https://localhost:8439", 200),
     ("box.tail.ts.net", "https://box.tail.ts.net", 200),
     ("box.tail.ts.net", "https://box.tail.ts.net:443", 200),
     ("box.tail.ts.net:443", "https://box.tail.ts.net", 200),
     ("box.tail.ts.net:443", "http://box.tail.ts.net", 403),
     ("box.tail.ts.net", "https://other.tail.ts.net", 403),
-    ("[fd7a:115c:a1e0::1]:3000", "https://[fd7a:115c:a1e0::1]:3000", 200),
-    ("[FD7A:115C:A1E0::1]:3000", "https://[fd7a:115c:a1e0:0::1]:3000", 200),
-    ("[fd7a:115c:a1e0::1]:3000", "https://[fd7a:115c:a1e0::2]:3000", 403),
+    ("[fd7a:115c:a1e0::1]:8439", "https://[fd7a:115c:a1e0::1]:8439", 200),
+    ("[FD7A:115C:A1E0::1]:8439", "https://[fd7a:115c:a1e0:0::1]:8439", 200),
+    ("[fd7a:115c:a1e0::1]:8439", "https://[fd7a:115c:a1e0::2]:8439", 403),
     (NODE_SHARE, "not a url", 403),
     (NODE_SHARE, "https://", 403),
     (None, NODE_SHARE_ORIGIN, 403),                     # Origin but no Host to compare
@@ -210,13 +210,13 @@ async def test_safe_methods_skip_origin_check():
 
 @pytest.mark.anyio
 async def test_cors_origins_listed():
-    app = _guarded(cors_origins=["http://localhost:3000", "https://dash.example/"])
-    assert (await _status(app, "POST", "/x", host="127.0.0.1:8080", origin="http://localhost:3000"))[0] == 200
-    assert (await _status(app, "POST", "/x", host="127.0.0.1:8080", origin="https://dash.example"))[0] == 200
-    assert (await _status(app, "POST", "/x", host="127.0.0.1:8080", origin="http://localhost:3001"))[0] == 403
-    assert (await _status(app, "POST", "/x", host="127.0.0.1:8080", origin="https://localhost:3000"))[0] == 403
+    app = _guarded(cors_origins=["http://localhost:8439", "https://dash.example/"])
+    assert (await _status(app, "POST", "/x", host="127.0.0.1:8440", origin="http://localhost:8439"))[0] == 200
+    assert (await _status(app, "POST", "/x", host="127.0.0.1:8440", origin="https://dash.example"))[0] == 200
+    assert (await _status(app, "POST", "/x", host="127.0.0.1:8440", origin="http://localhost:3001"))[0] == 403
+    assert (await _status(app, "POST", "/x", host="127.0.0.1:8440", origin="https://localhost:8439"))[0] == 403
     star = _guarded(cors_origins=["*"])
-    assert (await _status(star, "POST", "/x", host="127.0.0.1:8080", origin="https://evil.example"))[0] == 200
+    assert (await _status(star, "POST", "/x", host="127.0.0.1:8440", origin="https://evil.example"))[0] == 200
 
 
 @pytest.mark.anyio
@@ -259,29 +259,29 @@ async def test_non_http_scopes_pass_through():
 
 @pytest.mark.anyio
 @pytest.mark.parametrize("host", [
-    None, "localhost:8080", "127.0.0.1:8080", "[::1]:8080", "localhost", "127.0.0.1", "LOCALHOST:8080",
+    None, "localhost:8440", "127.0.0.1:8440", "[::1]:8440", "localhost", "127.0.0.1", "LOCALHOST:8440",
 ])
 async def test_hooks_allowed_from_loopback(host):
-    """Claude Code HTTP hooks, session-start.sh and the MCP server all call
+    """Claude Code HTTP hooks, tidier-session-start.sh and the MCP server all call
     http://localhost:PORT (or 127.0.0.1:PORT) directly."""
-    status, body = await _status(_guarded(hook_port=8080), "POST", "/api/hooks/agent-stop", host=host)
+    status, body = await _status(_guarded(hook_port=8440), "POST", "/api/hooks/agent-stop", host=host)
     assert status == 200 and body == b"reached"
 
 
 @pytest.mark.anyio
 @pytest.mark.parametrize("host", [
     NODE_SHARE,                  # proxied by the HTTPS frontend (browser Host kept)
-    "localhost:3000",            # browser on the host itself, through the proxy
-    "127.0.0.1:3000",
-    "192.168.1.5:8080",          # LAN address on the backend port (BACKEND_HOST=0.0.0.0)
+    "localhost:8439",            # browser on the host itself, through the proxy
+    "127.0.0.1:8439",
+    "192.168.1.5:8440",          # LAN address on the backend port (BACKEND_HOST=0.0.0.0)
     "box.tail1234.ts.net",
-    "box.dept.example.edu:8080",
+    "box.dept.example.edu:8440",
 ])
 async def test_hooks_refused_unless_loopback_backend_port(host):
-    status, body = await _status(_guarded(hook_port=8080), "POST", "/api/hooks/agent-stop", host=host)
+    status, body = await _status(_guarded(hook_port=8440), "POST", "/api/hooks/agent-stop", host=host)
     assert status == 403 and body == b"Hook endpoints are loopback-only"
     # Only the hook channel: the same Host reaches every other route.
-    status, _ = await _status(_guarded(hook_port=8080), "GET", "/api/agents", host=host)
+    status, _ = await _status(_guarded(hook_port=8440), "GET", "/api/agents", host=host)
     assert status == 200
 
 
@@ -308,7 +308,7 @@ def test_websocket_same_origin_and_no_origin_accepted():
         assert ws.receive_text() == "hi"
     with _ws_connect(app, NODE_SHARE, "/ws/terminal/abcd1234") as ws:
         assert ws.receive_text() == "hi"
-    with _ws_connect(app, "[fd7a:115c:a1e0::1]:3000", "/ws/status", "https://[fd7a:115c:a1e0::1]:3000") as ws:
+    with _ws_connect(app, "[fd7a:115c:a1e0::1]:8439", "/ws/status", "https://[fd7a:115c:a1e0::1]:8439") as ws:
         assert ws.receive_text() == "hi"
 
 
@@ -332,7 +332,7 @@ def test_websocket_null_origin_preview_accepted():
 
 def test_websocket_bad_host_rejected():
     with pytest.raises(WebSocketDisconnect) as exc:
-        with _ws_connect(_guarded(), "evil.example:3000", "/ws/status"):
+        with _ws_connect(_guarded(), "evil.example:8439", "/ws/status"):
             pass
     assert exc.value.code == 1008
 
@@ -376,18 +376,18 @@ def test_guard_is_outermost_middleware():
     guard = app.user_middleware[0]
     assert guard.cls is RequestGuardMiddleware
     assert guard.kwargs == {
-        "allowed_hosts": config.XY_ALLOWED_HOSTS,
+        "allowed_hosts": config.TIDIER_ALLOWED_HOSTS,
         "cors_origins": config.CORS_ORIGINS,
         "hook_port": config.PORT,
     }
 
 
 def test_allowed_hosts_env_parsing():
-    """config.XY_ALLOWED_HOSTS: comma-separated, blanks dropped. Fresh
+    """config.TIDIER_ALLOWED_HOSTS: comma-separated, blanks dropped. Fresh
     interpreter so the reload can't leak into other tests' config."""
-    env = dict(os.environ, XY_ALLOWED_HOSTS=" a.example, .corp.example ,, ")
+    env = dict(os.environ, TIDIER_ALLOWED_HOSTS=" a.example, .corp.example ,, ")
     out = subprocess.run(
-        [sys.executable, "-c", "import json, config; print(json.dumps(config.XY_ALLOWED_HOSTS))"],
+        [sys.executable, "-c", "import json, config; print(json.dumps(config.TIDIER_ALLOWED_HOSTS))"],
         cwd=os.path.dirname(os.path.dirname(os.path.abspath(__file__))),
         env=env, capture_output=True, text=True, timeout=60, check=True,
     )
@@ -438,7 +438,7 @@ async def test_main_app_hooks_refused_through_proxy(monkeypatch):
     from main import app
 
     monkeypatch.setenv("DISABLE_AUTH", "1")
-    for host in (NODE_SHARE, "localhost:3000"):
+    for host in (NODE_SHARE, "localhost:8439"):
         status, _, body = await asgi_request(
             app, "POST", "/api/hooks/agent-stop", [("host", host), ("content-type", "application/json")], b"{}")
         assert status == 403 and body == b"Hook endpoints are loopback-only", host

@@ -66,7 +66,7 @@ def _fresh(db, session_id):
 
 def test_token_format_and_only_hash_stored(db):
     token, row = _session(db)
-    assert re.fullmatch(r"xys_[A-Za-z0-9_-]{43}", token)
+    assert re.fullmatch(r"tds_[A-Za-z0-9_-]{43}", token)
     assert row.token_hash == hashlib.sha256(token.encode()).hexdigest() == auth_store.hash_token(token)
     assert re.fullmatch(r"[0-9a-f]{16}", row.id)
     dump = " ".join(str(v) for v in db.execute(text("SELECT * FROM auth_sessions")).one())
@@ -150,7 +150,7 @@ def test_authenticate_states(db):
 
     assert auth_store.authenticate(db, None).reason == "missing"
     assert auth_store.authenticate(db, "").reason == "missing"
-    assert auth_store.authenticate(db, "xys_" + "A" * 43).reason == "invalid"
+    assert auth_store.authenticate(db, "tds_" + "A" * 43).reason == "invalid"
     assert auth_store.authenticate(db, "garbage").reason == "invalid"
     assert auth_store.authenticate(db, "a.b").reason == "invalid"
 
@@ -304,7 +304,7 @@ def test_revoke_all_and_list(db):
 def test_revoke_token_and_lookup(db):
     token, row = _session(db)
     assert auth_store.lookup_session_id(db, token) == row.id
-    assert auth_store.lookup_session_id(db, "xys_nope") is None
+    assert auth_store.lookup_session_id(db, "tds_nope") is None
     assert auth_store.lookup_session_id(db, None) is None
     assert auth_store.revoke_token(db, token, "logout") is True
     assert auth_store.revoke_token(db, token, "logout") is False
@@ -447,14 +447,14 @@ def test_ws_ticket_single_use_and_expiry(db):
     token, row = _session(db)
     r = auth_store.authenticate(db, token, now=T0)
     ticket, ttl = auth_store.issue_ws_ticket(r, now=T0)
-    assert re.fullmatch(r"xyt_[A-Za-z0-9_-]{32}", ticket) and ttl == config.WS_TICKET_TTL_S == 30
+    assert re.fullmatch(r"tdt_[A-Za-z0-9_-]{32}", ticket) and ttl == config.WS_TICKET_TTL_S == 30
     ctx = auth_store.consume_ws_ticket(ticket, now=T0 + 29)
     assert ctx is not None and ctx.kind == "session" and ctx.session_id == row.id
     assert auth_store.consume_ws_ticket(ticket, now=T0 + 29) is None  # single use
     late, _ = auth_store.issue_ws_ticket(r, now=T0)
     assert auth_store.consume_ws_ticket(late, now=T0 + 30) is None  # 30 s expiry
     assert auth_store.consume_ws_ticket(late, now=T0 + 1) is None  # popped even when late
-    assert auth_store.consume_ws_ticket("xyt_unknown") is None
+    assert auth_store.consume_ws_ticket("tdt_unknown") is None
     assert auth_store.consume_ws_ticket("") is None
 
 

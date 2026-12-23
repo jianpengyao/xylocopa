@@ -21,7 +21,7 @@ Scopes (all dry-run by default; destructive actions gated on ``--apply``):
     - ``starred_sessions.session_id`` → missing JSONL under ``~/.claude/projects/``
 
   Residue (report only, never modified by --apply)
-    - Stale tmux sessions of agents (``xy-*``) with no matching agent prefix
+    - Stale tmux sessions of agents (``td-*``) with no matching agent prefix
     - ``.trash/`` entries older than N days (default 30)
 
 This script DELEGATES to ``orphan_cleanup.scan_orphans`` / ``scan_stale_agents``
@@ -90,7 +90,7 @@ def _scan_projects(db: SASession) -> dict[str, Any]:
     # DB snapshot — exclude reserved system projects (`.` prefix). They live
     # under PROJECTS_DIR but the disk scan above already skips dot-prefixed
     # entries, so reconciling them would (a) compare to nothing on disk and
-    # (b) always classify them as orphans. The `.xylo-internal` placeholder
+    # (b) always classify them as orphans. The `.tidier-internal` placeholder
     # is bootstrapped by ensure_internal_project() and managed separately.
     db_rows = [p for p in db.query(Project).all() if not p.name.startswith(".")]
     db_names = {p.name for p in db_rows}

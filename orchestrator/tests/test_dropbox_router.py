@@ -102,7 +102,7 @@ async def test_link_start_validation(client, sync_dir):
     resp2 = await client.post(
         "/api/dropbox/link/start",
         json={"app_key": ""},
-        headers={"Origin": "https://localhost:3000", "Host": "localhost:3000"},
+        headers={"Origin": "https://localhost:8439", "Host": "localhost:8439"},
     )
     assert resp2.status_code == 200
     assert resp2.json()["mode"] == "relay"
@@ -459,12 +459,12 @@ async def test_link_start_redirect_mode(client, sync_dir):
     resp = await client.post(
         "/api/dropbox/link/start",
         json={"app_key": "abcdefghij1234", "mode": "direct"},
-        headers={"Origin": "https://localhost:3000", "Host": "localhost:3000"},
+        headers={"Origin": "https://localhost:8439", "Host": "localhost:8439"},
     )
     assert resp.status_code == 200
     data = resp.json()
     assert data["mode"] == "direct"
-    assert data["redirect_uri"] == "https://localhost:3000/api/dropbox/callback"
+    assert data["redirect_uri"] == "https://localhost:8439/api/dropbox/callback"
     assert "redirect_uri=" in data["authorize_url"]
 
 
@@ -490,7 +490,7 @@ async def test_link_start_no_configured_key(client, sync_dir, monkeypatch):
     resp = await client.post(
         "/api/dropbox/link/start",
         json={"mode": "redirect"},
-        headers={"Origin": "https://localhost:3000", "Host": "localhost:3000"},
+        headers={"Origin": "https://localhost:8439", "Host": "localhost:8439"},
     )
     assert resp.status_code == 400
     assert "DROPBOX_APP_KEY" in resp.json()["detail"]
@@ -526,7 +526,7 @@ async def test_callback_happy_path(client, sync_dir, fake):
     engine._link_flow = flow
 
     # Start the flow to get the state
-    result = flow.start("abcdefghij1234", redirect_uri="https://localhost:3000/api/dropbox/callback",
+    result = flow.start("abcdefghij1234", redirect_uri="https://localhost:8439/api/dropbox/callback",
                         return_to="/projects/x")
     state = result["state"]
 
@@ -557,7 +557,7 @@ async def test_callback_wrong_state(client, sync_dir, fake):
     flow = LinkFlow(store, http=fake_http)
     engine._link_flow = flow
 
-    flow.start("abcdefghij1234", redirect_uri="https://localhost:3000/api/dropbox/callback",
+    flow.start("abcdefghij1234", redirect_uri="https://localhost:8439/api/dropbox/callback",
                return_to="/monitor")
 
     resp = await client.get(
@@ -626,11 +626,11 @@ async def test_link_start_referer_derivation(client, sync_dir):
     resp = await client.post(
         "/api/dropbox/link/start",
         json={"app_key": "abcdefghij1234", "mode": "direct"},
-        headers={"Referer": "https://myhost:3000/monitor?tab=dropbox"},
+        headers={"Referer": "https://myhost:8439/monitor?tab=dropbox"},
     )
     assert resp.status_code == 200
     data = resp.json()
-    assert data["redirect_uri"] == "https://myhost:3000/api/dropbox/callback"
+    assert data["redirect_uri"] == "https://myhost:8439/api/dropbox/callback"
 
 
 # ── Amendment C — relay mode / link_mode resolution ───────────────────
@@ -648,7 +648,7 @@ async def test_link_start_auto_resolves_relay_with_default_key(client, sync_dir,
     resp = await client.post(
         "/api/dropbox/link/start",
         json={"app_key": "defaultkey1234", "mode": "auto"},
-        headers={"Origin": "https://localhost:3000", "Host": "localhost:3000"},
+        headers={"Origin": "https://localhost:8439", "Host": "localhost:8439"},
     )
     assert resp.status_code == 200
     data = resp.json()
@@ -664,7 +664,7 @@ async def test_link_start_auto_resolves_relay_with_default_key(client, sync_dir,
     # The authorize URL in the fragment should be percent-encoded
     assert "https%3A%2F%2Fwww.dropbox.com" in fragment
     # The return origin should be percent-encoded
-    assert "https%3A%2F%2Flocalhost%3A3000" in fragment
+    assert "https%3A%2F%2Flocalhost%3A8439" in fragment
     # The authorize_url itself should contain the relay URL as redirect_uri
     assert "redirect_uri=" in data["authorize_url"]
 
@@ -680,12 +680,12 @@ async def test_link_start_auto_resolves_direct_with_env_key(client, sync_dir, mo
     resp = await client.post(
         "/api/dropbox/link/start",
         json={"app_key": "usercustom1234", "mode": "auto"},
-        headers={"Origin": "https://localhost:3000", "Host": "localhost:3000"},
+        headers={"Origin": "https://localhost:8439", "Host": "localhost:8439"},
     )
     assert resp.status_code == 200
     data = resp.json()
     assert data["mode"] == "direct"
-    assert data["redirect_uri"] == "https://localhost:3000/api/dropbox/callback"
+    assert data["redirect_uri"] == "https://localhost:8439/api/dropbox/callback"
     assert "relay_start_url" not in data or data.get("relay_start_url") is None
 
 
@@ -700,7 +700,7 @@ async def test_relay_start_url_encoding(client, sync_dir, monkeypatch):
     resp = await client.post(
         "/api/dropbox/link/start",
         json={"app_key": "relaytest12345", "mode": "relay"},
-        headers={"Origin": "https://myhost.tail1234.ts.net:3000", "Host": "myhost.tail1234.ts.net:3000"},
+        headers={"Origin": "https://myhost.tail1234.ts.net:8439", "Host": "myhost.tail1234.ts.net:8439"},
     )
     assert resp.status_code == 200
     data = resp.json()
@@ -717,7 +717,7 @@ async def test_relay_start_url_encoding(client, sync_dir, monkeypatch):
     authorize_decoded = parsed["authorize"][0]
     assert authorize_decoded.startswith("https://www.dropbox.com/oauth2/authorize?")
     # The return origin should match what was sent
-    assert parsed["return"][0] == "https://myhost.tail1234.ts.net:3000"
+    assert parsed["return"][0] == "https://myhost.tail1234.ts.net:8439"
 
 
 @pytest.mark.anyio
@@ -853,7 +853,7 @@ async def test_callback_starts_sync_only_when_a_project_is_enabled(client, sync_
     fake_http = httpx.AsyncClient(transport=fake.transport())
     flow = LinkFlow(engine.get_token_store(), http=fake_http)
     engine._link_flow = flow
-    state = flow.start("abcdefghij1234", redirect_uri="https://localhost:3000/api/dropbox/callback",
+    state = flow.start("abcdefghij1234", redirect_uri="https://localhost:8439/api/dropbox/callback",
                        return_to="/projects/x")["state"]
 
     calls = []

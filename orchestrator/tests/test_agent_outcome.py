@@ -48,7 +48,7 @@ def agent(db_session, tmp_path, launches, jobs, monkeypatch):
     db_session.add(Task(id="task1", title="Tables", project_name="app", status=TaskStatus.EXECUTING))
     db_session.flush()
     agent = Agent(id="aaaa11112222", project="app", name="Fix tables", status=AgentStatus.EXECUTING, task_id="task1",
-                  session_id=SID, tmux_pane=launches._create("xy-aaaa1111", str(tmp_path), "claude"))
+                  session_id=SID, tmux_pane=launches._create("td-aaaa1111", str(tmp_path), "claude"))
     db_session.add(agent)
     db_session.flush()
     db_session.get(Task, "task1").agent_id = agent.id

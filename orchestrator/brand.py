@@ -2,7 +2,7 @@
 
 Old chats, logins and files still have the former names. Code that has to
 understand them takes them from here (ALL, PREVIOUS) and spells none of them out.
-Settings such as XY_ALLOWED_HOSTS stand in the code as they do in .env.
+Settings such as TIDIER_ALLOWED_HOSTS stand in the code as they do in .env.
 
 Only the standard library here: the git hook pre-push runs on any python3.
 """

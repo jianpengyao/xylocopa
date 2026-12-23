@@ -9,9 +9,9 @@ middleware in main.py, so nothing behind it (auth, CORS, routes, the
    its own name at this machine reaches the backend with
    "Host: attacker.example". Allowed: no Host header; any IP literal (IPv4
    or bracketed IPv6, any port: LAN, Tailscale and node-share addresses
-   such as 100.64.0.10:3000 that are not this host's interface IPs);
+   such as 100.64.0.10:8439 that are not this host's interface IPs);
    localhost / *.localhost; this machine's hostname (and <name>.local);
-   *.ts.net; and the XY_ALLOWED_HOSTS entries ("*" allows any host).
+   *.ts.net; and the TIDIER_ALLOWED_HOSTS entries ("*" allows any host).
 
 2. Origin check for unsafe methods (anything but GET/HEAD/OPTIONS) and every
    WebSocket handshake. Closes text/plain drive-by POSTs (no CORS preflight)
@@ -27,7 +27,7 @@ middleware in main.py, so nothing behind it (auth, CORS, routes, the
 3. Agent hook channel (/api/hooks/*), when ``hook_port`` is set: the Host
    must be loopback on the backend's own port. Agents call
    http://localhost:PORT directly; the HTTPS frontend proxy forwards the
-   browser's Host (e.g. 100.64.0.10:3000), so anything else came through a
+   browser's Host (e.g. 100.64.0.10:8439), so anything else came through a
    proxy — a second line behind the proxy's own /api/hooks/ refusal.
 
 4. Every rejection is logged at WARNING ("REQUEST_GUARD ...") at most once
@@ -95,7 +95,7 @@ def split_host(value: str) -> tuple[str, int | None] | None:
             return None
         port_s = rest[1:]
     else:
-        # Unbracketed IPv6 ("::1", "fe80::1:8080") is not valid Host syntax
+        # Unbracketed IPv6 ("::1", "fe80::1:8440") is not valid Host syntax
         # and ambiguous with a port: it fails the name or port check below.
         name, _, port_s = v.partition(":")
         name = name.lower().rstrip(".")

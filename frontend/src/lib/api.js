@@ -7,7 +7,7 @@ import { askToAllow } from "./projectPrograms";
 import { named } from "./brand";
 
 const BASE = "";
-// Opaque server session token (`xys_…`). Travels only as a Bearer header —
+// Opaque server session token (`tds_…`). Travels only as a Bearer header —
 // never in a URL.
 export const AUTH_TOKEN_KEY = "cc-auth-token";
 const TOKEN_KEY = AUTH_TOKEN_KEY;
@@ -335,7 +335,7 @@ const _API_SLOW_MS = 300;
 // without copy-pasting out of the browser console.
 // Off by default: with the mirror on, every open client POSTed a batch every
 // 500 ms (37+ requests/min, 16% of all API calls, measured 2026-09-22).
-// Toggle on:  localStorage.setItem("xy:clog", "1"); location.reload();
+// Toggle on:  localStorage.setItem("td:clog", "1"); location.reload();
 const _clogMirror = (() => { try { return localStorage.getItem(named("clog")) === "1"; } catch { return false; } })();
 let _clogBuffer = [];
 let _clogFlushTimer = null;

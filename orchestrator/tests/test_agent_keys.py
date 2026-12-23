@@ -27,7 +27,7 @@ async def agent(db_session, tmp_path, launches, monkeypatch):
     monkeypatch.setattr(main.app.state, "agent_dispatcher", ad, raising=False)
     monkeypatch.setattr(main.app.state, "permission_manager", PermissionManager(), raising=False)
     monkeypatch.setattr("routers.agents._last_escape", {})
-    pane = subprocess.run(["tmux", "new-session", "-dP", "-F", "#{pane_id}", "-s", "xy-aaaa1111",
+    pane = subprocess.run(["tmux", "new-session", "-dP", "-F", "#{pane_id}", "-s", "td-aaaa1111",
                            "stty raw -echo; echo ready; exec cat -v"],
                           check=True, capture_output=True, text=True).stdout.strip()
     await until(lambda: "ready" in (capture_tmux_pane(pane) or ""))
@@ -182,7 +182,7 @@ async def test_nothing_to_wake(client, agent):
 
 @pytest.mark.anyio
 async def test_scan_finds_an_agent_whose_terminal_is_gone(client, db_session, agent):
-    subprocess.run(["tmux", "kill-session", "-t", "xy-aaaa1111"], check=True)
+    subprocess.run(["tmux", "kill-session", "-t", "td-aaaa1111"], check=True)
     for _ in range(5):  # one look may be wrong
         assert (await client.post("/api/agents/scan")).json() == {"ok": True}
     db_session.refresh(agent)

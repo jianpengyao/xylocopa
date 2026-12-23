@@ -534,7 +534,7 @@ async def upload_file(request: Request, db: Session = Depends(get_db)):
 
     Accepts an optional ``project`` multipart field.  When a known project
     is given and its directory exists, the file is stored inside
-    ``<project>/.xylocopa/uploads/`` so it travels with the project.
+    ``<project>/.tidier/uploads/`` so it travels with the project.
     Otherwise falls back to the global ``UPLOADS_DIR``.
     """
     from uuid import uuid4
@@ -625,7 +625,7 @@ def _find_upload(filename: str, db) -> str | None:
 
 @router.get("/api/uploads/{filename}")
 async def serve_upload(filename: str, request: Request, db: Session = Depends(get_db)):
-    """Serve an uploaded file (global dir or any project's .xylocopa/uploads)."""
+    """Serve an uploaded file (global dir or any project's .tidier/uploads)."""
     import mimetypes
     full_path = _find_upload(filename, db)
     if not full_path:

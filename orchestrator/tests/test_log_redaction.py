@@ -51,14 +51,14 @@ def test_access_line_token_first_and_middle_params():
 
 @pytest.mark.parametrize("fmt", [WS_ACCEPTED_FMT, WS_DENIED_FMT])
 def test_websocket_handshake_ticket_redacted(fmt):
-    line = _filtered("uvicorn.error", fmt, ("127.0.0.1:2", _path("/ws/status", "ticket=xyt_SECRET")))
-    assert "xyt_SECRET" not in line
+    line = _filtered("uvicorn.error", fmt, ("127.0.0.1:2", _path("/ws/status", "ticket=tdt_SECRET")))
+    assert "tdt_SECRET" not in line
     assert '"WebSocket /ws/status?ticket=<redacted>"' in line
 
 
 def test_terminal_ticket_redacted():
     line = _filtered("uvicorn.error", WS_ACCEPTED_FMT,
-                     ("127.0.0.1:2", _path("/ws/terminal/abcd1234", "ticket=xyt_SECRET")))
+                     ("127.0.0.1:2", _path("/ws/terminal/abcd1234", "ticket=tdt_SECRET")))
     assert line.endswith('"WebSocket /ws/terminal/abcd1234?ticket=<redacted>" [accepted]')
 
 

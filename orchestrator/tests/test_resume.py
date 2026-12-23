@@ -73,7 +73,7 @@ async def test_resume(client, db_session, agent, launches, folders, dispatcher, 
     assert (agent.has_pending_suggestions, agent.insight_status) == (False, None)
     assert [s.status for s in db_session.query(AgentInsightSuggestion)] == ["accepted"]
     assert db_session.get(Task, "task1").agent_summary is None
-    assert launches.sessions() == ["xy-aaaa1111"] and f"--resume {SID}" in launches.commands[0]
+    assert launches.sessions() == ["td-aaaa1111"] and f"--resume {SID}" in launches.commands[0]
     assert folders == [str(tmp_path / "app")]
     assert [m.content for m in db_session.query(Message)] == ["Agent resumed — syncing CLI session"]
     dispatcher.start_session_sync.assert_called_once_with(agent.id, SID, str(tmp_path / "app"))

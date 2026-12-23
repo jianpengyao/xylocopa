@@ -150,7 +150,7 @@ def _send_reset(sub):
     # so the user can tell the push landed.
     payload = json.dumps({
         "type": "reset",
-        "title": "Xylocopa",
+        "title": "Tidier",
         "body": "Reset triggered — please re-open the app",
         "url": "/",
         "nid": nid,

@@ -6,15 +6,15 @@ import {
 
 describe("RE_PROJECTS_PATH", () => {
   it("extracts project and rel-path for a project-scoped upload", () => {
-    const absPath = "/home/x/xylocopa-projects/proj/.xylocopa/uploads/a_b.png";
+    const absPath = "/home/x/tidier-projects/proj/.tidier/uploads/a_b.png";
     const m = absPath.match(RE_PROJECTS_PATH);
     expect(m).not.toBeNull();
     expect(m[1]).toBe("proj");
-    expect(m[2]).toBe(".xylocopa/uploads/a_b.png");
+    expect(m[2]).toBe(".tidier/uploads/a_b.png");
   });
 
   it("extracts project and rel-path for a regular project file", () => {
-    const absPath = "/home/x/xylocopa-projects/myproj/src/main.py";
+    const absPath = "/home/x/tidier-projects/myproj/src/main.py";
     const m = absPath.match(RE_PROJECTS_PATH);
     expect(m).not.toBeNull();
     expect(m[1]).toBe("myproj");
@@ -23,28 +23,28 @@ describe("RE_PROJECTS_PATH", () => {
 });
 
 describe("fileUrl for project-scoped uploads", () => {
-  it("builds /api/files/<project>/... for a .xylocopa/uploads path", () => {
-    const url = fileUrl("proj", ".xylocopa/uploads/a_b.png");
+  it("builds /api/files/<project>/... for a .tidier/uploads path", () => {
+    const url = fileUrl("proj", ".tidier/uploads/a_b.png");
     // fileUrl appends ?token=... when auth is set; strip query to check path
     const path = url.split("?")[0];
-    expect(path).toBe("/api/files/proj/.xylocopa/uploads/a_b.png");
+    expect(path).toBe("/api/files/proj/.tidier/uploads/a_b.png");
   });
 
   it("produces a URL convertible to a thumb URL", () => {
-    const url = fileUrl("proj", ".xylocopa/uploads/a_b.png").split("?")[0];
+    const url = fileUrl("proj", ".tidier/uploads/a_b.png").split("?")[0];
     const thumb = fileUrlToThumbUrl(url);
     expect(thumb.startsWith("/api/thumbs/")).toBe(true);
   });
 });
 
 describe("attachmentUrl", () => {
-  it("routes a project-stored attachment to /api/files/<project>/.xylocopa/uploads/...", () => {
-    const url = attachmentUrl("/home/x/xylocopa-projects/proj/.xylocopa/uploads/ab12_shot.png");
-    expect(url.startsWith("/api/files/proj/.xylocopa/uploads/ab12_shot.png")).toBe(true);
+  it("routes a project-stored attachment to /api/files/<project>/.tidier/uploads/...", () => {
+    const url = attachmentUrl("/home/x/tidier-projects/proj/.tidier/uploads/ab12_shot.png");
+    expect(url.startsWith("/api/files/proj/.tidier/uploads/ab12_shot.png")).toBe(true);
   });
 
-  it("routes a global upload (~/.xylocopa/uploads) to /api/uploads/<name>", () => {
-    const url = attachmentUrl("/home/x/.xylocopa/uploads/ab12_shot.png");
+  it("routes a global upload (~/.tidier/uploads) to /api/uploads/<name>", () => {
+    const url = attachmentUrl("/home/x/.tidier/uploads/ab12_shot.png");
     expect(url.startsWith("/api/uploads/ab12_shot.png")).toBe(true);
   });
 
@@ -64,12 +64,12 @@ describe("media token in media URLs", () => {
     expect(fileUrl("p", "a b/c.png")).toBe("/api/files/p/a%20b/c.png?token=m.jwt");
     expect(thumbUrl("p", "c.png")).toBe("/api/thumbs/p/c.png?token=m.jwt");
     expect(uploadUrl("x.png")).toBe("/api/uploads/x.png?token=m.jwt");
-    expect(attachmentUrl("/h/xylocopa-projects/p/.xylocopa/uploads/u.png")).toBe("/api/files/p/.xylocopa/uploads/u.png?token=m.jwt");
+    expect(attachmentUrl("/h/tidier-projects/p/.tidier/uploads/u.png")).toBe("/api/files/p/.tidier/uploads/u.png?token=m.jwt");
     expect(withMediaToken("/api/files/p/a.png?download=1")).toBe("/api/files/p/a.png?download=1&token=m.jwt");
   });
 
   it("appends nothing without a media token (auth off), even with a session token stored", () => {
-    localStorage.setItem("cc-auth-token", "xys_session");
+    localStorage.setItem("cc-auth-token", "tds_session");
     expect(fileUrl("p", "c.png")).toBe("/api/files/p/c.png");
     expect(thumbUrl("p", "c.png")).toBe("/api/thumbs/p/c.png");
     expect(uploadUrl("x.png")).toBe("/api/uploads/x.png");
@@ -96,7 +96,7 @@ describe("stripAuthParams", () => {
     expect(stripAuthParams("/api/thumbs/p/a.png?token=abc.def&tile=1&_v=1700000000.5"))
       .toBe("/api/thumbs/p/a.png?tile=1&_v=1700000000.5");
     expect(stripAuthParams("/api/files/p/a%20b.png?download=1&token=x")).toBe("/api/files/p/a%20b.png?download=1");
-    expect(stripAuthParams("/ws/status?ticket=xyt_1")).toBe("/ws/status");
+    expect(stripAuthParams("/ws/status?ticket=tdt_1")).toBe("/ws/status");
     expect(stripAuthParams("/api/files/p/a.png?token=x#frag")).toBe("/api/files/p/a.png#frag");
     expect(stripAuthParams("/api/files/p/a.png?q=a%2Bb&token=")).toBe("/api/files/p/a.png?q=a%2Bb");
   });

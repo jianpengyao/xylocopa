@@ -1,4 +1,4 @@
-"""Settings that Xylocopa shares with Claude Code and the user: nothing of theirs gets lost."""
+"""Settings that Tidier shares with Claude Code and the user: nothing of theirs gets lost."""
 
 import errno
 import json
@@ -142,13 +142,13 @@ def test_a_reader_never_sees_half_a_file(tmp_path):
     assert broken == []
 
 
-# ---- What Xylocopa writes ----
+# ---- What Tidier writes ----
 
 def test_other_session_hooks_of_the_user_stay(home):
     """The list used to be replaced at every start."""
     settings = home / ".claude" / "settings.json"
     mine = {"matcher": "startup", "hooks": [{"type": "command", "command": "~/bin/greet.sh"}]}
-    old = {"hooks": [{"type": "command", "command": "/old/orchestrator/routers/../hooks/session-start.sh"}]}
+    old = {"hooks": [{"type": "command", "command": "/old/orchestrator/routers/../hooks/tidier-session-start.sh"}]}
     settings.write_text(json.dumps({"model": "opus", "hooks": {"SessionStart": [old, mine], "Stop": [mine]}}))
 
     agents_router._write_global_session_hook()
@@ -231,7 +231,7 @@ def test_preflight_answers_the_dialogs_once(home):
 def test_project_hooks_only_the_old_session_hook_goes(tmp_path):
     path = tmp_path / ".claude" / "settings.local.json"
     path.parent.mkdir()
-    old = {"hooks": [{"type": "command", "command": "/x/orchestrator/hooks/session-start.sh"}]}
+    old = {"hooks": [{"type": "command", "command": "/x/orchestrator/hooks/tidier-session-start.sh"}]}
     mine = {"hooks": [{"type": "command", "command": "./setup.sh"}]}
     path.write_text(json.dumps({"hooks": {"SessionStart": [old, mine], "Notification": [mine]}}))
     agents_router._write_agent_hooks_config(str(tmp_path), approve_mcp_servers=True)
@@ -245,9 +245,9 @@ def test_mcp_entry_next_to_the_users_servers(tmp_path):
     path.write_text(json.dumps({"mcpServers": {"mine": {"command": "x"}, "agenthive": {"args": ["/gone.py"]}}}))
     agents_router._write_mcp_config(str(tmp_path))
     servers = read(path)["mcpServers"]
-    assert servers["mine"] == {"command": "x"} and set(servers) == {"mine", "agenthive", "xylocopa"}
+    assert servers["mine"] == {"command": "x"} and set(servers) == {"mine", "agenthive", "tidier"}
 
-    servers["agenthive"] = servers.pop("xylocopa")  # our own server under the older name
+    servers["agenthive"] = servers.pop("tidier")  # our own server under the older name
     path.write_text(json.dumps({"mcpServers": servers}))
     agents_router._write_mcp_config(str(tmp_path))
-    assert set(read(path)["mcpServers"]) == {"mine", "xylocopa"}
+    assert set(read(path)["mcpServers"]) == {"mine", "tidier"}

@@ -33,11 +33,11 @@ def received(tmp_path, monkeypatch):
 
     server = ThreadingHTTPServer(("127.0.0.1", 0), Handler)
     threading.Thread(target=server.serve_forever, args=(0.01,), daemon=True).start()
-    monkeypatch.setenv("XYLOCOPA_TELEMETRY_ENDPOINT", f"http://127.0.0.1:{server.server_port}/v1/event")
-    monkeypatch.delenv("XYLOCOPA_TELEMETRY", raising=False)
-    monkeypatch.setattr(telemetry, "TELEMETRY_DIR", tmp_path / ".xylocopa")
-    monkeypatch.setattr(telemetry, "INSTALL_ID_FILE", tmp_path / ".xylocopa" / "install_id")
-    monkeypatch.setattr(telemetry, "CONFIG_FILE", tmp_path / ".xylocopa" / "config.yaml")
+    monkeypatch.setenv("TIDIER_TELEMETRY_ENDPOINT", f"http://127.0.0.1:{server.server_port}/v1/event")
+    monkeypatch.delenv("TIDIER_TELEMETRY", raising=False)
+    monkeypatch.setattr(telemetry, "TELEMETRY_DIR", tmp_path / ".tidier")
+    monkeypatch.setattr(telemetry, "INSTALL_ID_FILE", tmp_path / ".tidier" / "install_id")
+    monkeypatch.setattr(telemetry, "CONFIG_FILE", tmp_path / ".tidier" / "config.yaml")
     yield requests
     server.shutdown()
     server.server_close()
@@ -46,7 +46,7 @@ def received(tmp_path, monkeypatch):
 def _heartbeat():
     telemetry.record_heartbeat()
     for thread in threading.enumerate():
-        if thread.name == "xylocopa-telemetry":
+        if thread.name == "tidier-telemetry":
             thread.join(10)
 
 
@@ -65,14 +65,14 @@ def test_exactly_what_is_sent(received, capsys):
     package = Path(telemetry.__file__).parents[1] / "frontend" / "package.json"
     assert first["version"] == json.loads(package.read_text(encoding="utf-8"))["version"]
     assert set(headers) == {"Host", "Connection", "Accept-Encoding", "Content-Type", "Content-Length", "User-Agent"}
-    assert headers["User-Agent"] == f"Xylocopa/{first['version']}"
+    assert headers["User-Agent"] == f"Tidier/{first['version']}"
     assert second["install_id"] == first["install_id"]
     assert capsys.readouterr().out.count("anonymous heartbeat") == 1  # says so, the first time
 
 
 @pytest.mark.parametrize("value", ["0", "false", "No", " OFF "])
 def test_the_variable_stops_it(received, monkeypatch, value):
-    monkeypatch.setenv("XYLOCOPA_TELEMETRY", value)
+    monkeypatch.setenv("TIDIER_TELEMETRY", value)
     _config("telemetry: true")
     _heartbeat()
     assert not received and not telemetry.INSTALL_ID_FILE.exists()
@@ -80,7 +80,7 @@ def test_the_variable_stops_it(received, monkeypatch, value):
 
 
 def test_an_empty_address_stops_it(received, monkeypatch):
-    monkeypatch.setenv("XYLOCOPA_TELEMETRY_ENDPOINT", " ")
+    monkeypatch.setenv("TIDIER_TELEMETRY_ENDPOINT", " ")
     monkeypatch.setattr("urllib.request.urlopen", lambda *a, **k: received.append("sent"))
     _heartbeat()
     assert not received
@@ -125,9 +125,9 @@ async def test_only_a_clear_yes_turns_it_on(received, client, body):
 @pytest.mark.parametrize("trouble", ["nobody listens", "server error", "no folder"])
 def test_a_failure_disturbs_nobody(received, monkeypatch, tmp_path, capsys, trouble):
     if trouble == "nobody listens":
-        monkeypatch.setenv("XYLOCOPA_TELEMETRY_ENDPOINT", "http://127.0.0.1:1/")
+        monkeypatch.setenv("TIDIER_TELEMETRY_ENDPOINT", "http://127.0.0.1:1/")
     received.answer = 500
     if trouble == "no folder":
-        (tmp_path / ".xylocopa").write_text("")
+        (tmp_path / ".tidier").write_text("")
     _heartbeat()
     assert len(received) == (trouble == "server error") and not capsys.readouterr().err

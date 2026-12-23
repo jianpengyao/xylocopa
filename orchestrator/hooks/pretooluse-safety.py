@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""PreToolUse safety hook: deterministic guardrails for Xylocopa agents.
+"""PreToolUse safety hook: deterministic guardrails for Tidier agents.
 
 Blocks destructive shell commands and file edits outside the agent's work area
 BEFORE they run, also under --dangerously-skip-permissions. It catches
@@ -14,16 +14,16 @@ and runs the call anyway, which silently disabled this hook until v0.20.1.
 Work area:
   - the project (CLAUDE_PROJECT_DIR; in a worktree session, that worktree)
   - temp directories
-  - directories in XY_SAFETY_ALLOW_DIRS in Xylocopa's .env (comma-separated;
+  - directories in TIDIER_SAFETY_ALLOW_DIRS in Tidier's .env (comma-separated;
     host:/dir allows `ssh host "rm -rf /dir/a/b"`)
-  - for edits also XY_SAFETY_ASK_DIRS (written the same way)
+  - for edits also TIDIER_SAFETY_ASK_DIRS (written the same way)
 
 The user is asked as little as possible: only before something gets lost that
 isn't the agent's own work. That is
-  - a delete in XY_SAFETY_ASK_DIRS or outside the work area, and one of more
+  - a delete in TIDIER_SAFETY_ASK_DIRS or outside the work area, and one of more
     than 10 GB in the project, unless the agent made all of it in this session
     (CommandCheck.check_unsure). On another machine, an `rm` without -r only
-    counts in XY_SAFETY_ASK_DIRS
+    counts in TIDIER_SAFETY_ASK_DIRS
   - `git reset --hard` and the like if it discards uncommitted changes or
     commits, `git clean -f`, `DROP TABLE`
 Such a command is blocked, and the agent is told to put a comment `# ask user:
@@ -31,8 +31,8 @@ Such a command is blocked, and the agent is told to put a comment `# ask user:
 a card in the agent's chat (outside_changes.py). Every delete below the comment
 is on the card, wherever it is, so one command is a whole cleanup.
 
-To ask, this script tells Xylocopa what the command would do and waits. The
-call is blocked unless the answer says "allow", also when Xylocopa can't be
+To ask, this script tells Tidier what the command would do and waits. The
+call is blocked unless the answer says "allow", also when Tidier can't be
 reached. Claude Code's own "ask" isn't used: --dangerously-skip-permissions
 ignores it for everything below a .claude folder, such as ~/.claude/skills.
 
@@ -63,15 +63,15 @@ sys.path[:0] = [_HERE, os.path.dirname(_HERE)]
 import env_file  # noqa: E402
 from shell_parse import GLOB_CHARS, UNKNOWN, WILD, Scope, reasons_in, show, unquoted  # noqa: E402
 
-ALLOW_DIRS_KEY = "XY_SAFETY_ALLOW_DIRS"
-ASK_DIRS_KEY = "XY_SAFETY_ASK_DIRS"
+ALLOW_DIRS_KEY = "TIDIER_SAFETY_ALLOW_DIRS"
+ASK_DIRS_KEY = "TIDIER_SAFETY_ASK_DIRS"
 TEMP_DIRS = ("/tmp", "/var/tmp")  # and $TMPDIR
 # On another machine:
 HOME_OR_TOP = r"/[^/]*|/(home|Users)/[^/]+|/var/tmp"
 IN_TEMP = r"/(var/)?tmp/.+"
 ASK_USER = "If it is really needed, ask the user to do it"
 HOW_TO_EDIT = f"""If it is really needed, make the change with a Bash command below a comment `# ask user: <reason>`: the \
-user gets a card, and it runs if they agree. They can also add the directory to {ASK_DIRS_KEY} in Xylocopa's .env"""
+user gets a card, and it runs if they agree. They can also add the directory to {ASK_DIRS_KEY} in Tidier's .env"""
 HOW_TO_ASK = """It was there before this session first mentioned it, or that can't be checked, so the user has to agree \
 first. Don't ask in the chat: they get your list on a card if the command has comments that begin with `# ask user:`.
 1. Collect everything you want to delete, not only this, and go through it yourself. Is each item really unused, also \
@@ -93,7 +93,7 @@ variable, everything counts that it could stand for. {HOW_TO_ASK}"""
 # Has to end before the timeout of the hook entry (routers/agents.py), a day:
 # Claude Code runs the call when a hook times out.
 WAIT_SECONDS = 86_400 - 600
-RECONNECTS = 60  # one a second, while Xylocopa restarts
+RECONNECTS = 60  # one a second, while Tidier restarts
 LOOK_SECONDS = 60     # for a look at files, also on another machine
 CLOCK_MARGIN = 600    # between the clocks of this machine, another one and its file server
 
@@ -204,7 +204,7 @@ class WorkArea:
         return f"{path} is outside this project ({self.root}). {HOW_TO_EDIT}."
 
     def listed_dir(self, path: str) -> str | None:
-        """The directory of XY_SAFETY_ASK_DIRS in which an edit of `path` is, if any."""
+        """The directory of TIDIER_SAFETY_ASK_DIRS in which an edit of `path` is, if any."""
         real = os.path.realpath(path)
         own = self.root if _inside(real, self.root) else None
         if self.claude_files.match(real) or (not own and self._shared_with_worktrees(real)):
@@ -217,7 +217,7 @@ class WorkArea:
             self.asked.append(Change(*change))
 
     def _ask_dir(self, place: str, own: str | None = None) -> str | None:
-        """The directory of XY_SAFETY_ASK_DIRS that decides about `place`: the
+        """The directory of TIDIER_SAFETY_ASK_DIRS that decides about `place`: the
         innermost of those that hold it, which are the agent's `own` project or
         worktree, temp, allowed and ask directories."""
         around = {d for d in self.temp | self.allowed | self.ask_dirs if _inside(place, d)} | ({own} if own else set())
@@ -268,7 +268,7 @@ class WorkArea:
         elif _inside(self.home + "/", real) or os.path.dirname(real) == "/":
             return f"that is a home or top-level folder. {ASK_USER}"
         elif self._holds_listed(real):
-            return f"that is a whole directory from Xylocopa's settings, not something in it. {ASK_USER}"
+            return f"that is a whole directory from Tidier's settings, not something in it. {ASK_USER}"
         listed = self._ask_dir(real, top)
         if reason:
             self.ask("delete", written, "", reason, pattern)
@@ -290,7 +290,7 @@ class WorkArea:
         if re.fullmatch(HOME_OR_TOP, target):
             return f"that is a home or top-level folder. {ASK_USER}"
         if self._holds_listed(place):
-            return f"that is a whole directory from Xylocopa's settings, not something in it. {ASK_USER}"
+            return f"that is a whole directory from Tidier's settings, not something in it. {ASK_USER}"
         if reason:
             self.ask("delete", written, host, reason)
             return None
@@ -300,7 +300,7 @@ class WorkArea:
 
     def plain_rm_matters(self, place: str, host: str) -> bool:
         """Whether an `rm` without -r is judged there. On another machine that takes a
-        look over ssh, so only in the directories in XY_SAFETY_ASK_DIRS. In temp,
+        look over ssh, so only in the directories in TIDIER_SAFETY_ASK_DIRS. In temp,
         `rm /tmp/$NAME` is one file, whatever it is."""
         return bool(self._ask_dir(f"{host}:{place}")) if host else UNKNOWN not in place or not self.in_temp(place)
 
@@ -996,7 +996,7 @@ def ask_user(data: dict, changes: list) -> str:
     """Wait for the user's answer. Returns why the call must not run, or "" if it may."""
     if sys.argv[1:2] != ["--ask"]:
         return "the user has to agree to this, but this session has older hooks and can't ask. " \
-               "Ask the user to restart Xylocopa, and this session if that doesn't help."
+               "Ask the user to restart Tidier, and this session if that doesn't help."
     import http.client
     import socket
     from urllib.parse import urlsplit
@@ -1005,9 +1005,9 @@ def ask_user(data: dict, changes: list) -> str:
     url, body = urlsplit(sys.argv[2]), json.dumps({**data, "changes": changes})
     headers = {
         "Content-Type": "application/json",
-        "X-Agent-Id": os.environ.get("XY_AGENT_ID") or "",
+        "X-Agent-Id": os.environ.get("TIDIER_AGENT_ID") or "",
         "X-Tmux-Pane": os.environ.get("TMUX_PANE") or "",
-        "X-Xy-Hook-Nonce": os.environ.get("XY_HOOK_NONCE") or "",
+        "X-Hook-Nonce": os.environ.get("TIDIER_HOOK_NONCE") or "",
     }
     end = time.monotonic() + WAIT_SECONDS
     for _ in range(RECONNECTS):
@@ -1022,10 +1022,10 @@ def ask_user(data: dict, changes: list) -> str:
             time.sleep(1)
             continue
         if response.status != 200:
-            return f"Xylocopa couldn't ask the user (HTTP {response.status}). Nothing was changed."
+            return f"Tidier couldn't ask the user (HTTP {response.status}). Nothing was changed."
         answer = json.loads(answer)
         return "" if answer["allow"] is True else answer["reason"]
-    return ("the user has to agree to this in Xylocopa, which can't be reached. Nothing was changed. "
+    return ("the user has to agree to this in Tidier, which can't be reached. Nothing was changed. "
             "Try again later, or ask the user to do it.")
 
 

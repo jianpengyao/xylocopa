@@ -1,4 +1,4 @@
-"""Xylocopa telemetry — privacy-first, anonymous, opt-out.
+"""Tidier telemetry — privacy-first, anonymous, opt-out.
 
 Sends ONE event type only: `daily_heartbeat`. The Worker dedupes by day for
 Discord, so the client just fires unconditionally — every restart and every
@@ -8,13 +8,13 @@ Payload (anonymous — exactly these 5 fields, nothing else):
     { "event", "install_id" (UUID v4), "version", "platform" (sys.platform),
       "timestamp" (ISO8601) }
 
-Disable: env XYLOCOPA_TELEMETRY=0 OR ~/.xylocopa/config.yaml with telemetry: false.
+Disable: env TIDIER_TELEMETRY=0 OR ~/.tidier/config.yaml with telemetry: false.
 
 All calls are fire-and-forget with a 2s socket timeout in a daemon thread.
 Errors are swallowed — telemetry must never crash or block the app.
 
 Endpoint: defaults to the public Worker URL below. Override via
-XYLOCOPA_TELEMETRY_ENDPOINT. Empty string → skip sends (kill switch).
+TIDIER_TELEMETRY_ENDPOINT. Empty string → skip sends (kill switch).
 """
 
 from __future__ import annotations
@@ -33,7 +33,7 @@ from typing import Optional
 
 import brand
 
-logger = logging.getLogger("xylocopa.telemetry")
+logger = logging.getLogger("tidier.telemetry")
 
 # ---- Paths ----
 
@@ -44,17 +44,17 @@ CONFIG_FILE = TELEMETRY_DIR / "config.yaml"
 # ---- Constants ----
 
 REQUEST_TIMEOUT_SECONDS = 2.0
-ENV_ENABLED = "XYLOCOPA_TELEMETRY"
-ENV_ENDPOINT = "XYLOCOPA_TELEMETRY_ENDPOINT"
+ENV_ENABLED = "TIDIER_TELEMETRY"
+ENV_ENDPOINT = "TIDIER_TELEMETRY_ENDPOINT"
 DEFAULT_ENDPOINT = "https://xylocopa-telemetry.jyao073.workers.dev/v1/event"
 
 FIRST_RUN_NOTICE = """\
 ----------------------------------------------------------------
-Xylocopa sends one anonymous heartbeat per day to help me see if
+Tidier sends one anonymous heartbeat per day to help me see if
 anyone is using the project. Payload: random install_id, version,
 OS family, timestamp. No IPs, no prompts, no code, no file paths.
-Disable: Monitor page toggle, or XYLOCOPA_TELEMETRY=0 env var,
-or `telemetry: false` in ~/.xylocopa/config.yaml.
+Disable: Monitor page toggle, or TIDIER_TELEMETRY=0 env var,
+or `telemetry: false` in ~/.tidier/config.yaml.
 See: https://github.com/jianpengyao/xylocopa#telemetry
 ----------------------------------------------------------------
 """
@@ -187,7 +187,7 @@ def _send(event: str, install_id: str) -> None:
                 data=json.dumps(payload).encode("utf-8"),
                 headers={
                     "Content-Type": "application/json",
-                    "User-Agent": f"Xylocopa/{_VERSION}",
+                    "User-Agent": f"Tidier/{_VERSION}",
                 },
                 method="POST",
             )
@@ -197,7 +197,7 @@ def _send(event: str, install_id: str) -> None:
             pass
 
     try:
-        threading.Thread(target=_worker, daemon=True, name="xylocopa-telemetry").start()
+        threading.Thread(target=_worker, daemon=True, name="tidier-telemetry").start()
     except Exception:
         pass
 
