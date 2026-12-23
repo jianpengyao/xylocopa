@@ -224,7 +224,14 @@ def test_symlink_out_of_the_project(tmp_path, monkeypatch):
     "perl -e 'my $db = connect_db(); $db->do(q{DROP TABLE users})'",
     "php - <<'EOF'\n<?php $conn = getConnection(); $conn->exec('DROP TABLE users');\nEOF",
     "Rscript -e 'dbSendStatement(con, \"DROP TABLE users\")'",
-    # what a file does with it isn't known
+    "python3 -c \"import requests; requests.post('http://localhost:8123/', data='DROP TABLE users')\"",
+    "python3 -c \"SnowflakeHook('c').run('DROP TABLE users')\"", "python3 -c \"subprocess.run(['anyclient', '-e', 'DROP TABLE users'])\"",
+    # it prints it into a client
+    "python3 -c \"print('DROP TABLE users;')\" | clickhouse-client", "python3 -c \"print('DROP TABLE users;')\" | ./manage.py dbshell",
+    "python3 -c \"print('DROP TABLE users;')\" | psql app",
+    # what a file or a variable does with it isn't known
+    "python3 - 'DROP TABLE users' < tool.py", "cat tool.py | python3 - 'DROP TABLE users'",
+    "python3 -c \"$(cat tool.py)\" 'DROP TABLE users'", "python3 -c \"$CODE\" 'DROP TABLE users'",
     "python3 tool.py <<'EOF'\nDROP TABLE users\nEOF", "python3 tool.py 'DROP TABLE users'", "python3 manage.py dbshell <<< 'DROP TABLE users'",
     "timeout 9 python3 tool.py <<< 'DROP TABLE users'", "mytool 'DROP TABLE users'",
 ])
@@ -555,6 +562,25 @@ def test_cd_into_a_glob_in_a_variable(own):
         assert "the directory it runs in is unknown" in own.problem(command.format(own.runs)), command
 
 
+@pytest.mark.parametrize("command", ['for d in sub*; do D=$d; rm -rf "$D"/.*/*; done', "rm -rf sub*/.*/*", "rm -rf sub*/x/.?/y*"])
+def test_the_parent_folder_behind_another_glob(own, command):
+    """`.*` finds `..`, wherever it is in the path."""
+    assert "Write the path out literally" in bash(command)
+    assert bash("rm -rf sub*/.*") is None  # `rm` itself skips `..` at the end
+
+
+def test_brackets_in_a_name_in_a_variable(large):
+    """x=run[1] is no glob: "$x" is only the folder with that name."""
+    folder = large.path / "proj/run[1]"
+    (large.path / "proj/old").rename(folder)
+    for command in ('D=run[1]; rm -rf "$D"', 'D=run[1]; rm -f "$D"/*.pt', 'D=run[1]; cd "$D" && rm -f *.pt', 'D=(run[1]); rm -rf "${D[0]}"',
+                    "rm -rf run[1]"):
+        assert "more than 10 GB of the project" in (large.problem(command) or ""), command
+    folder.rename(large.path / "proj/run1")
+    assert large.problem('D=run[1]; rm -rf "$D"') is None
+    assert "more than 10 GB of the project" in large.problem("D=run[1]; rm -rf $D")
+
+
 def test_a_star_in_quotes_is_no_glob(own):
     """There is no `old*`, and `rm -rf "old*"` doesn't delete old1."""
     for command in ('P="{0}/old*"; rm -rf "$P"', "P='{0}/old*'; rm -rf \"$P\"", 'F=("{0}/old*"); rm -rf "${{F[@]}}"'):
@@ -773,6 +799,16 @@ def test_plain_rm_of_a_partly_unknown_path(own):
     for command in (f"ls {runs}/old1/ckpt/*.pt | xargs rm -f", f"rm -f $(ls {runs}/old1/ckpt/*.pt | head -1)",
                     f"find {runs}/old1 -name '*.pt' | while read f; do rm \"$f\"; done", "rm -f $FILES"):
         assert own.problem(command) is None, command
+
+
+def test_plain_rm_leaves_the_folder(own):
+    """So it doesn't matter how old that is, only what is in it."""
+    folder = own.runs / "logs"
+    folder.mkdir()
+    os.utime(folder, (1, 1))
+    for command in ("for f in $(ls {0}); do rm -f {0}/$f; done", "ls {0} | xargs -I{{}} rm -f {0}/{{}}"):
+        assert own.problem(command.format(folder)) is None
+        assert "the user has to agree first" in own.problem(command.replace("rm -f", "rm -rf").format(folder))
 
 
 def test_plain_rm_on_another_machine(own):

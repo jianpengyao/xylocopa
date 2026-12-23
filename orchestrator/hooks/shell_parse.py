@@ -539,11 +539,13 @@ class Scope:
     def _assign(self, word: list):
         match = _ASSIGN.match(word[0][1])
         rest = [("s", word[0][1][match.end():], word[0][2])] + word[1:]
+        # x=run[1] isn't a glob. The shell only looks for files when it reads $x without quotes.
+        rest = [(part[0], part[1].translate(_FROM_GLOB), *part[2:]) if part[0] == "s" else part for part in rest]
         if len(rest) > 1 and rest[1][0] == "l":
             values = [v for t in rest[1][1] if t[0] == "word" for v in self.expand(t[1])] or [""]
         else:
             values = [v.replace(SPLIT, " ") for v in self.expand(rest)]
-        # Glob markers stay, so "$x" is judged as what the glob finds.
+        # The markers of `for d in x*` or an array stay, so "$x" is judged as what the glob finds.
         name, appends = match.group(1), match.group().endswith("+=")
         old = self.variables.get(name, [])
         if appends:

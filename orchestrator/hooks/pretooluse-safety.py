@@ -122,7 +122,8 @@ SQL = re.compile(r"\b(DROP\s+TABLE|TRUNCATE\s+(?:TABLE|ONLY))\b", re.IGNORECASE)
 INTERPRETER = re.compile(r"(python|pypy|node|perl|ruby|php|lua|Rscript)[\d.]*")
 DATABASE = re.compile(
     r"execute|query|prepare\s*\(|sql\s*[(`]|\.(exec|raw)\b|dbshell|sqlite|mysql|mssql|mariadb|psql|postgres|psycopg|asyncpg|"
-    r"\bpg(8000)?\b|pgcli|sqlcmd|sqlalchemy|duckdb|oracle|odbc|clickhouse|sequel|knex|DBI\b|dbh\b|PDO\b|dbSend|"
+    r"\bpg(8000)?\b|pgcli|mycli|sqlcmd|cqlsh|sqlalchemy|duckdb|oracle|odbc|clickhouse|snowflake|bigquery|libsql|sequel|knex|"
+    r"DBI\b|dbh\b|PDO\b|dbSend|subprocess|popen|os\.system|child_process|requests\.|httpx|urlopen|fetch\(|"
     r"->\s*(exec|do)\b|\b(db|conn|connection|cur|cursor|engine|session)(\.|->)\$?\w", re.IGNORECASE)
 FOUND = re.compile(r"{}|" + re.escape(unquoted("{}")))  # what `find -exec` puts in
 # Actions of `find`, beside those that run a command, with the number of their arguments.
@@ -385,6 +386,8 @@ class CommandCheck:
         self.moves: list = []  # what `mv` did so far: (host, targets, sources)
         self.finds: dict = {}  # "ROOT/{}" -> a `find` command that lists what the one in the script deletes there
         self.unsure: list = []
+        self.printable: tuple = ()  # SQL that is only text in a script: (text, host, reason)
+        self.database = False  # whether another command may run what that prints
         self.hosts: dict = {}  # other machines it reaches: name -> ssh and its arguments up to the host
 
     def check(self, script: str, cwd: str):
@@ -396,6 +399,9 @@ class CommandCheck:
         # Piped into a client: echo 'DROP TABLE ...' | psql
         if self.programs & DATABASE_CLIENTS and not any(SQL.match(change.kind) for change in asked):
             self._sql(script, "", next(iter(self.reasons), None))
+        # and a script that prints it: python3 -c "print('DROP TABLE ...')" | ./manage.py dbshell
+        elif self.printable and self.database:
+            self._sql(*self.printable)
         # A command with a reason never runs without the user's answer, whatever it does.
         for reason in self.reasons:
             if reason not in {change.reason for change in asked}:
@@ -413,9 +419,14 @@ class CommandCheck:
         if name not in TEXT_ONLY | SCRIPTED:
             words = command.texts(1)
             texts = list(map(show, words + command.bodies))
-            for text in texts:
-                if SQL.search(text) and not _only_text(name, texts[:len(words)], command.bodies):
+            only_text = _only_text(name, words, command.bodies)
+            for text in filter(SQL.search, texts):
+                if only_text:
+                    self.printable = self.printable or (text, command.scope.remote, reason)
+                else:
                     self._sql(text, command.scope.remote, reason)
+            if not only_text and DATABASE.search(" ".join([name, *texts[:len(words)]])):
+                self.database = True
             # Comments in a script for another program: its stdin, or behind an option such as -c.
             for script in command.bodies + [word for option, word in zip(words, words[1:]) if option.startswith("-")]:
                 self.reasons.update(dict.fromkeys(reasons_in(show(script))))
@@ -582,7 +593,9 @@ class CommandCheck:
         head, glob, rest = _split_at_glob(path)
         # Only a pattern that begins with a dot finds names that do. `.*` finds `..`, too.
         hidden = show(glob) if glob[:1] == "." else ""
-        if glob and (".." in rest.split("/") or rest.strip("/") and fnmatch.fnmatchcase("..", hidden)):
+        folders = [part for part in (glob, *rest.split("/")) if part][:-1]
+        if glob and (".." in rest.split("/")
+                     or any(part[:1] == "." and fnmatch.fnmatchcase("..", show(part)) for part in folders)):
             raise Blocked(f"can't tell what `{verb} {shown}` deletes. Write the path out literally.")
         if not scope.remote and not scope.reason:  # with a reason, the user gets a list of what the globs find
             for place in _behind_links(os.path.join(directory or "/", target)):
@@ -619,8 +632,11 @@ class CommandCheck:
             places = [path + "/"]
         else:  # an unknown part may be anything or empty
             full, by_find, _ = os.path.join(directory or "/", target).partition("/{}")
+            empty = full.replace(UNKNOWN, "")
+            if only_files and empty.endswith("/"):
+                empty = full  # X/$f: without a name there it is the folder X, which a plain `rm` leaves
             places = [_normal(p, scope.remote) + ("/" if whole or behind_link else "")
-                      for p in dict.fromkeys([full, full.replace(UNKNOWN, "")])]
+                      for p in dict.fromkeys([full, empty])]
             if by_find:  # the root of `find` and what it finds in there
                 places += [place + "/" for place in places]
         moved = len(places)
@@ -638,7 +654,9 @@ class CommandCheck:
         search = self.finds.get(root + by_find)
         *found, end = self._look(f"cd {shlex.quote(base)} && {search}; echo end", "").split("\0") if search else [""]
         if end.strip() != "end":  # all that `find` could find
-            found, trees = glob.glob(_pattern(os.path.join(base, root))), trees or bool(by_find)
+            literal = show(os.path.join(base, root))  # a glob that finds nothing stands for itself, as in the shell
+            found = glob.glob(_pattern(os.path.join(base, root))) or [literal] * os.path.lexists(literal)
+            trees = trees or bool(by_find)
         found = [os.path.join(base, path) for path in found]
         if not trees:
             found = [path for path in found if os.path.islink(path) or not os.path.isdir(path)]
@@ -804,16 +822,20 @@ def _missing(place: str, host: str) -> bool:
 def _only_text(name: str, arguments: list, bodies: list) -> bool:
     """Whether a program with these arguments and stdin runs a script in another
     language that is in the command (`-c`, `-e`, stdin) and uses no database."""
+    if any(UNKNOWN in word for word in arguments):
+        return False
+    arguments, inline = list(map(show, arguments)), False
     words = [name, *(arguments if name in WRAPPERS | CONTAINERS else [])]
     start = next((index for index, word in enumerate(words) if INTERPRETER.fullmatch(os.path.basename(word))), None)
     if start is None:
         return False
     for word in arguments[start:]:
         if re.fullmatch(r"-|-[a-zA-Z]*[ce]|--eval", word):
+            inline = word != "-"
             break
         if not word.startswith("-"):
             return False  # a file, which isn't read
-    return not DATABASE.search("\n".join([*arguments, *map(show, bodies)]))
+    return (inline or bool(bodies)) and not DATABASE.search("\n".join([*arguments, *map(show, bodies)]))
 
 
 def show_unknown(script: str) -> str:
