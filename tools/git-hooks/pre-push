@@ -22,6 +22,9 @@ import subprocess
 import sys
 import threading
 
+sys.path.append(os.path.join(os.path.dirname(os.path.realpath(__file__)), "..", "..", "orchestrator"))
+import brand  # noqa: E402
+
 SECRET_NAME = re.compile(r"KEY|SECRET|TOKEN|PASSW|PASSPHRASE|WEBHOOK|CREDENTIAL", re.I)
 NOT_SECRET = re.compile(r"PUBLIC|MAX_|_TOKENS$", re.I)
 SHAPES = [(name, start.encode(), re.compile(shape.encode())) for name, start, shape in (
@@ -38,7 +41,7 @@ SHAPES = [(name, start.encode(), re.compile(shape.encode())) for name, start, sh
     ("a Slack token", "xox", r"\bxox[abprs]-[A-Za-z0-9-]{20,}"),
     ("a Tailscale key", "tskey-", r"\btskey-[a-z]+-[A-Za-z0-9]+-[A-Za-z0-9]+"),
     ("a Dropbox token", "sl.", r"\bsl\.[A-Za-z0-9_.-]{100,}"),
-    ("a Duet token", "xyr_", r"\bxyr_[A-Za-z0-9_-]{43}(?![A-Za-z0-9_-])"),
+    *(("a Duet token", b.duet_token, rf"\b{b.duet_token}[A-Za-z0-9_-]{{43}}(?![A-Za-z0-9_-])") for b in brand.ALL),
     ("a private key", "PRIVATE KEY-----", r"-----BEGIN (?:[A-Z]+ )?PRIVATE KEY-----\s*(?:\\n)?\s*[A-Za-z0-9+/=]{40,}"),
 )]
 MADE_UP = re.compile(rb"(.)\1{5}|123456|abcdef|example|placeholder|fake|dummy", re.I)
@@ -75,7 +78,7 @@ def in_use(root: str) -> dict:
         name, equals, value = re.sub(r"^export\s+", "", line.strip()).partition("=")
         name = name.strip()
         if equals and not name.startswith("#"):
-            if name == "XY_REMOTE_MCP_PUBLIC_HOST":
+            if name.endswith("REMOTE_MCP_PUBLIC_HOST"):
                 add(value.split(" #")[0], "the public host name of the Duet endpoint")
             elif SECRET_NAME.search(name) and not NOT_SECRET.search(name) and not name.endswith("_PATH"):
                 add(value.split(" #")[0], f"{name} from .env")
