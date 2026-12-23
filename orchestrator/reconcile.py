@@ -3,7 +3,8 @@
 Scopes (all dry-run by default; destructive actions gated on ``--apply``):
 
   Project layer
-    - ``projects.path`` rows whose filesystem path no longer exists (Orphan)
+    - ``projects.path`` rows whose folder was deleted (Orphan); one on a disk
+      that isn't mounted is none
     - Filesystem dirs under ``PROJECTS_DIR`` with no DB row (Unregistered)
     - Dead symlinks inside ``PROJECTS_DIR``
     - registry.yaml ↔ DB drift (yaml names not in DB, or DB actives not in yaml)
@@ -56,7 +57,7 @@ if __package__ in (None, ""):
 from config import CLAUDE_HOME, PROJECT_CONFIGS_PATH, PROJECTS_DIR
 from database import SessionLocal
 from models import Agent, AssetMark, AssetRef, Message, Project, StarredSession, Task
-from orphan_cleanup import scan_orphans, scan_stale_agents
+from orphan_cleanup import _folder_is_gone, scan_orphans, scan_stale_agents
 from route_helpers import is_managed_tmux_session, tmux_session_to_agent_prefix
 
 logger = logging.getLogger("orchestrator.reconcile")
@@ -101,7 +102,7 @@ def _scan_projects(db: SASession) -> dict[str, Any]:
             continue
         path_abs = os.path.abspath(p.path)
         inside = bool(projects_dir_abs) and path_abs.startswith(projects_dir_abs)
-        if not os.path.isdir(p.path):
+        if _folder_is_gone(p.path):
             orphan_rows.append({"name": p.name, "path": p.path, "archived": bool(p.archived)})
         elif not inside:
             external_rows.append({"name": p.name, "path": p.path, "archived": bool(p.archived)})
@@ -310,7 +311,8 @@ def _scan_session_layer(db: SASession) -> dict[str, Any]:
     starred_missing = [
         {"session_id": s.session_id, "project": s.project}
         for s in starred
-        if s.session_id not in jsonl_sids
+        # Without a single transcript this is the wrong home folder
+        if jsonl_sids and s.session_id not in jsonl_sids
     ]
     return {
         "starred_missing_jsonl": starred_missing,
@@ -552,10 +554,12 @@ def main(argv: list[str] | None = None) -> int:
             result["residue"] = _scan_residue(db, trash_days=args.trash_days)
 
         if args.json:
+            if args.apply:
+                result["applied"] = apply_all(db, result)
             print(json.dumps(result, default=str, indent=2))
-        else:
-            print(render_report(result))
+            return 0
 
+        print(render_report(result))
         if args.apply:
             print("\n=== Applying ===")
             applied = apply_all(db, result)
