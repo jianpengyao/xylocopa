@@ -332,6 +332,7 @@ export default function NewTaskPage({ embedded = false, onClose, contextPath }) 
   const submittingRef = useRef(false);
   const dismiss = async () => {
     if (dismissClosingRef.current || submittingRef.current) return;
+    if (anyUploading && !confirm("A file is still uploading. Go on without it?")) return;
     dismissClosingRef.current = true;
     if (hasContent) {
       try {
@@ -691,9 +692,9 @@ export default function NewTaskPage({ embedded = false, onClose, contextPath }) 
                 <button
                   type="button"
                   onClick={() => dismiss()}
-                  disabled={!hasContent || submitting}
+                  disabled={!canSubmit}
                   className={`w-10 h-10 rounded-full flex items-center justify-center transition-all active:scale-90 ${
-                    !hasContent || submitting
+                    !canSubmit
                       ? "bg-elevated text-dim cursor-not-allowed"
                       : "bg-indigo-500 hover:bg-indigo-400 text-white"
                   }`}
@@ -706,9 +707,9 @@ export default function NewTaskPage({ embedded = false, onClose, contextPath }) 
                 <button
                   type="button"
                   onClick={launchAgent}
-                  disabled={!hasContent || submitting || anyUploading}
+                  disabled={!canSubmit}
                   className={`w-10 h-10 rounded-full flex items-center justify-center active:scale-90 transition-all ${
-                    !project || !hasContent || submitting || anyUploading
+                    !project || !canSubmit
                       ? "bg-elevated text-dim cursor-not-allowed"
                       : "bg-accent text-accent-ink hover:opacity-90"
                   }`}

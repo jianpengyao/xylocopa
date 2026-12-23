@@ -40,6 +40,7 @@ const type = (value) => act(async () => fireEvent.change(text(), { target: { val
 const click = (element) => act(async () => fireEvent.click(element));
 const launch = () => click(screen.getByTitle(/^Launch agent/));
 const saveButton = () => screen.getByTitle("Save to inbox & close");
+const tapBeside = () => click(document.querySelector("[data-overlay] > div"));
 const attach = (name, type = "text/plain") => act(async () => {
   fireEvent.change(document.querySelector("input[type=file]"), { target: { files: [new File(["x"], name, { type })] } });
 });
@@ -59,10 +60,11 @@ beforeEach(async () => {
   createTaskV2.mockReset().mockResolvedValue({ id: "T1" });
   dispatchTask.mockReset().mockResolvedValue({});
   uploadFile.mockReset().mockImplementation(async (file) => ({ path: `/u/${file.name}` }));
+  vi.stubGlobal("confirm", vi.fn(() => true));
   app = render(<App open={false} />);
   await openSheet();
 });
-afterEach(() => vi.useRealTimers());
+afterEach(() => { vi.useRealTimers(); vi.unstubAllGlobals(); });
 
 describe("launching an agent from the New Task sheet", () => {
   it("creates and starts the task, and the next sheet is empty", async () => {
@@ -148,5 +150,48 @@ describe("launching an agent from the New Task sheet", () => {
     expect(screen.getByText(/^Launch failed: Project is at capacity/)).toHaveTextContent("inbox");
     await openSheet();
     expect(text()).toHaveValue("");
+  });
+});
+
+describe("saving while a file is still uploading", () => {
+  let upload;
+  beforeEach(() => {
+    upload = later();
+    uploadFile.mockReturnValue(upload.promise);
+  });
+
+  it("waits with the Save button, as with Launch", async () => {
+    await type("look at this");
+    await attach("a.png");
+    expect(saveButton()).toBeDisabled();
+    await act(async () => upload.resolve({ path: "/u/a.png" }));
+    expect(saveButton()).toBeEnabled();
+    await click(saveButton());
+    expect(createTaskV2).toHaveBeenCalledWith(expect.objectContaining({
+      description: "look at this\n[Attached file: /u/a.png]",
+    }));
+  });
+
+  it("asks at a tap beside the sheet, also if there is nothing but the file", async () => {
+    confirm.mockReturnValue(false);
+    await attach("a.png");
+    await tapBeside();
+    await wait();
+    expect(confirm).toHaveBeenCalledTimes(1);
+    expect(isOpen()).toBe(true);
+    await act(async () => upload.resolve({ path: "/u/a.png" }));
+    await tapBeside();
+    await wait();
+    expect(confirm).toHaveBeenCalledTimes(1);
+    expect(createTaskV2).toHaveBeenCalledWith(expect.objectContaining({ description: "\n[Attached file: /u/a.png]" }));
+  });
+
+  it("lets the user go on without a file that doesn't arrive", async () => {
+    await type("look at this");
+    await attach("a.png");
+    await tapBeside();
+    await wait();
+    expect(isOpen()).toBe(false);
+    expect(createTaskV2).toHaveBeenCalledWith(expect.objectContaining({ description: "look at this" }));
   });
 });
