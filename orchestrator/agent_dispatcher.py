@@ -5,6 +5,7 @@ import json
 import logging
 import os
 import re
+import subprocess
 import time as _time
 from datetime import datetime, timedelta, timezone
 
@@ -460,32 +461,13 @@ def _extract_insight_terms(text: str) -> list[str]:
     return terms
 
 
-def _grep_dedup_insights(new_section: str, existing_progress: str,
-                         project_path: str) -> str:
-    """Two-pass dedup: grep existing PROGRESS.md for related content, then
-    use a focused LLM call (with only the matched lines, NOT the full 50K)
-    to filter out genuine duplicates.
+def _grep_dedup_insights(insights: list[str], existing_progress: str) -> list[str]:
+    """*insights* without those that PROGRESS.md already has.
 
-    Returns the cleaned new_section with duplicates removed and insights renumbered.
+    Two passes: lines of PROGRESS.md that name the same things, then a
+    focused LLM call (with only these lines, NOT the full 50K) that tells
+    which of the new insights say the same. In doubt all are kept.
     """
-    import subprocess
-    from config import CLAUDE_BIN
-
-    # Parse heading and numbered insights from the generated section
-    lines = new_section.split("\n")
-    heading = ""
-    insights: list[str] = []
-    for line in lines:
-        stripped = line.strip()
-        if stripped.startswith("## "):
-            heading = stripped
-        elif re.match(r'\d+\.', stripped):
-            insights.append(stripped)
-
-    if not insights or not existing_progress:
-        return new_section
-
-    # For each new insight, grep existing PROGRESS.md for term matches
     existing_lines = existing_progress.split("\n")
     overlap_map: dict[int, list[str]] = {}  # insight_idx -> matching existing lines
 
@@ -504,65 +486,40 @@ def _grep_dedup_insights(new_section: str, existing_progress: str,
             overlap_map[idx] = [existing_lines[i].strip() for i in sorted(matched)][:5]
 
     if not overlap_map:
-        return new_section  # No term overlap found, keep everything
+        return insights  # No term overlap found, keep everything
 
-    # Build a focused dedup prompt (much smaller than the full 50K approach)
-    parts: list[str] = []
-    for idx in sorted(overlap_map):
-        parts.append(f"NEW #{idx+1}: {insights[idx]}")
-        parts.append("EXISTING:")
-        for m in overlap_map[idx]:
-            parts.append(f"  - {m}")
-        parts.append("")
+    from claude_call import run_claude
+    try:
+        result = run_claude(_duplicates_prompt(insights, overlap_map), job="insight_duplicates", key="",
+                            model=SUMMARY_MODEL, effort="low", timeout=120)
+    except (OSError, subprocess.SubprocessError) as e:
+        logger.warning("Dedup LLM call failed (%s), keeping all insights", e)
+        return insights
+    answer = result.stdout.strip(" .\n") if result.returncode == 0 else ""
+    if answer == "NONE":
+        return insights
+    if not re.fullmatch(r"\d+(\s*,\s*\d+)*", answer):
+        logger.warning("Dedup LLM call without a usable answer, keeping all insights: %s",
+                       result.stderr[:200] or repr(answer[:200]))
+        return insights
+    duplicates = {int(number) - 1 for number in re.findall(r"\d+", answer)} & overlap_map.keys()
+    return [insight for idx, insight in enumerate(insights) if idx not in duplicates]
 
-    dedup_prompt = (
-        "Compare each NEW insight against its EXISTING matches from PROGRESS.md.\n"
-        "If a NEW insight is essentially the same information as an existing entry, it's a DUPLICATE.\n"
-        "If it adds genuinely new details, corrections, or covers a different aspect, KEEP it.\n\n"
-        + "\n".join(parts) + "\n"
-        "Output ONLY a comma-separated list of NEW insight numbers to KEEP (e.g. \"1,3,5\").\n"
-        "Output \"ALL\" to keep everything, \"NONE\" to discard everything."
+
+def _duplicates_prompt(insights: list[str], overlap_map: dict[int, list[str]]) -> str:
+    """Asks which insights (counted from 1) are already among the lines listed with them."""
+    from claude_call import material
+    entries = []
+    for idx, lines in sorted(overlap_map.items()):
+        entries += [f"NEW {idx + 1}: {insights[idx]}", *(f"  EXISTING: {line}" for line in lines), ""]
+    return (
+        f"{material('entries', chr(10).join(entries))}\n\n"
+        "These are new entries for a list of lessons, each with existing entries that name the same things. "
+        "Which of the new ones are duplicates, because an existing entry already says all that they say? "
+        "An entry that adds a detail, corrects something or is about another aspect is not a duplicate.\n\n"
+        "Answer only with the numbers of the duplicates, separated by commas (for example: 2, 5), "
+        "or with NONE if there are none."
     )
-
-    from route_helpers import subprocess_clean_env
-    # Run from /tmp to avoid loading project hooks (PreToolUse permission
-    # hook returns {} for non-agent subprocesses, causing empty output).
-    result = subprocess.run(
-        [CLAUDE_BIN, "-p", "-", "--output-format", "text",
-         "--no-session-persistence", "--model", SUMMARY_MODEL],
-        input=dedup_prompt,
-        capture_output=True, text=True, timeout=120,
-        cwd="/tmp", env=subprocess_clean_env(),
-    )
-    if result.returncode != 0:
-        logger.warning("Dedup LLM call failed (rc=%d), keeping all insights", result.returncode)
-        return new_section
-
-    answer = result.stdout.strip().upper()
-    if "ALL" in answer:
-        return new_section
-    if "NONE" in answer:
-        return f"{heading}\n1. No new insights."
-
-    # Parse the kept indices from LLM response
-    keep_from_llm = set()
-    for tok in re.findall(r'\d+', answer):
-        keep_from_llm.add(int(tok) - 1)  # 1-indexed -> 0-indexed
-
-    # Keep: insights with no overlap (weren't checked) + LLM-approved ones
-    no_overlap = set(range(len(insights))) - set(overlap_map.keys())
-    all_keep = sorted(no_overlap | keep_from_llm)
-
-    if not all_keep:
-        return f"{heading}\n1. No new insights."
-
-    kept = [insights[i] for i in all_keep if i < len(insights)]
-    result_lines = [heading]
-    for i, line in enumerate(kept, 1):
-        renumbered = re.sub(r'^\d+\.', f'{i}.', line)
-        result_lines.append(renumbered)
-
-    return "\n".join(result_lines)
 
 
 _NON_ENGLISH_RE = re.compile(r"[^\x00-\x7F]+")
@@ -1913,14 +1870,11 @@ class AgentDispatcher:
     def _auto_apply_progress_summary(project_name: str, project_path: str,
                                      session_context: str, target_date=None):
         """Generate a daily summary section and append it to PROGRESS.md."""
-        import subprocess
-        from config import CLAUDE_BIN
-        from routers.projects import _progress_job_set, _progress_job_clear
+        from routers.projects import _progress_job_set, _progress_job_clear, daily_insights
 
         # Use the date that was actually summarized (default: yesterday UTC)
         summary_date = (target_date or (datetime.now(timezone.utc) - timedelta(days=1)).date()).isoformat()
 
-        # Read existing PROGRESS.md for grep-based dedup (applied after LLM generation)
         progress_path = os.path.join(project_path, "PROGRESS.md")
         existing_progress = ""
         try:
@@ -1929,88 +1883,18 @@ class AgentDispatcher:
                     existing_progress = f.read()
         except OSError as e:
             logger.debug("_auto_apply_progress_summary: failed to read PROGRESS.md: %s", e)
-        if len(existing_progress) > 50_000:
-            existing_progress = existing_progress[-50_000:]
 
-        prompt = f"""You are a project analyst. Read ALL the following conversations from {summary_date} thoroughly. Extract every meaningful insight, decision, bug fix, design choice, and lesson learned.
-
-ALWAYS respond in English regardless of the source language.
-
-STRICT RULES:
-1. Output ONLY the summary section — no preamble, no explanation, no markdown fences.
-2. Use EXACTLY this format:
-
-## {summary_date} — Daily Insights
-1. [insight or decision — one sentence, specific and actionable]
-2. ...
-
-3. Synthesize across all conversations — do NOT organize by session.
-4. Focus on: new discoveries, architectural decisions, bug root causes & fixes, design choices, gotchas, and lessons that future agents should know.
-5. Omit routine/trivial activity (echo tests, simple file creates). Only include things worth remembering.
-6. Each insight must be self-contained — readable without context of the original conversation.
-7. Max 25 numbered items. Be concise but specific — include file names, function names, and concrete details.
-8. Do NOT output anything before the ## heading or after the last numbered item. If there are no new insights, output only the heading with a single item "No new insights."
-9. Write insights in English even if the source conversation is in another language.
-
-Here are the day's conversations (with timestamps):
-
-{session_context}"""
-
-        from route_helpers import subprocess_clean_env
-        # Run from /tmp to avoid loading project hooks (PreToolUse permission
-        # hook returns {} for non-agent subprocesses, causing empty output).
-        result = subprocess.run(
-            [CLAUDE_BIN, "-p", "-", "--output-format", "text",
-             "--no-session-persistence", "--model", SUMMARY_MODEL],
-            input=prompt,
-            capture_output=True, text=True, timeout=600,
-            cwd="/tmp", env=subprocess_clean_env(),
-        )
-
-        if result.returncode != 0:
-            logger.warning("Auto progress summary failed for %s: %s", project_name, result.stderr[:500])
+        try:
+            new_section = daily_insights(project_name, summary_date, session_context, existing_progress)
+        except (OSError, RuntimeError, subprocess.SubprocessError) as e:
+            logger.warning("Auto progress summary failed for %s: %s", project_name, e)
             _progress_job_set(project_name, status="error", error="Auto-summary failed")
             return
-        new_section = result.stdout.strip()
-
         if not new_section:
             _progress_job_clear(project_name)
             return
 
-        # Guard: reject conversational / non-markdown output from LLM
-        first_line = new_section.lstrip().split("\n", 1)[0].lower()
-        _REFUSAL_MARKERS = ("since ", "it seems", "i ", "the file", "could you",
-                            "unfortunately", "i'm ", "i cannot", "here is", "sure,", "certainly")
-        if not first_line.startswith("#") and any(first_line.startswith(m) for m in _REFUSAL_MARKERS):
-            logger.warning("Auto-summary for %s rejected: LLM returned conversational text: %.100s",
-                           project_name, first_line)
-            _progress_job_clear(project_name)
-            return
-
-        # Strip markdown fences if LLM wrapped output
-        if new_section.startswith("```"):
-            lines = new_section.split("\n")
-            # Remove first ``` line and last ``` line
-            if lines[-1].strip() == "```":
-                lines = lines[1:-1]
-            else:
-                lines = lines[1:]
-            new_section = "\n".join(lines).strip()
-
-        # Strip LLM preamble before the ## heading (e.g. "Now I have full context...")
-        heading_idx = new_section.find(f"## {summary_date}")
-        if heading_idx > 0:
-            new_section = new_section[heading_idx:].strip()
-
-        # Grep-based dedup: compare new insights against existing PROGRESS.md
-        # by extracting key terms, grepping for matches, then using a focused
-        # LLM call with only the matched lines (not the full 50K context).
-        if existing_progress:
-            new_section = _grep_dedup_insights(new_section, existing_progress, project_path)
-            logger.info("Grep-dedup completed for %s", project_name)
-
         # Append to PROGRESS.md (never overwrite)
-        progress_path = os.path.join(project_path, "PROGRESS.md")
         try:
             existing = ""
             if os.path.isfile(progress_path):

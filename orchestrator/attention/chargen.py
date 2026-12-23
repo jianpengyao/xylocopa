@@ -256,19 +256,12 @@ def validate_character(obj) -> dict:
 
 
 def _claude_p(prompt: str) -> tuple[int, str, str]:
-    from config import ATTENTION_CHARGEN_MODEL, CLAUDE_BIN
-    from route_helpers import subprocess_clean_env
+    from claude_call import run_claude
+    from config import ATTENTION_CHARGEN_MODEL
 
-    proc = subprocess.run(
-        [CLAUDE_BIN, "-p", "-", "--output-format", "text",
-         "--no-session-persistence", "--model", ATTENTION_CHARGEN_MODEL],
-        input=prompt,
-        capture_output=True, text=True,
-        timeout=CHARGEN_TIMEOUT_SECONDS,
-        cwd="/tmp",
-        env=subprocess_clean_env(),
-    )
-    return proc.returncode, proc.stdout, proc.stderr
+    result = run_claude(prompt, job="attention_character", key="", model=ATTENTION_CHARGEN_MODEL,
+                        effort="medium", timeout=CHARGEN_TIMEOUT_SECONDS)
+    return result.returncode, result.stdout, result.stderr
 
 
 async def generate_character(text: str) -> dict:

@@ -227,19 +227,12 @@ def build_jobs_context(db, *, limit: int = 20) -> str:
 
 
 def _claude_p(prompt: str) -> tuple[int, str, str]:
-    from config import ATTENTION_MODEL, CLAUDE_BIN
-    from route_helpers import subprocess_clean_env
+    from claude_call import run_claude
+    from config import ATTENTION_MODEL
 
-    proc = subprocess.run(
-        [CLAUDE_BIN, "-p", "-", "--output-format", "text",
-         "--no-session-persistence", "--model", ATTENTION_MODEL],
-        input=prompt,
-        capture_output=True, text=True,
-        timeout=COMPILE_TIMEOUT_SECONDS,
-        cwd="/tmp",
-        env=subprocess_clean_env(),
-    )
-    return proc.returncode, proc.stdout, proc.stderr
+    result = run_claude(prompt, job="attention_chat", key="", model=ATTENTION_MODEL,
+                        effort="low", timeout=COMPILE_TIMEOUT_SECONDS)
+    return result.returncode, result.stdout, result.stderr
 
 
 def _extract_json(raw: str) -> dict:

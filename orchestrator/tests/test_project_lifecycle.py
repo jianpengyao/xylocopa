@@ -6,6 +6,7 @@ import os
 import socket
 import subprocess
 import time
+from datetime import datetime, timezone
 from unittest import mock
 
 import pytest
@@ -387,14 +388,15 @@ async def test_progress_summary_ends(client, home, register, db_session, monkeyp
     db_session.flush()
     db_session.add(Message(agent_id="a1", role=MessageRole.USER, content="hi"))
     db_session.commit()
-    section = "## 2026-01-03 — Daily Insights\n1. The cache key also has the size (`cache.py`)"
-    answers = [section, "1"]  # the summary, then which of its items are new
+    entry = "1. The cache key also has the size (`cache.py`)"
+    answers = [entry, "NONE"]  # the summary, then which of its items are duplicates
     monkeypatch.setattr(subprocess, "run", lambda args, **kw: subprocess.CompletedProcess(args, 0, answers.pop(0), ""))
     try:
         r = await client.post("/api/projects/app/summarize-progress")
         assert r.json() == {"status": "started"}
         await until(lambda: rp._progress_job_get("app")["status"] != "running")
         r = await client.get("/api/projects/app/summarize-progress/status")
+        section = f"## {datetime.now(timezone.utc).date()} — Daily Insights\n{entry}"
         assert r.json() == {"status": "complete", "data": {"proposed": section, "is_append": True}}
         assert answers == []
     finally:
