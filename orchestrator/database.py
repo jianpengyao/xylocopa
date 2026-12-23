@@ -82,35 +82,14 @@ def init_db():
             conn.execute(text("ALTER TABLE agents ADD COLUMN effort VARCHAR(10)"))
             conn.commit()
 
-        # Migrate priority → mode column on agents table
-        columns = _table_columns(conn, "agents")
-        if "mode" not in columns:
-            # Add mode column with default AUTO
-            conn.execute(text(
-                "ALTER TABLE agents ADD COLUMN mode VARCHAR(9) NOT NULL DEFAULT 'AUTO'"
-            ))
-            # Migrate existing priority values: P0/P1 → PLAN, P2 → AUTO
-            if "priority" in columns:
+        # mode replaced the first priority column of agents and tasks. (P0 and P1
+        # once became PLAN, a mode that is gone.)
+        for table in ("agents", "tasks"):
+            if "mode" not in _table_columns(conn, table):
                 conn.execute(text(
-                    "UPDATE agents SET mode = CASE "
-                    "WHEN priority IN ('P0', 'P1') THEN 'PLAN' "
-                    "ELSE 'AUTO' END"
+                    f"ALTER TABLE {table} ADD COLUMN mode VARCHAR(9) NOT NULL DEFAULT 'AUTO'"
                 ))
-            conn.commit()
-
-        # Same migration for tasks table
-        columns = _table_columns(conn, "tasks")
-        if "mode" not in columns:
-            conn.execute(text(
-                "ALTER TABLE tasks ADD COLUMN mode VARCHAR(9) NOT NULL DEFAULT 'AUTO'"
-            ))
-            if "priority" in columns:
-                conn.execute(text(
-                    "UPDATE tasks SET mode = CASE "
-                    "WHEN priority IN ('P0', 'P1') THEN 'PLAN' "
-                    "ELSE 'AUTO' END"
-                ))
-            conn.commit()
+                conn.commit()
 
         # Add archived column to projects if missing
         columns = _table_columns(conn, "projects")
@@ -289,35 +268,6 @@ def init_db():
                 "ALTER TABLE agents ADD COLUMN sync_last_content_hash VARCHAR(64) NOT NULL DEFAULT ''"
             ))
             conn.commit()
-
-        # One-shot data migration: rename legacy MessageStatus.QUEUED to SENT.
-        # The QUEUED enum was renamed to SENT to match its actual semantic of
-        # "sent via tmux send-keys, awaiting JSONL delivery confirmation".
-        # Idempotent: a clean DB makes this a no-op.
-        conn.execute(text(
-            "UPDATE messages SET status='SENT' WHERE status='QUEUED'"
-        ))
-
-        # One-shot cleanup: legacy PENDING / TIMEOUT MessageStatus values were
-        # removed from the enum (PENDING was never written under the Phase 2
-        # pre_sent architecture; TIMEOUT was dead code with no writers).
-        # Existing rows must be reconciled before SQLAlchemy enum loading.
-        # PENDING rows: if delivered_at set → COMPLETED (was actually delivered);
-        # otherwise delete (legacy stale, user can re-send).
-        conn.execute(text(
-            "UPDATE messages SET status='COMPLETED', "
-            "completed_at=COALESCE(completed_at, delivered_at) "
-            "WHERE status='PENDING' AND delivered_at IS NOT NULL"
-        ))
-        conn.execute(text(
-            "DELETE FROM messages WHERE status='PENDING'"
-        ))
-        # TIMEOUT rows: collapse to FAILED (semantic equivalent — task didn't
-        # complete successfully).
-        conn.execute(text(
-            "UPDATE messages SET status='FAILED' WHERE status='TIMEOUT'"
-        ))
-        conn.commit()
 
         # Drop plan-related columns from tasks (plan mode fully removed)
         task_cols_pre = _table_columns(conn, "tasks")
@@ -579,6 +529,35 @@ def init_db():
             ))
             conn.commit()
 
+        # One-shot data migration: rename legacy MessageStatus.QUEUED to SENT.
+        # The QUEUED enum was renamed to SENT to match its actual semantic of
+        # "sent via tmux send-keys, awaiting JSONL delivery confirmation".
+        # Idempotent: a clean DB makes this a no-op.
+        conn.execute(text(
+            "UPDATE messages SET status='SENT' WHERE status='QUEUED'"
+        ))
+
+        # One-shot cleanup: legacy PENDING / TIMEOUT MessageStatus values were
+        # removed from the enum (PENDING was never written under the Phase 2
+        # pre_sent architecture; TIMEOUT was dead code with no writers).
+        # Existing rows must be reconciled before SQLAlchemy enum loading.
+        # PENDING rows: if delivered_at set → COMPLETED (was actually delivered);
+        # otherwise delete (legacy stale, user can re-send).
+        conn.execute(text(
+            "UPDATE messages SET status='COMPLETED', "
+            "completed_at=COALESCE(completed_at, delivered_at) "
+            "WHERE status='PENDING' AND delivered_at IS NOT NULL"
+        ))
+        conn.execute(text(
+            "DELETE FROM messages WHERE status='PENDING'"
+        ))
+        # TIMEOUT rows: collapse to FAILED (semantic equivalent — task didn't
+        # complete successfully).
+        conn.execute(text(
+            "UPDATE messages SET status='FAILED' WHERE status='TIMEOUT'"
+        ))
+        conn.commit()
+
         # NOTE: deleted blind delivered_at backfill (was here, removed
         # 2026-04-30). It used to UPDATE messages SET delivered_at =
         # created_at WHERE delivered_at IS NULL AND status != 'PENDING'
@@ -637,6 +616,13 @@ def init_db():
             conn.commit()
         if "context_breakdown" not in agent_cols_ctx:
             conn.execute(text("ALTER TABLE agents ADD COLUMN context_breakdown TEXT"))
+            conn.commit()
+
+        # --- Add sort_order column to agents if missing ---
+        if "sort_order" not in agent_cols_ctx:
+            conn.execute(text(
+                "ALTER TABLE agents ADD COLUMN sort_order INTEGER NOT NULL DEFAULT 0"
+            ))
             conn.commit()
 
         # --- progress_insights FTS5 ---
