@@ -382,8 +382,12 @@ def still_there(changes: list, since: float) -> list:
 
 
 def _leftovers(changes: list, since: float) -> list:
-    return [change for change in changes
-            if change.kind == "delete" and not change.host and _any_older(_left_by(change), since)]
+    """Those of its deletes that left something that was made before that time, or the
+    file system can't tell. `rm -rf x && mkdir x` left nothing, though there is an x."""
+    left = {change: _left_by(change) for change in changes if change.kind == "delete" and not change.host}
+    born = _born([path for paths in left.values() for path in paths])
+    # their clock may be some milliseconds behind
+    return [change for change, paths in left.items() if any(born.get(path, 0) < since - 0.01 for path in paths)]
 
 
 def _left_by(change) -> list:
@@ -400,18 +404,18 @@ def _left_by(change) -> list:
     return paths
 
 
-def _any_older(paths: list, since: float) -> bool:
-    """Whether one of these was made before that time, or the file system can't
-    tell. `rm -rf x && mkdir x` left nothing, though there is an x."""
-    if not paths:
-        return False
-    try:
-        done = subprocess.run(["stat", "-c", "%.9W", "--", *paths], stdin=subprocess.DEVNULL, capture_output=True,
-                              text=True, timeout=5, env={**os.environ, "LC_ALL": "C"})
-        born = [float(line) for line in done.stdout.splitlines()]
-    except (OSError, ValueError, subprocess.TimeoutExpired):
-        return True
-    return not born or min(born) < since - 0.01  # their clock may be some milliseconds behind
+def _born(paths: list) -> dict:
+    """When each of these was made, as far as `stat` can tell."""
+    born = {}
+    for start in range(0, len(paths), _MAX_TARGETS):
+        with contextlib.suppress(OSError, ValueError, subprocess.TimeoutExpired):
+            done = subprocess.run(["stat", "--printf", r"%.9W %n\0", "--", *paths[start:start + _MAX_TARGETS]],
+                                  stdin=subprocess.DEVNULL, capture_output=True, text=True, errors="surrogateescape",
+                                  timeout=5, env={**os.environ, "LC_ALL": "C"})
+            for entry in done.stdout.split("\0")[:-1]:
+                when, _, path = entry.partition(" ")
+                born[path] = float(when)
+    return born
 
 
 def _short(path: str) -> str:
