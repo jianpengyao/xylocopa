@@ -641,7 +641,8 @@ async def hook_agent_user_prompt(request: Request):
 
 @router.post("/api/hooks/agent-stop")
 async def hook_agent_stop(request: Request):
-    """Receive Stop hook from Claude Code agents.
+    """Receive Stop hook from Claude Code agents, or StopFailure when an error
+    of the API ended the turn.
 
     Caches the last_assistant_message for the dispatcher and clears
     generating state so the frontend receives agent_stream_end.
@@ -701,7 +702,8 @@ async def hook_agent_stop(request: Request):
             async def _post_stop_sync(_aid):
                 await _await_jsonl_flush(
                     ad, _aid,
-                    wait_for=b'"subtype":"stop_hook_summary"',
+                    wait_for=b'"isApiErrorMessage":true' if body.get("hook_event_name") == "StopFailure"
+                    else b'"subtype":"stop_hook_summary"',
                 )
                 ad.wake_sync(_aid)
             asyncio.ensure_future(_post_stop_sync(agent_id))

@@ -2,6 +2,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { act, screen, within } from "@testing-library/react";
 import { browser, button, buttons, fakeServer, longPress, openApp, Refused, settle, tap, type, where, writes } from "../lib/fakeServer.testutil";
 import { POLL_INTERVAL } from "../lib/constants";
+import { agentBriefCache } from "../lib/detailCache";
 import AgentsPage from "./AgentsPage";
 
 const agent = (id, extra) => ({
@@ -109,6 +110,24 @@ describe("news from the server", () => {
     await settle();
     expect(row("a9")).toHaveTextContent("other");
     expect(names()).toHaveLength(4);
+  });
+
+  it.each([["the poll", true], ["the first request", false]])("shows the newer state when the answer to %s comes late", async (_, opened) => {
+    if (opened) await open();
+    let answer;
+    const old = structuredClone(agents);
+    server.routes["GET /api/agents"] = () => new Promise((resolve) => { answer = () => resolve(old); });
+    if (opened) await settle(POLL_INTERVAL);
+    else await open();
+    const late = answer;
+    agents[0] = { ...agents[0], status: "EXECUTING" };
+    server.routes["GET /api/agents"] = () => new Promise(() => {}); // and no later answer puts it right
+    await server.push("agent_update", { agent_id: "a1", status: "EXECUTING" });
+    await act(async () => late());
+    await settle();
+    expect(agentBriefCache.get("a1").status).toBe("EXECUTING");
+    await tap(button("Active2"));
+    expect(row("a1").querySelector(".animate-glow")).not.toBeNull();
   });
 
   it("shows a star that another device sets", async () => {

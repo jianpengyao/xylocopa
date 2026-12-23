@@ -55,6 +55,21 @@ def turn_end(uid):
     return entry("system", uid, subtype="stop_hook_summary")
 
 
+def refused(uid, error, text):
+    """What Claude Code writes when the API gives an error."""
+    return {**entry("assistant", uid, message={"id": f"m-{uid}", "model": "<synthetic>", "content": [
+        {"type": "text", "text": text}]}), "isApiErrorMessage": True, "error": error}
+
+
+def duration(uid):
+    return entry("system", uid, subtype="turn_duration")
+
+
+def notice(uid):
+    """A background task has ended, and Claude Code tells Claude."""
+    return user(uid, "<task-notification>\n<task-id>b1</task-id>\n<status>completed</status>\n</task-notification>")
+
+
 class Claude:
     """One Claude Code process in the pane of an agent."""
 

@@ -15,6 +15,7 @@ import { useUnread } from "../contexts/UnreadContext";
 import { useToast } from "../contexts/ToastContext";
 import { forwardState } from "../lib/nav";
 import { cacheAgentBriefs, agentBriefCache } from "../lib/detailCache";
+import { createFreshFetch } from "../lib/freshFetch";
 import { useAgents, useAgentsActions } from "../contexts/AgentsContext";
 
 // xterm.js is a large chunk; load it only when the terminal opens.
@@ -117,6 +118,7 @@ export default function AgentsPage({ theme, onToggleTheme, isActive = true }) {
     return () => { if (searchTimerRef.current) clearTimeout(searchTimerRef.current); };
   }, [search]);
 
+  const [freshFetch] = useState(createFreshFetch);
   const [refreshing, setRefreshing] = useState(false);
   const { syncFromAgents } = useUnread();
 
@@ -126,7 +128,7 @@ export default function AgentsPage({ theme, onToggleTheme, isActive = true }) {
   const load = useCallback(async () => {
     const t0 = performance.now();
     try {
-      const data = await fetchAgents();
+      const data = await freshFetch.fetch(fetchAgents);
       const t1 = performance.now();
       const list = Array.isArray(data) ? data : [];
       agentsActions.seed(list);
@@ -142,7 +144,7 @@ export default function AgentsPage({ theme, onToggleTheme, isActive = true }) {
     } finally {
       setLoading(false);
     }
-  }, [agentsActions, syncFromAgents]);
+  }, [agentsActions, syncFromAgents, freshFetch]);
 
   // Background 5s poll. Merges, so that an agent whose agent_created
   // arrives while the list is on its way stays. An agent that was there
@@ -152,7 +154,7 @@ export default function AgentsPage({ theme, onToggleTheme, isActive = true }) {
   const pollTick = useCallback(async () => {
     const before = agentsRef.current;
     try {
-      const data = await fetchAgents();
+      const data = await freshFetch.fetch(fetchAgents);
       const list = Array.isArray(data) ? data : [];
       agentsActions.setMany(list, "merge");
       const alive = new Set(list.map((a) => a.id));
@@ -163,7 +165,7 @@ export default function AgentsPage({ theme, onToggleTheme, isActive = true }) {
       // Silent — periodic poll, the next tick will retry.
       console.warn("[agents] poll failed:", err.message);
     }
-  }, [agentsActions, syncFromAgents]);
+  }, [agentsActions, syncFromAgents, freshFetch]);
 
   // --- Unlinked sessions ---
   const [unlinked, setUnlinked] = useState([]);
@@ -339,12 +341,6 @@ export default function AgentsPage({ theme, onToggleTheme, isActive = true }) {
     // (AgentsContext.jsx:123-128). Other subscribers (AgentChatPage on a
     // direct subagent URL, parent-view cards) still receive the event.
     if (d.is_subagent) return;
-    // agent_created is sent only for agents of tasks. Any other new agent
-    // shows up here first, and an update has too few fields for a row.
-    if (!agentsRef.current.some((a) => a.id === agent_id)) {
-      pollTick();
-      return;
-    }
     const partial = {};
     if (d.status !== undefined) partial.status = d.status;
     if (d.unread_count !== undefined) partial.unread_count = d.unread_count;
@@ -355,6 +351,13 @@ export default function AgentsPage({ theme, onToggleTheme, isActive = true }) {
     if (d.deferred_to !== undefined) partial.deferred_to = d.deferred_to;
     if (d.muted !== undefined) partial.muted = d.muted;
     if (d.name !== undefined) partial.name = d.name;
+    freshFetch.told(agent_id, partial);
+    // agent_created is sent only for agents of tasks. Any other new agent
+    // shows up here first, and an update has too few fields for a row.
+    if (!agentsRef.current.some((a) => a.id === agent_id)) {
+      pollTick();
+      return;
+    }
     if (Object.keys(partial).length > 0) {
       agentsActions.patchOne(agent_id, partial);
       // Mirror the patch into agentBriefCache so AgentChatPage's
@@ -363,7 +366,7 @@ export default function AgentsPage({ theme, onToggleTheme, isActive = true }) {
       const existing = agentBriefCache.get(agent_id);
       if (existing) agentBriefCache.set(agent_id, { ...existing, ...partial });
     }
-  }, [agentsActions, pollTick]));
+  }, [agentsActions, pollTick, freshFetch]));
 
   // New agent appearance via WebSocket (agent_created events).
   // Backend emits this right after a new Agent row is committed, with the

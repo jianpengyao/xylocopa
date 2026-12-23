@@ -417,6 +417,37 @@ describe("the edit of a queued message", () => {
   });
 });
 
+describe("the state of the agent", () => {
+  const update = (data) => act(async () => { for (const handler of [...socket.handlers]) handler({ type: "agent_update", data: { agent_id: A, ...data } }); });
+  const works = () => document.querySelector("[data-msg-id=typing]") !== null && document.querySelector(".bg-accent.rounded-full") !== null;
+
+  it("doesn't go back when an older answer comes after the news", async () => {
+    await open(A);
+    const late = reply();
+    api.fetchAgent.mockImplementationOnce(() => late.promise);
+    await send("go on"); // refreshes the chat while the agent still rests
+    api.fetchAgent.mockImplementation(() => new Promise(() => {})); // no later answer puts it right
+    await update({ status: "EXECUTING", has_pending_suggestions: true });
+    expect(works()).toBe(true);
+    late.resolve(agent(A, { name: "New name" }));
+    await settle(1200); // the dots stay for a second anyway
+    expect(screen.getByRole("heading")).toHaveTextContent("New name");
+    expect(works()).toBe(true);
+  });
+
+  it("doesn't go back to the cached one while the chat opens", async () => {
+    agentBriefCache.set(A, agent(A));
+    const messages = reply();
+    api.fetchDisplaySent.mockImplementationOnce(() => messages.promise);
+    api.fetchAgent.mockImplementation(() => new Promise(() => {}));
+    await open(A);
+    await update({ status: "EXECUTING" });
+    messages.resolve({ messages: [said("a1", "hello from A")], next_offset: 1000 });
+    await settle(1200);
+    expect(works()).toBe(true);
+  });
+});
+
 describe("the stop dialog", () => {
   it("stays open with its note if the agent could not be stopped", async () => {
     server.agents[A] = agent(A, { task_id: "t1" });

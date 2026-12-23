@@ -429,8 +429,12 @@ def _give_memory_back():
 def parse_session_turns(
     jsonl_path: str,
     max_bytes: int = 0,
+    signals: bool = False,
 ) -> list[tuple[str, str, dict | None, str | None, str | None]]:
     """Parse a Claude Code session JSONL into conversation turns.
+
+    With *signals*, they include the empty "turn_signal" turns that only the
+    sync needs, as those of Transcript do.
 
     If *max_bytes* > 0 and the file exceeds that size, only the last
     *max_bytes* are read (aligned to the next complete line boundary).
@@ -459,7 +463,7 @@ def parse_session_turns(
     if lines and not lines[-1].endswith("\n"):
         lines.pop()
 
-    turns = parse_session_turns_from_lines(lines)
+    turns = parse_session_turns_from_lines(lines, signals)
     if sum(map(len, lines)) > _TRIM_ABOVE:
         del lines
         _give_memory_back()
@@ -472,7 +476,7 @@ import os
 
 class Transcript:
     """The turns of a transcript that grows: what parse_session_turns gives for
-    the whole file, but each look at it reads only what is new."""
+    the whole file, with its signals, but each look at it reads only what is new."""
 
     def __init__(self):
         self._file = GrowingFile()
@@ -500,6 +504,7 @@ class Transcript:
 
 def parse_session_turns_from_lines(
     lines: list[str],
+    signals: bool = False,
 ) -> list[tuple[str, str, dict | None, str | None, str | None, str | None]]:
     """Parse pre-read JSONL lines into fine-grained conversation turns.
 
@@ -508,13 +513,16 @@ def parse_session_turns_from_lines(
     - content: text content of the turn
     - metadata: dict with tool/interactive info, or None
     - jsonl_uuid: the JSONL entry's uuid for dedup
-    - kind: "text", "tool_use", or None (interactive/user/system)
+    - kind: "text", "tool_use", None (interactive/user/system), or what it
+      says about the turn: "stop_hook", "interrupt", "rate_limit", "api_error",
+      "slash_signal", "turn_signal"
     - timestamp: ISO 8601 timestamp from the JSONL entry, or None
 
     Each text segment and tool call becomes its own turn, so the
     conversation timeline has fine granularity matching the live view.
     """
-    return _without_repeats(_read_turns(lines, {})[0])
+    turns = _without_repeats(_read_turns(lines, {})[0])
+    return turns if signals else [turn for turn in turns if turn[4] != "turn_signal"]
 
 
 def _read_turns(lines, interactive_by_id: dict[str, dict]) -> tuple[list[tuple], int, int]:
@@ -535,6 +543,8 @@ def _read_turns(lines, interactive_by_id: dict[str, dict]) -> tuple[list[tuple],
     text_ts: str | None = None
     # When the first of pending_interactive was asked
     interactive_ts: str | None = None
+    # An error of the API that may turn out to be the end of the turn
+    api_error: tuple | None = None
 
     def flush_text():
         """Emit accumulated text as a kind='text' turn."""
@@ -562,9 +572,16 @@ def _read_turns(lines, interactive_by_id: dict[str, dict]) -> tuple[list[tuple],
             turns.append(("assistant", "", meta, _interactive_uuid, None, interactive_ts))
             pending_interactive.clear()
 
+    def end_with_error():
+        nonlocal api_error
+        if api_error:
+            flush_all()
+            turns.append(api_error)
+            api_error = None
+
     def read_entry(line: str):
         """Add what one line of the transcript says to the turns."""
-        nonlocal text_uuid, text_ts, interactive_ts
+        nonlocal text_uuid, text_ts, interactive_ts, api_error
         line = line.strip()
         if not line:
             return
@@ -580,6 +597,9 @@ def _read_turns(lines, interactive_by_id: dict[str, dict]) -> tuple[list[tuple],
         entry_type = entry.get("type")
         entry_uuid = entry.get("uuid")  # present on user/assistant entries
         entry_ts = entry.get("timestamp")  # ISO 8601, e.g. "2026-03-24T17:02:44.544Z"
+
+        if entry_type in ("user", "assistant"):
+            api_error = None  # Claude Code has gone on after it
 
         if entry_type == "user":
             msg = entry.get("message", {})
@@ -705,14 +725,15 @@ def _read_turns(lines, interactive_by_id: dict[str, dict]) -> tuple[list[tuple],
                     return
                 # System-injected messages — not real user input, drop silently
                 # (by design; these are CC's local-command output / system
-                # reminders / task notifications, none of which belong in the
-                # conversation transcript).
-                if (
-                    stripped.startswith("<local-command-caveat>")
-                    or stripped.startswith("<local-command-stdout>")
-                    or stripped.startswith("<system-reminder>")
-                    or stripped.startswith("<task-notification>")
-                ):
+                # reminders, none of which belong in the conversation
+                # transcript).
+                if stripped.startswith(("<local-command-caveat>", "<local-command-stdout>", "<system-reminder>")):
+                    return
+                # What a background task has to say isn't shown either, but
+                # Claude answers it: a turn has begun. (No flush: text on both
+                # sides of it is one message.)
+                if stripped.startswith("<task-notification>"):
+                    turns.append(("user", "", None, entry_uuid, "turn_signal", entry_ts))
                     return
                 # Interrupt marker → system message with kind="interrupt"
                 if is_interrupt_message(stripped):
@@ -730,22 +751,26 @@ def _read_turns(lines, interactive_by_id: dict[str, dict]) -> tuple[list[tuple],
             # Skip subagent messages
             if entry.get("parent_tool_use_id"):
                 return
+            # The API refused: this is the end of the turn, and no Stop hook
+            # comes. After "invalid_request" Claude Code mostly tries again
+            # (with a shorter text): there the end is a turn_duration.
+            if entry.get("isApiErrorMessage"):
+                texts = [
+                    b.get("text", "") for b in msg.get("content", [])
+                    if isinstance(b, dict) and b.get("type") == "text"
+                ]
+                kind = "rate_limit" if entry.get("error") == "rate_limit" else "api_error"
+                shown = " ".join(t.strip() for t in texts if t.strip()) or kind.replace("_", " ").capitalize()
+                api_error = ("system", shown, None, entry_uuid, kind, entry_ts)
+                if entry.get("error") != "invalid_request":
+                    end_with_error()
+                return
             # Skip CC's internal bootstrap synthetic ack
             # ("No response requested." paired with isMeta user
             # "Continue from where you left off."). model="<synthetic>"
             # is CC's sentinel — the meta user is already dropped by
             # is_hidden_meta_entry above, this drops the matching ack.
             if msg.get("model") == "<synthetic>":
-                return
-            # Rate limit error → system message with kind="rate_limit"
-            if entry.get("isApiErrorMessage") and entry.get("error") == "rate_limit":
-                flush_all()
-                _rl_texts = [
-                    b.get("text", "") for b in msg.get("content", [])
-                    if isinstance(b, dict) and b.get("type") == "text"
-                ]
-                _rl_display = " ".join(t.strip() for t in _rl_texts if t.strip()) or "Rate limit reached"
-                turns.append(("system", _rl_display, None, entry_uuid, "rate_limit", entry_ts))
                 return
             for block in msg.get("content", []):
                 if not isinstance(block, dict):
@@ -840,6 +865,7 @@ def _read_turns(lines, interactive_by_id: dict[str, dict]) -> tuple[list[tuple],
         elif entry_type == "system":
             subtype = entry.get("subtype", "")
             if subtype == "turn_duration":
+                end_with_error()
                 return
             flush_all()
             content = entry.get("content", "")
@@ -873,7 +899,7 @@ def _read_turns(lines, interactive_by_id: dict[str, dict]) -> tuple[list[tuple],
         except (AttributeError, KeyError, TypeError, ValueError) as e:
             # An unknown shape must not cost the user the rest of the chat.
             logger.warning("jsonl_parser: skipped an entry of unknown shape (%s): %.200s", e, line)
-        if not text_parts and not pending_interactive:
+        if not text_parts and not pending_interactive and not api_error:
             lines_done, turns_done = number, len(turns)
 
     # Flush remaining

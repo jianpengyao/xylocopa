@@ -48,6 +48,9 @@ _STALE_SESSION_THRESHOLD = 1800
 # hook. Until then the agent still reads IDLE, so the next message waits this
 # long (seconds). Not longer, because /compact and the like have no such hook.
 CONFIRM_SECONDS = 5.0
+# How long Claude Code may take to write an interruption into the transcript:
+# mostly 0.1 s, at times 0.4 s.
+INTERRUPT_SECONDS = 1.5
 
 
 from jsonl_parser import (  # noqa: E402 — extracted module
@@ -2490,6 +2493,38 @@ class AgentDispatcher:
         what has been waiting."""
         self._hold_until[agent_id] = _time.monotonic() + delay
         asyncio.ensure_future(self.dispatch_pending_message(agent_id, delay=delay))
+
+    def expect_interrupt(self, agent_id: str) -> tuple[str, int, float] | None:
+        """Before an interrupt is sent: type nothing until it is in the transcript.
+        Returns where it will be and how long to wait, for send_after_interrupt."""
+        ctx = self._sync_contexts.get(agent_id)
+        try:
+            size = os.path.getsize(ctx.jsonl_path) if ctx else None
+        except OSError:
+            size = None
+        if size is None:
+            return None
+        until = _time.monotonic() + INTERRUPT_SECONDS
+        self._hold_until[agent_id] = max(self._hold_until.get(agent_id, 0), until)
+        return ctx.jsonl_path, size, until
+
+    async def send_after_interrupt(self, agent_id: str, expected: tuple[str, int, float] | None) -> None:
+        """Send what has been waiting, below the interruption. An interrupt right
+        after a prompt leaves no entry, so the wait has a limit."""
+        if expected:
+            path, size, until = expected
+            while _time.monotonic() < until:
+                try:
+                    with open(path, "rb") as f:
+                        f.seek(size)
+                        if b"[Request interrupted by user" in f.read():
+                            break
+                except OSError:
+                    break
+                await asyncio.sleep(0.05)
+            if self._hold_until.get(agent_id) == until:
+                del self._hold_until[agent_id]
+        await self.dispatch_pending_message(agent_id, delay=0)
 
     async def dispatch_pending_message(self, agent_id: str, delay: float = 0):
         """Dispatch the first queued pre-sent entry to the agent's tmux pane.

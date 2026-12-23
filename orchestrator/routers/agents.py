@@ -1,6 +1,7 @@
 """Agent routes — create, launch, list, update, messages, interactive answers."""
 
 import asyncio
+import copy
 import glob
 import json
 import logging
@@ -224,6 +225,11 @@ _DEFAULT_AGENT_HOOKS_JSON = """\
                 "headers": {"X-Agent-Id": "$XY_AGENT_ID"},
                 "allowedEnvVars": ["XY_AGENT_ID", "AHIVE_AGENT_ID"]}]}
   ],
+  "StopFailure": [
+    {"hooks": [{"type": "http", "url": "{{BASE_URL}}/agent-stop",
+                "headers": {"X-Agent-Id": "$XY_AGENT_ID"},
+                "allowedEnvVars": ["XY_AGENT_ID", "AHIVE_AGENT_ID"]}]}
+  ],
   "SessionEnd": [
     {"hooks": [{"type": "http", "url": "{{BASE_URL}}/agent-session-end",
                 "headers": {"X-Agent-Id": "$XY_AGENT_ID"},
@@ -294,6 +300,9 @@ def _agent_hooks() -> dict:
             if entry.get("command") == hook_script:
                 # It may have to wait for the user, as long as the http hooks do.
                 entry.update(command=hook_script + HOOK_ARGUMENTS, timeout=86400)
+    # Not in the template of an older installation: Claude Code sends it instead
+    # of Stop when the API refuses.
+    hooks.setdefault("StopFailure", copy.deepcopy(hooks.get("Stop", [])))
     # Every http hook also sends the per-agent nonce (hook_auth.py).
     return hook_auth.inject_header(hooks)
 
@@ -3754,6 +3763,9 @@ async def send_escape_to_agent(agent_id: str, request: Request, db: Session = De
     if not verify_tmux_pane(agent.tmux_pane):
         raise HTTPException(status_code=400, detail="Tmux pane no longer exists")
 
+    ad = getattr(request.app.state, "agent_dispatcher", None)
+    interrupted = ad.expect_interrupt(agent_id) if ad and agent.status == AgentStatus.EXECUTING else None
+
     # Send Ctrl+C (hardcoded app:interrupt in Claude Code) instead of Escape.
     # Escape is context-dependent: with queued prompts it pulls text back to
     # the input bar; in vim mode it switches to NORMAL; in tmux it has a 50ms
@@ -3792,7 +3804,6 @@ async def send_escape_to_agent(agent_id: str, request: Request, db: Session = De
     # sync_engine writes status" to "only sync_engine writes EXECUTING;
     # a few authoritative paths may write IDLE directly." Escape qualifies
     # because the user explicitly demanded the agent stop.
-    ad = getattr(request.app.state, "agent_dispatcher", None)
     if ad:
         ad._stop_generating(agent_id)
         ad.wake_sync(agent_id)
@@ -3803,7 +3814,7 @@ async def send_escape_to_agent(agent_id: str, request: Request, db: Session = De
         from websocket import emit_agent_update
         await emit_agent_update(agent_id, "IDLE", agent.project or "")
         if ad:
-            asyncio.ensure_future(ad.dispatch_pending_message(agent_id, delay=0))
+            asyncio.ensure_future(ad.send_after_interrupt(agent_id, interrupted))
 
     # Patch any unanswered interactive cards so hasPendingInteractive unblocks.
     # C-c interrupts the CLI before tool_result can be written, so the normal
