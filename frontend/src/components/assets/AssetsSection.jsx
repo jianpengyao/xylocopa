@@ -139,7 +139,7 @@ function BulkButton({ onClick, disabled, icon, label, count, tone = "neutral", f
       {/* Icon over label on phones: four side-by-side labels don't fit 375px */}
       <Icon className="w-4 h-4 shrink-0" fill={fill ? "currentColor" : "none"} />
       <span className="truncate max-w-full">{label}</span>
-      {count > 0 && <span className="hidden sm:inline text-xs opacity-75">{count}</span>}
+      {count > 0 && <span className="hidden sm:inline text-xs">{count}</span>}
     </button>
   );
 }
