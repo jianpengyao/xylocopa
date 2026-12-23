@@ -241,3 +241,18 @@ async def test_the_button_that_looks_for_ended_agents(
     assert {name for name, agent in agents.items() if agent.status != STOPPED} == {"runs", "wrote lately", "starts"}
     assert agents["claude ended"].tmux_pane is None
     assert "xy-shell000" in launches.sessions()
+
+
+@pytest.mark.anyio
+async def test_a_project_inside_another_one(db_session, dispatcher, claude, add_agent, tmp_path):
+    """The transcript was searched in the outer project."""
+    cwd = tmp_path / "app" / "inner" / ".claude" / "worktrees" / "fix"
+    cwd.mkdir(parents=True)
+    db_session.add(Project(name="inner", display_name="Inner", path=str(tmp_path / "app" / "inner")))
+    db_session.commit()
+    agent = add_agent(A, STOPPED, project="inner", worktree="fix")
+    old = session_cache.session_source_dir(str(tmp_path / "app"))
+    os.renames(os.path.join(old, f"sid-{A}.jsonl"), os.path.join(session_cache.session_source_dir(str(cwd)), f"sid-{A}.jsonl"))
+    pane = claude.pane("xy-aaaa1111", cwd)
+    await _tick(dispatcher, db_session)
+    assert _state(db_session, dispatcher, agent) == (IDLE, pane, True)

@@ -3506,87 +3506,42 @@ Here are the day's conversations (with timestamps):
         )
 
     def _auto_detect_cli_sessions(self, db: Session):
-        """Revive managed agents (ah-* tmux sessions) whose process restarted.
-
-        Also scans non-ah-* tmux sessions running claude in project directories
-        and writes unlinked entries for user confirmation in the UI.
+        """Go on with stopped agents whose Claude was started again in their own
+        tmux session. (Those that the user starts elsewhere are reported by the
+        SessionStart hook.)
         """
-        from websocket import emit_agent_update
+        from route_helpers import find_session_signal, tmux_session_to_agent_prefix
         from routers.projects import active_projects
+        from websocket import emit_agent_update
 
-        projects = active_projects(db)
-        if not projects:
-            return
-        proj_by_path: dict[str, Project] = {
-            os.path.realpath(p.path): p for p in projects
-        }
-
+        projects = {p.name: p for p in active_projects(db)}
         db.expire_all()
-
-        # Track panes already owned by active agents
-        active_tmux_panes: set[str] = set()
-        for a in db.query(Agent).filter(
-            Agent.status != AgentStatus.STOPPED,
-            Agent.tmux_pane.is_not(None),
-        ).all():
-            active_tmux_panes.add(a.tmux_pane)
-
-        pane_map = self._get_tmux_map()
+        used_panes = {pane for (pane,) in db.query(Agent.tmux_pane).filter(Agent.status != AgentStatus.STOPPED)}
         agents_to_sync: list[tuple[str, str, str]] = []
 
-        for pane_id, info in pane_map.items():
-            if info["is_orchestrator"] or pane_id in active_tmux_panes:
-                continue
-
+        for pane_id, info in self._get_tmux_map().items():
             session_name = info.get("session_name", "")
-
-            # Match CWD to a registered project
-            cwd = info["cwd"]
-            proj_path = None
-            if cwd in proj_by_path:
-                proj_path = cwd
-            else:
-                for pp in proj_by_path:
-                    if cwd.startswith(pp + "/"):
-                        proj_path = pp
-                        break
-            if not proj_path:
-                continue
-            proj = proj_by_path[proj_path]
-
-            from route_helpers import tmux_session_to_agent_prefix
             agent_prefix = tmux_session_to_agent_prefix(session_name)
-            if agent_prefix is None:
-                # Non-managed tmux session — detected via SessionStart hook
+            if info["is_orchestrator"] or pane_id in used_panes or agent_prefix is None:
                 continue
-
-            # Tier 0: managed session prefix → find stopped agent by ID prefix
             named_agent = db.query(Agent).filter(
                 Agent.id.like(f"{agent_prefix}%"),
                 Agent.status == AgentStatus.STOPPED,
             ).first()
-            if not named_agent:
+            proj = projects.get(named_agent.project) if named_agent else None
+            if not proj or not (info["cwd"] + "/").startswith(os.path.realpath(proj.path) + "/"):
                 continue
 
             agent_sid = named_agent.session_id
-            if not agent_sid:
-                # No session_id — check signal file from SessionStart hook
-                from route_helpers import find_session_signal
-                signal_path = find_session_signal(named_agent.id)
-                if signal_path:
-                    try:
-                        with open(signal_path, "r") as f:
-                            agent_sid = f.read().strip()
-                    except OSError as e:
-                        logger.debug("Failed to read session signal file: %s", e)
-
-            if not agent_sid:
-                continue
-
-            jsonl_path = _resolve_session_jsonl(
-                agent_sid, proj.path, named_agent.worktree
-            )
-            if not os.path.isfile(jsonl_path):
+            signal_path = None if agent_sid else find_session_signal(named_agent.id)
+            if signal_path:  # left by the SessionStart hook
+                try:
+                    with open(signal_path) as f:
+                        agent_sid = f.read().strip()
+                except OSError as e:
+                    logger.debug("Failed to read session signal file: %s", e)
+            if not agent_sid or not os.path.isfile(
+                    _resolve_session_jsonl(agent_sid, proj.path, named_agent.worktree)):
                 continue
 
             named_agent.session_id = agent_sid
@@ -3594,7 +3549,7 @@ Here are the day's conversations (with timestamps):
             named_agent.tmux_pane = pane_id
             named_agent.last_message_at = _utcnow()
             db.flush()
-            active_tmux_panes.add(pane_id)
+            used_panes.add(pane_id)
             logger.info(
                 "Revived agent %s by tmux session name %s (tmux=%s)",
                 named_agent.id, session_name, pane_id,
