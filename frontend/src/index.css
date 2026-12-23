@@ -750,6 +750,10 @@ html { font-size: calc(var(--td-text-scale, 1) * 100%); }
   --color-emerald-400: #456812;
   --color-emerald-500: #456812;
   --color-red-400: #a81c48;
+  --color-gray-400: #626e67;
+  --color-zinc-300: #46554e;   /* the hover step of zinc-400 */
+  --color-zinc-400: #626e67;
+  --color-zinc-500: #546259;
   --color-blue-300: #2b5f86;
   --color-blue-400: #2b5f86;
   --color-indigo-400: #4b4f9e;
