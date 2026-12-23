@@ -38,7 +38,7 @@ Query, Tailwind), SQLite, tmux.
 | `mcp_remote.py` | Optional process of its own: some of those tools as a connector for Claude Duet and claude.ai ([remote-mcp.md](remote-mcp.md)) |
 | `card_text.py` | The cards of a chat as text, for the MCP tools |
 | `routers/remote_mcp.py` | Setup of `mcp_remote.py` from the web UI: writes its settings to `.env`, starts and stops only that process, creates its token |
-| `routers/bookmarks.py` | Bookmarked-message CRUD; spawns a `gpt-4o-mini` summary + emoji per bookmark and caches media refs from ±2 neighboring turns |
+| `routers/bookmarks.py` | Bookmarked-message CRUD; spawns an `OPENAI_QUICK_MODEL` summary + emoji per bookmark and caches media refs from ±2 neighboring turns |
 
 ## Message sync pipeline
 

@@ -17,6 +17,7 @@ from fastapi import APIRouter, BackgroundTasks, Depends, HTTPException
 from sqlalchemy.orm import Session
 
 from database import SessionLocal, get_db
+from openai_quick import quick_params
 from route_helpers import get_project_or_404
 from models import (
     Agent, BookmarkedMessage, Message, MessageRole,
@@ -154,7 +155,7 @@ def _classify_kind(msg: Message, media: list[dict]) -> str:
 
 
 # ===========================================================================
-# Summarizer (background task, gpt-4o-mini)
+# Summarizer (background task, OPENAI_QUICK_MODEL)
 # ===========================================================================
 
 _BOOKMARK_SYSTEM = """You read a small slice of an agent's conversation centered on
@@ -184,7 +185,7 @@ Good titles:
 
 Bad titles (avoid):
   "Discussion about the bug"          (vague + filler)
-  "Fixed a problem with CWD matching" (too long, no anchor)
+  "Fixed a problem with CWD matching" (no specific anchor)
   "Yes, that approach works."         (trailing period, no anchor)
 
 Pick an emoji that matches the content:
@@ -230,7 +231,6 @@ async def _call_llm_for_bookmark(snapshot: dict) -> tuple[str | None, str | None
     try:
         resp = await asyncio.wait_for(
             client.chat.completions.create(
-                model="gpt-4o-mini",
                 messages=[
                     {"role": "system", "content": _BOOKMARK_SYSTEM},
                     {"role": "user", "content": user_prompt},
@@ -251,8 +251,7 @@ async def _call_llm_for_bookmark(snapshot: dict) -> tuple[str | None, str | None
                         },
                     },
                 },
-                max_tokens=120,
-                temperature=0.3,
+                **quick_params(max_tokens=120, temperature=0.3),
             ),
             timeout=10.0,
         )

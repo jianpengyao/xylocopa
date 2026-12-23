@@ -582,15 +582,14 @@ def _translate_to_english(text_input: str) -> str:
         return _translate_cache[cache_key]
     try:
         import openai
+        from openai_quick import quick_params
         client = openai.OpenAI(timeout=5)
         resp = client.chat.completions.create(
-            model=os.getenv("OPENAI_QUICK_MODEL", "gpt-4o-mini"),
             messages=[{
                 "role": "user",
                 "content": f"Translate the following to English technical keywords (no explanation, just the keywords separated by spaces):\n{text_input[:300]}",
             }],
-            max_tokens=100,
-            temperature=0,
+            **quick_params(max_tokens=100, temperature=0),
         )
         translated = resp.choices[0].message.content.strip()
     except Exception as e:
@@ -710,12 +709,11 @@ def query_insights_ai(db, project: str, user_message: str, limit: int = 50) -> l
 
     try:
         import openai
+        from openai_quick import quick_params
         client = openai.OpenAI(timeout=5)
         resp = client.chat.completions.create(
-            model=os.getenv("OPENAI_QUICK_MODEL", "gpt-4o-mini"),
             messages=[{"role": "user", "content": prompt}],
-            max_tokens=100,
-            temperature=0,
+            **quick_params(max_tokens=100, temperature=0),
         )
         raw = resp.choices[0].message.content.strip()
         indices = json.loads(raw)

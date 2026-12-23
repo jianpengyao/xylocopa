@@ -5,7 +5,8 @@ import logging
 from fastapi import APIRouter, HTTPException, UploadFile
 from pydantic import BaseModel
 
-from config import OPENAI_API_KEY, VOICE_REFINE_MODEL
+from config import OPENAI_API_KEY, TRANSCRIBE_MODEL, VOICE_REFINE_MODEL
+from openai_quick import quick_params
 
 logger = logging.getLogger("orchestrator.voice")
 router = APIRouter()
@@ -45,7 +46,7 @@ async def transcribe_audio(file: UploadFile):
 
     # Whisper accepts various formats: mp3, mp4, mpeg, mpga, m4a, wav, webm
     transcript = await client.audio.transcriptions.create(
-        model="whisper-1",
+        model=TRANSCRIBE_MODEL,
         file=(file.filename, content),
     )
 
@@ -81,9 +82,7 @@ async def refine_text(req: RefineRequest):
 
     client = _get_client()
     resp = await client.chat.completions.create(
-        model=VOICE_REFINE_MODEL,
-        temperature=0,
-        max_tokens=1024,
+        **quick_params(max_tokens=1024, temperature=0, model=VOICE_REFINE_MODEL),
         messages=[
             {"role": "system", "content": REFINE_SYSTEM_PROMPT},
             {"role": "user", "content": raw},
