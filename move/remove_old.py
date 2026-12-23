@@ -97,6 +97,10 @@ def _users(ctx, old, new, home, facts, blockers):
         folders = []
     committed = []
     for folder in folders:
+        if os.path.realpath(folder) == os.path.realpath(old):
+            blockers.append(f"It is also your project {os.path.basename(folder)}, and the chats there need it. "
+                            f"You can keep it, it does no harm. Or delete that project in {NOW.name} first.")
+            continue
         if _inside(folder, old):
             blockers.append(f"The project {folder} lies in {old}. Move it first.")
             continue

@@ -326,8 +326,8 @@ def _stash(ctx):
     os.path.exists(f"{ctx.old}/ecosystem.config.cjs") and os.unlink(f"{ctx.old}/ecosystem.config.cjs")
 
 
-def _link_to_project(ctx):
-    os.symlink(ctx.old, f"{ctx.projects}/gone")
+def _link_to_project(ctx, inside=""):
+    os.symlink(ctx.old + inside, f"{ctx.projects}/gone")
 
 
 def _worktree_entry(ctx):
@@ -347,7 +347,8 @@ def _worktree_entry(ctx):
     (_stash, "Stashed changes"),
     (lambda ctx: put(f"{ctx.old}/new.py"), "in no commit: new.py."),
     (lambda ctx: git(ctx.old, "worktree", "add", "-q", "--detach", f"{ctx.home}/w"), "Worktrees that belong to"),
-    (_link_to_project, "gone lies in"),
+    (_link_to_project, "also your project gone, "),
+    (lambda ctx: _link_to_project(ctx, "/orchestrator"), "gone lies in"),
     (_worktree_entry, "worktrees/w/.mcp.json"),
     (lambda ctx: put(f"{ctx.projects}/two/.claude/settings.json", '{"a": "~/xylocopa/x.py"}'), "two/.claude/settings.json"),
     (lambda ctx: put(f"{ctx.home}/.config/systemd/user/a.service", f"ExecStart={ctx.old}/run.sh"), "a.service"),

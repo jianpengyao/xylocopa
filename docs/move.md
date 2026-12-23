@@ -33,7 +33,7 @@ Tidier also takes over the old address and the old password. Your phone finds it
 ./tidier move back
 ```
 
-Xylocopa starts again. What you did in between is still there. Stop the agents you started in Tidier first, because Xylocopa doesn't know them.
+Xylocopa starts again. What you did in between is still there. Only a phone or computer that signed in to Tidier in the meantime has to sign in once more. Stop the agents you started in Tidier first, because Xylocopa doesn't know them.
 
 This works until an update changes the way Tidier keeps its data. Then it tells you so and changes nothing.
 
