@@ -982,12 +982,13 @@ def _collect_recent_turns(agent_id: str, db: Session, limit: int = 8) -> dict | 
 
 
 async def _call_llm_for_hint(snapshot: dict) -> tuple[str | None, str | None]:
-    """Call gpt-4o-mini with three anchors (task / intent / turns). Returns (emoji, hint)."""
+    """Call OPENAI_QUICK_MODEL with three anchors (task / intent / turns). Returns (emoji, hint)."""
     api_key = os.getenv("OPENAI_API_KEY")
     if not api_key:
         return None, None
     try:
         from openai import AsyncOpenAI
+        from openai_quick import quick_params
     except ImportError:
         logger.warning("openai package missing — skipping resume hint")
         return None, None
@@ -1012,7 +1013,6 @@ async def _call_llm_for_hint(snapshot: dict) -> tuple[str | None, str | None]:
     try:
         resp = await asyncio.wait_for(
             client.chat.completions.create(
-                model="gpt-4o-mini",
                 messages=[
                     {"role": "system", "content": _RESUME_SYSTEM},
                     {"role": "user", "content": user_prompt},
@@ -1033,8 +1033,7 @@ async def _call_llm_for_hint(snapshot: dict) -> tuple[str | None, str | None]:
                         },
                     },
                 },
-                max_tokens=60,
-                temperature=0.3,
+                **quick_params(max_tokens=60, temperature=0.3),
             ),
             timeout=10.0,
         )

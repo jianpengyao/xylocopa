@@ -249,6 +249,19 @@ class TestQueryInsightsAi:
         assert len(result) == 1
         assert result[0] == candidates[0]
 
+    @pytest.mark.parametrize("answer, chosen", [
+        ("```json\n[2, 3]\n```", [2, 3]),
+        ("Insight [1] is about something else, so: [2, 3]", [2, 3]),
+        ("[]", []),
+    ])
+    def test_a_list_with_something_around_it(self, monkeypatch, answer, chosen):
+        from agent_dispatcher import query_insights_ai
+
+        candidates = self._make_candidates(5)
+        monkeypatch.setattr("agent_dispatcher.query_insights", lambda *a, **kw: candidates)
+        _mock_openai(monkeypatch, response_content=answer)
+        assert query_insights_ai(None, "proj", "fix the bug") == [candidates[i - 1] for i in chosen]
+
     def test_invalid_json_falls_back_to_fts5(self, monkeypatch):
         from agent_dispatcher import query_insights_ai
 

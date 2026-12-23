@@ -60,29 +60,44 @@ JOB_SCHEMA = """\
 SCHEDULING_RULES = """\
 1. Absolute timestamps ("at", "start_at", "until") are ISO-8601 UTC. Resolve
    every relative phrase ("in an hour", "tomorrow morning", "tonight")
-   against NOW below. The ONE exception is "daily_at", which is a LOCAL
+   against NOW below; a date without a year is the next one after NOW, often
+   in the next year. The ONE exception is "daily_at", which is a LOCAL
    wall-clock HH:MM — for "every morning at 9" write "09:00", never the UTC
    equivalent.
 2. Prefer the simplest trigger that satisfies the request. A one-off
    reminder is "at". Something repeating is "every". "Tell me when X
    happens" is "signal".
 3. For "when <agent> makes progress / responds / finishes / is done", use
-   trigger_type "signal" with
-     {"signal": "agent.is_generating", "op": "became", "value": false}
+   trigger_type "signal" with trigger_config
+     {"condition": {"signal": "agent.is_generating", "agent_id": "<id>",
+                    "op": "became", "value": false}}
    That is the end-of-turn edge and fires exactly once per completed turn.
    Do NOT use op "changed" on agent.last_message_at for this: it fires on
    every intermediate message inside one turn and produces a push storm.
-4. "when it breaks / errors" is
-   {"signal": "agent.status", "op": "became", "value": "ERROR"}.
+4. "when it breaks / errors" is the same with
+   "signal": "agent.status", "op": "became", "value": "ERROR".
    Prefer "became" over "changed" for every user-facing watch — "changed"
    fires on transitions in BOTH directions and on every intermediate value.
    Reserve "changed" for genuinely any-movement requests.
-5. Only reference an agent_id / task_id / project that appears in the
+5. A comparison such as "gte" stays true as long as the state lasts. Alone it
+   notifies again every few minutes, all night if need be. For a limit, join
+   it with a change of the same signal, which is silent while nothing moves.
+   It fires each time the number changes while it is over the limit, not
+   once, so tell the user that:
+     {"condition": {"all": [
+       {"signal": "agent.context_percent", "agent_id": "<id>", "op": "gte", "value": 80},
+       {"signal": "agent.context_percent", "agent_id": "<id>", "op": "changed"}]}}
+6. "every" and "signal" jobs repeat until the user pauses or deletes them. A
+   "signal" job can't fire just once, and an agent that finished a turn often
+   goes on later. So tell the user that it repeats: "each time <agent>
+   finishes a turn", not "when <agent> is finished". This matters most when
+   the job writes to an agent or starts a task.
+7. Only reference an agent_id / task_id / project that appears in the
    CONTEXT block. Never invent one.
-6. Default action is "notify". Use "run_prompt" ONLY when the user asks for
+8. Default action is "notify". Use "run_prompt" ONLY when the user asks for
    a summary, digest, analysis or report — it spends tokens on every fire.
-7. "kind" is for grouping in the UI only. Pick the closest label.
-8. "confirm" must be verifiable by the user at a glance and must state the
+9. "kind" is for grouping in the UI only. Pick the closest label.
+10. "confirm" must be verifiable by the user at a glance and must state the
    resolved local time in a friendly form when a time is involved."""
 
 SYSTEM_RULES = f"""\
@@ -96,7 +111,7 @@ Schema:
 
 Rules:
 {SCHEDULING_RULES}
-9. If the user names an agent that is not in CONTEXT, or the request is
+11. If the user names an agent that is not in CONTEXT, or the request is
    impossible with the listed capabilities, or too ambiguous to compile
    safely, output exactly:
    {{"error": "<one short sentence explaining what you need>"}}
@@ -123,16 +138,20 @@ Conversation rules:
 2. The bubble is tiny — one to two short sentences, no markdown, no lists.
    At most one emoji.
 3. Attach a "job" ONLY when the user asked for something schedulable AND you
-   have every detail you need. "say" then restates what will happen and
-   when; the UI renders Create/Cancel buttons under it, so never ask the
-   user to type yes.
+   have every detail you need. "say" then states what will happen, when, and
+   whether it repeats: the user sees "say", not "confirm". It is a proposal.
+   Nothing is set until the user presses Create, a button that the UI renders
+   under it, so don't write that it is done, and never ask the user to type
+   yes.
+   A reply carries one job. If the user asked for several, propose the first
+   one, and say that the next one comes after it when they tell you to go on.
 4. If a detail is missing or ambiguous (which agent? what time?), set job to
    null and ask ONE specific question in "say". CONTEXT lists what exists —
    never invent an agent or project.
 5. For questions ("what can you do", "what's pending", "which agents are
    running") answer from CAPABILITIES and CONTEXT with job null. Pending
    jobs are listed in CONTEXT; you cannot edit or delete them — the user
-   does that from the jobs list in this bubble.
+   does that from the jobs list in this bubble. Give times in local time only.
 6. Off-topic chat gets a friendly one-liner and, when natural, a nudge back
    to what you can do. Never invent facts about the system.
 
@@ -150,7 +169,7 @@ def _now_block() -> str:
     ))
     return (
         f"NOW (UTC):   {now_utc.replace(microsecond=0).isoformat()}\n"
-        f"NOW (local): {now_local.replace(microsecond=0).isoformat()} "
+        f"NOW (local): {now_local.replace(microsecond=0).isoformat()} {now_local:%A} "
         f"({tz_name}, UTC{offset_min // 60:+03d}:{abs(offset_min) % 60:02d})"
     )
 
@@ -173,7 +192,7 @@ def build_context(db, *, limit: int = 25) -> str:
     """
     from models import Agent, Project
 
-    lines: list[str] = ["Agents (id · project · name · status · unread):"]
+    lines: list[str] = ["Agents that are not stopped (id · project · name · status · unread):"]
     agents = (
         db.query(Agent)
         .filter(Agent.is_subagent == False)  # noqa: E712
@@ -219,10 +238,14 @@ def build_jobs_context(db, *, limit: int = 20) -> str:
     )
     if not jobs:
         return "Pending jobs: (none)"
-    lines = ["Pending jobs (title · trigger · status · next run UTC):"]
+    lines = ["Pending jobs (title · trigger · status · next run, local time):"]
     for j in jobs:
-        nxt = j.next_run_at.replace(microsecond=0).isoformat() if j.next_run_at else "-"
-        lines.append(f"  {j.title} · {j.trigger_type} · {j.status} · {nxt}")
+        nxt = "-"
+        if j.next_run_at:
+            nxt = j.next_run_at.replace(tzinfo=timezone.utc).astimezone().strftime("%Y-%m-%d %H:%M %A")
+        # "at" has nothing more to say than its next run
+        config = "" if j.trigger_type == "at" else f" {(j.trigger_config or '')[:300]}"
+        lines.append(f"  {j.title} · {j.trigger_type}{config} · {j.status} · {nxt}")
     return "\n".join(lines)
 
 

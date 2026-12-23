@@ -21,6 +21,7 @@ import asyncio
 import json
 import logging
 import subprocess
+from datetime import datetime, timezone
 
 from models import Agent, AgentStatus, Task, TaskStatus
 from utils import utcnow as _utcnow
@@ -42,6 +43,17 @@ PROMPT_TIMEOUT_SECONDS = 180
 # notification body is unreadable past a couple hundred chars anyway, and
 # this bounds what a runaway generation can write into the DB.
 PROMPT_OUTPUT_LIMIT = 1500
+
+# What the notification shows of it
+PUSH_BODY_LIMIT = 400
+
+# Without it the answer was a report with headings and tables, and the user saw
+# the first 400 characters of its source.
+PUSH_NOTE = f"""\
+Your reply goes to the user's phone as one notification. It shows plain text and \
+only the first {PUSH_BODY_LIMIT} characters, so write two or three short sentences \
+without Markdown, in the language of the request above, and start with what needs \
+the user. Reply with that text only: nobody can answer a question back."""
 
 
 def _config(job) -> dict:
@@ -261,6 +273,7 @@ async def _run_run_prompt(job, db) -> str:
     prompt = (cfg.get("prompt") or "").strip()
     if not prompt:
         raise ValueError("run_prompt needs a prompt")
+    prompt = f"{prompt}\n\n{PUSH_NOTE}"
 
     # Optional cheap context injection: the digest use case ("summarize what
     # my agents did") needs current state, and gathering it here keeps the
@@ -285,7 +298,7 @@ async def _run_run_prompt(job, db) -> str:
     title = (cfg.get("title") or job.title or "Assistant").strip()[:120]
     url = cfg.get("url") or _default_url(job)
     decision = notify(
-        "attention", job.agent_id or "", title, text[:400], url=url,
+        "attention", job.agent_id or "", title, text[:PUSH_BODY_LIMIT], url=url,
         meta={"job_id": job.id, "kind": job.kind},
     )
     return f"prompt ok ({len(text)} chars), notify {decision}"
@@ -302,10 +315,13 @@ def _with_agent_state(prompt: str, db, project: str | None) -> str:
         q = q.filter(Agent.project == project)
     agents = q.order_by(Agent.last_message_at.desc().nullslast()).limit(30).all()
 
-    lines = ["", "--- current agent state ---"]
+    def local(t):
+        return t.replace(tzinfo=timezone.utc).astimezone().strftime("%Y-%m-%d %H:%M")
+
+    lines = ["", f"--- agents at {datetime.now():%Y-%m-%d %H:%M}; this is all that is known about them ---"]
     for a in agents:
         preview = (a.last_message_preview or "").replace("\n", " ")[:120]
-        when = a.last_message_at.isoformat() if a.last_message_at else "never"
+        when = local(a.last_message_at) if a.last_message_at else "never"
         lines.append(
             f"[{a.project}] {a.name} · {a.status.value} · unread={a.unread_count} "
             f"· last={when} · {preview}"
@@ -328,9 +344,10 @@ def _with_agent_state(prompt: str, db, project: str | None) -> str:
 register_action(Action(
     name="run_prompt",
     description=(
-        "Run one headless Sonnet call and push its output to the user. "
-        "Set include_agent_state to prepend a snapshot of agent/task state "
-        "(for digests). Spends tokens on every fire"
+        "Let Claude answer a prompt once and push the answer to the user, at "
+        f"most {PUSH_BODY_LIMIT} characters. It sees only the prompt, and with "
+        "include_agent_state a snapshot of the agents and open tasks (for "
+        "digests). Spends tokens on every fire"
     ),
     config_schema=(
         '{"prompt": "<instruction>", "title": "<push title>", '

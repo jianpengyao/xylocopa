@@ -13,9 +13,10 @@ from fastapi import APIRouter, Depends, HTTPException, Query, Request
 from sqlalchemy import func
 from sqlalchemy.orm import Session
 
-from config import CC_MODEL, OPENAI_API_KEY, VALID_MODELS
+from config import CC_MODEL, OPENAI_API_KEY, VALID_MODELS, WORKTREE_NAME_MODEL
 from database import get_db
 from models import Agent, AgentMode, AgentStatus, Message, MessageStatus, Project, Task, TaskStatus
+from openai_quick import quick_params
 from project_programs import require_allowed
 from schemas import AttemptAgentOut, MessageOut, TaskCancelOut, TaskCreate, TaskDetailOut, TaskOut, TaskUpdate
 from task_state_machine import can_transition, InvalidTransitionError
@@ -34,7 +35,7 @@ logger = logging.getLogger("orchestrator")
 router = APIRouter(tags=["tasks"])
 
 
-# ---- Auto-title (gpt-4o-mini, background) ----
+# ---- Auto-title (OPENAI_QUICK_MODEL, background) ----
 
 _AUTO_TITLE_SYSTEM = """You convert a user's task description into a short, scannable title for a TODO list.
 
@@ -64,8 +65,8 @@ BAD:
 Return JSON: {"title": "..."}"""
 
 
-async def _generate_title_background(task_id: int, description: str) -> None:
-    """Call gpt-4o-mini to refine the auto-derived title, then patch the row."""
+async def _generate_title_background(task_id: str, description: str, placeholder: str) -> None:
+    """Ask OPENAI_QUICK_MODEL for a better title than the auto-derived one, then patch the row."""
     if not OPENAI_API_KEY:
         return
     try:
@@ -78,14 +79,12 @@ async def _generate_title_background(task_id: int, description: str) -> None:
     try:
         resp = await asyncio.wait_for(
             client.chat.completions.create(
-                model="gpt-4o-mini",
                 messages=[
                     {"role": "system", "content": _AUTO_TITLE_SYSTEM},
                     {"role": "user", "content": f"DESCRIPTION:\n{description}"},
                 ],
                 response_format={"type": "json_object"},
-                temperature=0.3,
-                max_tokens=120,
+                **quick_params(max_tokens=120, temperature=0.3),
             ),
             timeout=15.0,
         )
@@ -104,7 +103,7 @@ async def _generate_title_background(task_id: int, description: str) -> None:
     db = SessionLocal()
     try:
         task = db.get(Task, task_id)
-        if not task:
+        if not task or task.title != placeholder:  # renamed by the user meanwhile
             return
         task.title = new_title
         db.commit()
@@ -332,7 +331,7 @@ async def create_task_v2(body: TaskCreate, db: Session = Depends(get_db)):
         title=task.title,
     ))
     if needs_llm_title:
-        asyncio.ensure_future(_generate_title_background(task.id, desc_raw))
+        asyncio.ensure_future(_generate_title_background(task.id, desc_raw, task.title))
     return TaskOut.model_validate(task)
 
 
@@ -983,7 +982,7 @@ async def regenerate_task_summary(task_id: str, db: Session = Depends(get_db)):
 
 @router.post("/api/worktree-name")
 async def generate_worktree_name(request: Request):
-    """Generate a short branch name from a prompt using GPT-4o-mini."""
+    """Generate a short branch name from a prompt."""
     body = await request.json()
     prompt = (body.get("prompt") or "").strip()
     if not prompt:
@@ -996,7 +995,6 @@ async def generate_worktree_name(request: Request):
         from openai import AsyncOpenAI
         client = AsyncOpenAI(api_key=OPENAI_API_KEY)
         resp = await client.chat.completions.create(
-            model=os.getenv("TRIAGE_MODEL", "gpt-4o-mini"),
             messages=[
                 {"role": "system", "content": (
                     "Generate a short git branch name (kebab-case, lowercase, "
@@ -1005,8 +1003,7 @@ async def generate_worktree_name(request: Request):
                 )},
                 {"role": "user", "content": prompt[:500]},
             ],
-            max_tokens=30,
-            temperature=0.3,
+            **quick_params(max_tokens=30, temperature=0.3, model=WORKTREE_NAME_MODEL),
         )
         name = sanitize_worktree_name(resp.choices[0].message.content)
         if name == "task":  # LLM gave nothing usable — fall back to prompt-derived name

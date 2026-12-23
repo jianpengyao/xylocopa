@@ -56,8 +56,9 @@ register_signal(Signal(
 register_signal(Signal(
     name="agent.last_message_at",
     description=(
-        "Timestamp of the agent's most recent message. The canonical "
-        "'did this agent make progress' signal — pair it with op=changed"
+        "Timestamp of the agent's most recent message. Moves several times "
+        "within one turn; for 'the agent made progress' or 'is done' use "
+        "agent.is_generating"
     ),
     value_kind="datetime",
     params=["agent_id"],
