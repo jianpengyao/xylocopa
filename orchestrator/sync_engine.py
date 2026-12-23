@@ -14,13 +14,14 @@ import asyncio
 import json
 import logging
 import os
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 from datetime import datetime, timezone
 
 from sqlalchemy import func, or_ as _or
 from sqlalchemy.exc import DatabaseError, IntegrityError
 
 from database import SessionLocal
+from jsonl_parser import Transcript
 from models import (
     Agent,
     AgentStatus,
@@ -28,6 +29,7 @@ from models import (
     MessageRole,
     MessageStatus,
 )
+from session_history import UsageCount
 from utils import utcnow as _utcnow
 
 
@@ -75,6 +77,9 @@ class SyncContext:
     getsize_error_count: int = 0
     awaiting_rotation: bool = False     # set by SessionEnd, consumed by SessionStart
     usage: tuple[int, dict] | None = None  # (file size, token totals) of the last count_usage
+    # How far the file was read. The import holds the agent's sync lock.
+    transcript: Transcript = field(default_factory=Transcript)
+    usage_count: UsageCount = field(default_factory=UsageCount)
 
 
 # ---------------------------------------------------------------------------
@@ -94,18 +99,17 @@ def counted_usage(ctx: SyncContext | None, jsonl_path: str) -> dict | None:
 async def count_usage(ctx: SyncContext) -> dict:
     """Token totals of the transcript, counted in a thread.
 
-    The count reads the whole file, hundreds of MB for a long session, and on
-    the event loop nothing else would be answered meanwhile. The result stays
-    on ctx for _rotate_agent_session, which cannot wait for a thread.
+    The first count reads the whole file, hundreds of MB for a long session,
+    and on the event loop nothing else would be answered meanwhile. The result
+    stays on ctx for _rotate_agent_session, which cannot wait for a thread.
     """
-    from session_history import sum_jsonl_usage
     totals = counted_usage(ctx, ctx.jsonl_path)
     if totals is None:
         try:
             size = os.path.getsize(ctx.jsonl_path)
         except OSError:
             size = -1
-        totals = await asyncio.to_thread(sum_jsonl_usage, ctx.jsonl_path)
+        totals = await asyncio.to_thread(ctx.usage_count.totals, ctx.jsonl_path)
         if counted_usage(ctx, ctx.jsonl_path) is None:  # else a later count was faster
             ctx.usage = (size, totals)
     return totals
@@ -848,7 +852,7 @@ async def _record_usage(ctx: SyncContext, turns, new_turns):
 # ---------------------------------------------------------------------------
 
 async def sync_import_new_turns(ad, ctx: SyncContext, hook: bool = True):
-    """Full-parse JSONL, import new turns via pointer.
+    """Read what is new in the JSONL, import new turns via pointer.
 
     This is the SOLE path that creates Message rows from JSONL.
     hook=False: no hook asked for it, so leave to the next one what only a
@@ -856,9 +860,6 @@ async def sync_import_new_turns(ad, ctx: SyncContext, hook: bool = True):
     Returns: "new_turns", "turn_updated", "no_change", "compact", "exit",
              "commit_error", "left_to_hook"
     """
-    from jsonl_parser import (
-        parse_session_turns as _parse_session_turns,
-    )
     from websocket import emit_agent_update
     from thumbnails import generate_thumbnails_for_message
 
@@ -875,8 +876,8 @@ async def sync_import_new_turns(ad, ctx: SyncContext, hook: bool = True):
     if current_size == ctx.last_offset:
         return "no_change"
 
-    # 2. Full parse (in thread — large files block the event loop)
-    turns = await asyncio.to_thread(_parse_session_turns, ctx.jsonl_path)
+    # 2. All turns (in thread — the first look reads the whole file)
+    turns = await asyncio.to_thread(ctx.transcript.turns, ctx.jsonl_path)
 
     logger.debug("Agent %s: parsed %d total turns, pointer at %d, new_turns=%d",
                  ctx.agent_id[:8], len(turns), ctx.last_turn_count,

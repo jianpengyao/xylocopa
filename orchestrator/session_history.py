@@ -25,8 +25,11 @@ from __future__ import annotations
 import json
 import logging
 import os
+import threading
 from datetime import datetime, timezone
 from typing import Any
+
+from growing_file import GrowingFile
 
 logger = logging.getLogger(__name__)
 
@@ -186,54 +189,65 @@ def sum_jsonl_usage(jsonl_path: str) -> dict[str, int]:
     sequential read, about a second for a long session with hundreds of MB:
     from the event loop, call sync_engine.count_usage instead.
     """
-    cum: dict[str, int] = {k: 0 for k in _USAGE_KEYS}
-    cum["turn_count"] = 0
-    cum["cache_creation_5m_tokens"] = 0
-    cum["cache_creation_1h_tokens"] = 0
-    if not jsonl_path or not os.path.isfile(jsonl_path):
-        return cum
-    seen_msg_ids: set[str] = set()
-    try:
-        with open(jsonl_path, encoding="utf-8", errors="replace") as f:
-            for line in f:
-                try:
-                    d = json.loads(line)
-                except (json.JSONDecodeError, ValueError):
-                    continue
-                if not isinstance(d, dict) or d.get("type") != "assistant":
-                    continue
-                msg = d.get("message")
-                if not isinstance(msg, dict):
-                    continue
-                u = msg.get("usage")
-                if not isinstance(u, dict):
-                    continue
-                # Dedupe: one message.id == one billable API response,
-                # even though CC may emit it as multiple JSONL lines
-                # (one per content block).
-                mid = msg.get("id")
-                if mid:
-                    if mid in seen_msg_ids:
-                        continue
-                    seen_msg_ids.add(mid)
-                cum["turn_count"] += 1
-                for k in _USAGE_KEYS:
-                    cum[k] += int(u.get(k, 0) or 0)
-                cc = u.get("cache_creation")
-                if isinstance(cc, dict):
-                    cum["cache_creation_5m_tokens"] += int(
-                        cc.get("ephemeral_5m_input_tokens", 0) or 0
-                    )
-                    cum["cache_creation_1h_tokens"] += int(
-                        cc.get("ephemeral_1h_input_tokens", 0) or 0
-                    )
-                else:
-                    # Legacy: no nested split. Treat all cache_creation
-                    # as 5m (cheaper rate — preserves prior behaviour
-                    # when split data is unavailable).
-                    cum["cache_creation_5m_tokens"] += int(
-                        u.get("cache_creation_input_tokens", 0) or 0
-                    )
-    except OSError as e:
-        logger.debug("sum_jsonl_usage: read failed for %s: %s", jsonl_path, e)
-    return cum
+    return UsageCount().totals(jsonl_path or "")
+
+
+class UsageCount:
+    """The sum of sum_jsonl_usage for a transcript that grows: each look at it
+    reads only what is new."""
+
+    def __init__(self):
+        self._file = GrowingFile()
+        self._lock = threading.Lock()
+        self._start_over()
+
+    def _start_over(self):
+        self._cum = dict.fromkeys(
+            (*_USAGE_KEYS, "turn_count", "cache_creation_5m_tokens", "cache_creation_1h_tokens"), 0)
+        self._seen_msg_ids: set[str] = set()
+
+    def totals(self, jsonl_path: str) -> dict[str, int]:
+        with self._lock:
+            try:
+                lines, from_the_start = self._file.new_lines(jsonl_path)
+            except OSError as e:
+                logger.debug("UsageCount: read failed for %s: %s", jsonl_path, e)
+                return dict.fromkeys(self._cum, 0)
+            if from_the_start:
+                self._start_over()
+            for line in lines:
+                self._add(line)
+            self._file.done(lines)
+            return dict(self._cum)
+
+    def _add(self, line: bytes):
+        try:
+            entry = json.loads(line.decode("utf-8", "replace"))
+        except ValueError:
+            return
+        msg = entry.get("message") if isinstance(entry, dict) and entry.get("type") == "assistant" else None
+        usage = msg.get("usage") if isinstance(msg, dict) else None
+        if not isinstance(usage, dict):
+            return
+        # Dedupe: one message.id == one billable API response, even though CC
+        # may emit it as multiple JSONL lines (one per content block).
+        msg_id = msg.get("id")
+        if msg_id:
+            if msg_id in self._seen_msg_ids:
+                return
+            self._seen_msg_ids.add(msg_id)
+
+        def add(total: str, source: dict, key: str):
+            self._cum[total] += int(source.get(key, 0) or 0)
+
+        self._cum["turn_count"] += 1
+        for key in _USAGE_KEYS:
+            add(key, usage, key)
+        split = usage.get("cache_creation")
+        if isinstance(split, dict):
+            add("cache_creation_5m_tokens", split, "ephemeral_5m_input_tokens")
+            add("cache_creation_1h_tokens", split, "ephemeral_1h_input_tokens")
+        else:
+            # Legacy: no nested split. Treat all cache_creation as 5m (cheaper
+            # rate — preserves prior behaviour when split data is unavailable).
+            add("cache_creation_5m_tokens", usage, "cache_creation_input_tokens")

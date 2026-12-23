@@ -7,6 +7,7 @@ transform data.
 Public API:
     parse_session_turns          — read + parse a JSONL file
     parse_session_turns_from_lines — parse pre-read lines
+    Transcript                   — the turns of a file that grows
     is_wrapped_prompt            — detect system-wrapped prompts
     merge_interactive_meta       — merge JSONL + web-UI interactive metadata
     strip_agent_preamble         — remove orchestrator preamble/postamble
@@ -17,12 +18,14 @@ Public API:
 """
 
 import copy
+import copy
 import ctypes
 import hashlib
 import json
 import logging
 import re
 
+from growing_file import GrowingFile
 from skills import format_skill_summary, is_hidden_meta_entry, skill_turn_metadata
 from utils import is_interrupt_message
 
@@ -467,6 +470,35 @@ def parse_session_turns(
 import os
 
 
+class Transcript:
+    """The turns of a transcript that grows: what parse_session_turns gives for
+    the whole file, but each look at it reads only what is new."""
+
+    def __init__(self):
+        self._file = GrowingFile()
+        self._turns: list[tuple] = []  # of the lines that are done
+        self._cards: dict[str, dict] = {}  # the questions in them, still without an answer or not
+
+    def turns(self, jsonl_path: str) -> list[tuple[str, str, dict | None, str | None, str | None, str | None]]:
+        try:
+            lines, from_the_start = self._file.new_lines(jsonl_path)
+        except OSError as e:
+            logger.warning("Failed to read %s: %s", jsonl_path, e)
+            return []
+        if from_the_start:
+            self._turns, self._cards = [], {}
+        turns, lines_done, turns_done = _read_turns(
+            (line.decode("utf-8", "replace") for line in lines), self._cards)
+        self._file.done(lines[:lines_done])
+        self._turns += turns[:turns_done]
+        if sum(map(len, lines)) > _TRIM_ABOVE:
+            del lines
+            _give_memory_back()
+        # An answer that comes later is written into the card: not into this one.
+        return [(role, content, copy.deepcopy(meta) if meta and "interactive" in meta else meta, *rest)
+                for role, content, meta, *rest in _without_repeats(self._turns + turns[turns_done:])]
+
+
 def parse_session_turns_from_lines(
     lines: list[str],
 ) -> list[tuple[str, str, dict | None, str | None, str | None, str | None]]:
@@ -483,14 +515,21 @@ def parse_session_turns_from_lines(
     Each text segment and tool call becomes its own turn, so the
     conversation timeline has fine granularity matching the live view.
     """
+    return _without_repeats(_read_turns(lines, {})[0])
+
+
+def _read_turns(lines, interactive_by_id: dict[str, dict]) -> tuple[list[tuple], int, int]:
+    """The turns of these lines, how many of the lines are done, and how many
+    turns they gave. Done means that no later line can change their turns, but
+    for the answer to a question: *interactive_by_id*, tool_use_id → interactive
+    entry, has to be the same one for the lines that follow.
+    """
     turns: list[tuple[str, str, dict | None, str | None, str | None, str | None]] = []
 
     # Accumulate text blocks between tool calls
     text_parts: list[str] = []
     # Track interactive tool calls (AskUserQuestion / ExitPlanMode)
     pending_interactive: list[dict] = []
-    # Map tool_use_id → interactive entry for matching tool_result answers
-    interactive_by_id: dict[str, dict] = {}
     # UUID for the current accumulated text segment
     text_uuid: str | None = None
     # Timestamp for the current accumulated text segment
@@ -828,34 +867,34 @@ def parse_session_turns_from_lines(
                     turns.append(("user", strip_agent_preamble(prompt.strip()), {"queued_prompt": True},
                                   entry_uuid, None, entry_ts))
 
-    for line in lines:
+    lines_done = turns_done = 0
+    for number, line in enumerate(lines, 1):
         try:
             read_entry(line)
         except (AttributeError, KeyError, TypeError, ValueError) as e:
             # An unknown shape must not cost the user the rest of the chat.
             logger.warning("jsonl_parser: skipped an entry of unknown shape (%s): %.200s", e, line)
+        if not text_parts and not pending_interactive:
+            lines_done, turns_done = number, len(turns)
 
     # Flush remaining
     flush_all()
+    return turns, lines_done, turns_done
 
-    # Deduplicate user turns by UUID only (content dedup is too aggressive —
-    # the same message can legitimately appear before and after compact)
-    if turns:
-        seen_uuids: set[str] = set()
-        deduped: list[tuple[str, str, dict | None, str | None, str | None, str | None]] = []
-        for turn in turns:
-            role = turn[0]
-            uuid = turn[3] if len(turn) > 3 else None
-            if role == "user" and uuid:
-                if uuid in seen_uuids:
-                    continue
-                seen_uuids.add(uuid)
-            deduped.append(turn)
-        turns = deduped
 
-    logger.debug("Parsed %d turns from %d lines: %s", len(turns), len(lines),
-                 [(t[0], t[4] if len(t) > 4 else None, t[3][:20] if len(t) > 3 and t[3] else 'none') for t in turns[:10]])
-    return turns
+def _without_repeats(turns: list[tuple]) -> list[tuple]:
+    """Drop user turns with a UUID that was there before. By UUID only: the same
+    message can legitimately appear before and after compact."""
+    seen_uuids: set[str] = set()
+    kept = []
+    for turn in turns:
+        role, uuid = turn[0], turn[3]
+        if role == "user" and uuid:
+            if uuid in seen_uuids:
+                continue
+            seen_uuids.add(uuid)
+        kept.append(turn)
+    return kept
 
 
 # ---------------------------------------------------------------------------

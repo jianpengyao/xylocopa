@@ -262,18 +262,14 @@ async def test_old_gap_waits_for_a_hook_and_is_read_once(loop, monkeypatch):
     """A turn missing further up is no news: it would land at the bottom."""
     import jsonl_parser
     loop.write(START[0], _tool("t0", 1), *START[1:], mode="w")
-    parsed = []
-    real = jsonl_parser.parse_session_turns
-
-    def _parse(path, max_bytes=0):
-        parsed.append(max_bytes)
-        return real(path, max_bytes)
-    monkeypatch.setattr(jsonl_parser, "parse_session_turns", _parse)
+    looks = []
+    real = jsonl_parser.Transcript.turns
+    monkeypatch.setattr(jsonl_parser.Transcript, "turns", lambda self, path: looks.append(path) or real(self, path))
 
     loop.start()
     await loop.polls(4)
     assert len(loop.chat()) == 1
-    assert parsed.count(0) == 1  # besides the scan, for all polls together
+    assert len(looks) == 1  # for all polls together
     await loop.hook()
     assert len(loop.chat()) == 2
 
@@ -332,13 +328,13 @@ def counts(monkeypatch):
     """The threads that counted a transcript, 0.3 s each: a long file."""
     import session_history
     threads = []
-    real = session_history.sum_jsonl_usage
+    real = session_history.UsageCount.totals
 
-    def _slow(path):
+    def _slow(self, path):
         threads.append(threading.current_thread())
         time.sleep(0.3)
-        return real(path)
-    monkeypatch.setattr(session_history, "sum_jsonl_usage", _slow)
+        return real(self, path)
+    monkeypatch.setattr(session_history.UsageCount, "totals", _slow)
     return threads
 
 
@@ -414,11 +410,11 @@ async def test_a_slow_count_does_not_replace_a_later_one(loop, monkeypatch):
     from sync_engine import count_usage, counted_usage
     waits = [0.3, 0]
 
-    def _count(path):
+    def _count(self, path):
         wait = waits.pop(0)
         time.sleep(wait)
         return {"output": wait}
-    monkeypatch.setattr(session_history, "sum_jsonl_usage", _count)
+    monkeypatch.setattr(session_history.UsageCount, "totals", _count)
     loop.start()
     await loop.polls(1)
     ctx = loop.ctx()
