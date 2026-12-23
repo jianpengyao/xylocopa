@@ -1,4 +1,4 @@
-"""An app with a former name (Xylocopa) on this computer, beside this one.
+"""An app with the last former name (brand.PREVIOUS[0]) on this computer, beside this one.
 
 Its projects and ports are not ours, until `./tidier move run` has taken its data
 over (brand.OWN). Everything here only reads. What isn't there or can't be read
