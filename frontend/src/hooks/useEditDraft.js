@@ -52,14 +52,17 @@ export default function useEditDraft(key, saved) {
       setDraft((d) => d && { ...d, base: sent });
       if (text === sent) removeDraft();
     },
-    /** Let the user choose between an outdated draft and the server's text. */
+    /** The text to save, or null. Of an outdated one and the server's, the user chooses. */
     settle: () => {
+      if (!unsaved || text === saved) return null;
+      if (!outdated) return text;
       const mine = text.length > 300 ? `${text.slice(0, 300)}…` : text;
       if (window.confirm(`This was changed elsewhere after you typed here. Replace it with yours?\n\n${mine}`)) {
         setDraft({ text, base: saved });
-      } else {
-        drop();
+        return text;
       }
+      drop();
+      return null;
     },
   };
 }
