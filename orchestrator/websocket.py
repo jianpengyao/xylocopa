@@ -297,6 +297,7 @@ async def emit_agent_update(agent_id: str, status: str, project: str,
     # other subscribers (e.g. AgentChatPage opened directly on a subagent
     # URL, parent-agent views) still get the event.
     try:
+        from asset_index import iso_utc
         from database import SessionLocal
         from models import Agent
         _db = SessionLocal()
@@ -306,14 +307,9 @@ async def emit_agent_update(agent_id: str, status: str, project: str,
                 data["is_subagent"] = bool(_a.is_subagent)
                 data["unread_count"] = _a.unread_count or 0
                 data["last_message_preview"] = _a.last_message_preview or ""
-                data["last_message_at"] = (
-                    _a.last_message_at.isoformat()
-                    if _a.last_message_at else None
-                )
+                data["last_message_at"] = iso_utc(_a.last_message_at)
                 data["has_pending_suggestions"] = bool(_a.has_pending_suggestions)
-                data["deferred_to"] = (
-                    _a.deferred_to.isoformat() if _a.deferred_to else None
-                )
+                data["deferred_to"] = iso_utc(_a.deferred_to)
                 data["muted"] = bool(_a.muted)
                 data["name"] = _a.name or ""
         finally:

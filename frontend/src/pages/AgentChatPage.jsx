@@ -3281,16 +3281,17 @@ function AgentChat({ id, embedded, onClose, onNavigateAgent }) {
     return () => clearInterval(timer);
   }, [refreshMessages, agent?.status, visible, hasPendingInteractive]);
 
-  // Mark as read on mount and when new messages arrive
+  // Mark as read on mount and when new messages arrive, but not in a tab that
+  // nobody sees: the message would lose its mark on the phone, too.
   useEffect(() => {
-    if (agent && agent.unread_count > 0) {
+    if (visible && agent && agent.unread_count > 0) {
       markAgentRead(id).then(() => {
         window.dispatchEvent(new CustomEvent("agents-data-changed"));
       }).catch((err) => {
         console.warn("Failed to mark agent as read:", err);
       });
     }
-  }, [id, messages.length, agent?.unread_count]);
+  }, [id, messages.length, agent?.unread_count, visible]);
 
   // Fetch starred status once agent is loaded
   useEffect(() => {
@@ -3343,18 +3344,21 @@ function AgentChat({ id, embedded, onClose, onNavigateAgent }) {
     }
   };
 
-  const handleToggleMute = () => {
+  const handleToggleMute = async () => {
     const nextMuted = !muted;
-    setAgentMuted(id, nextMuted);
-    setMuted(nextMuted);
-    updateAgent(id, { muted: nextMuted }).catch((err) => {
+    setAgentMuted(id, nextMuted); // tells every pane, this one included
+    try {
+      await updateAgent(id, { muted: nextMuted });
+      showToast(nextMuted ? "Notifications muted for this agent" : "Notifications enabled for this agent");
+    } catch (err) {
+      setAgentMuted(id, !nextMuted);
       showToast("Failed to save mute setting: " + (err.message || "Unknown error"), "error");
-    });
-    showToast(nextMuted ? "Notifications muted for this agent" : "Notifications enabled for this agent");
+    }
   };
 
   const handleDeferSelect = async (iso) => {
     setShowDeferPicker(false);
+    const prev = deferredTo;
     setDeferredTo(iso);
     try {
       await updateAgent(id, { deferred_to: iso });
@@ -3362,7 +3366,7 @@ function AgentChat({ id, embedded, onClose, onNavigateAgent }) {
       const when = new Date(iso);
       showToast(`Notifications deferred until ${when.toLocaleString()}`);
     } catch (err) {
-      setDeferredTo(null);
+      setDeferredTo(prev);
       showToast("Failed to defer agent: " + (err.message || "Unknown error"), "error");
     }
   };

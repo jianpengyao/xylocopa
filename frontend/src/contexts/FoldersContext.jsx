@@ -42,7 +42,7 @@ export function FoldersProvider({ children }) {
       const arr = Array.isArray(data) ? data : [];
       const trashArr = Array.isArray(trash) ? trash : [];
       cacheProjectBriefs(arr);
-      const hash = arr.map((f) => `${f.name}|${f.last_activity || ""}|${f.active ? 1 : 0}`).join(",");
+      const hash = JSON.stringify(arr); // all of it: cards and project pages read nearly every field
       const trashHash = trashArr.map((f) => f.name).join(",");
       const changed = hash !== prevHashRef.current;
       const trashChanged = trashHash !== prevTrashHashRef.current;

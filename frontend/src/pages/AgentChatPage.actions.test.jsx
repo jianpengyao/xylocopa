@@ -1,0 +1,281 @@
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import { act, fireEvent, screen } from "@testing-library/react";
+import { browser, button, buttons, fakeServer, openApp, Refused, settle, tap, type, where, writes } from "../lib/fakeServer.testutil";
+import AgentChatPage from "./AgentChatPage";
+
+// What a user does in a chat besides writing. AgentChatPage.test.jsx has the
+// rest: two chats, undelivered and edited messages, voice and the stop dialog.
+
+vi.mock("../lib/voiceStore", async (original) => ({ ...(await original()), getVoiceJob: async () => null, claimVoiceJob: async () => null }));
+vi.mock("../components/TerminalOverlay", () => ({ default: ({ agentId }) => <p>terminal of {agentId}</p> }));
+vi.setConfig({ testTimeout: 30000 }); // the page is large, and slow to draw on a busy computer
+
+const at = "2026-01-01T10:00:00Z";
+const agentSays = (id, content, interactive) => ({
+  id, seq: 1, role: "AGENT", kind: "text", status: "COMPLETED", content, created_at: at,
+  ...(interactive ? { metadata: { interactive: [interactive] } } : {}),
+});
+const waiting = (id, content, extra) => ({ id, role: "USER", status: "queued", source: "web", content, created_at: at, ...extra });
+
+let server, agent, sent, queue;
+const setAgent = (change) => { agent = { ...agent, ...change }; return agent; };
+beforeEach(() => {
+  browser();
+  agent = {
+    id: "a1", name: "Parser", project: "demo", status: "IDLE", cli_sync: true, tmux_pane: "%1", unread_count: 0,
+    muted: false, deferred_to: null, session_id: "s1", created_at: at,
+  };
+  sent = [agentSays("m1", "Which way?")];
+  queue = [];
+  server = fakeServer({
+    "GET /api/agents/a1": () => agent,
+    "PUT /api/agents/a1": ({ body }) => setAgent(body),
+    "PUT /api/agents/a1/read": () => { setAgent({ unread_count: 0 }); },
+    "GET /api/agents/a1/display/sent": ({ query }) => ({ messages: query.offset ? [] : sent, next_offset: 1000, has_earlier: false, has_later: false }),
+    "GET /api/agents/a1/display/pre-sent": () => ({ entries: queue }),
+    "GET /api/projects/demo/bookmarks": [],
+    "GET /api/projects/demo/sessions": [{ session_id: "s1", starred: false }],
+    "GET /api/projects/demo/file": { exists: false },
+    "PUT /api/projects/demo/sessions/s1/star": {},
+    "POST /api/agents/a1/answer": {},
+    "POST /api/agents/a1/escape": {},
+    "POST /api/agents/a1/permission/:request/respond": {},
+    "PUT /api/agents/a1/messages/:id": ({ params, body }) => {
+      queue = queue.map((m) => (m.id === params.id ? { ...m, ...body, scheduled_at: null, status: "queued" } : m));
+      return queue.find((m) => m.id === params.id);
+    },
+    "DELETE /api/agents/a1/messages/:id": ({ params }) => { queue = queue.filter((m) => m.id !== params.id); },
+  });
+  vi.spyOn(console, "error").mockImplementation(() => {});
+});
+afterEach(() => { delete document.visibilityState; vi.useRealTimers(); vi.unstubAllGlobals(); vi.restoreAllMocks(); });
+
+const open = async () => {
+  const view = await openApp({ "/agents/:id": <AgentChatPage theme="dark" onToggleTheme={() => {}} />, "/agents": <p>the list</p> }, "/agents/a1");
+  await settle(100);
+  return view;
+};
+const composer = () => document.querySelector(".glass-bar-nav textarea");
+const refuse = (route, why = "tmux is gone") => { server.routes[route] = () => { throw new Refused(500, why); }; };
+const option = (label) => buttons(new RegExp(`^${label}`))[0];
+
+describe("the input field", () => {
+  beforeEach(() => { server.routes["POST /api/agents/a1/messages"] = ({ body }) => { queue.push(waiting("q1", body.content)); return queue[0]; }; });
+
+  it("sends with Enter, but not with Shift+Enter, and shows the message in the queue", async () => {
+    await open();
+    await type(composer(), "go left");
+    await act(async () => fireEvent.keyDown(composer(), { key: "Enter", shiftKey: true }));
+    expect(writes(server)).toEqual([]);
+    await act(async () => fireEvent.keyDown(composer(), { key: "Enter" }));
+    await settle(100);
+    expect(server.asked("POST /api/agents/a1/messages").map((r) => r.body.content)).toEqual(["go left"]);
+    expect(composer()).toHaveValue("");
+    expect(screen.getAllByText("go left")).toHaveLength(1);
+  });
+
+  it("doesn't send blanks", async () => {
+    await open();
+    await type(composer(), "  \n ");
+    await act(async () => fireEvent.keyDown(composer(), { key: "Enter" }));
+    expect(writes(server)).toEqual([]);
+  });
+
+  it("is closed while the agent is stopped", async () => {
+    setAgent({ status: "STOPPED" });
+    await open();
+    expect(composer()).toBeDisabled();
+    expect(button("Resume")).toBeEnabled();
+  });
+});
+
+describe("a message for later", () => {
+  beforeEach(() => { queue = [waiting("q1", "water the plants", { status: "scheduled", scheduled_at: "2030-01-01T10:00:00Z" })]; });
+  const menu = () => act(async () => fireEvent.doubleClick(screen.getByText("water the plants").closest(".rounded-2xl")));
+
+  it("can be sent now", async () => {
+    await open();
+    await menu();
+    await tap(buttons(/send now/i)[0]);
+    expect(server.asked("PUT /api/agents/a1/messages/q1")[0].body).toEqual({ scheduled_at: "" });
+    expect(screen.getByText("Sending now")).toBeInTheDocument();
+  });
+
+  it("stays where it is if it can't be deleted", async () => {
+    refuse("DELETE /api/agents/a1/messages/:id", "database is locked");
+    await open();
+    await menu();
+    await tap(button("Delete"));
+    expect(screen.getByText("Failed: database is locked")).toBeInTheDocument();
+    expect(screen.getByText("water the plants")).toBeInTheDocument();
+  });
+});
+
+describe("a question of the agent", () => {
+  const questions = [
+    { question: "Which way?", options: [{ label: "Left" }, { label: "Right" }] },
+    { question: "How fast?", options: [{ label: "Slow" }, { label: "Quick" }] },
+  ];
+  const ask = (extra) => { sent = [agentSays("m1", "I have to ask.", { type: "ask_user_question", tool_use_id: "t1", questions, answer: null, ...extra })]; };
+
+  it("is answered one after the other", async () => {
+    ask();
+    await open();
+    expect(option("Quick")).toBeDisabled();
+    await tap(option("Right"));
+    await tap(option("Slow"));
+    expect(server.asked("POST /api/agents/a1/answer").map((r) => r.body)).toEqual([
+      { tool_use_id: "t1", type: "ask_user_question", selected_index: 1, question_index: 0 },
+      { tool_use_id: "t1", type: "ask_user_question", selected_index: 0, question_index: 1 },
+    ]);
+    expect(option("Left")).toBeDisabled();
+  });
+
+  it("can be answered again if the answer didn't arrive", async () => {
+    ask();
+    refuse("POST /api/agents/a1/answer");
+    await open();
+    await tap(option("Left"));
+    expect(screen.getByText("Failed to send answer: tmux is gone")).toBeInTheDocument();
+    expect(option("Left")).toBeEnabled();
+  });
+
+  it.each([
+    ["the answers of the server", { selected_indices: { 0: 1, 1: 0 } }],
+    ["the text of the answer", { answer: 'User answered: "Which way?"="Right", "How fast?"="Slow"' }],
+    ["a dismissal", { answer: "User declined to answer questions" }],
+  ])("can't be answered twice, says %s", async (what, extra) => {
+    ask(extra);
+    await open();
+    for (const label of ["Left", "Right", "Slow", "Quick"]) expect(option(label)).toBeDisabled();
+  });
+});
+
+describe("a request for permission", () => {
+  const ask = (extra) => { sent = [agentSays("m1", "May I?", { type: "permission_prompt", tool_use_id: "t1", tool_name: "Bash", questions: [{ question: "Run make?" }], answer: null, ...extra })]; };
+
+  it.each([["Yes", "allow"], ["Yes, and always allow", "allow_always"], ["No", "deny"]])("%s is sent as %s", async (label, decision) => {
+    ask({ request_id: "r1" });
+    await open();
+    await tap(buttons(new RegExp(`^${label}(Allow|Don't|Block)`))[0]);
+    expect(server.asked("POST /api/agents/a1/permission/r1/respond").map((r) => r.body)).toEqual([{ decision, tool_name: "Bash" }]);
+    expect(screen.getByText(decision === "deny" ? "Denied" : "Allowed")).toBeInTheDocument();
+  });
+
+  it("looks unanswered if the answer didn't arrive", async () => {
+    ask({ request_id: "r1" });
+    refuse("POST /api/agents/a1/permission/:request/respond", "Request expired");
+    await open();
+    await tap(option("Yes"));
+    expect(screen.getByText("Failed: Request expired")).toBeInTheDocument();
+    expect(screen.queryByText("Allowed")).toBeNull();
+    expect(option("Yes")).toBeEnabled();
+  });
+});
+
+describe("a plan", () => {
+  const plan = (extra) => { sent = [agentSays("m1", "My plan.", { type: "exit_plan_mode", tool_use_id: "t1", plan: "# Steps", answer: null, ...extra })]; };
+
+  it("is shown and answered", async () => {
+    plan();
+    await open();
+    expect(screen.getByText("Steps")).toBeInTheDocument();
+    await tap(option("Yes, manual approval"));
+    expect(server.asked("POST /api/agents/a1/answer")[0].body).toEqual({ tool_use_id: "t1", type: "exit_plan_mode", selected_index: 1 });
+    expect(option("Yes, bypass")).toBeDisabled();
+  });
+
+  it.each([["User declined the plan", "Dismissed"], ["Yes, bypass permissions", "Choice Sent"]])("answered with %s says %s", async (answer, badge) => {
+    plan({ answer });
+    await open();
+    expect(screen.getByText(badge)).toBeInTheDocument();
+    expect(option("Give feedback")).toBeDisabled();
+  });
+});
+
+describe("the head of the chat", () => {
+  const LATER = "2030-05-01T10:00:00Z";
+
+  it("sets the agent aside, and brings it back", async () => {
+    await open();
+    await tap(button("Defer (hide until later)"));
+    await tap(button(/^Tomorrow/));
+    expect(new Date(agent.deferred_to).getTime()).toBeGreaterThan(Date.now());
+    await tap(button(/^Hidden until/));
+    await tap(button(/^Clear|^Remove/));
+    expect(agent.deferred_to).toBeNull();
+    expect(button("Defer (hide until later)")).toBeInTheDocument();
+  });
+
+  it("still shows until when the agent is set aside if another time couldn't be saved", async () => {
+    setAgent({ deferred_to: LATER });
+    await open();
+    const before = button(/^Hidden until/).title;
+    refuse("PUT /api/agents/a1", "database is locked");
+    await tap(button(/^Hidden until/));
+    await tap(button(/^Tomorrow/));
+    expect(screen.getByText("Failed to defer agent: database is locked")).toBeInTheDocument();
+    expect(button(/^Hidden until/).title).toBe(before);
+  });
+
+  it("mutes the agent, and says so only if the server knows", async () => {
+    await open();
+    await tap(button("Mute notifications"));
+    expect(agent.muted).toBe(true);
+    expect(screen.getByText("Notifications muted for this agent")).toBeInTheDocument();
+    refuse("PUT /api/agents/a1", "database is locked");
+    await tap(button("Unmute notifications"));
+    expect(screen.getByText("Failed to save mute setting: database is locked")).toBeInTheDocument();
+    expect(screen.queryByText("Notifications enabled for this agent")).toBeNull();
+    expect(button("Unmute notifications")).toBeInTheDocument();
+  });
+
+  it("takes the star away again if it couldn't be saved", async () => {
+    await open();
+    await tap(button("Star session"));
+    expect(button("Unstar session")).toBeInTheDocument();
+    refuse("DELETE /api/projects/demo/sessions/s1/star", "no");
+    await tap(button("Unstar session"));
+    expect(screen.getByText("Failed to update star: no")).toBeInTheDocument();
+    expect(button("Unstar session")).toBeInTheDocument();
+  });
+
+  it("opens the terminal of this agent", async () => {
+    await open();
+    await tap(button("Terminal (attach to tmux session)"));
+    await vi.waitFor(() => expect(screen.getByText("terminal of a1")).toBeInTheDocument());
+  });
+
+  it("says that the agent is gone, and leads back to the list", async () => {
+    server.routes["GET /api/agents/a1"] = () => { throw new Refused(404, "Agent not found"); };
+    await open();
+    expect(screen.getByText("Agent not found")).toBeInTheDocument();
+    await tap(button("Back to Agents"));
+    expect(where()).toBe("/agents");
+  });
+});
+
+describe("unread messages", () => {
+  const look = (state) => act(async () => {
+    Object.defineProperty(document, "visibilityState", { configurable: true, get: () => state });
+    document.dispatchEvent(new Event("visibilitychange"));
+  });
+
+  it("are read when the chat is open", async () => {
+    setAgent({ unread_count: 2 });
+    await open();
+    expect(writes(server)).toEqual(["PUT /api/agents/a1/read"]);
+  });
+
+  it("stay unread while the chat is open in a tab that nobody sees", async () => {
+    await open();
+    await look("hidden");
+    setAgent({ unread_count: 1 });
+    await server.push("agent_update", { agent_id: "a1", status: "IDLE", unread_count: 1 });
+    await settle(1000);
+    expect(writes(server)).toEqual([]);
+    await look("visible");
+    await settle();
+    expect(writes(server)).toEqual(["PUT /api/agents/a1/read"]);
+  });
+});

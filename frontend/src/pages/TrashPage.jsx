@@ -101,11 +101,12 @@ export default function TrashPage({ theme, onToggleTheme }) {
 
   useEffect(() => { load(); }, []);
 
-  const handleRestore = async (name) => {
+  const runOne = async (fn, name) => {
     setBusy(name);
     try {
-      await restoreTrashFolder(name);
+      await fn(name);
       await load();
+      window.dispatchEvent(new CustomEvent("projects-data-changed"));
     } catch (err) {
       setError(err.message);
     } finally {
@@ -113,17 +114,11 @@ export default function TrashPage({ theme, onToggleTheme }) {
     }
   };
 
-  const handleDelete = async (name) => {
+  const handleRestore = (name) => runOne(restoreTrashFolder, name);
+
+  const handleDelete = (name) => {
     if (!window.confirm(`Permanently delete "${name}"? This cannot be undone.`)) return;
-    setBusy(name);
-    try {
-      await deleteTrashFolder(name);
-      await load();
-    } catch (err) {
-      setError(err.message);
-    } finally {
-      setBusy(null);
-    }
+    runOne(deleteTrashFolder, name);
   };
 
   const allSelected = folders.length > 0 && selected.size === folders.length;
@@ -138,9 +133,9 @@ export default function TrashPage({ theme, onToggleTheme }) {
       try { await fn(n); ok++; } catch { failed++; }
     }
     setBulkBusy(false);
-    if (failed > 0) setError(`${verb} ${ok}, failed ${failed}`);
     exitSelectMode();
     await load();
+    if (failed > 0) setError(`${verb} ${ok}, failed ${failed}`); // after load(), which clears it
     window.dispatchEvent(new CustomEvent("projects-data-changed"));
   }, [selected, bulkBusy, exitSelectMode]);
 
