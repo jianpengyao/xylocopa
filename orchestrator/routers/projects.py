@@ -20,6 +20,7 @@ from fastapi import APIRouter, Depends, HTTPException, Query, Request
 from sqlalchemy import case, func, update, text
 from sqlalchemy.orm import Session
 
+import brand
 from config import CC_MODEL, PROJECT_CONFIGS_PATH, SUMMARY_MODEL
 from database import SessionLocal, get_db
 from models import (
@@ -28,6 +29,7 @@ from models import (
 )
 from agent_dispatcher import ACTIVE_STATUSES
 from claude_call import material, run_claude
+from project_programs import own_server
 from project_scaffolder import MAX_CLAUDE_LINES, link_out_of_project
 from registry import read_registry, write_registry
 from schemas import (
@@ -48,8 +50,9 @@ router = APIRouter(tags=["projects"])
 
 # ---- Reserved system project names ---------------------------------------
 # The `.` prefix is reserved for synthetic projects the orchestrator manages
-# itself.  Currently only `.xylo-internal` exists — it hosts meta-agents
-# (e.g. AI triage) so they don't pollute the user's project listings.
+# itself.  Currently only INTERNAL_PROJECT_NAME exists — it hosts meta-agents
+# (e.g. AI triage) so they don't pollute the user's project listings. A database
+# from before the app was renamed has one more, with the former name.
 # These rows exist in the projects table for FK reasons (Agent.project is
 # non-nullable) but must not surface in any user-facing list.  Use
 # is_internal_project() / exclude_internal() whenever enumerating projects
@@ -60,7 +63,7 @@ router = APIRouter(tags=["projects"])
 # dot-prefixed entries — so the placeholder is invisible to disk-driven
 # code paths for free, no extra filter required there.
 
-INTERNAL_PROJECT_NAME = ".xylo-internal"
+INTERNAL_PROJECT_NAME = brand.NOW.internal_project
 INTERNAL_PROJECT_DISPLAY = "System (internal)"
 
 
@@ -75,9 +78,9 @@ def exclude_internal(query):
 
 
 def ensure_internal_project(db: Session) -> Project:
-    """Idempotent bootstrap: ensure the `.xylo-internal` placeholder exists.
+    """Idempotent bootstrap: ensure the INTERNAL_PROJECT_NAME placeholder exists.
 
-    Creates `<PROJECTS_DIR>/.xylo-internal/` on disk with a self-contained
+    Creates its folder in PROJECTS_DIR on disk with a self-contained
     `.mcp.json` (absolute path to the orchestrator MCP server) and a
     minimal `CLAUDE.md`, plus the matching `projects` row.  Triage and
     other meta-agents launch with this as their host project so they
@@ -86,19 +89,19 @@ def ensure_internal_project(db: Session) -> Project:
     Idempotent — safe to call on every startup; no-op if the dir, files,
     and DB row are already in place.
 
-    Future-proof: when xylocopa moves to pip/brew/docker install (no
-    cloned source tree), this is the seam — the placeholder dir already
-    holds an absolute-path `.mcp.json`, so only the `command`/`args` of
-    that JSON needs to change (e.g. `xylocopa-mcp` console_script entry).
+    Future-proof: when we move to pip/brew/docker install (no cloned
+    source tree), this is the seam — the placeholder dir already holds an
+    absolute-path `.mcp.json`, so only the `command`/`args` of that JSON
+    needs to change (project_programs.own_server).
     """
-    from config import PROJECTS_DIR, _PROJECT_ROOT
+    from config import PROJECTS_DIR
 
     # Hard-fail if PROJECTS_DIR is unset: a relative or `/projects` fallback
     # would either silently write the placeholder somewhere unexpected or
     # fail with a confusing permission error. Loud failure here surfaces the
     # real misconfig (HOST_PROJECTS_DIR not exported) before it propagates.
     assert PROJECTS_DIR, (
-        "PROJECTS_DIR is empty — cannot bootstrap .xylo-internal placeholder. "
+        "PROJECTS_DIR is empty — cannot bootstrap the internal placeholder project. "
         "Ensure HOST_PROJECTS_DIR or PROJECTS_DIR is exported in the orchestrator "
         "process env (run.sh handles this; manual python invocations need it set)."
     )
@@ -108,17 +111,9 @@ def ensure_internal_project(db: Session) -> Project:
     os.makedirs(internal_path, exist_ok=True)
 
     # 2. .mcp.json — absolute path so cwd-independence holds even if the
-    # user moves/renames the xylocopa repo later.
+    # user moves/renames our repository later.
     mcp_path = os.path.join(internal_path, ".mcp.json")
-    mcp_server_abs = os.path.join(_PROJECT_ROOT, "orchestrator", "mcp_server.py")
-    desired_mcp = {
-        "mcpServers": {
-            "xylocopa": {
-                "command": "python3",
-                "args": [mcp_server_abs],
-            }
-        }
-    }
+    desired_mcp = {"mcpServers": {brand.NOW.slug: own_server()}}
     write_mcp = True
     if os.path.isfile(mcp_path):
         try:
@@ -136,11 +131,11 @@ def ensure_internal_project(db: Session) -> Project:
     if not os.path.isfile(claudemd_path):
         with open(claudemd_path, "w") as f:
             f.write(
-                "# .xylo-internal\n\n"
+                f"# {INTERNAL_PROJECT_NAME}\n\n"
                 "Synthetic host project for xylocopa-managed meta-agents "
                 "(e.g. AI triage). Not a user project — do not edit files "
                 "here directly. Only the orchestrator MCP tools "
-                "(`mcp__xylocopa__*`) are expected to be used from this cwd.\n"
+                f"(`mcp__{brand.NOW.slug}__*`) are expected to be used from this cwd.\n"
             )
 
     # 4. DB row
@@ -169,7 +164,7 @@ def ensure_internal_project(db: Session) -> Project:
 # system project.  Use this everywhere instead of rolling your own
 # `Project.archived == False` query — that catches ghost rows (folder
 # deleted out from under the DB) which the orphan-cleanup will eventually
-# hard-delete, and it auto-hides the synthetic `.xylo-internal` host.
+# hard-delete, and it auto-hides the synthetic internal host.
 
 def active_projects(db: Session) -> list[Project]:
     rows = exclude_internal(
@@ -1700,7 +1695,6 @@ async def delete_project(name: str, request: Request, db: Session = Depends(get_
         _check_no_active_agents(name, db)
 
         # Kill any lingering tmux sessions before deleting DB records
-        # (try both new xy- and legacy ah- session names)
         import subprocess as _sp_del
         agents_to_delete = db.query(Agent).filter(Agent.project == name).all()
         for agent in agents_to_delete:

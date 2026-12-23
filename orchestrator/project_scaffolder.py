@@ -12,6 +12,8 @@ import logging
 import os
 import re
 
+import brand
+
 logger = logging.getLogger("orchestrator.scaffolder")
 
 TEMPLATE_HEADER = "> Read this file at the start of every task"
@@ -82,46 +84,56 @@ DEFAULT_PROGRESS = """\
 """
 
 
-def _load_template(name: str, default: str) -> str:
-    """Load a template from .xylo-internal/templates/<name>.
+# Environment variables as agents got them under a former name of the app.
+_FORMER_VARS = re.compile(rf"\b(?:{'|'.join(prefix for b in brand.PREVIOUS for prefix in b.env)})_(?=[A-Z])")
 
-    Falls back to default if the file is missing or empty, and writes the
-    default to disk so subsequent reads succeed (idempotent self-heal).
+
+def load_template(name: str, default: str, check=str) -> str:
+    """Load templates/<name> of the internal project, which the user can change.
+
+    If it is missing, empty, or `check` raises ValueError for it, the one of the
+    internal project under a former name of the app counts, and then `default`.
+    What was found is written to disk so subsequent reads succeed (idempotent
+    self-heal), with the present names of the environment variables: agents
+    don't have the former ones, and hooks would send an empty agent id.
     """
     from config import PROJECTS_DIR
-    from routers.projects import INTERNAL_PROJECT_NAME
 
     # Hard-fail if PROJECTS_DIR is unset: silently degrading to a relative
     # path would write the self-healed template to whatever the process
-    # cwd happens to be (worktree subdir, /tmp, etc.) — not the canonical
-    # `<PROJECTS_DIR>/.xylo-internal/templates/`. Use the loud error
+    # cwd happens to be (worktree subdir, /tmp, etc.). Use the loud error
     # instead of the misleading "/projects" fallback that used to live here.
     assert PROJECTS_DIR, (
-        "PROJECTS_DIR is empty — cannot resolve .xylo-internal templates dir. "
+        "PROJECTS_DIR is empty — cannot resolve the templates dir. "
         "Ensure HOST_PROJECTS_DIR or PROJECTS_DIR is exported in the orchestrator "
         "process env (run.sh handles this; manual python invocations need it set)."
     )
-    tmpl_path = os.path.join(PROJECTS_DIR, INTERNAL_PROJECT_NAME, "templates", name)
+    tmpl_path, *former = [os.path.join(PROJECTS_DIR, b.internal_project, "templates", name) for b in brand.ALL]
+    for path in (tmpl_path, *former):
+        try:
+            with open(path, "r", encoding="utf-8") as f:
+                found = f.read()
+            check(found)
+        except FileNotFoundError:
+            continue
+        except (OSError, ValueError) as e:
+            logger.warning("Can't use the template %s: %s", path, e)
+            continue
+        if found.strip():
+            break
+    else:
+        path, found = None, default
 
-    try:
-        with open(tmpl_path, "r", encoding="utf-8") as f:
-            content = f.read()
-        if content.strip():
-            return content
-    except FileNotFoundError:
-        pass
-    except OSError:
-        pass
-
-    try:
-        os.makedirs(os.path.dirname(tmpl_path), exist_ok=True)
-        with open(tmpl_path, "w", encoding="utf-8") as f:
-            f.write(default)
-        logger.info("Self-healed missing template: %s", tmpl_path)
-    except OSError as e:
-        logger.warning("Could not write self-healed template %s: %s", tmpl_path, e)
-
-    return default
+    content = _FORMER_VARS.sub(f"{brand.NOW.env[-1]}_", found)
+    if (path, found) != (tmpl_path, content):
+        try:
+            os.makedirs(os.path.dirname(tmpl_path), exist_ok=True)
+            with open(tmpl_path, "w", encoding="utf-8") as f:
+                f.write(content)
+            logger.info("Self-healed template: %s", tmpl_path)
+        except OSError as e:
+            logger.warning("Could not write self-healed template %s: %s", tmpl_path, e)
+    return content
 
 
 def link_out_of_project(project_path: str, *names: str) -> str | None:
@@ -482,7 +494,7 @@ def scaffold_project(project_name: str, project_path: str,
                 and _overflow_to_readme(project_path, project_name, project_rules)):
             project_rules = "See README.md for detailed project documentation."
 
-        universal_section = _load_template("claude-md-universal.md", DEFAULT_UNIVERSAL).replace(
+        universal_section = load_template("claude-md-universal.md", DEFAULT_UNIVERSAL).replace(
             "{{TEMPLATE_HEADER}}", TEMPLATE_HEADER
         )
 
@@ -546,7 +558,7 @@ def scaffold_project(project_name: str, project_path: str,
             else:
                 existing_entries = f"\n{existing_progress}\n"
 
-        progress_tmpl = _load_template("progress-md-template.md", DEFAULT_PROGRESS)
+        progress_tmpl = load_template("progress-md-template.md", DEFAULT_PROGRESS)
         progress_content = (
             progress_tmpl
             .replace("{{TEMPLATE_HEADER}}", TEMPLATE_HEADER)
