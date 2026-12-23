@@ -1632,6 +1632,27 @@ class AgentDispatcher:
             self._tmux_map_cache = _build_tmux_claude_map()
         return self._tmux_map_cache
 
+    @staticmethod
+    def _runs_in_its_pane(db, agent: Agent, pane_map: dict[str, dict]) -> bool:
+        """Whether Claude runs in the agent's pane, and as this agent.
+
+        A new tmux server counts its panes from %0 again: by now the number of
+        an agent that has ended can be that of another agent.
+        """
+        from route_helpers import tmux_session_to_agent_prefix
+        info = pane_map.get(agent.tmux_pane)
+        if not info:
+            return False
+        prefix = tmux_session_to_agent_prefix(info.get("session_name", ""))
+        if prefix is None or agent.id.startswith(prefix):
+            return True
+        # Not its own session. That may be a second pane there, which it took over.
+        return db.query(Agent.id).filter(
+            Agent.id.like(f"{prefix}%"),
+            Agent.tmux_pane == agent.tmux_pane,
+            Agent.status.in_(ALIVE_STATUSES),
+        ).first() is None
+
     def _clear_agent_pane(
         self,
         db,
@@ -2620,7 +2641,7 @@ Here are the day's conversations (with timestamps):
                 return
 
             # In a pane that Claude has left, a shell would run the text.
-            if agent.tmux_pane not in _build_tmux_claude_map():
+            if not self._runs_in_its_pane(db, agent, _build_tmux_claude_map()):
                 logger.warning(
                     "dispatch_pending: no Claude in the tmux pane of agent %s, skipping",
                     agent_id[:8],
@@ -3079,7 +3100,7 @@ Here are the day's conversations (with timestamps):
             self._cli_detect_counter = 0
             db.flush()
             self._auto_detect_cli_sessions(db)
-            self._dedup_pane_agents(db)
+            self._dedup_pane_agents(db, self._get_tmux_map())
 
         db.commit()
 
@@ -3192,7 +3213,7 @@ Here are the day's conversations (with timestamps):
                 )
                 self._clear_agent_pane(db, agent, kill_tmux=False)
                 continue
-            if agent.tmux_pane not in self._get_tmux_map():
+            if not self._runs_in_its_pane(db, agent, self._get_tmux_map()):
                 continue  # a shell would run the text; _reap_dead_agents stops the agent
 
             self._promote_pre_sent_to_sent(db, agent, entry, send_path="scheduled")
@@ -3613,7 +3634,7 @@ Here are the day's conversations (with timestamps):
             if agent.tmux_pane:
                 info = pane_map.get(agent.tmux_pane)
                 if info and not info["is_orchestrator"]:
-                    alive = True
+                    alive = self._runs_in_its_pane(db, agent, pane_map)
                 elif not verify_tmux_pane(agent.tmux_pane):
                     # Pane is gone entirely
                     self._clear_agent_pane(db, agent, kill_tmux=False)
@@ -4556,42 +4577,37 @@ Here are the day's conversations (with timestamps):
 
     # ---- Pane deduplication ----
 
-    def _dedup_pane_agents(self, db: Session) -> set[str]:
-        """Stop duplicate agents on the same tmux pane, keeping the freshest.
+    def _dedup_pane_agents(self, db: Session, pane_map: dict[str, dict]) -> set[str]:
+        """A pane has one Claude. Stop the other agents that have its number: keep
+        the one whose tmux session it is, or else the one that wrote last.
 
         Returns the set of agent IDs that were stopped.
         """
-
-        idle_agents = db.query(Agent).filter(
-            Agent.tmux_pane.is_not(None),
-            Agent.status == AgentStatus.IDLE,
-        ).all()
+        db.flush()
         pane_agents: dict[str, list[Agent]] = {}
-        for agent in idle_agents:
+        for agent in db.query(Agent).filter(
+            Agent.tmux_pane.is_not(None),
+            Agent.status.in_([AgentStatus.IDLE, AgentStatus.EXECUTING]),
+        ):
             pane_agents.setdefault(agent.tmux_pane, []).append(agent)
+
+        def _rank(a: Agent) -> tuple:
+            project = db.get(Project, a.project)
+            path = _resolve_session_jsonl(a.session_id, project.path, a.worktree) if a.session_id and project else ""
+            return (
+                self._runs_in_its_pane(db, a, pane_map),
+                a.status == AgentStatus.EXECUTING,
+                os.path.getmtime(path) if os.path.isfile(path) else 0.0,
+            )
 
         stopped_ids: set[str] = set()
         for pane_id, dupes in pane_agents.items():
             if len(dupes) <= 1:
                 continue
-
-            def _session_mtime(a: Agent) -> float:
-                if not a.session_id:
-                    return 0.0
-                p = db.get(Project, a.project)
-                if not p:
-                    return 0.0
-                fpath = _resolve_session_jsonl(
-                    a.session_id, p.path, a.worktree,
-                )
-                try:
-                    return os.path.getmtime(fpath)
-                except OSError:
-                    return 0.0
-
-            dupes.sort(key=_session_mtime, reverse=True)
-            keeper = dupes[0]
-            for stale in dupes[1:]:
+            keeper = max(dupes, key=_rank)
+            for stale in dupes:
+                if stale is keeper:
+                    continue
                 logger.info(
                     "Pane %s claimed by multiple agents — keeping %s, stopping %s",
                     pane_id, keeper.id, stale.id,
@@ -4603,38 +4619,6 @@ Here are the day's conversations (with timestamps):
                     kill_tmux=False, cancel_tasks=False,
                 )
                 stopped_ids.add(stale.id)
-
-        # Also detect agents sharing the same session_id (different panes)
-        session_agents: dict[str, list[Agent]] = {}
-        for agent in idle_agents:
-            if agent.session_id and agent.id not in stopped_ids:
-                session_agents.setdefault(agent.session_id, []).append(agent)
-
-        for sid, dupes in session_agents.items():
-            if len(dupes) <= 1:
-                continue
-
-            def _agent_freshness(a: Agent) -> float:
-                if a.last_message_at:
-                    return a.last_message_at.timestamp()
-                return a.created_at.timestamp() if a.created_at else 0.0
-
-            dupes.sort(key=_agent_freshness, reverse=True)
-            keeper = dupes[0]
-            for stale in dupes[1:]:
-                logger.warning(
-                    "Session %s claimed by multiple agents — "
-                    "keeping %s, stopping %s",
-                    sid[:12], keeper.id, stale.id,
-                )
-                self._cancel_sync_task(stale.id)
-                self.stop_agent_cleanup(
-                    db, stale,
-                    "Stopped — another agent already syncs this session",
-                    kill_tmux=False, cancel_tasks=False,
-                )
-                stopped_ids.add(stale.id)
-
         return stopped_ids
 
     # ---- Recovery ----
@@ -4662,12 +4646,12 @@ Here are the day's conversations (with timestamps):
             # fragile CWD heuristics.
             from route_helpers import graceful_kill_tmux_agent, tmux_session_candidates
             pane_map = _build_tmux_claude_map()
-            # session_name → pane_id for quick lookup
-            session_name_to_pane: dict[str, str] = {
-                info["session_name"]: pane_id
-                for pane_id, info in pane_map.items()
-                if not info["is_orchestrator"]
-            }
+            # session_name → pane_id for quick lookup. The first pane: in a
+            # split window the others are the user's.
+            session_name_to_pane: dict[str, str] = {}
+            for pane_id, info in pane_map.items():
+                if not info["is_orchestrator"]:
+                    session_name_to_pane.setdefault(info["session_name"], pane_id)
 
             def _find_pane_for_agent(agent_id: str) -> str | None:
                 for cand in tmux_session_candidates(agent_id):
@@ -4757,7 +4741,8 @@ Here are the day's conversations (with timestamps):
                 alive = False
                 if agent.tmux_pane:
                     # Has a pane — check that specific pane
-                    alive = _is_cli_session_alive(project_path, agent.tmux_pane)
+                    alive = (_is_cli_session_alive(project_path, agent.tmux_pane)
+                             and self._runs_in_its_pane(db, agent, pane_map))
                 # No pane — pane detection failed, session is gone.
 
                 if alive:
@@ -4801,7 +4786,7 @@ Here are the day's conversations (with timestamps):
                         )
 
             # Deduplicate pane ownership
-            stopped_ids = self._dedup_pane_agents(db)
+            stopped_ids = self._dedup_pane_agents(db, pane_map)
             agents_to_sync = [
                 (aid, sid, pp) for aid, sid, pp in agents_to_sync
                 if aid not in stopped_ids
