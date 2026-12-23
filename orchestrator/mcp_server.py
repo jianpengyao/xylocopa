@@ -1879,22 +1879,18 @@ def webapp_present(target: str, title: str = "", description: str = "",
 
     The user taps the card to open the app fullscreen in a sandboxed
     iframe (mouse + touch work; console output and uncaught errors appear
-    in a built-in debug drawer). Prefer this over rendering videos/images
-    whenever the deliverable is interactive: data explorers, plots with
-    controls, 3D/point-cloud viewers, demos, parameter playgrounds,
-    training dashboards. Plain .html paths mentioned in chat text do NOT
-    create cards — this tool is the only way to present one.
+    in a built-in debug drawer). Naming an .html file in the chat makes no
+    card, only this tool does.
 
     Also registers the app in the project's web-app registry (see
-    webapp_list) so future agents can discover and reuse the viewer
-    code. Port apps are NOT reusable as live services: the server
-    process is killed when the presenting agent stops, and presenting
-    a port transfers registry ownership to the caller.
+    webapp_list) so future agents can discover and reuse the viewer code.
 
     Args:
         target: One of (kind auto-detected):
-            - project-relative path to an .html entry, e.g.
-              "webapps/pointcloud-viewer/index.html"  → static app
+            - path of an .html entry in the project, e.g.
+              "webapps/pointcloud-viewer/index.html"  → static app.
+              Relative means from the project's main folder: for a file in
+              your git worktree, give the absolute path.
             - a localhost port number, e.g. "6006"    → proxied service
               (TensorBoard, vite dev, any 127.0.0.1 HTTP server)
             - an external URL, e.g. a wandb run page  → opens in new tab
@@ -1905,29 +1901,28 @@ def webapp_present(target: str, title: str = "", description: str = "",
         kind: Override auto-detection: "static" | "port" | "url".
         agent_id: Target chat. Defaults to the calling agent's own chat.
 
-    Static-app conventions:
-        - Assets and data must use RELATIVE paths (./app.js, ./data.json);
+    Static apps:
+        - Assets and data must use relative paths (./app.js, ./data.json);
           Vite builds need base:'./'. fetch()/XHR to relative URLs works,
           including preflighted requests.
         - Reusable viewers belong in webapps/<name>/ at the project root,
-          committed to git, data alongside (webapps/<name>/data/).
-        - Check webapp_list FIRST before building a new viewer.
+          committed to git, data alongside (webapps/<name>/data/). Look in
+          webapp_list before you build a new one.
         - Uncaught sync exceptions show as muted 'Script error' in the
           drawer — report failures via console.error for full detail.
 
-    Port conventions:
+    Ports:
         - The proxy strips its prefix: the service sees root-relative
           requests, so root-served apps (TensorBoard, python -m
-          http.server) work unmodified.
-        - The returned proxy prefix is stable — safe to reuse across
-          service restarts.
-        - Launch your OWN server on a FREE port (a bind failure means
+          http.server) work unmodified. The prefix stays the same when
+          the service restarts.
+        - Launch your own server on a free port (a bind failure means
           taken — pick another; ports in webapp_list may be dead, the
-          registry outlives processes). Never present a port whose
-          service another agent is still running: the process dies
-          when ITS presenting agent stops.
-        - Cookie-less services only. The sandbox is credential-less by
-          design, so login-session apps (wandb local, jupyter, grafana)
+          registry outlives processes). The app belongs to the agent that
+          presented it last, and its process is killed when that agent
+          stops. So don't present a port whose service another agent runs.
+        - Only services without a login. The sandbox sends no cookies, so
+          apps with login sessions (wandb local, jupyter, grafana)
           render blank or hit a login wall when embedded — present those
           as kind="url" pointing at http://<host>:<port>/... instead.
     """
@@ -1976,8 +1971,9 @@ def webapp_present(target: str, title: str = "", description: str = "",
             target = os.path.normpath(t)
             meta["target"] = target
             if target.startswith("../") or not os.path.isfile(os.path.join(ppath, target)):
-                return (f"Error: {target} not found in project {project}. "
-                        f"Create the file first.")
+                return (f"Error: {target} not found in {proj.path}. If it is in "
+                        f"your git worktree, pass its absolute path; otherwise "
+                        f"create the file first.")
         elif kind == "port":
             port = int(target)
             if not 1024 <= port <= 65535:
@@ -2042,11 +2038,10 @@ def webapp_present(target: str, title: str = "", description: str = "",
 def webapp_list(project: str = "") -> str:
     """List registered web apps (interactive viewers, dashboards, demos).
 
-    Check this BEFORE building a new viewer — the CODE may already exist
-    (webapps/<name>/). static entries can be re-presented as-is; for port
-    entries launch a FRESH instance on a free port and present that — a
-    port's process dies with its presenting agent, so never point a card
-    at another agent's live port.
+    Look here before you build a new viewer: the code may already exist
+    (webapps/<name>/). static entries can be presented again as they are. For
+    port entries, launch your own instance on a free port and present that: a
+    port's process dies with the agent that presented it.
 
     Args:
         project: Project name. Empty = infer from the calling agent,
