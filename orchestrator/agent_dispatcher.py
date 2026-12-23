@@ -3731,12 +3731,15 @@ Here are the day's conversations (with timestamps):
             if imported:
                 agent = db.get(Agent, agent_id)
                 if agent:
-                    agent.last_message_preview = (turns[-1][1] or "")[:200]
+                    said = [content for role, content, *_ in turns if role in ("user", "assistant") and content]
+                    agent.last_message_preview = said[-1][:200] if said else ""
                     agent.last_message_at = _utcnow()
                     if session_model:
                         agent.model = session_model
 
                 db.commit()
+                from display_writer import flush_agent
+                flush_agent(agent_id)  # the chat page reads this file
             return imported
         finally:
             db.close()
