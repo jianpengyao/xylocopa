@@ -2879,7 +2879,7 @@ async def send_agent_message(
     the pre-sent entry to sent).
     """
     import slash_commands
-    if slash_commands.is_slash_command(body.content) and not slash_commands.is_allowed(body.content):
+    if not slash_commands.is_allowed(body.content):
         raise HTTPException(status_code=400, detail=slash_commands.rejection_message(body.content))
 
     agent = get_agent_or_404(db, agent_id)
@@ -3072,9 +3072,11 @@ async def update_message(
     agent_id: str,
     message_id: str,
     body: UpdateMessage,
+    request: Request,
     db: Session = Depends(get_db),
 ):
     """Update content and/or scheduled_at of a queued/scheduled pre-sent message."""
+    import slash_commands
     get_agent_or_404(db, agent_id)
 
     from display_writer import pre_sent_get, pre_sent_update
@@ -3092,6 +3094,8 @@ async def update_message(
         content = body.content.strip()
         if not content:
             raise HTTPException(status_code=400, detail="Content cannot be empty")
+        if not slash_commands.is_allowed(content):
+            raise HTTPException(status_code=400, detail=slash_commands.rejection_message(content))
         patch["content"] = content
 
     if body.scheduled_at is not None:
@@ -3114,6 +3118,9 @@ async def update_message(
         asyncio.ensure_future(
             emit_pre_sent_updated(agent_id, message_id)
         )
+        ad = getattr(request.app.state, "agent_dispatcher", None)
+        if ad and patch.get("status") == "queued":  # "Send now"
+            asyncio.ensure_future(ad.dispatch_pending_message(agent_id, delay=0))
 
     # Build the synthetic MessageOut from the updated entry.
     updated = pre_sent_get(agent_id, message_id) or entry

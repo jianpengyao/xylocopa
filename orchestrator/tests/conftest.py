@@ -92,6 +92,9 @@ def db_engine(_empty_database, tmp_path_factory):
     """A new database with all tables, and no chat files: tests use the same agent ids."""
     shutil.rmtree(os.environ["DISPLAY_DIR"])
     os.mkdir(os.environ["DISPLAY_DIR"])
+    import display_writer  # it remembers the messages that wait
+    display_writer._pre_sent_index.clear()
+    display_writer._pre_sent_index_ready.clear()
     path = tmp_path_factory.mktemp("db") / "test.db"
     shutil.copy(_empty_database, path)
     engine = _open_database(path)
