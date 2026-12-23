@@ -1153,77 +1153,39 @@ async def _refresh_resume_hint(agent_id: str):
 # ===========================================================================
 
 
+def _agent_numbers(db: Session) -> dict[str, dict]:
+    """The numbers of each project's agents, without subagents. The task_ numbers
+    count agents with a task, as the Agents page does. A project without agents is missing."""
+    def count(condition):
+        return func.count(case((condition, 1)))
+
+    rows = (
+        db.query(
+            Agent.project,
+            func.count(Agent.id).label("total"),
+            count(Agent.status.in_(ACTIVE_STATUSES)).label("active"),
+            count(Agent.status == AgentStatus.EXECUTING).label("executing"),
+            count(Agent.status == AgentStatus.IDLE).label("idle"),
+            func.max(Agent.last_message_at).label("last_activity"),
+            func.count(Task.id).label("task_total"),
+            count(Task.status == TaskStatus.COMPLETE).label("task_completed"),
+            count(Task.status.in_([TaskStatus.FAILED, TaskStatus.TIMEOUT])).label("task_failed"),
+            count(Task.status.in_([TaskStatus.PENDING, TaskStatus.EXECUTING])).label("task_running"),
+        )
+        .outerjoin(Task, Agent.task_id == Task.id)
+        .filter(Agent.is_subagent == False)  # noqa: E712
+        .group_by(Agent.project)
+    )
+    return {row.project: dict(row._mapping) for row in rows}
+
+
 @router.get("/api/projects", response_model=list[ProjectWithStats])
 async def list_projects(db: Session = Depends(get_db)):
     """List all active (non-archived) projects with task and agent statistics."""
-    projects = sorted(active_projects(db), key=lambda p: p.name)
+    numbers = _agent_numbers(db)
     results = []
-    for proj in projects:
-        # Count agents linked to tasks (matches Agents page filtering)
-        task_agent_base = (
-            db.query(Agent)
-            .join(Task, Agent.task_id == Task.id)
-            .filter(
-                Agent.project == proj.name,
-                Agent.task_id.isnot(None),
-                Agent.is_subagent == False,  # noqa: E712
-            )
-            .subquery()
-        )
-        task_row_total = db.query(func.count(task_agent_base.c.id)).scalar()
-        task_row_completed = (
-            db.query(func.count(Agent.id))
-            .join(Task, Agent.task_id == Task.id)
-            .filter(
-                Agent.project == proj.name,
-                Agent.task_id.isnot(None),
-                Agent.is_subagent == False,  # noqa: E712
-                Task.status == TaskStatus.COMPLETE,
-            )
-            .scalar()
-        )
-        task_row_failed = (
-            db.query(func.count(Agent.id))
-            .join(Task, Agent.task_id == Task.id)
-            .filter(
-                Agent.project == proj.name,
-                Agent.task_id.isnot(None),
-                Agent.is_subagent == False,  # noqa: E712
-                Task.status.in_([TaskStatus.FAILED, TaskStatus.TIMEOUT]),
-            )
-            .scalar()
-        )
-        task_row_running = (
-            db.query(func.count(Agent.id))
-            .join(Task, Agent.task_id == Task.id)
-            .filter(
-                Agent.project == proj.name,
-                Agent.task_id.isnot(None),
-                Agent.is_subagent == False,  # noqa: E712
-                Task.status.in_([TaskStatus.PENDING, TaskStatus.EXECUTING]),
-            )
-            .scalar()
-        )
-
-        # Agent stats
-        agent_row = (
-            db.query(
-                func.count(Agent.id).label("total"),
-                func.count(
-                    case((Agent.status.in_([
-                        AgentStatus.EXECUTING,
-                        AgentStatus.STARTING, AgentStatus.IDLE,
-                    ]), 1))
-                ).label("active"),
-            )
-            .filter(Agent.project == proj.name, Agent.is_subagent == False)  # noqa: E712
-            .one()
-        )
-
-        last_activity = db.query(func.max(Agent.last_message_at)).filter(
-            Agent.project == proj.name, Agent.is_subagent == False,  # noqa: E712
-        ).scalar()
-
+    for proj in sorted(active_projects(db), key=lambda p: p.name):
+        agents = numbers.get(proj.name, {})
         results.append(
             ProjectWithStats(
                 name=proj.name,
@@ -1233,13 +1195,13 @@ async def list_projects(db: Session = Depends(get_db)):
                 description=proj.description,
                 max_concurrent=proj.max_concurrent,
                 default_model=proj.default_model,
-                task_total=task_row_total,
-                task_completed=task_row_completed,
-                task_failed=task_row_failed,
-                task_running=task_row_running,
-                agent_total=agent_row.total,
-                agent_active=agent_row.active,
-                last_activity=last_activity,
+                task_total=agents.get("task_total", 0),
+                task_completed=agents.get("task_completed", 0),
+                task_failed=agents.get("task_failed", 0),
+                task_running=agents.get("task_running", 0),
+                agent_total=agents.get("total", 0),
+                agent_active=agents.get("active", 0),
+                last_activity=agents.get("last_activity"),
             )
         )
     return results
@@ -1266,27 +1228,20 @@ def list_all_folders(
         all_dirs = []
 
     db_projects = {p.name: p for p in db.query(Project).all()}
+    numbers = _agent_numbers(db)
 
     results = []
     for dirname in all_dirs:
         proj = db_projects.get(dirname)
         active = proj is not None and not proj.archived
-
-        agent_count = db.query(func.count(Agent.id)).filter(
-            Agent.project == dirname,
-            Agent.is_subagent == False,  # noqa: E712
-        ).scalar()
-        last_activity = db.query(func.max(Agent.last_message_at)).filter(
-            Agent.project == dirname,
-            Agent.is_subagent == False,  # noqa: E712
-        ).scalar()
+        agents = numbers.get(dirname, {})
 
         entry = {
             "name": dirname,
             "display_name": proj.display_name if proj else dirname,
             "active": active,
-            "agent_count": agent_count,
-            "last_activity": last_activity,
+            "agent_count": agents.get("total", 0),
+            "last_activity": agents.get("last_activity"),
             "git_remote": proj.git_remote if proj else None,
             "description": proj.description if proj else None,
             "auto_progress_summary": proj.auto_progress_summary if proj else False,
@@ -1298,18 +1253,6 @@ def list_all_folders(
 
         # Richer stats for active projects
         if active:
-            agent_active_count = (
-                db.query(func.count(Agent.id))
-                .filter(
-                    Agent.project == dirname,
-                    Agent.is_subagent == False,  # noqa: E712
-                    Agent.status.in_([
-                        AgentStatus.IDLE, AgentStatus.EXECUTING,
-                        AgentStatus.STARTING,
-                    ]),
-                )
-                .scalar()
-            )
             # Pipeline counts: inbox / executing / idle — feed the per-project
             # status bar on the Projects list
             inbox_count = (
@@ -1317,45 +1260,6 @@ def list_all_folders(
                 .filter(
                     Task.project_name == dirname,
                     Task.status == TaskStatus.INBOX,
-                )
-                .scalar()
-            )
-            executing_count = (
-                db.query(func.count(Agent.id))
-                .filter(
-                    Agent.project == dirname,
-                    Agent.is_subagent == False,  # noqa: E712
-                    Agent.status == AgentStatus.EXECUTING,
-                )
-                .scalar()
-            )
-            idle_count = (
-                db.query(func.count(Agent.id))
-                .filter(
-                    Agent.project == dirname,
-                    Agent.is_subagent == False,  # noqa: E712
-                    Agent.status == AgentStatus.IDLE,
-                )
-                .scalar()
-            )
-            # Count agents linked to tasks (matches Agents page filtering)
-            task_agent_total = (
-                db.query(func.count(Agent.id))
-                .filter(
-                    Agent.project == dirname,
-                    Agent.task_id.isnot(None),
-                    Agent.is_subagent == False,  # noqa: E712
-                )
-                .scalar()
-            )
-            task_agent_completed = (
-                db.query(func.count(Agent.id))
-                .join(Task, Agent.task_id == Task.id)
-                .filter(
-                    Agent.project == dirname,
-                    Agent.task_id.isnot(None),
-                    Agent.is_subagent == False,  # noqa: E712
-                    Task.status == TaskStatus.COMPLETE,
                 )
                 .scalar()
             )
@@ -1413,15 +1317,15 @@ def list_all_folders(
                         _valid_pcts.append(round(_de["completed"] / _adj * 100))
             _w_pct = round(sum(_valid_pcts) / len(_valid_pcts)) if _valid_pcts else 0
 
-            entry["agent_active"] = agent_active_count
-            entry["task_total"] = task_agent_total
-            entry["task_completed"] = task_agent_completed
+            entry["agent_active"] = agents.get("active", 0)
+            entry["task_total"] = agents.get("task_total", 0)
+            entry["task_completed"] = agents.get("task_completed", 0)
             entry["weekly_total"] = _w_total
             entry["weekly_completed"] = _w_completed
             entry["weekly_success_pct"] = _w_pct
             entry["inbox_count"] = inbox_count
-            entry["executing_count"] = executing_count
-            entry["idle_count"] = idle_count
+            entry["executing_count"] = agents.get("executing", 0)
+            entry["idle_count"] = agents.get("idle", 0)
 
         results.append(entry)
 
