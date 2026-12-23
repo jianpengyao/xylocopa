@@ -169,6 +169,16 @@ describe("AssetsSection", () => {
     await waitFor(() => expect(screen.queryByDisplayValue("keep me")).not.toBeInTheDocument());
   });
 
+  it("keeps a typed note in its field if it couldn't be saved", async () => {
+    updateAssetMarks.mockRejectedValue(new Error("boom"));
+    renderSection();
+    fireEvent.click(await screen.findByRole("button", { name: "Details for a.png" }));
+    fireEvent.change(await screen.findByLabelText("Note"), { target: { value: "the good one" } });
+    fireEvent.click(screen.getByRole("button", { name: "Save note" }));
+    expect(await screen.findByText(/Couldn't update asset: boom/)).toBeInTheDocument();
+    expect(screen.getByLabelText("Note")).toHaveValue("the good one");
+  });
+
   it("opens a tile on click, not on pointerup (touch ghost click)", async () => {
     renderSection();
     const tile = await screen.findByRole("button", { name: "a.png" });
