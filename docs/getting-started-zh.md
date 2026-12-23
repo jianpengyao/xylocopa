@@ -24,7 +24,7 @@ agent 这就开工了，聊天在 **Chats** 里。不用一直盯着。
 <picture><source media="(prefers-color-scheme: dark)" srcset="pictures/guide-pick-project-dark.webp"><img src="pictures/guide-pick-project-light.webp" alt="Inbox 里的一条想法，下面展开了项目列表。" width="392" align="top"></picture>
 </p>
 
-攒太多了就点上面的 **Tidy up**。会有个 agent 帮你整理。它先问你，你点头了，能开工的就直接开工。
+攒太多了就点上面的 **Tidy up**。会有个 agent 帮你整理。它先问过你，再让能做的开工。
 
 ## 谁在等你
 
@@ -79,7 +79,7 @@ agent 这就开工了，聊天在 **Chats** 里。不用一直盯着。
 
 ## 这周时间去哪儿了
 
-Projects 页上的时钟会告诉你，每个项目的聊天你开着看了多久。项目上方的小圆环是这周任务的成功率，重试会拉低它。
+Projects 页上的时钟会告诉你，每个项目的聊天你一共开了多久。项目上方的小圆环是这周任务的成功率，重做的会拉低它。
 
 <p align="center">
 <picture><source media="(prefers-color-scheme: dark)" srcset="pictures/guide-trackers-time-dark.webp"><img src="pictures/guide-trackers-time-light.webp" alt="这周十二个小时，按天和按项目分开。" width="392" align="top"></picture>

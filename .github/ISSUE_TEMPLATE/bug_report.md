@@ -15,4 +15,4 @@ assignees: ''
 **Your setup** (computer, phone and browser, `git describe --tags`, `claude --version`)
 
 
-A screenshot helps. So do the last lines of `logs/server.log` or `logs/orchestrator.log`. Take out names, addresses and keys first, because everybody can read this.
+A screenshot helps. So do the last lines of `logs/orchestrator.log` or `logs/backend-pm2.log`. Take out names, addresses and keys first, because everybody can read this.

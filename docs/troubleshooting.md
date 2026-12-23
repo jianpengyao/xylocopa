@@ -44,4 +44,4 @@ Don't let its name begin with `td-`. The app thinks those are its own.
 **I still see xylocopa somewhere.**
 That was the name before Tidier. Old chats keep the paths they were written with, and those still open. If you still have the old app, [move over](move.md).
 
-Still stuck? Look at the end of `logs/server.log` and `logs/orchestrator.log`, and [tell me what happened](https://github.com/jianpengyao/xylocopa/issues/new/choose).
+Still stuck? Look at the end of `logs/orchestrator.log` and `logs/backend-pm2.log`, and [tell me what happened](https://github.com/jianpengyao/xylocopa/issues/new/choose).
