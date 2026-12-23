@@ -124,7 +124,7 @@ describe("a push message", () => {
   it("clears the caches and removes the worker on a reset", async () => {
     await push({ type: "reset", nid: "n1" });
     expect(registration.showNotification).toHaveBeenCalledExactlyOnceWith("Tidier", expect.objectContaining({
-      body: "Reset done — please re-open the app",
+      body: "Reset done. Please open the app again.",
     }));
     expect(cacheNames).toEqual([]);
     expect(registration.unregister).toHaveBeenCalled();

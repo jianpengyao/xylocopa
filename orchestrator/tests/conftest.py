@@ -103,9 +103,10 @@ def db_engine(_empty_database, tmp_path_factory):
     engine = _open_database(path)
     # Background work opens its sessions with the SessionLocal of database.py.
     import database
-    database.SessionLocal.configure(bind=engine)
+    session_local = database.SessionLocal  # a test may put another one there, which is still in place below
+    session_local.configure(bind=engine)
     yield engine
-    database.SessionLocal.configure(bind=database.engine)
+    session_local.configure(bind=database.engine)
     engine.dispose()
 
 

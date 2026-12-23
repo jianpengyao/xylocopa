@@ -178,6 +178,6 @@ describe("several tasks at once", () => {
     await open();
     await tap(button("Tidy up"));
     expect(screen.getByText("Couldn't tidy up: No inbox tasks to process")).toBeInTheDocument();
-    expect(buttons("AI")[0]).toBeEnabled();
+    expect(button("Tidy up")).toBeEnabled();
   });
 });

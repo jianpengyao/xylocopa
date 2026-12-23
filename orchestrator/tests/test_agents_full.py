@@ -189,7 +189,7 @@ async def test_update_agent_name_empty_rejected(client, db_engine):
 
     resp = await client.put("/api/agents/upd222222222", json={"name": ""})
     assert resp.status_code == 400
-    assert "empty" in resp.json()["detail"].lower()
+    assert resp.json()["detail"] == "Give it a name"
 
 
 @pytest.mark.anyio
@@ -347,7 +347,7 @@ async def test_permanent_delete_agent_not_stopped(client, db_engine):
 
     resp = await client.delete("/api/agents/perm11111111/permanent")
     assert resp.status_code == 400
-    assert "stopped" in resp.json()["detail"].lower()
+    assert resp.json()["detail"] == "Stop the agent first."
 
 
 @pytest.mark.anyio

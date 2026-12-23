@@ -150,7 +150,7 @@ async def test_an_entry_without_a_session_id(client, db_session, tmp_path, synce
     file = tmp_path / "backup" / "unlinked-sessions" / entry["file"]
     file.write_text(json.dumps({**entry, "session_id": ""}))
     answer = await _press(client, entry, "adopt", project="app")
-    assert answer.status_code == 400 and "session ID" in answer.json()["detail"]
+    assert answer.status_code == 400 and "find the session" in answer.json()["detail"]
     assert db_session.query(Agent).count() == 0
 
     (tmp_path / "pending").mkdir()

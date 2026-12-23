@@ -63,8 +63,10 @@ def claude(tmp_path, monkeypatch):
     monkeypatch.setattr("claude_call.CLAUDE_BIN", str(claude.bin))
     yield claude
     claude.waits(False)
-    # The next test must not get the thread of this one.
-    rp.INSIGHT_EXECUTOR.submit(lambda: None).result(10)
+    # The next test must not get the answer of this one: wait until no thread has work left.
+    free = threading.Barrier(rp.INSIGHT_EXECUTOR._max_workers)
+    for thread in [rp.INSIGHT_EXECUTOR.submit(free.wait, 10) for _ in range(free.parties)]:
+        thread.result(10)
     rp._claudemd_job_clear("app")
     rp._progress_job_clear("app")
 

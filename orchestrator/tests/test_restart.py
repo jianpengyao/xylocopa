@@ -50,7 +50,7 @@ def test_the_look_at_the_page_before_it(pm2, tmp_path):
     commands don't have the channel. node ends with an error then."""
     app = tmp_path / "app"
     (app / "frontend" / "dist").mkdir(parents=True)
-    for name in ("run.sh", "brand.json"):
+    for name in ("run.sh", "brand.json", ".env.example"):
         shutil.copy(Path(brand.ROOT, name), app)
     (app / "frontend" / "dist" / "index.html").touch()
     done = subprocess.run(["sh", "-c", 'exec "$0" build-frontend-if-stale 3>&-', str(app / "run.sh")], capture_output=True, text=True,

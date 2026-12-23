@@ -319,7 +319,7 @@ async def test_delete_completed_message_rejected(client, db_engine):
 
     resp = await client.delete(f"/api/agents/delc11112222/messages/{msg_id}")
     assert resp.status_code == 400
-    assert "pre-sent" in resp.json()["detail"]
+    assert "haven't gone out" in resp.json()["detail"]
 
 
 @pytest.mark.anyio
@@ -406,7 +406,7 @@ async def test_update_completed_message_rejected(client, db_engine):
         json={"content": "Trying to update"},
     )
     assert resp.status_code == 400
-    assert "queued/scheduled" in resp.json()["detail"]
+    assert "can't be changed" in resp.json()["detail"]
 
 
 @pytest.mark.anyio

@@ -281,12 +281,12 @@ describe("a chat that opens in the place of another one", () => {
     const note = async () => {
       await press(screen.getByText("Stop"));
       await press(screen.getByText("Redo"));
-      return screen.getByPlaceholderText(/What should be done differently/);
+      return screen.getByPlaceholderText(/What should it do differently/);
     };
     await note();
     await press(screen.getAllByTitle("Start voice input").at(-1));
     await press(screen.getByTitle("Stop recording"));
-    expect(screen.getByPlaceholderText(/What should be done differently/)).toHaveValue("take the other road");
+    expect(screen.getByPlaceholderText(/What should it do differently/)).toHaveValue("take the other road");
     await press(screen.getAllByTitle("Start voice input").at(-1));
     await switchTo(B);
     await switchTo(A);
@@ -455,7 +455,7 @@ describe("the stop dialog", () => {
     await open(A);
     await press(screen.getByText("Stop"));
     await press(screen.getByText("Redo"));
-    const note = () => screen.queryByPlaceholderText(/What should be done differently/);
+    const note = () => screen.queryByPlaceholderText(/What should it do differently/);
     fireEvent.change(note(), { target: { value: "use the small model" } });
     const stop = () => press(screen.getAllByText("Stop").at(-1));
 

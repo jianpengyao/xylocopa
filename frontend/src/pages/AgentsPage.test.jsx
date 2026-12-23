@@ -206,7 +206,7 @@ describe("several agents at once", () => {
     await select("a1", "a3");
     await tap(button("Stop 1"));
     expect(writes(server)).toEqual(["DELETE /api/agents/a1"]);
-    expect(screen.getByText("Stopped 1 agent")).toBeInTheDocument();
+    expect(screen.getByText("Stopped 1 chat")).toBeInTheDocument();
     expect(button("Stopped2")).toBeInTheDocument();
   });
 
@@ -290,7 +290,7 @@ describe("sessions that were found on the computer", () => {
     await open();
     await tap(button("Add"));
     expect(server.asked("POST /api/unlinked-sessions/k1/adopt")[0].body).toEqual({ project: "demo" });
-    expect(button(/1 session detected/)).toBeInTheDocument();
+    expect(button(/1 session in your terminal/)).toBeInTheDocument();
     expect(buttons("Add")).toEqual([]);
   });
 
@@ -313,10 +313,10 @@ describe("sessions that were found on the computer", () => {
 
   it("brings back a dismissed one if the server refuses", async () => {
     await open();
-    const [dismiss] = screen.getAllByTitle(/^Dismiss/);
+    const [dismiss] = screen.getAllByTitle(/^Hide it/);
     server.routes["POST /api/unlinked-sessions/:key/drop"] = () => { throw new Refused(500, "disk full"); };
     await tap(dismiss);
     expect(screen.getByText("disk full")).toBeInTheDocument();
-    expect(button(/2 sessions detected/)).toBeInTheDocument();
+    expect(button(/2 sessions in your terminal/)).toBeInTheDocument();
   });
 });

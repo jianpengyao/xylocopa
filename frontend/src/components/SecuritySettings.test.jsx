@@ -133,7 +133,7 @@ describe("SecuritySettings", () => {
     renderCard();
     const list = await screen.findByTestId("device-list");
     api.fetchAuthSessions.mockResolvedValue({ ...SESSIONS(), sessions: [SESSIONS().sessions[0]] });
-    fireEvent.click(within(list).getByRole("button", { name: "Sign out" }));
+    fireEvent.click(within(list).getByRole("button", { name: "Sign out iPhone · Safari" }));
     await waitFor(() => expect(api.revokeAuthSession).toHaveBeenCalledWith("phone"));
     await waitFor(() => expect(within(screen.getByTestId("device-list")).getAllByRole("listitem")).toHaveLength(1));
     expect(api.fetchAuthSessions).toHaveBeenCalledTimes(2);
@@ -145,7 +145,7 @@ describe("SecuritySettings", () => {
     api.revokeAuthSession.mockResolvedValue({ ok: true, current: true });
     renderCard();
     const list = await screen.findByTestId("device-list");
-    fireEvent.click(within(list).getByRole("button", { name: "Sign out" }));
+    fireEvent.click(within(list).getByRole("button", { name: "Sign out iPhone · Safari" }));
     await waitFor(() => expect(mockNavigate).toHaveBeenCalledWith("/login", { replace: true, state: { reason: "signed-out" } }));
     expect(localStorage.getItem("cc-auth-token")).toBeNull();
     expect(cacheDelete).toHaveBeenCalledWith("thumbnail-cache");

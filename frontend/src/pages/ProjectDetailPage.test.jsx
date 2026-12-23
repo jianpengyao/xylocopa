@@ -88,7 +88,7 @@ describe("the agents of a project", () => {
     await tap(row("a3"));
     await tap(button("Stop 2"));
     expect(writes(server)).toEqual(["DELETE /api/agents/a1", "DELETE /api/agents/a3"]);
-    expect(screen.getByText("Stopped 2 agents")).toBeInTheDocument();
+    expect(screen.getByText("Stopped 2 chats")).toBeInTheDocument();
     expect(names()).toEqual([]);
   });
 

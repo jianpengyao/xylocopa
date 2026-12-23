@@ -205,7 +205,7 @@ async def test_a_second_attempt_knows_of_the_first(world, db_session, db_engine,
     monkeypatch.setattr("agent_dispatcher.SessionLocal", session)
     monkeypatch.setattr("agent_dispatcher._query_insights_threadsafe", lambda *args: [])
     task = _task(db_session, status=TaskStatus.TIMEOUT, agent_summary="The cache was not the reason", completed_at=PAST)
-    assert "queued" in await asyncio.to_thread(call, "task_dispatch", task_id=task.id)
+    assert "is waiting to start" in await asyncio.to_thread(call, "task_dispatch", task_id=task.id)
     db_session.refresh(task)
     assert (task.attempt_number, task.completed_at) == (2, None)
 
@@ -503,7 +503,7 @@ def test_dropbox_status(world, monkeypatch):
     answer = call("dropbox_get")
     assert all(part in answer for part in (
         "linked: yes", "trigger: manual | status: error", "uploaded: 2 (2.0 KB)", "error: No space",
-        "## Current run (id 2, trigger: interval", "app: data/big.bin — Too big"))
+        "## Current run (id 2, trigger: interval", "app: data/big.bin: Too big"))
 
 
 def test_what_dropbox_would_upload(world, monkeypatch):

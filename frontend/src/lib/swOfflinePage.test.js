@@ -334,7 +334,7 @@ describe("offline page reset", () => {
     page.calls[1].fail(new TypeError("Load failed"));
     await flush();
     expect(page.msg()).toBe(
-      "The server is unreachable (connection failed (Load failed)). Resetting would not help — it only works once the server answers. Still retrying.",
+      "The server is unreachable (connection failed (Load failed)). Resetting would not help. It only works once the server answers. Still retrying.",
     );
     expect(page.navigator.serviceWorker.getRegistrations).not.toHaveBeenCalled();
     expect(page.regs[0].unregister).not.toHaveBeenCalled();

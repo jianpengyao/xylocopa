@@ -263,7 +263,7 @@ def test_attention_lists_a_task_that_came_back_to_the_inbox(token, remote_db):
         text = _call(c, token, "attention_summary")
         other = _call(c, token, "attention_summary", {"project": "other"})
     tasks = text.split("## Tasks waiting on the user, last 7 days")[1].split("\n## ")[0]
-    assert tasks.startswith(" (2)\n- [INBOX] tables — demo · id `t3heldback001`\n  error: " + reason + "\n")
+    assert tasks.startswith(" (2)\n- [INBOX] tables · demo · id `t3heldback001`\n  error: " + reason + "\n")
     assert "[FAILED] flaky build" in tasks and "later" not in tasks and "long ago" not in tasks
     assert "INBOX: 2" in text and "tables" not in other
 
@@ -280,7 +280,7 @@ def test_attention_lists_open_question_cards(token, remote_db):
     waiting = text.split("## Waiting for your answer")[1].split("\n## ")[0]
     assert "(1)" in waiting
     assert "toolu_open" in waiting and "busy-agent" in waiting
-    assert "Q1 [Plan] Which plan?" in waiting and "0. Plan A — safe" in waiting
+    assert "Q1 [Plan] Which plan?" in waiting and "0. Plan A: safe" in waiting
     assert "1. No" in waiting
     assert "toolu_done" not in text      # answered
     assert "toolu_stale" not in text     # agent stopped
@@ -298,8 +298,8 @@ def test_texts_of_a_question_are_whole_or_marked(token, remote_db):
             {"label": "None", "description": long}]}]})
     with _client("read") as c:
         waiting = _waiting(c, token)
-    assert f"  Q1 [Tables] {texts['question']}\n     0. {texts['label']} — {texts['description']}\n" in waiting
-    assert f"     1. None — {long[:-1]}… (cut; full text in the web UI)\n" in waiting
+    assert f"  Q1 [Tables] {texts['question']}\n     0. {texts['label']}: {texts['description']}\n" in waiting
+    assert f"     1. None: {long[:-1]}… (cut; full text in the web UI)\n" in waiting
 
 
 def _add_card(remote_db, item):
@@ -486,7 +486,7 @@ def test_agent_answer_posts_each_question(remote_db, backend):
 
 @pytest.mark.parametrize("tool_use_id, choices, expect", [
     ("toolu_open", [0], "2 question(s)"),
-    ("toolu_open", [0, 5], "options 0–1"),
+    ("toolu_open", [0, 5], "options 0 to 1"),
     ("toolu_done", [0, 0], "No unanswered card"),
 ])
 def test_agent_answer_validates_against_card(remote_db, backend, tool_use_id, choices, expect):

@@ -551,6 +551,7 @@ export default function SecuritySettings() {
                       type="button"
                       onClick={() => handleRevoke(s.id)}
                       disabled={busy !== null}
+                      aria-label={`Sign out ${s.device_label || "the unknown device"}`}
                       className={smallButtonClass}
                     >
                       {busy === s.id ? "Signing out…" : "Sign out"}

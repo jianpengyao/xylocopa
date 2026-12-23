@@ -5,6 +5,7 @@ import os
 import shutil
 import socket
 import subprocess
+import time
 from pathlib import Path
 
 import pytest
@@ -32,7 +33,7 @@ def box(tmp_path):
     for name, script in {
         "pm2": 'echo "$*" >> "$HOME/pm2.log"; [ "$1" != start ] || env > "$HOME/pm2.env"\n'
                '[ "$1" != save ] || cp "$HOME/pm2.now" "$HOME/.pm2/dump.pm2"',
-        "curl": "exit 0", "sleep": "exit 0", "npm": "exit 1", "git": 'echo "$*" >> "$HOME/git.log"; exit 1',
+        "curl": "exit 0", "sleep": "exit 0", "npm": "exit 1", "npx": "exit 1", "git": 'echo "$*" >> "$HOME/git.log"; exit 1',
     }.items():
         (bin_dir / name).write_text(f"#!/bin/bash\n{script}\n")
         (bin_dir / name).chmod(0o755)
@@ -122,9 +123,11 @@ def test_a_port_in_use_is_named_with_its_program(box):
     assert not (box.home / "pm2.env").exists()
 
 
-def test_move_without_its_script_says_one_sentence(box):
-    done = box("./tidier", "move", "check")
-    assert done.returncode == 1 and done.stdout.count("\n") == 1 and "Traceback" not in done.stderr
+def test_move_is_handed_on_with_its_words(box):
+    (box.app / "move").mkdir()
+    (box.app / "move" / "cli.py").write_text("import sys\nprint(sys.argv[1:], sys.flags.isolated)\nsys.exit(7)\n")
+    done = box("./tidier", "move", "run", "--from", "a folder", PYTHONPATH="/other")
+    assert (done.returncode, done.stdout) == (7, "['run', '--from', 'a folder'] 1\n")
 
 
 def test_the_installer_beside_xylocopa(box):
@@ -147,6 +150,8 @@ def test_the_installer_beside_xylocopa(box):
         page = taken.getsockname()[1]
         (box.app / "brand.json").write_text(json.dumps(
             {**BRAND, "ports": {"page": page, "backend": backend, "remote": remote}}, indent=2))
+        # The page is newer than brand.json, else it would be built again.
+        os.utime(box.app / "frontend" / "dist" / "index.html", (time.time() + 60,) * 2)
         done = box("node", "install.js")
     assert done.returncode == 0, done.stdout + done.stderr
     settings = dict(line.split("=", 1) for line in (box.app / ".env").read_text().splitlines()

@@ -118,7 +118,7 @@ def test_rotate_secret(cli_db):
 def test_keep_sessions(cli_db):
     tokens = _sessions(cli_db, 2)
     code, out, _ = _run("--password-stdin", "--keep-sessions", stdin=NEW_PASSWORD + "\n")
-    assert code == 0 and "kept" in out
+    assert code == 0 and "stay signed in" in out
     db = cli_db()
     try:
         assert all(auth_store.authenticate(db, t).ok for t in tokens)
