@@ -83,7 +83,8 @@ def _is_subprocess_session(agent_id: str, hook_session_id: str, request: Request
     These must be ignored to prevent session theft and false state changes.
 
     Checks if the hook's session_id differs from the agent's tracked
-    session in the sync context.
+    session in the sync context. The first hook after /clear or /resume does,
+    too: then the agent goes over to the session that SessionStart announced.
     """
     if not agent_id or not hook_session_id:
         return False
@@ -93,7 +94,7 @@ def _is_subprocess_session(agent_id: str, hook_session_id: str, request: Request
     ctx = ad._sync_contexts.get(agent_id)
     if not ctx or not ctx.session_id:
         return False
-    return ctx.session_id != hook_session_id
+    return ctx.session_id != hook_session_id and not ad.follow_session(agent_id, hook_session_id)
 
 
 def _from_subagent(body: dict) -> bool:
@@ -2126,6 +2127,40 @@ async def hook_agent_session_start(request: Request):
 
             return {}
 
+        # Guard: ignore SessionStart from subprocesses (Agent tool inherits
+        # XY_AGENT_ID).  Accept if awaiting_rotation (set by SessionEnd)
+        # or if this is a /clear rotation.
+        if source != "clear":
+            ad_check = getattr(request.app.state, "agent_dispatcher", None)
+            if ad_check:
+                ctx = ad_check._sync_contexts.get(agent_id)
+                if ctx and ctx.session_id and ctx.session_id != session_id:
+                    if not ctx.awaiting_rotation:
+                        logger.info(
+                            "SessionStart hook: agent=%s has active session %s, "
+                            "ignoring subprocess session %s",
+                            agent_id[:8], ctx.session_id[:12], session_id[:12],
+                        )
+                        return {}
+                    else:
+                        ctx.awaiting_rotation = False
+
+        # Managed agent — session rotation signal
+        from route_helpers import session_signal_path
+        signal_path = session_signal_path(agent_id)
+        try:
+            with open(signal_path, "w") as f:
+                f.write(session_id)
+            logger.info("SessionStart hook: agent=%s session=%s (source=%s)",
+                        agent_id[:8], session_id[:12], source or "unknown")
+        except OSError as e:
+            logger.warning("SessionStart hook: failed to write signal %s: %s", signal_path, e)
+        ad = getattr(request.app.state, "agent_dispatcher", None)
+        ctx = ad and ad._sync_contexts.get(agent_id)
+        if ctx and ctx.session_id != session_id:
+            from sync_engine import count_usage
+            await count_usage(ctx)  # for the rotation (follow_session)
+
         # Confirm /clear command execution — no Stop hook follows,
         # so mark both delivered and completed here.
         if source == "clear":
@@ -2217,35 +2252,6 @@ async def hook_agent_session_start(request: Request):
             # breakdown so the pill shrinks immediately.
             from websocket import emit_context_usage as _emit_ctx
             await _emit_ctx(agent_id)
-
-        # Guard: ignore SessionStart from subprocesses (Agent tool inherits
-        # XY_AGENT_ID).  Accept if awaiting_rotation (set by SessionEnd)
-        # or if this is a /clear rotation.
-        if source != "clear":
-            ad_check = getattr(request.app.state, "agent_dispatcher", None)
-            if ad_check:
-                ctx = ad_check._sync_contexts.get(agent_id)
-                if ctx and ctx.session_id and ctx.session_id != session_id:
-                    if not ctx.awaiting_rotation:
-                        logger.info(
-                            "SessionStart hook: agent=%s has active session %s, "
-                            "ignoring subprocess session %s",
-                            agent_id[:8], ctx.session_id[:12], session_id[:12],
-                        )
-                        return {}
-                    else:
-                        ctx.awaiting_rotation = False
-
-        # Managed agent — session rotation signal
-        from route_helpers import session_signal_path
-        signal_path = session_signal_path(agent_id)
-        try:
-            with open(signal_path, "w") as f:
-                f.write(session_id)
-            logger.info("SessionStart hook: agent=%s session=%s (source=%s)",
-                        agent_id[:8], session_id[:12], source or "unknown")
-        except OSError as e:
-            logger.warning("SessionStart hook: failed to write signal %s: %s", signal_path, e)
 
         # Wake sync loop — new session means new JSONL content
         ad = getattr(request.app.state, "agent_dispatcher", None)

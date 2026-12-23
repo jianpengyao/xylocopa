@@ -4083,6 +4083,35 @@ Here are the day's conversations (with timestamps):
             logger.warning("_detect_successor: failed to re-write signal file: %s", e)
         return None
 
+    def follow_session(self, agent_id: str, session_id: str) -> bool:
+        """Whether SessionStart announced this session as the agent's next one.
+
+        If its transcript is there, rotate now: the sync loop looks for the
+        signal only when it is idle, and until then all hooks of the new session
+        would be ignored.
+        """
+        from route_helpers import find_session_signal
+        signal_path = find_session_signal(agent_id)
+        if not signal_path:
+            return False
+        with open(signal_path) as f:
+            if f.read().strip() != session_id:
+                return False
+        ctx = self._sync_contexts[agent_id]
+        if self._detect_successor_session(ctx.session_id, ctx.project_path, agent_id, worktree=ctx.worktree):
+            try:
+                rotated = self._rotate_agent_session(agent_id, session_id, ctx.project_path, worktree=ctx.worktree)
+            except OperationalError:  # database locked: the next hook tries again
+                with open(signal_path, "w") as f:
+                    f.write(session_id)
+                raise
+            if rotated:
+                # The new loop makes its own in a moment. Until then the old one
+                # would let the other hooks of this session look foreign.
+                self._sync_contexts.pop(agent_id, None)
+            return rotated
+        return find_session_signal(agent_id) is not None  # no transcript yet
+
     def _rotate_agent_session(
         self, agent_id: str, new_sid: str, project_path: str,
         worktree: str | None = None,

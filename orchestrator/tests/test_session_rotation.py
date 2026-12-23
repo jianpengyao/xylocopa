@@ -4,6 +4,7 @@ SessionStart leaves a signal file with the new session id. These tests run the
 real sync loop and send the hooks that Claude Code sends.
 """
 
+import asyncio
 import json
 import os
 import uuid
@@ -11,6 +12,7 @@ from unittest.mock import MagicMock
 
 import pytest
 from sqlalchemy import create_engine
+from sqlalchemy.exc import OperationalError
 from sqlalchemy.orm import sessionmaker
 
 import agent_dispatcher
@@ -19,6 +21,8 @@ import session_cache
 from models import Agent, AgentMode, AgentStatus, Base, Message, MessageRole, Project
 from permissions import PermissionManager
 from route_helpers import find_session_signal, session_signal_path, unlink_session_signals
+from tests.auth_helpers import call
+from tests.background import until
 
 OLD, NEW = "0ld00000-0000-4000-8000-000000000000", "0ew00000-0000-4000-8000-000000000000"
 PANE = "%77"
@@ -34,6 +38,11 @@ def _user(uid, text, sec):
 
 def _text(uid, text, sec):
     return _entry("assistant", uid, sec, message={"id": f"m-{uid}", "content": [{"type": "text", "text": text}]})
+
+
+def _tool(uid, sec):
+    return _entry("assistant", uid, sec, message={"id": f"m-{uid}", "content": [
+        {"type": "tool_use", "id": uid, "name": "Read", "input": {"file_path": "x"}}]})
 
 
 def _stop(uid, sec):
@@ -87,6 +96,11 @@ async def world(request, tmp_path, monkeypatch):
             with open(os.path.join(folder, f"{session}.jsonl"), "a") as f:
                 f.writelines(json.dumps(e) + "\n" for e in entries)
 
+        async def start(self):
+            ad.start_session_sync(agent_id, OLD, str(project))
+            ad.wake_sync(agent_id)
+            await until(lambda: self.chat() == ["do it", "Done."])
+
         def agent(self):
             with Session() as db:
                 return db.get(Agent, agent_id)
@@ -116,3 +130,75 @@ async def test_next_session_is_found(world):
     world.write(NEW, _user("u2", "next", 10))
     assert look() == NEW
     assert not find_session_signal(world.id)
+
+
+def _hook(name, session, **body):
+    return call("POST", f"/api/hooks/{name}", ip="127.0.0.1", headers=[("x-tmux-pane", PANE)],
+                json={"session_id": session, **body})
+
+
+async def _switch(source):
+    """The user types /clear, or /resume and picks a session."""
+    await _hook("agent-session-end", OLD, reason=source)
+    await _hook("agent-session-start", NEW, source=source)
+
+
+@pytest.mark.anyio
+@pytest.mark.parametrize("source", ["clear", "resume"])
+async def test_chat_goes_on_at_once(world, source):
+    await world.start()
+    await _switch(source)
+
+    # The first hook can come before the first entry.
+    await _hook("agent-user-prompt", NEW)
+    assert world.agent().status == AgentStatus.EXECUTING
+    world.write(NEW, _user("u2", "next", 10), _text("a2", "On it.", 11), _tool("t2", 11))
+    await asyncio.gather(*(_hook(name, NEW, hook_event_name="PreToolUse", tool_name="Read", tool_input={})
+                           for name in ("agent-permission", "agent-tool-activity")))
+    assert world.agent().session_id == NEW
+    world.write(NEW, _text("a3", "Done, too.", 12), _stop("s2", 13))
+    await _hook("agent-stop", NEW)
+    await until(lambda: world.agent().status == AgentStatus.IDLE)
+    assert [text for text in world.chat() if "Read" not in text] == ["do it", "Done.", "next", "On it.", "Done, too."]
+
+
+@pytest.mark.anyio
+async def test_both_hooks_of_a_call_are_heard_right_after_the_switch(world):
+    """They come at the same time. The one of the permissions must not be ignored."""
+    await world.start()
+    await _switch("clear")
+    world.write(NEW, _user("u2", "next", 10))
+    heard = await asyncio.gather(*(_hook("agent-permission", NEW, hook_event_name="PreToolUse", tool_name="Read",
+                                         tool_input={}) for _ in range(5)))
+    assert [reply["hookSpecificOutput"]["permissionDecision"] for _s, _h, reply in heard] == ["allow"] * 5
+
+
+@pytest.mark.anyio
+async def test_hooks_of_other_sessions_stay_ignored(world):
+    """`claude -p` run by the agent has its pane, but no part in its chat."""
+    await world.start()
+    other = "0ther000-0000-4000-8000-000000000000"
+    world.write(other, _user("x1", "summarize", 10))
+    await _hook("agent-session-start", other, source="startup")
+    await _hook("agent-user-prompt", other)
+    assert world.agent().status == AgentStatus.IDLE
+
+    await _switch("clear")
+    await _hook("agent-user-prompt", other)
+    assert (world.agent().status, world.agent().session_id) == (AgentStatus.IDLE, OLD)
+
+
+@pytest.mark.anyio
+async def test_locked_database_only_delays_the_switch(world, monkeypatch):
+    await world.start()
+    await _switch("clear")
+    world.write(NEW, _user("u2", "next", 10))
+
+    def _locked(*args, **kwargs):
+        raise OperationalError("UPDATE", {}, Exception("database is locked"))
+    with monkeypatch.context() as during:
+        during.setattr(world.dispatcher, "_rotate_agent_session", _locked)
+        with pytest.raises(OperationalError):
+            await _hook("agent-user-prompt", NEW)
+    await _hook("agent-user-prompt", NEW)
+    assert world.agent().session_id == NEW
