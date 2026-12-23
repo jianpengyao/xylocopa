@@ -209,7 +209,6 @@ export default function TasksPage({ theme, onToggleTheme, isActive = true }) {
         title="Inbox"
         theme={theme}
         onToggleTheme={onToggleTheme}
-        showQueueButton
         hideMonitor
         actions={!selecting ? (
           <button

@@ -31,7 +31,7 @@ import { useAgents, useAgentsSeeded } from "../contexts/AgentsContext";
 import { useFolders } from "../contexts/FoldersContext";
 import { useWsEvent } from "../hooks/useWebSocket";
 import BotIcon from "../components/BotIcon";
-import PopoverArrow from "../components/PopoverArrow";
+import HeaderPopover from "../components/HeaderPopover";
 import ProjectRing from "../components/ProjectRing";
 import EmojiPicker from "../components/EmojiPicker";
 import AgentRow from "../components/AgentRow";
@@ -114,108 +114,105 @@ function ProjectStatsPopover({ stats, onClose, containerRef }) {
   const hasDaily = daily && daily.some(d => d.total > 0);
 
   return (
-    <div className="absolute right-0 top-full mt-2 z-50" style={{ minWidth: 260 }}>
-      <PopoverArrow size={12} align="right" offset={12} />
-      <div className="bg-surface border border-edge rounded-xl shadow-lg overflow-hidden" style={{ boxShadow: "0 8px 30px var(--color-shadow)" }}>
-        {/* Header */}
-        <div className="px-4 pt-4 pb-3 flex items-center gap-3">
-          <svg width="44" height="44" viewBox="0 0 44 44">
-            <circle cx="22" cy="22" r="17" fill="transparent" stroke={ringColor} strokeWidth="3.5" opacity={0.18} />
-            <circle cx="22" cy="22" r="17" fill="transparent" stroke={ringColor} strokeWidth="3.5"
-              strokeLinecap="round" strokeDasharray={2 * Math.PI * 17} strokeDashoffset={2 * Math.PI * 17 * (1 - wPct / 100)}
-              transform="rotate(-90 22 22)" style={{ transition: "stroke-dashoffset 0.6s ease" }} />
-            <text x="22" y="22" textAnchor="middle" dominantBaseline="central"
-              fill={ringColor} style={{ fontSize: "12px", fontWeight: 700 }}>{wPct}</text>
-          </svg>
-          <div>
-            <div className="text-heading text-sm font-semibold">Weekly Success Rate</div>
-            <div className="text-dim text-xs mt-0.5">{wTotal} tasks{wRetries > 0 ? ` · ${wRetries} retries` : ""}</div>
-          </div>
+    <HeaderPopover>
+      {/* Header */}
+      <div className="px-4 pt-4 pb-3 flex items-center gap-3">
+        <svg width="44" height="44" viewBox="0 0 44 44">
+          <circle cx="22" cy="22" r="17" fill="transparent" stroke={ringColor} strokeWidth="3.5" opacity={0.18} />
+          <circle cx="22" cy="22" r="17" fill="transparent" stroke={ringColor} strokeWidth="3.5"
+            strokeLinecap="round" strokeDasharray={2 * Math.PI * 17} strokeDashoffset={2 * Math.PI * 17 * (1 - wPct / 100)}
+            transform="rotate(-90 22 22)" style={{ transition: "stroke-dashoffset 0.6s ease" }} />
+          <text x="22" y="22" textAnchor="middle" dominantBaseline="central"
+            fill={ringColor} style={{ fontSize: "12px", fontWeight: 700 }}>{wPct}</text>
+        </svg>
+        <div>
+          <div className="text-heading text-sm font-semibold">Weekly Success Rate</div>
+          <div className="text-dim text-xs mt-0.5">{wTotal} tasks{wRetries > 0 ? ` · ${wRetries} retries` : ""}</div>
         </div>
-
-        <div className="border-t border-divider" />
-
-        {/* Breakdown */}
-        <div className="px-4 py-2.5 space-y-1.5">
-          {rows.length === 0 ? (
-            <div className="text-dim text-xs py-1">No completed tasks this week</div>
-          ) : rows.map(r => (
-            <div key={r.label} className="flex items-center justify-between text-xs">
-              <div className="flex items-center gap-2">
-                <span className="inline-block w-2 h-2 rounded-full" style={{ backgroundColor: r.color }} />
-                <span className="text-body">{r.label}</span>
-              </div>
-              <span className="text-heading font-medium tabular-nums">{r.count}</span>
-            </div>
-          ))}
-        </div>
-
-        {/* Progress bar (adjusted for retries) */}
-        {wTotal > 0 && (() => {
-          const adjTotal = wTotal + wRetries;
-          return (
-            <div className="px-4 pb-3">
-              <div className="h-1.5 rounded-full overflow-hidden flex" style={{ backgroundColor: "var(--color-input)" }}>
-                {wCompleted > 0 && <div style={{ width: `${(wCompleted / adjTotal) * 100}%`, backgroundColor: "#22c55e" }} />}
-                {wRetries > 0 && <div style={{ width: `${(wRetries / adjTotal) * 100}%`, backgroundColor: "#fb923c" }} />}
-                {wFailed > 0 && <div style={{ width: `${(wFailed / adjTotal) * 100}%`, backgroundColor: "#f87171" }} />}
-                {wTimeout > 0 && <div style={{ width: `${(wTimeout / adjTotal) * 100}%`, backgroundColor: "#f59e0b" }} />}
-                {wCancelled > 0 && <div style={{ width: `${(wCancelled / adjTotal) * 100}%`, backgroundColor: "#9ca3af" }} />}
-                {wRejected > 0 && <div style={{ width: `${(wRejected / adjTotal) * 100}%`, backgroundColor: "#a78bfa" }} />}
-              </div>
-            </div>
-          );
-        })()}
-
-        {/* Daily sparkline */}
-        {hasDaily && (() => {
-          const W = 228, H = 72, PX = 8, PY = 14;
-          const plotW = W - PX * 2, plotH = H - PY * 2;
-          const points = daily.map((d, i) => ({
-            x: PX + (i / Math.max(daily.length - 1, 1)) * plotW,
-            pct: d.success_pct, total: d.total, date: d.date,
-          }));
-          const validPts = points.filter(p => p.pct != null);
-          const yOf = (pct) => PY + plotH - (pct / 100) * plotH;
-          const linePath = validPts.map((p, i) => `${i === 0 ? "M" : "L"}${p.x.toFixed(1)},${yOf(p.pct).toFixed(1)}`).join(" ");
-          const fillPath = validPts.length >= 2
-            ? `${linePath} L${validPts[validPts.length - 1].x.toFixed(1)},${H - PY} L${validPts[0].x.toFixed(1)},${H - PY} Z` : "";
-          const dayLabels = daily.map(d => ["S","M","T","W","T","F","S"][new Date(d.date + "T00:00:00").getDay()]);
-
-          return (
-            <div className="border-t border-divider px-4 py-2.5">
-              <div className="text-faint text-[10px] uppercase tracking-wider font-medium mb-1.5">Daily Success Rate</div>
-              <svg width={W} height={H + 14} viewBox={`0 0 ${W} ${H + 14}`} className="w-full" style={{ maxWidth: W }}>
-                <defs>
-                  <linearGradient id="projSparkFill" x1="0" y1="0" x2="0" y2="1">
-                    <stop offset="0%" stopColor="#22c55e" stopOpacity="0.25" />
-                    <stop offset="100%" stopColor="#22c55e" stopOpacity="0.02" />
-                  </linearGradient>
-                </defs>
-                {[0, 50, 100].map(pct => (
-                  <line key={pct} x1={PX} x2={W - PX} y1={yOf(pct)} y2={yOf(pct)}
-                    stroke="var(--color-edge)" strokeWidth="0.5" strokeDasharray={pct === 50 ? "2,2" : "none"} opacity={0.5} />
-                ))}
-                {fillPath && <path d={fillPath} fill="url(#projSparkFill)" />}
-                {validPts.length >= 2 && <path d={linePath} fill="none" stroke="#22c55e" strokeWidth="1.5" strokeLinecap="round" strokeLinejoin="round" />}
-                {validPts.map((p, i) => (
-                  <circle key={i} cx={p.x} cy={yOf(p.pct)} r="2.5" fill="#22c55e" stroke="var(--color-surface)" strokeWidth="1" />
-                ))}
-                {validPts.map((p, i) => (
-                  <text key={`lbl${i}`} x={p.x} y={yOf(p.pct) - 5} textAnchor="middle" fill="var(--color-heading)"
-                    style={{ fontSize: "9px", fontWeight: 600 }}>{p.pct}%</text>
-                ))}
-                {points.map((p, i) => (
-                  <text key={`day${i}`} x={p.x} y={H + 10} textAnchor="middle" fill="var(--color-dim)"
-                    style={{ fontSize: "9px" }}>{dayLabels[i]}</text>
-                ))}
-              </svg>
-            </div>
-          );
-        })()}
-
       </div>
-    </div>
+
+      <div className="border-t border-divider" />
+
+      {/* Breakdown */}
+      <div className="px-4 py-2.5 space-y-1.5">
+        {rows.length === 0 ? (
+          <div className="text-dim text-xs py-1">No completed tasks this week</div>
+        ) : rows.map(r => (
+          <div key={r.label} className="flex items-center justify-between text-xs">
+            <div className="flex items-center gap-2">
+              <span className="inline-block w-2 h-2 rounded-full" style={{ backgroundColor: r.color }} />
+              <span className="text-body">{r.label}</span>
+            </div>
+            <span className="text-heading font-medium tabular-nums">{r.count}</span>
+          </div>
+        ))}
+      </div>
+
+      {/* Progress bar (adjusted for retries) */}
+      {wTotal > 0 && (() => {
+        const adjTotal = wTotal + wRetries;
+        return (
+          <div className="px-4 pb-3">
+            <div className="h-1.5 rounded-full overflow-hidden flex" style={{ backgroundColor: "var(--color-input)" }}>
+              {wCompleted > 0 && <div style={{ width: `${(wCompleted / adjTotal) * 100}%`, backgroundColor: "#22c55e" }} />}
+              {wRetries > 0 && <div style={{ width: `${(wRetries / adjTotal) * 100}%`, backgroundColor: "#fb923c" }} />}
+              {wFailed > 0 && <div style={{ width: `${(wFailed / adjTotal) * 100}%`, backgroundColor: "#f87171" }} />}
+              {wTimeout > 0 && <div style={{ width: `${(wTimeout / adjTotal) * 100}%`, backgroundColor: "#f59e0b" }} />}
+              {wCancelled > 0 && <div style={{ width: `${(wCancelled / adjTotal) * 100}%`, backgroundColor: "#9ca3af" }} />}
+              {wRejected > 0 && <div style={{ width: `${(wRejected / adjTotal) * 100}%`, backgroundColor: "#a78bfa" }} />}
+            </div>
+          </div>
+        );
+      })()}
+
+      {/* Daily sparkline */}
+      {hasDaily && (() => {
+        const W = 228, H = 72, PX = 14, PY = 14;
+        const plotW = W - PX * 2, plotH = H - PY * 2;
+        const points = daily.map((d, i) => ({
+          x: PX + (i / Math.max(daily.length - 1, 1)) * plotW,
+          pct: d.success_pct, total: d.total, date: d.date,
+        }));
+        const validPts = points.filter(p => p.pct != null);
+        const yOf = (pct) => PY + plotH - (pct / 100) * plotH;
+        const linePath = validPts.map((p, i) => `${i === 0 ? "M" : "L"}${p.x.toFixed(1)},${yOf(p.pct).toFixed(1)}`).join(" ");
+        const fillPath = validPts.length >= 2
+          ? `${linePath} L${validPts[validPts.length - 1].x.toFixed(1)},${H - PY} L${validPts[0].x.toFixed(1)},${H - PY} Z` : "";
+        const dayLabels = daily.map(d => ["S","M","T","W","T","F","S"][new Date(d.date + "T00:00:00").getDay()]);
+
+        return (
+          <div className="border-t border-divider px-4 py-2.5">
+            <div className="text-faint text-[10px] uppercase tracking-wider font-medium mb-1.5">Daily Success Rate</div>
+            <svg width={W} height={H + 14} viewBox={`0 0 ${W} ${H + 14}`} className="w-full" style={{ maxWidth: W }}>
+              <defs>
+                <linearGradient id="projSparkFill" x1="0" y1="0" x2="0" y2="1">
+                  <stop offset="0%" stopColor="#22c55e" stopOpacity="0.25" />
+                  <stop offset="100%" stopColor="#22c55e" stopOpacity="0.02" />
+                </linearGradient>
+              </defs>
+              {[0, 50, 100].map(pct => (
+                <line key={pct} x1={PX} x2={W - PX} y1={yOf(pct)} y2={yOf(pct)}
+                  stroke="var(--color-edge)" strokeWidth="0.5" strokeDasharray={pct === 50 ? "2,2" : "none"} opacity={0.5} />
+              ))}
+              {fillPath && <path d={fillPath} fill="url(#projSparkFill)" />}
+              {validPts.length >= 2 && <path d={linePath} fill="none" stroke="#22c55e" strokeWidth="1.5" strokeLinecap="round" strokeLinejoin="round" />}
+              {validPts.map((p, i) => (
+                <circle key={i} cx={p.x} cy={yOf(p.pct)} r="2.5" fill="#22c55e" stroke="var(--color-surface)" strokeWidth="1" />
+              ))}
+              {validPts.map((p, i) => (
+                <text key={`lbl${i}`} x={p.x} y={yOf(p.pct) - 5} textAnchor="middle" fill="var(--color-heading)"
+                  style={{ fontSize: "9px", fontWeight: 600 }}>{p.pct}%</text>
+              ))}
+              {points.map((p, i) => (
+                <text key={`day${i}`} x={p.x} y={H + 10} textAnchor="middle" fill="var(--color-dim)"
+                  style={{ fontSize: "9px" }}>{dayLabels[i]}</text>
+              ))}
+            </svg>
+          </div>
+        );
+      })()}
+
+    </HeaderPopover>
   );
 }
 
