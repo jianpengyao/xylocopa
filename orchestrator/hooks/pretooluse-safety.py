@@ -323,14 +323,18 @@ class WorkArea:
                 names.setdefault(parent, {})[folder] = name, is_name, is_parent, is_path, is_around
         subagents = glob.escape(self.transcript.removesuffix(".jsonl")) + "/subagents/**/*.jsonl"
         for file in [self.transcript, *glob.glob(subagents, recursive=True)]:
-            missing = {parent: dict(inner) for parent, inner in names.items()}
             with contextlib.suppress(OSError), open(file, "rb") as lines:
-                for line in lines:
+                begin = _time_of(lines.readline()) or 0  # nothing in there is older, so it can't tell more about these
+                missing = {parent: {folder: tests for folder, tests in inner.items() if found[folder] > begin}
+                           for parent, inner in names.items()}
+                missing = {parent: inner for parent, inner in missing.items() if inner}
+                lines.seek(0)
+                for line in lines if missing else ():
                     for parent in [parent for parent in missing if parent in line]:
                         for folder in [folder for folder, tests in missing[parent].items() if _mentions(line, *tests)]:
-                            with contextlib.suppress(ValueError, KeyError):
-                                stamp = str(json.loads(line)["timestamp"]).replace("Z", "+00:00")
-                                found[folder] = min(found[folder], datetime.fromisoformat(stamp).timestamp())
+                            when = _time_of(line)
+                            if when is not None:
+                                found[folder] = min(found[folder], when)
                                 del missing[parent][folder]
                         if not missing[parent]:
                             del missing[parent]
@@ -340,6 +344,14 @@ class WorkArea:
 
     def in_temp(self, directory: str | None) -> bool:
         return bool(directory) and any(_inside(os.path.realpath(directory), t) for t in self.temp)
+
+
+def _time_of(line: bytes) -> float | None:
+    """When this entry of a transcript was written."""
+    try:
+        return datetime.fromisoformat(str(json.loads(line)["timestamp"]).replace("Z", "+00:00")).timestamp()
+    except (ValueError, KeyError, TypeError):
+        return None
 
 
 def _git_repo(directory: str) -> tuple:
@@ -486,9 +498,12 @@ class CommandCheck:
         made, and `chmod -R` renews the ctime of old ones. If it does tell, the
         thing itself must have been made since then, too. Edit replaces files, so
         a folder with one edited file has nothing old in it."""
-        around = {(delete.host, place): self.area.folders_around(place.rstrip("/"), delete.host)
+        # The transcripts can have gigabytes, so not for what isn't there.
+        around = {(delete.host, place): [] if _missing(place, delete.host) else
+                  self.area.folders_around(place.rstrip("/"), delete.host)
                   for delete in unsure for place in delete.places}
-        mentioned = self.area.first_mentioned({folder for folders in around.values() for folder in folders}) if around else {}
+        folders = {folder for inner in around.values() for folder in inner}
+        mentioned = self.area.first_mentioned(folders) if folders else {}
         for host in {delete.host for delete in unsure}:
             deletes = [delete for delete in unsure if delete.host == host]
             script = ['there() { [ -e "$1" ] || [ -L "$1" ]; }',
@@ -779,6 +794,11 @@ class CommandCheck:
         else:
             for body in command.bodies:
                 remote.run_text(body)
+
+
+def _missing(place: str, host: str) -> bool:
+    """Whether there is surely nothing at this place."""
+    return not host and not WILD.search(place) and not os.path.lexists(place.rstrip("/") or "/")
 
 
 def _only_text(name: str, arguments: list, bodies: list) -> bool:

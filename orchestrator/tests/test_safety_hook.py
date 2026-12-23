@@ -610,6 +610,20 @@ def test_forms_of_a_mention(own, text):
     assert own.problem(f"rm -rf {own.runs}/B") is None
 
 
+def test_only_transcripts_that_can_tell_more_are_read(own, monkeypatch):
+    """With its subagents a session can have gigabytes."""
+    read, look = [], hook._mentions
+    monkeypatch.setattr(hook, "_mentions", lambda line, *tests: read.append(line) or look(line, *tests))
+    own.said(0.9, f"ls {own.runs}/run1 {own.runs}/old1 later", "session/subagents/agent-1.jsonl")
+    own.said(3, "begin", "session/subagents/agent-2.jsonl")
+    own.said(1.5, f"ls {own.runs}/run1 earlier", "session/subagents/agent-2.jsonl")
+    assert own.problem(f"rm -rf {own.runs}/run1") is None
+    assert any(b"earlier" in line for line in read) and not any(b"later" in line for line in read)
+    read.clear()
+    assert own.problem(f"rm -rf {own.runs}/gone {own.runs}/gone/") is None and not read
+    assert "the user has to agree first" in own.problem(f"rm -rf {own.runs}/gone {own.runs}/old1")
+
+
 def test_a_mention_below_a_home_folder(own):
     """On another machine the home folder may be in no entry: `~` is used to make
     something there, but refused in a delete."""
