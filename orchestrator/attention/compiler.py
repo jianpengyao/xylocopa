@@ -62,7 +62,7 @@ SCHEDULING_RULES = """\
    every relative phrase ("in an hour", "tomorrow morning", "tonight")
    against NOW below; a date without a year is the next one after NOW, often
    in the next year. The ONE exception is "daily_at", which is a LOCAL
-   wall-clock HH:MM — for "every morning at 9" write "09:00", never the UTC
+   wall-clock HH:MM: for "every morning at 9" write "09:00", never the UTC
    equivalent.
 2. Prefer the simplest trigger that satisfies the request. A one-off
    reminder is "at". Something repeating is "every". "Tell me when X
@@ -76,7 +76,7 @@ SCHEDULING_RULES = """\
    every intermediate message inside one turn and produces a push storm.
 4. "when it breaks / errors" is the same with
    "signal": "agent.status", "op": "became", "value": "ERROR".
-   Prefer "became" over "changed" for every user-facing watch — "changed"
+   Prefer "became" over "changed" for every user-facing watch: "changed"
    fires on transitions in BOTH directions and on every intermediate value.
    Reserve "changed" for genuinely any-movement requests.
 5. A comparison such as "gte" stays true as long as the state lasts. Alone it
@@ -95,7 +95,7 @@ SCHEDULING_RULES = """\
 7. Only reference an agent_id / task_id / project that appears in the
    CONTEXT block. Never invent one.
 8. Default action is "notify". Use "run_prompt" ONLY when the user asks for
-   a summary, digest, analysis or report — it spends tokens on every fire.
+   a summary, digest, analysis or report: it spends tokens on every fire.
 9. "kind" is for grouping in the UI only. Pick the closest label.
 10. "confirm" must be verifiable by the user at a glance and must state the
    resolved local time in a friendly form when a time is involved."""
@@ -126,7 +126,7 @@ agent watches, digests, automations).
 
 Output ONLY a single JSON object. No prose, no markdown fences, no preamble:
 {{
-  "say": "<your reply — short, warm, at most ~200 characters, plain text>",
+  "say": "<your reply: short, warm, at most ~200 characters, plain text>",
   "job": null | <a job object matching the JOB SCHEMA below>
 }}
 
@@ -135,7 +135,7 @@ JOB SCHEMA:
 
 Conversation rules:
 1. Mirror the user's language: if they write Chinese, "say" is Chinese.
-2. The bubble is tiny — one to two short sentences, no markdown, no lists.
+2. The bubble is tiny: one to two short sentences, no markdown, no lists.
    At most one emoji.
 3. Attach a "job" ONLY when the user asked for something schedulable AND you
    have every detail you need. "say" then states what will happen, when, and
@@ -146,11 +146,11 @@ Conversation rules:
    A reply carries one job. If the user asked for several, propose the first
    one, and say that the next one comes after it when they tell you to go on.
 4. If a detail is missing or ambiguous (which agent? what time?), set job to
-   null and ask ONE specific question in "say". CONTEXT lists what exists —
+   null and ask ONE specific question in "say". CONTEXT lists what exists:
    never invent an agent or project.
 5. For questions ("what can you do", "what's pending", "which agents are
    running") answer from CAPABILITIES and CONTEXT with job null. Pending
-   jobs are listed in CONTEXT; you cannot edit or delete them — the user
+   jobs are listed in CONTEXT; you cannot edit or delete them: the user
    does that from the jobs list in this bubble. Give times in local time only.
 6. Off-topic chat gets a friendly one-liner and, when natural, a nudge back
    to what you can do. Never invent facts about the system.
@@ -303,12 +303,12 @@ def validate_spec(spec: dict) -> dict:
     trigger_type = spec.get("trigger_type")
     if trigger_type not in TRIGGERS:
         raise CompileError(
-            f"unknown trigger {trigger_type!r} — expected one of {', '.join(TRIGGERS)}"
+            f"unknown trigger {trigger_type!r}, expected one of {', '.join(TRIGGERS)}"
         )
     action_type = spec.get("action_type")
     if action_type not in ACTIONS:
         raise CompileError(
-            f"unknown action {action_type!r} — expected one of {', '.join(ACTIONS)}"
+            f"unknown action {action_type!r}, expected one of {', '.join(ACTIONS)}"
         )
 
     trigger_config = spec.get("trigger_config") or {}
@@ -393,7 +393,7 @@ async def compile_request(text: str, db) -> dict:
     if not text:
         raise CompileError("say what you want me to do")
     if len(text) > 2000:
-        raise CompileError("that request is too long — keep it under 2000 characters")
+        raise CompileError("that request is too long. Keep it under 2000 characters")
 
     prompt = _build_prompt(text, build_context(db))
 
@@ -402,14 +402,14 @@ async def compile_request(text: str, db) -> dict:
             rc, out, err = await asyncio.to_thread(_claude_p, prompt)
         except subprocess.TimeoutExpired:
             raise CompileError(
-                f"the assistant timed out after {COMPILE_TIMEOUT_SECONDS}s — try again"
+                f"the assistant timed out after {COMPILE_TIMEOUT_SECONDS}s. Try again"
             )
         except FileNotFoundError:
-            raise CompileError("the claude CLI is not available on this host")
+            raise CompileError("Claude Code was not found on this computer")
 
     if rc != 0:
         logger.warning("attention compile failed rc=%d: %s", rc, (err or "")[:300])
-        raise CompileError("the assistant could not be reached — try again")
+        raise CompileError("the assistant could not be reached. Try again")
 
     spec = validate_spec(_extract_json(out))
     spec["source_text"] = text
@@ -470,14 +470,14 @@ async def chat_request(messages: list[dict], db) -> dict:
             rc, out, err = await asyncio.to_thread(_claude_p, prompt)
         except subprocess.TimeoutExpired:
             raise CompileError(
-                f"the assistant timed out after {COMPILE_TIMEOUT_SECONDS}s — try again"
+                f"the assistant timed out after {COMPILE_TIMEOUT_SECONDS}s. Try again"
             )
         except FileNotFoundError:
-            raise CompileError("the claude CLI is not available on this host")
+            raise CompileError("Claude Code was not found on this computer")
 
     if rc != 0:
         logger.warning("attention chat failed rc=%d: %s", rc, (err or "")[:300])
-        raise CompileError("the assistant could not be reached — try again")
+        raise CompileError("the assistant could not be reached. Try again")
 
     obj = _extract_json(out)
     say = str(obj.get("say") or "").strip()[:600]

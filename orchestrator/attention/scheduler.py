@@ -79,7 +79,7 @@ async def tick(db: Session) -> int:
             raise
         except Exception:
             logger.exception("attention: job %s failed unexpectedly", job.id)
-            job.last_error = "internal error — see orchestrator log"
+            job.last_error = "something broke. Look into logs/orchestrator.log"
             # Park it rather than leaving it due, which would retry every
             # 2s forever and flood the log.
             job.status = AttentionJob.STATUS_ERROR

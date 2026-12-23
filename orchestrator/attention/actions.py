@@ -292,7 +292,7 @@ async def _run_run_prompt(job, db) -> str:
 
     text = (out or "").strip()
     if not text:
-        return "prompt returned empty output — nothing pushed"
+        return "the answer was empty, nothing pushed"
     text = text[:PROMPT_OUTPUT_LIMIT]
 
     title = (cfg.get("title") or job.title or "Assistant").strip()[:120]

@@ -100,12 +100,12 @@ def validate(node, _depth: int = 0, _budget: list[int] | None = None) -> None:
         raise ConditionError("leaf node needs a 'signal' key")
     if name not in SIGNALS:
         raise ConditionError(
-            f"unknown signal {name!r} — known: {', '.join(sorted(SIGNALS))}"
+            f"unknown signal {name!r}, known: {', '.join(sorted(SIGNALS))}"
         )
     op = node.get("op")
     if op not in ALL_OPS:
         raise ConditionError(
-            f"unknown op {op!r} for signal {name!r} — known: {', '.join(sorted(ALL_OPS))}"
+            f"unknown op {op!r} for signal {name!r}, known: {', '.join(sorted(ALL_OPS))}"
         )
     if op == "in" and not isinstance(node.get("value"), list):
         raise ConditionError("op 'in' requires 'value' to be a list")

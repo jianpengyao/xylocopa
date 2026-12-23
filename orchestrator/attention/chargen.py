@@ -52,8 +52,8 @@ CHAR_SCHEMA_DOC = """\
     "hi":    "#rrggbb   (body gradient: pale top-light core)",
     "body":  "#rrggbb   (body gradient: main color)",
     "lo":    "#rrggbb   (body gradient: deeper rim)",
-    "face":  "#rrggbb   (eyes/mouth strokes — must contrast hard with body)",
-    "spark": "#rrggbb   (eye catchlight — opposite pole of face)",
+    "face":  "#rrggbb   (eyes/mouth strokes, must contrast hard with body)",
+    "spark": "#rrggbb   (eye catchlight, opposite pole of face)",
     "blush": "#rrggbb   (soft cheek tint)"
   },
   "extras": [
@@ -106,8 +106,8 @@ EXAMPLE_CHARACTER = {
 
 CHARGEN_RULES = f"""\
 You design a CHARACTER SKIN for a small animated assistant ball ("orb") in
-a developer tool. The orb has a living face — blinking pupil eyes that
-track the cursor, a smiling-eyes happy pose, a talking mouth — and that
+a developer tool. The orb has a living face (blinking pupil eyes that
+track the cursor, a smiling-eyes happy pose, a talking mouth), and that
 face system is FIXED. Your job is only the skin: colors, add-on shapes
 (ears, whiskers, hair, antennae, spots), an optional nose, and optional
 mouth-shape overrides. Output ONLY one JSON object. No prose, no fences.
@@ -117,7 +117,7 @@ SCHEMA:
 
 CANVAS RULES (all coordinates in a 52×52 viewBox):
 1. The body is a fixed circle: center (26,26), radius 21. You do NOT draw
-   it — pick its gradient via palette hi/body/lo (pale core → deeper rim,
+   it: pick its gradient via palette hi/body/lo (pale core → deeper rim,
    soft modern-emoji shading).
 2. The eyes are fixed ovals in the face color around (18,24) and (34,24) spanning
    roughly x 13..39, y 18..30, with the mouth around (26,33). NEVER cover
@@ -127,20 +127,20 @@ CANVAS RULES (all coordinates in a 52×52 viewBox):
    4 units under the circle edge so no seam shows. Keep every coordinate
    within -20..72.
 4. face color must contrast strongly against body (eyes must read at
-   44px). spark is the catchlight inside the pupils — near-white for dark
+   44px). spark is the catchlight inside the pupils: near-white for dark
    faces. blush is a soft warm tint, used as airbrushed cheek circles.
-5. Mouth overrides are stroked (round caps, width ~3) by the renderer —
+5. Mouth overrides are stroked (round caps, width ~3) by the renderer:
    give bare path data only, roughly within x 18..34, y 29..38. Provide
    "idle" (small resting) and "done" (big happy) when the species has a
    signature mouth (cat ω, etc.); omit "mouths" entirely to keep the
    default smiles. The open speak/surprised mouths cannot be overridden.
-6. At most {MAX_EXTRAS} extras. Simple, chunky, kawaii shapes — this
+6. At most {MAX_EXTRAS} extras. Simple, chunky, kawaii shapes: this
    renders at 44px. No text, no realistic detail, nothing outside the
    character (no backgrounds, no accessories floating off-body).
 7. STRICT JSON: no comments, no trailing commas, every palette value a
    6-digit hex like "#aabbcc". A path over {MAX_PATH_LEN} characters in extras, or
    over {MAX_MOUTH_LEN} in nose and mouths, is refused. Your entire reply must be the one object.
-8. Style reference (the built-in cat) — match its level of simplicity:
+8. Style reference (the built-in cat). Match its level of simplicity:
 {json.dumps(EXAMPLE_CHARACTER, indent=2)}
 """
 
@@ -155,7 +155,7 @@ def _resolve_fill(value, palette_ok=True):
         return v
     if HEX_RE.match(v):
         return v.lower()
-    raise CharGenError(f"invalid fill {value!r} — use {'/'.join(sorted(FILL_VOCAB))} or #rrggbb")
+    raise CharGenError(f"invalid fill {value!r}, use {'/'.join(sorted(FILL_VOCAB))} or #rrggbb")
 
 
 def _check_path(d, max_len, what):
@@ -287,14 +287,14 @@ async def generate_character(text: str) -> dict:
                 rc, out, err = await asyncio.to_thread(_claude_p, prompt)
             except subprocess.TimeoutExpired:
                 raise CharGenError(
-                    f"generation timed out after {CHARGEN_TIMEOUT_SECONDS}s — try again"
+                    f"generation timed out after {CHARGEN_TIMEOUT_SECONDS}s. Try again"
                 )
             except FileNotFoundError:
-                raise CharGenError("the claude CLI is not available on this host")
+                raise CharGenError("Claude Code was not found on this computer")
 
         if rc != 0:
             logger.warning("attention chargen failed rc=%d: %s", rc, (err or "")[:300])
-            raise CharGenError("the designer model could not be reached — try again")
+            raise CharGenError("the designer model could not be reached. Try again")
 
         try:
             character = validate_character(_extract_json(out))

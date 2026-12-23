@@ -159,7 +159,7 @@ def _count_agents_by_status(db, params):
 register_signal(Signal(
     name="agents.count",
     description=(
-        "How many agents match an optional status and/or project — e.g. "
+        "How many agents match an optional status and/or project, e.g. "
         "params {status: EXECUTING} counts running agents"
     ),
     value_kind="int",
