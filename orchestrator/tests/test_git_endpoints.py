@@ -1,5 +1,7 @@
 """Tests for Git and file-related endpoints."""
 
+from types import SimpleNamespace
+
 import pytest
 
 from models import Agent, AgentStatus, Project
@@ -89,8 +91,17 @@ async def test_git_branches_no_git_manager(client, db_engine):
 # ---- Worktree name generation ----
 
 @pytest.mark.anyio
-async def test_worktree_name_endpoint(client):
-    """POST /api/worktree-name should return a generated name from the prompt."""
+@pytest.mark.parametrize("key, expected", [("", "fix-login-page-css"), ("a key", "rework-login-styles")])
+async def test_worktree_name_endpoint(client, monkeypatch, key, expected):
+    """POST /api/worktree-name should return a generated name from the prompt.
+    With an API key a model writes it, here one that needs no network."""
+    async def create(**_request):
+        message = SimpleNamespace(content="Rework login styles!")
+        return SimpleNamespace(choices=[SimpleNamespace(message=message)])
+
+    chat = SimpleNamespace(completions=SimpleNamespace(create=create))
+    monkeypatch.setattr("openai.AsyncOpenAI", lambda api_key: SimpleNamespace(chat=chat))
+    monkeypatch.setattr("routers.tasks.OPENAI_API_KEY", key)
     resp = await client.post("/api/worktree-name", json={"prompt": "fix the login page CSS"})
     assert resp.status_code == 200
     data = resp.json()
@@ -100,6 +111,7 @@ async def test_worktree_name_endpoint(client):
     assert isinstance(name, str)
     assert len(name) > 0
     assert " " not in name
+    assert name == expected
 
 
 # ---- Project worktrees ----
