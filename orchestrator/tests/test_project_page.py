@@ -71,6 +71,26 @@ async def test_folders_with_their_numbers(client, home, register, db_session):
 
 
 @pytest.mark.anyio
+async def test_projects_with_their_numbers(client, home, register, db_session):
+    register("app")
+    register("empty")
+    for number, (status, task) in enumerate([
+        (AgentStatus.STOPPED, TaskStatus.COMPLETE), (AgentStatus.ERROR, TaskStatus.FAILED),
+        (AgentStatus.STOPPED, TaskStatus.TIMEOUT), (AgentStatus.STARTING, TaskStatus.PENDING),
+        (AgentStatus.EXECUTING, TaskStatus.EXECUTING), (AgentStatus.IDLE, None),
+    ]):
+        if task:
+            db_session.add(Task(id=f"t{number}", title="t", project_name="app", status=task))
+            db_session.flush()
+        agent(db_session, f"a{number}", status, task_id=task and f"t{number}")
+    agent(db_session, "sub", AgentStatus.IDLE, task_id="t0", is_subagent=True, last_message_at=NOW)
+    app, empty = await get(client, "")
+    numbers = ("agent_total", "agent_active", "task_total", "task_completed", "task_failed", "task_running")
+    assert [app[n] for n in numbers] == [6, 3, 5, 1, 2, 2] and app["last_activity"] is None
+    assert [empty[n] for n in numbers] == [0] * 6
+
+
+@pytest.mark.anyio
 async def test_agents_of_a_project(client, home, register, db_session):
     register("app")
     register("other")
