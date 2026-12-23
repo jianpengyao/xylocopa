@@ -9,6 +9,8 @@ Four folders have everything:
 - `~/.claude/projects`: your chats
 - `~/tidier-projects`: your projects, with the files you attached in `.tidier/uploads`
 
+If you [came from Xylocopa](move.md), your projects are still in `~/xylocopa-projects`.
+
 Stop the app with `./tidier stop` before you copy the first one.
 
 ## Remove it
