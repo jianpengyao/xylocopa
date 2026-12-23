@@ -1672,6 +1672,7 @@ class AgentDispatcher:
         self._launch_session_futures: dict[str, asyncio.Future[str]] = {}
 
         self._last_good_tick = _time.monotonic()
+        self._attention_pass: asyncio.Task | None = None
 
         # CLI auto-detect tick counter (run every ~30s, not every 2s tick)
         self._cli_detect_counter = 0
@@ -3246,6 +3247,16 @@ Here are the day's conversations (with timestamps):
             len(expired_agents), len(expired_tasks),
         )
 
+    async def _run_attention_jobs(self):
+        from attention.scheduler import tick
+        db = SessionLocal()
+        try:
+            await tick(db)
+        except Exception:
+            logger.exception("Attention jobs failed — the next tick tries again")
+        finally:
+            db.close()
+
     async def _tick(self, db: Session):
         # Invalidate per-tick tmux map cache
         self._tmux_map_cache = None
@@ -3263,9 +3274,10 @@ Here are the day's conversations (with timestamps):
         # 0pre. Attention-assistant jobs. The whole feature couples to the
         # tick through this one call: the scheduler queries an indexed
         # next_run_at and dispatches through the trigger/action registries,
-        # so new capabilities never touch this file. Never raises.
-        from attention.scheduler import tick as _attention_tick
-        await _attention_tick(db)
+        # so new capabilities never touch this file. On its own, because a
+        # job may ask Claude, which takes minutes.
+        if self._attention_pass is None or self._attention_pass.done():
+            self._attention_pass = asyncio.ensure_future(self._run_attention_jobs())
 
         # 0a. Dispatch PENDING v2 tasks → create execution agents
         await self._dispatch_pending_tasks(db)

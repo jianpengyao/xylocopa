@@ -6,12 +6,14 @@ from datetime import timedelta
 from unittest.mock import MagicMock
 
 import pytest
+from sqlalchemy import text
 from sqlalchemy.exc import OperationalError
 from sqlalchemy.orm import sessionmaker
 
 import agent_dispatcher
 from agent_dispatcher import AgentDispatcher
 from models import Task, TaskStatus
+from tests.background import until
 from utils import utcnow
 from worker_manager import WorkerManager
 
@@ -129,4 +131,88 @@ def test_a_reminder_goes_out_once_even_if_it_can_not_be_saved(db_session, sample
     monkeypatch.setattr(db_session, "commit", commit)
     dispatcher._check_scheduled_tasks(db_session)
     dispatcher._check_scheduled_tasks(db_session)
+    assert pushes == ["Call back"]
+
+
+@pytest.fixture()
+def assistant_jobs(db_session, dispatcher, monkeypatch):
+    """Two assistant jobs that are due: create a task, then ask Claude. Yields
+    the events "Claude was asked" and "Claude may answer"."""
+    import json
+    import threading
+
+    from models import AttentionJob
+
+    asked, go_on = threading.Event(), threading.Event()
+
+    def claude(prompt):
+        asked.set()
+        go_on.wait(10)
+        return 0, "All is well", ""
+
+    monkeypatch.setattr("attention.actions._claude_p", claude)
+    monkeypatch.setattr("notify.notify", lambda *a, **k: "SEND")
+    monkeypatch.setattr(dispatcher, "_dispatch_pending_messages", MagicMock())
+    for number, (action, config) in enumerate([("dispatch_task", {"title": "Weekly check"}),
+                                               ("run_prompt", {"prompt": "What did my agents do?"})]):
+        db_session.add(AttentionJob(
+            kind="reminder", title=action, status=AttentionJob.STATUS_ACTIVE, max_fires=1,
+            trigger_type="at", trigger_config=json.dumps({"at": "2026-01-01T00:00:00"}),
+            action_type=action, action_config=json.dumps(config),
+            next_run_at=utcnow() - timedelta(minutes=5 - number)))
+    db_session.commit()
+    yield asked, go_on
+    go_on.set()
+
+
+@pytest.mark.anyio
+async def test_a_job_that_asks_claude_does_not_hold_up_the_queue(db_session, dispatcher, assistant_jobs):
+    """Claude takes up to three minutes. Until then no queued task started, and
+    after a job that wrote something nobody else could write, either."""
+    from models import AttentionJob
+    asked, go_on = assistant_jobs
+
+    await asyncio.wait_for(dispatcher._tick(db_session), 5)
+    await until(asked.is_set)
+    await asyncio.wait_for(dispatcher._tick(db_session), 5)  # and doesn't ask a second time
+
+    db_session.expire_all()
+    assert db_session.query(Task).one().title == "Weekly check"
+    db_session.execute(text("PRAGMA busy_timeout=100"))
+    db_session.query(Task).update({"title": "Weekly check, renamed"})
+    db_session.commit()
+
+    go_on.set()
+    await until(dispatcher._attention_pass.done)
+    db_session.expire_all()
+    assert {(j.fire_count, j.status) for j in db_session.query(AttentionJob)} == {(1, AttentionJob.STATUS_DONE)}
+
+
+@pytest.mark.anyio
+async def test_an_assistant_reminder_waits_until_the_database_can_be_written(db_session, sample_project, monkeypatch):
+    """With a full disk it was pushed on every tick."""
+    import json
+
+    from attention.scheduler import tick
+    from models import AttentionJob
+    pushes = []
+    monkeypatch.setattr("notify.notify", lambda *a, **k: pushes.append(a[2]) or "SEND")
+    db_session.add(AttentionJob(
+        kind="reminder", title="Call back", status=AttentionJob.STATUS_ACTIVE, max_fires=1,
+        trigger_type="at", trigger_config=json.dumps({"at": "2026-01-01T00:00:00"}),
+        action_type="notify", action_config="{}", next_run_at=utcnow() - timedelta(minutes=5)))
+    db_session.commit()
+
+    commit = db_session.commit
+    monkeypatch.setattr(db_session, "commit", MagicMock(side_effect=FULL))
+    for _ in range(3):
+        with pytest.raises(OperationalError):
+            await tick(db_session)
+            db_session.commit()
+        db_session.rollback()
+    assert pushes == []
+
+    monkeypatch.setattr(db_session, "commit", commit)
+    await tick(db_session)
+    await tick(db_session)
     assert pushes == ["Call back"]
