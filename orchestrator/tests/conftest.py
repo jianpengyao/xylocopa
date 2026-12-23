@@ -85,7 +85,9 @@ def _empty_database(tmp_path_factory):
 
 @pytest.fixture()
 def db_engine(_empty_database, tmp_path_factory):
-    """A new database with all tables."""
+    """A new database with all tables, and no chat files: tests use the same agent ids."""
+    shutil.rmtree(os.environ["DISPLAY_DIR"])
+    os.mkdir(os.environ["DISPLAY_DIR"])
     path = tmp_path_factory.mktemp("db") / "test.db"
     shutil.copy(_empty_database, path)
     engine = _open_database(path)
@@ -205,8 +207,6 @@ def sample_message(db_session, sample_agent):
     db_session.commit()
     db_session.refresh(msg)
     return msg
-
-
 
 
 class Launches:
