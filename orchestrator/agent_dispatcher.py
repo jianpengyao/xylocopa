@@ -4018,8 +4018,6 @@ Here are the day's conversations (with timestamps):
         - Managed agents: hook has XY_AGENT_ID → writes signal directly
         - Detected agents: hook handler checks pane ownership → writes signal
         """
-        sdir = session_source_dir(project_path)
-
         from route_helpers import find_session_signal
         signal_path = find_session_signal(agent_id)
         if not signal_path:
@@ -4054,8 +4052,9 @@ Here are the day's conversations (with timestamps):
 
         # Verify the JSONL actually exists (hook may fire before
         # Claude writes the first entry)
-        hook_jsonl = os.path.join(sdir, f"{hook_sid}.jsonl")
+        hook_jsonl = _resolve_session_jsonl(hook_sid, project_path, worktree)
         if os.path.exists(hook_jsonl):
+            sdir = os.path.dirname(hook_jsonl)
             # Guard: reject system-owned sessions (e.g. claude -p
             # subprocesses for summaries/insights).  By the time this
             # poll runs the subprocess has finished and written the
