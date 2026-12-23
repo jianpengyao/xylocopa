@@ -81,10 +81,22 @@ class LinuxPlatform(PlatformBase):
                 capture_output=True, text=True, timeout=5,
             )
             if result.returncode == 0:
-                return [int(p) for p in result.stdout.strip().splitlines() if p.strip()]
+                return [pid for pid in map(int, result.stdout.split()) if self._is_program(pid, name)]
         except (subprocess.TimeoutExpired, FileNotFoundError, OSError, ValueError):
             pass
         return []
+
+    def _is_program(self, pid: int, name: str) -> bool:
+        """`pgrep -f` also finds a shell or an editor that has the name in an
+        argument, and the caller may end what it gets."""
+        try:
+            with open(f"/proc/{pid}/comm") as f:
+                if f.read().strip() == name:
+                    return True
+        except OSError:
+            return False
+        # comm can be the version, e.g. "2.1.87"
+        return os.path.basename((self.get_process_cmdline(pid) or [""])[0]) == name
 
     def get_process_tty(self, pid: int) -> str:
         try:

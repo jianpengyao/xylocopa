@@ -29,7 +29,7 @@ class PlatformBase(ABC):
 
     @abstractmethod
     def find_pids_by_name(self, name: str) -> list[int]:
-        """Return PIDs of all processes whose command matches *name*."""
+        """Return PIDs of all processes whose program is called *name*."""
 
     @abstractmethod
     def get_process_tty(self, pid: int) -> str:

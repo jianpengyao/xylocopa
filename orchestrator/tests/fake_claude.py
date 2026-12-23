@@ -6,6 +6,7 @@ import subprocess
 import time
 
 SCRIPT = """#!/bin/sh
+[ "$1" = stubborn ] && trap '' TERM
 echo started >> "{log}"
 while read -r line; do
   [ "$line" = exit ] && exit
@@ -17,7 +18,7 @@ done
 class FakeClaude:
     def __init__(self, folder):
         self.folder = folder
-        self.program = str(folder / "bin" / "claude")
+        self.processes = []  # those of in_a_terminal
         os.makedirs(folder / "bin")
 
     def _new_program(self, name):
@@ -44,6 +45,7 @@ class FakeClaude:
         """Start it outside of tmux. Returns the process."""
         program, log = self._new_program(f"terminal{len(os.listdir(self.folder / 'bin'))}")
         process = subprocess.Popen([program, *args], cwd=str(cwd), stdin=subprocess.PIPE)
+        self.processes.append(process)
         self._wait(log)
         return process
 
