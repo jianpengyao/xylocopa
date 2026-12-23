@@ -8,7 +8,7 @@ import tempfile
 import subprocess
 from datetime import datetime, timedelta, timezone
 
-from sqlalchemy import text
+from sqlalchemy import func, text
 from sqlalchemy.orm import Session as SASession
 
 logger = logging.getLogger("orchestrator.orphan_cleanup")
@@ -250,7 +250,7 @@ def _active_tmux_sessions() -> set[str]:
 
 
 def scan_stale_agents(db: SASession, *, max_age_days: int = STALE_AGENT_DAYS) -> dict:
-    """Find parent agents eligible for cleanup (stopped/error, older than max_age_days).
+    """Find parent agents eligible for cleanup (stopped/error, last used more than max_age_days ago).
 
     Skips:
     - Agents with starred sessions
@@ -282,7 +282,7 @@ def scan_stale_agents(db: SASession, *, max_age_days: int = STALE_AGENT_DAYS) ->
         .filter(
             Agent.status.in_([AgentStatus.STOPPED, AgentStatus.ERROR]),
             Agent.is_subagent == False,  # noqa: E712
-            Agent.created_at < cutoff,
+            func.coalesce(Agent.last_message_at, Agent.created_at) < cutoff,
         )
         .all()
     )

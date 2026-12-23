@@ -10,11 +10,13 @@ import subprocess
 import threading
 import time
 import urllib.error
+from datetime import datetime, timedelta, timezone
 
 import pytest
 
 import backup
-from models import Agent, AgentStatus, Project
+from models import (Agent, AgentStatus, Message, MessageRole, MessageStatus, Project, StarredSession, Task,
+                    TaskStatus)
 from routers import system
 
 USAGE = {"five_hour": {"utilization": 12.0, "resets_at": "14:00"}, "seven_day": {"utilization": 40.0, "resets_at": "Mon"},
@@ -194,6 +196,40 @@ async def test_delete_backups_and_nothing_else(client, folders):
     assert (await client.delete("/api/system/backup")).json()["deleted"] == 1
     assert (await client.delete("/api/system/backup")).json()["deleted"] == 0
     assert sorted(os.listdir(folders / "backups")) == ["session-cache", "unlinked-sessions"]
+
+
+@pytest.mark.anyio
+async def test_only_agents_that_nobody_used_for_long_are_deleted(client, db_session, launches, tmp_path, monkeypatch):
+    """An agent that had been made long ago went, too, with its chat, even if it was used yesterday."""
+    monkeypatch.setattr("session_cache.CLAUDE_HOME", str(tmp_path / "claude"))
+    now = datetime.now(timezone.utc).replace(tzinfo=None)
+    long_ago, lately = now - timedelta(days=40), now - timedelta(days=1)
+    db_session.add(Project(name="app", display_name="App", path=str(tmp_path)))
+    db_session.flush()
+    for id, status, last, more in (
+            ("old", "STOPPED", long_ago, {}), ("failed", "ERROR", None, {}), ("used", "STOPPED", lately, {}),
+            ("idle", "IDLE", long_ago, {}), ("starred", "STOPPED", long_ago, {}), ("has-tmux", "STOPPED", long_ago, {}),
+            ("helper", "STOPPED", long_ago, {"parent_id": "old", "is_subagent": True}),
+            ("next", "IDLE", lately, {"parent_id": "old"})):
+        db_session.add(Agent(id=id, project="app", name=id, status=AgentStatus(status), session_id=f"sid-{id}",
+                             created_at=long_ago, last_message_at=last, **more))
+        db_session.flush()
+        db_session.add(Message(agent_id=id, role=MessageRole.USER, content="Fix it", status=MessageStatus.COMPLETED))
+    db_session.add_all([StarredSession(session_id="sid-starred", project="app"),
+                        Task(id="t", title="T", project_name="app", status=TaskStatus.COMPLETE, agent_id="old")])
+    db_session.commit()
+    launches._create("xy-has-tmux", "", "")
+
+    url = "/api/system/stale-agents"
+    assert (await client.post(f"{url}/clean?max_age_days=0")).status_code == 422
+    found = (await client.get(f"{url}/scan")).json()
+    assert (found["eligible_count"], found["total_subagents"], found["skipped_starred"], found["skipped_tmux"]) == (2, 1, 1, 1)
+    done = (await client.post(f"{url}/clean")).json()
+    assert (done["deleted_agents"], done["deleted_subagents"], done["deleted_messages"]) == (2, 1, 3)
+    db_session.expire_all()
+    left = {"used", "idle", "starred", "has-tmux", "next"}
+    assert {a.id for a in db_session.query(Agent)} == {m.agent_id for m in db_session.query(Message)} == left
+    assert db_session.get(Task, "t").agent_id is None and db_session.get(Agent, "next").parent_id is None
 
 
 @pytest.mark.anyio

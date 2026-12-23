@@ -11,7 +11,7 @@ from collections import defaultdict, deque
 import base64
 import uuid
 
-from fastapi import APIRouter, Depends, HTTPException, Request
+from fastapi import APIRouter, Depends, HTTPException, Query, Request
 from fastapi.responses import FileResponse, HTMLResponse, Response, StreamingResponse
 from sqlalchemy.orm import Session
 
@@ -826,10 +826,10 @@ async def system_orphan_clean():
 
 @router.get("/api/system/stale-agents/scan")
 async def system_stale_agents_scan(
-    max_age_days: int = 30,
+    max_age_days: int = Query(30, ge=1),
     db: Session = Depends(get_db),
 ):
-    """Scan for stale stopped/error agents older than max_age_days."""
+    """Scan for stopped/error agents that nobody has used for max_age_days."""
     from orphan_cleanup import scan_stale_agents
 
     result = scan_stale_agents(db, max_age_days=max_age_days)
@@ -839,10 +839,10 @@ async def system_stale_agents_scan(
 
 @router.post("/api/system/stale-agents/clean")
 async def system_stale_agents_clean(
-    max_age_days: int = 30,
+    max_age_days: int = Query(30, ge=1),
     db: Session = Depends(get_db),
 ):
-    """Scan and delete stale agents (stopped/error, older than max_age_days)."""
+    """Delete stopped/error agents that nobody has used for max_age_days."""
     from orphan_cleanup import scan_stale_agents, delete_stale_agents
 
     scan = scan_stale_agents(db, max_age_days=max_age_days)
