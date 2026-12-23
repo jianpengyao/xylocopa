@@ -78,6 +78,7 @@ class TaskOut(BaseModel):
     use_worktree: bool = True
     use_tmux: bool = True
     priority: int = 0
+    sort_order: int = 0  # the user's own order in the inbox
     retry_context: str | None = None
     note: str | None = None
     notify_at: datetime | None = None
