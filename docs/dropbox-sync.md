@@ -177,9 +177,10 @@ Three link modes are available; `POST /api/dropbox/link/start` with
 ### Relay mode (default for the project app)
 
 The project ships a fixed redirect URI page at
-`https://jianpengyao.github.io/xylocopa/oauth/dropbox/` (source:
-`docs/oauth/dropbox/index.html`). Any self-hosted xylocopa instance can
-link without registering its own redirect URI.
+`https://jianpengyao.github.io/dropbox-relay/` (source:
+[dropbox-relay](https://github.com/jianpengyao/dropbox-relay)). Any
+self-hosted xylocopa instance can link without registering its own
+redirect URI.
 
 1. `POST /api/dropbox/link/start` with `{"mode": "auto"}` (or `"relay"`).
    The orchestrator generates the Dropbox authorize URL with the relay URL
@@ -199,7 +200,7 @@ The relay page stores only the instance origin in the visitor's browser;
 it never redirects to an address taken from the callback URL and makes
 no network calls of its own.
 
-**What the relay page stores:** the key `xylocopa.dropbox.return` in
+**What the relay page stores:** the key `dropbox-relay.return` in
 `localStorage`, containing the instance origin (`https://host:port`).
 The key is cleared after the return redirect.
 
@@ -252,8 +253,10 @@ nor a registered redirect URI is available.
 
 ### Maintainer notes
 
-- Register `https://jianpengyao.github.io/xylocopa/oauth/dropbox/` as a
-  redirect URI on the project Dropbox app.
+- Register `https://jianpengyao.github.io/dropbox-relay/` as a
+  redirect URI on the project Dropbox app. Versions 0.17.1 to 0.21.0 use
+  `https://jianpengyao.github.io/xylocopa/oauth/dropbox/`, whose source is
+  `docs/oauth/dropbox/`.
 - Dropbox production status is required once the app exceeds 50 linked
   users.
 
