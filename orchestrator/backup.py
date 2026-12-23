@@ -128,12 +128,20 @@ def _copy_state(folder: str) -> int:
     return files
 
 
+def _unfinished_folder() -> str:
+    """An empty folder for a new backup. It is renamed when all is in it: one
+    that was broken off must not count as a backup."""
+    folder = os.path.join(BACKUP_DIR, "unfinished")
+    shutil.rmtree(folder, ignore_errors=True)
+    os.makedirs(folder)
+    return folder
+
+
 def do_backup():
     """Perform a single backup. Returns the backup directory name."""
-    os.makedirs(BACKUP_DIR, exist_ok=True)
     ts = datetime.now(timezone.utc).strftime("%Y%m%d_%H%M%S")
-    backup_subdir = os.path.join(BACKUP_DIR, f"backup_{ts}")
-    os.makedirs(backup_subdir, exist_ok=True)
+    name = f"backup_{ts}"
+    backup_subdir = _unfinished_folder()
 
     # 1. SQLite database and registry.yaml
     files_backed = _copy_state(backup_subdir)
@@ -155,12 +163,15 @@ def do_backup():
                 shutil.copy2(pm, os.path.join(progress_dir, f"{proj.name}_PROGRESS.md"))
                 files_backed += 1
 
-    logger.info("Backup complete: %s (%d files)", backup_subdir, files_backed)
+    path = os.path.join(BACKUP_DIR, name)
+    shutil.rmtree(path, ignore_errors=True)  # one of the same second
+    os.rename(backup_subdir, path)
+    logger.info("Backup complete: %s (%d files)", path, files_backed)
 
     # 3. Prune old backups
     _prune_old_backups()
 
-    return os.path.basename(backup_subdir)
+    return name
 
 
 def _prune_old_backups():
@@ -276,8 +287,9 @@ async def restore_backup(name: str):
     # Without pruning, which could remove the backup that is wanted
     ts = datetime.now(timezone.utc).strftime("%Y%m%d_%H%M%S")
     before = f"backup_{ts}_before_restore"
-    os.makedirs(os.path.join(BACKUP_DIR, before))
-    _copy_state(os.path.join(BACKUP_DIR, before))
+    unfinished = _unfinished_folder()
+    _copy_state(unfinished)
+    os.rename(unfinished, os.path.join(BACKUP_DIR, before))
 
     restored = []
 

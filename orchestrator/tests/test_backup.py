@@ -1,5 +1,6 @@
 """Backups through the API: made, downloaded, imported, restored, pruned."""
 
+import asyncio
 import contextlib
 import os
 import shutil
@@ -151,3 +152,30 @@ async def test_restore_keeps_the_present_state_as_a_backup(client, state, tmp_pa
     os.rename(state.backups / result["before"], state.backups / earlier)
     await client.post(f"/api/system/backup/{earlier}/restore")
     assert (state.project, registry.read_text()) == ("orchard", "new")
+
+
+@pytest.mark.anyio
+async def test_a_backup_that_was_broken_off_doesnt_count(client, state, monkeypatch):
+    """With a full disk every try would cost one of the backups that are whole."""
+    made = [await _make(client, state, day) for day in (1, 2, 3)]
+
+    def disk_full(source, dest):
+        with open(dest, "wb") as f:
+            f.write(b"half")
+        raise sqlite3.OperationalError("database or disk is full")
+
+    with monkeypatch.context() as full:
+        full.setattr(backup, "_copy_database", disk_full)
+        for tries in (backup.do_backup, lambda: asyncio.run(backup.restore_backup(made[0]))):
+            with pytest.raises(sqlite3.OperationalError):
+                await asyncio.to_thread(tries)
+    assert state.project == "garden"
+    assert [name for name in state.folders() if name.startswith("backup_")] == made
+    name = (await client.post("/api/system/backup")).json()["name"]
+    assert state.folders() == made[1:] + [name]
+
+
+@pytest.mark.anyio
+async def test_two_backups_in_the_same_second(client, state):
+    for _ in range(2):
+        assert (await client.post("/api/system/backup")).status_code == 200
