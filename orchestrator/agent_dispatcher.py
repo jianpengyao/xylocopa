@@ -4020,7 +4020,7 @@ class AgentDispatcher:
                 if agent and agent.status == AgentStatus.IDLE:
                     self.error_agent_cleanup(
                         db, agent,
-                        "This chat stopped updating. Look into logs/orchestrator.log.",
+                        "Sync loop crashed. More is in the server log.",
                         cancel_tasks=False,
                     )
                     db.commit()
