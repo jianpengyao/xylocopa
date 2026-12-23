@@ -26,6 +26,7 @@ Xylocopa is now called Tidier. It has its own folder, its own address and its ow
 Many small things. These you may notice:
 
 - Your first task starts, also in a folder without git.
+- When you redo a task for the second time, the next agent also knows what you said and what was learned in the first round. Before, it only heard about the last one.
 - Messages that wait for an agent survive a restart of the computer. If a new task doesn't reach the server, its text and files stay in the box.
 - The cards with your week fit on a phone.
 - Notifications work on a new install.
