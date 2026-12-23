@@ -13,6 +13,7 @@ from sqlalchemy import or_, text
 from sqlalchemy.exc import IntegrityError, OperationalError
 from sqlalchemy.orm import Session
 
+import brand
 from config import CLAUDE_HOME, SUMMARY_MODEL
 from plat import platform as _platform
 from utils import utcnow as _utcnow
@@ -64,14 +65,15 @@ from jsonl_parser import (  # noqa: E402 — extracted module
 def _write_session_owner(session_dir: str, sid: str, agent_id: str):
     """Write ownership sidecar file next to a session JSONL.
 
-    Creates ``{session_dir}/{sid}.owner`` as JSON containing agent_id.
+    Creates ``{session_dir}/{sid}.owner`` as JSON containing agent_id, and the
+    folder of this installation: another one can use the same ~/.claude.
     Also removes stale .owner files for the same agent_id (from previous
     /clear cycles) to prevent unbounded accumulation.
     """
     path = os.path.join(session_dir, f"{sid}.owner")
     try:
         with open(path, "w") as f:
-            json.dump({"agent_id": agent_id}, f)
+            json.dump({"agent_id": agent_id, "root": brand.ROOT}, f)
     except OSError as e:
         logger.warning("_write_session_owner: failed to write %s: %s", path, e)
 
@@ -1614,15 +1616,17 @@ class AgentDispatcher:
         A new tmux server counts its panes from %0 again: by now the number of
         an agent that has ended can be that of another agent.
         """
-        from route_helpers import is_managed_tmux_session, tmux_session_to_agent_prefix
+        from route_helpers import is_foreign_tmux_session, tmux_session_to_agent_prefix
         info = pane_map.get(agent.tmux_pane)
         if not info:
             return False
         session_name = info.get("session_name", "")
         prefix = tmux_session_to_agent_prefix(session_name)
+        if prefix and agent.id.startswith(prefix):
+            return True
+        if is_foreign_tmux_session(session_name, db):
+            return False
         if prefix is None:
-            return not is_managed_tmux_session(session_name)  # an agent of another installation
-        if agent.id.startswith(prefix):
             return True
         # Not its own session. That may be a second pane there, which it took over.
         return db.query(Agent.id).filter(

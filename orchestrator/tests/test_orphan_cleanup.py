@@ -11,8 +11,10 @@ import sys
 
 import pytest
 
+import brand
 import orphan_cleanup
 from models import Agent, AgentMode, AgentStatus, CCSession, Project
+from session_cache import encode_project_path
 
 
 @pytest.fixture()
@@ -39,14 +41,14 @@ def world(tmp_path, db_engine, db_session, monkeypatch):
     return folder
 
 
-def write(folder, session, owner):
+def write(folder, session, owner, root=brand.ROOT):
     (folder / f"{session}.jsonl").write_text("{}\n")
     below = folder / session / "subagents" / "workflows" / "wf_1"
     below.mkdir(parents=True)
     (below.parent.parent / "agent-a1.jsonl").write_text("{}\n")
     (below / "agent-b2.jsonl").write_text("{}\n")
     if owner:
-        (folder / f"{session}.owner").write_text(json.dumps({"agent_id": owner}))
+        (folder / f"{session}.owner").write_text(json.dumps({"agent_id": owner, **({"root": root} if root else {})}))
 
 
 def found(folder):
@@ -90,6 +92,33 @@ def test_a_database_that_knows_none_of_the_agents_deletes_nothing(world, db_sess
     db_session.query(Agent).filter(Agent.id != ("agent-one" if left_over != "empty" else "")).delete()
     db_session.commit()
     assert found(world) == []
+
+
+@pytest.mark.parametrize("root", [None, "/srv/another"])
+def test_sessions_of_another_installation_stay(world, monkeypatch, root):
+    write(world, "theirs", owner="agent-of-theirs", root=root)
+    assert found(world) == []
+    # Its data was moved here
+    monkeypatch.setattr(brand, "OWN", brand.ALL[:2])
+    monkeypatch.setattr(brand, "OWN_ROOTS", [brand.ROOT, "/srv/another"])
+    assert len(found(world)) == 3
+
+
+def test_beside_another_app_logs_and_empty_folders_stay(world, tmp_path, monkeypatch):
+    (tmp_path / "logs").mkdir()
+    (tmp_path / "logs" / "claude-output-gone.log").write_text("12345")
+    ours = encode_project_path(str(tmp_path / "demo"))
+    folders = {ours, f"{ours}--claude-worktrees-x", "-home-me-kitchen", f"{ours}-2"}
+    for folder in folders:
+        (world.parent / folder).mkdir()
+
+    def left_over():
+        scan = orphan_cleanup.scan_orphans()
+        return scan["orphan_log_count"], {os.path.basename(folder) for folder in scan["empty_dirs"]}
+
+    assert left_over() == (1, folders)
+    monkeypatch.setattr(orphan_cleanup.other_install, "find", lambda: object())
+    assert left_over() == (0, {ours, f"{ours}--claude-worktrees-x"})
 
 
 def test_cache_of_a_deleted_session_goes(world, tmp_path):

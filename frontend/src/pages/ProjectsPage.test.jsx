@@ -101,6 +101,13 @@ describe("ProjectsPage", () => {
     expect(shown()).toContain("found");
   });
 
+  it("says why a scan leaves a project out", async () => {
+    server.routes["POST /api/projects/scan"] = { added: [], scanned: 3, refused: "Not added: kitchen. It belongs to another app." };
+    await open();
+    await tap(button("Refresh & scan"));
+    expect(screen.getByText(/Not added: kitchen\. It belongs to another app\./)).toBeInTheDocument();
+  });
+
   it("archives the selected projects after a question", async () => {
     server.routes["POST /api/projects/:name/archive"] = ({ params }) => { folders = folders.map((f) => (f.name === params.name ? { ...f, active: false } : f)); };
     await open();

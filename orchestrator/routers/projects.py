@@ -30,6 +30,7 @@ from models import (
 from agent_dispatcher import ACTIVE_STATUSES
 from claude_call import material, run_claude
 from project_programs import own_server
+import other_install
 from project_scaffolder import MAX_CLAUDE_LINES, link_out_of_project
 from registry import read_registry, write_registry
 from schemas import (
@@ -183,6 +184,13 @@ def _validate_folder_name(name: str) -> None:
         raise HTTPException(status_code=400, detail="Invalid folder name")
     if name.lower() in _RESERVED_FOLDER_NAMES:
         raise HTTPException(status_code=400, detail=f"'{name}' is a reserved name")
+
+
+def _check_not_of_another_install(path: str) -> None:
+    """Raise 409 for a project of an app with a former name that is still in use here."""
+    refused = other_install.refusal(path)
+    if refused:
+        raise HTTPException(status_code=409, detail=refused)
 
 
 def _registry_path() -> str:
@@ -1306,6 +1314,7 @@ async def restore_trash_folder(name: str):
     dst = os.path.join(projects_dir, name)
     if os.path.exists(dst):
         raise HTTPException(status_code=409, detail=f"Folder '{name}' already exists")
+    _check_not_of_another_install(dst)
     shutil.move(src, dst)
     logger.info("Restored trash folder %s to %s", src, dst)
 
@@ -1324,6 +1333,7 @@ async def scan_projects(request: Request, db: Session = Depends(get_db)):
 
     if not os.path.isdir(projects_dir):
         raise HTTPException(status_code=400, detail=f"PROJECTS_DIR not found: {projects_dir}")
+    _check_not_of_another_install(projects_dir)
 
     try:
         all_dirs = sorted([
@@ -1335,6 +1345,11 @@ async def scan_projects(request: Request, db: Session = Depends(get_db)):
         raise HTTPException(status_code=500, detail=f"Failed to scan: {e}")
 
     from session_cache import migrate_session_dirs
+
+    # A folder here can be a link to a project of the other app.
+    other = other_install.find()
+    foreign = [d for d in all_dirs if other and other.has(os.path.join(projects_dir, d))]
+    all_dirs = [d for d in all_dirs if d not in foreign]
 
     db_projects = {p.name: p for p in db.query(Project).all()}
     added = []
@@ -1377,7 +1392,11 @@ async def scan_projects(request: Request, db: Session = Depends(get_db)):
     if skipped_archived:
         logger.info("Scan skipped %d archived project(s): %s", len(skipped_archived), ", ".join(skipped_archived))
 
-    return {"scanned": len(all_dirs), "added": added, "skipped_archived": skipped_archived}
+    result = {"scanned": len(all_dirs), "added": added, "skipped_archived": skipped_archived}
+    if foreign:
+        logger.info("Scan skipped %d project(s) of %s: %s", len(foreign), other.name, ", ".join(foreign))
+        result["refused"] = f"Not added: {', '.join(foreign)}. {other_install.refusal(os.path.join(projects_dir, foreign[0]))}"
+    return result
 
 
 def _init_repository(path: str):
@@ -1393,6 +1412,7 @@ async def create_project(body: ProjectCreate, request: Request, db: Session = De
     projects_dir = PROJECTS_DIR or "/projects"
 
     existing = db.get(Project, body.name)
+    _check_not_of_another_install(existing.path if existing else os.path.join(projects_dir, body.name))
     if existing:
         before = existing.git_remote, existing.description
         if existing.archived:

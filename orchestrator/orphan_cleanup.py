@@ -1,6 +1,7 @@
 """Scan and delete orphaned session JSONL files, output logs, and stale agents."""
 
 import glob
+import json
 import logging
 import os
 import shutil
@@ -14,9 +15,11 @@ from sqlalchemy.orm import Session as SASession
 
 logger = logging.getLogger("orchestrator.orphan_cleanup")
 
+import brand
+import other_install
 from config import CLAUDE_HOME
 from database import engine
-from session_cache import CACHE_DIR
+from session_cache import CACHE_DIR, encode_project_path
 
 # Default retention: agents not used for this long are eligible for cleanup
 STALE_AGENT_DAYS = 30
@@ -28,12 +31,24 @@ def _folder_is_gone(path: str) -> bool:
     return not os.path.lexists(path) and os.path.isdir(os.path.dirname(path.rstrip("/")))
 
 
+def _is_ours(transcript: str) -> bool:
+    """Whether an agent of this installation wrote it. Marks without a folder are
+    of a former name of the app: ours after its data was moved here."""
+    try:
+        with open(transcript.removesuffix(".jsonl") + ".owner") as f:
+            root = json.load(f).get("root")
+    except (OSError, ValueError, AttributeError):
+        root = None
+    return root in brand.OWN_ROOTS if root else len(brand.OWN) > 1
+
+
 def _scan_sessions(projects_dir: str, agent_ids: set[str], live_sessions: set[str]) -> list[dict]:
     """Transcripts of agents that were deleted, with the subagents' files below them.
 
     Claude Code keeps ``<folder>/<session>.jsonl`` and everything that belongs to it
     in ``<folder>/<session>/``. A session counts only if its ``.owner`` file names an
-    agent that is no longer in the database: other transcripts are the user's own.
+    agent of ours that is no longer in the database: other transcripts are the user's
+    own, or those of another installation.
     """
     from cc_session_discovery import find_owner_for_top_session
 
@@ -44,7 +59,7 @@ def _scan_sessions(projects_dir: str, agent_ids: set[str], live_sessions: set[st
         owner = find_owner_for_top_session(session_id, folder)
         if session_id in live_sessions or owner in agent_ids:
             live += 1
-        elif owner:
+        elif owner and _is_ours(transcript):
             below = glob.glob(glob.escape(base) + "/**/*.jsonl", recursive=True)
             orphans += [
                 {"path": path, "size": os.path.getsize(path), "session_id": session_id}
@@ -84,6 +99,9 @@ def scan_orphans() -> dict:
         orphan_projects = [
             {"name": r[0], "path": r[1]} for r in rows if _folder_is_gone(r[1])
         ]
+        own_folders = tuple(encode_project_path(os.path.realpath(r[1])) for r in rows)
+    # Nobody can say whose a log or an empty folder is: with another app here, they stay.
+    alone = other_install.find() is None
 
     # 1. Session JSONL files
     projects_dir = os.path.join(CLAUDE_HOME, "projects")
@@ -94,7 +112,7 @@ def scan_orphans() -> dict:
     for log_path in glob.glob(os.path.join(tempfile.gettempdir(), "claude-output-*.log")):
         basename = os.path.basename(log_path)
         msg_id = basename.replace("claude-output-", "").replace(".log", "")
-        if msg_id not in live_msg_ids:
+        if alone and msg_id not in live_msg_ids:
             try:
                 sz = os.path.getsize(log_path)
             except OSError:
@@ -106,7 +124,8 @@ def scan_orphans() -> dict:
     if os.path.isdir(projects_dir):
         for entry in os.listdir(projects_dir):
             d = os.path.join(projects_dir, entry)
-            if os.path.isdir(d) and not os.listdir(d):
+            if os.path.isdir(d) and not os.listdir(d) and (
+                    alone or entry.partition("--claude-worktrees-")[0] in own_folders):
                 empty_dirs.append(d)
 
     session_bytes = sum(f["size"] for f in orphan_sessions)

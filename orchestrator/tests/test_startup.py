@@ -4,6 +4,7 @@ in between, on a database and a home folder of the test."""
 import asyncio
 import os
 import socket
+import subprocess
 
 import pytest
 from starlette.datastructures import State
@@ -65,6 +66,30 @@ async def test_starts_serves_and_ends(home, client, db_session, tmp_path):
     # Nothing goes on without the server
     await _until(lambda: asyncio.all_tasks() == before)
     assert not dispatcher.running
+
+
+@pytest.mark.anyio
+@pytest.mark.parametrize("in_use", [True, False])
+async def test_a_project_of_another_app_is_not_touched(home, db_session, tmp_path, in_use):
+    """One that is in our database already, and one from our registry."""
+    folder = home / "xylocopa-projects"  # rename_brand: keep
+    for name in ("known", "listed"):
+        (folder / name).mkdir(parents=True)
+        subprocess.run(["git", "init", "-q", folder / name], check=True)
+        for key, value in (("name", "Xylocopa"), ("email", "xylocopa@localhost")):  # rename_brand: keep
+            subprocess.run(["git", "-C", folder / name, "config", f"user.{key}", value], check=True)
+    if in_use:
+        (home / ".xylocopa").mkdir()  # rename_brand: keep
+    db_session.add(Project(name="known", display_name="known", path=str(folder / "known")))
+    db_session.commit()
+    (tmp_path / "registry.yaml").write_text(f"projects: [{{name: listed, path: {folder}/listed}}]")
+    async with main.app.router.lifespan_context(main.app):
+        pass
+    db_session.expire_all()
+    assert (db_session.get(Project, "listed") is None) is in_use
+    for name in ("known", "listed"):
+        assert (os.listdir(folder / name) == [".git"]) is in_use
+        assert ("Xylocopa" in (folder / name / ".git" / "config").read_text()) is in_use  # rename_brand: keep
 
 
 @pytest.mark.anyio
