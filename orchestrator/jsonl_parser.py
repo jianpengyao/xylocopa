@@ -827,6 +827,21 @@ def parse_session_turns_from_lines(
                 _sys_uuid = entry_uuid or f"sys-{hashlib.md5(label.encode()).hexdigest()[:16]}"
                 turns.append(("system", label, None, _sys_uuid, _kind, entry_ts))
 
+        elif entry_type == "attachment":
+            # Text that the user sent while the agent was working. Claude Code
+            # gives it to the model between two calls and writes no user entry.
+            # Its timestamp is the time of sending, before the entries above it.
+            queued = entry.get("attachment") or {}
+            if (queued.get("type") == "queued_command" and queued.get("commandMode") == "prompt"
+                    and (queued.get("origin") or {}).get("kind") == "human"):
+                prompt = queued["prompt"]
+                if isinstance(prompt, list):
+                    prompt = "\n".join(b["text"] for b in prompt if b.get("type") == "text")
+                if prompt.strip():
+                    flush_all()
+                    turns.append(("user", strip_agent_preamble(prompt.strip()), {"queued_prompt": True},
+                                  entry_uuid, None, entry_ts))
+
     for line in lines:
         try:
             read_entry(line)

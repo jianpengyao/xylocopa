@@ -18,7 +18,7 @@ import pytest
 from sqlalchemy import create_engine
 from sqlalchemy.orm import sessionmaker
 
-from models import Agent, AgentMode, AgentStatus, Base, CCSession, Message, MessageRole, Project
+from models import Agent, AgentMode, AgentStatus, Base, CCSession, Message, MessageRole, MessageStatus, Project
 
 POLL = 0.1  # seconds, for the 300 of the real loop
 LOOK = 0.02  # for the 5 seconds after the start
@@ -99,7 +99,7 @@ async def loop(monkeypatch, tmp_path):
     db.close()
 
     class Loop:
-        dispatcher, id = ad, agent_id
+        dispatcher, id, session = ad, agent_id, Session
 
         def write(self, *entries, mode="a"):
             with open(path, mode) as f:
@@ -487,3 +487,77 @@ async def test_odd_entry_does_not_end_the_chat(loop, odd):
     await loop.until(lambda: loop.task.done() or loop.agent().status == AgentStatus.IDLE)
     assert not loop.task.done(), loop.task.exception()
     assert any(text.endswith("FINAL ANSWER") for text in loop.chat())
+
+
+# ---------------------------------------------------------------------------
+# What the user types while the agent works
+# ---------------------------------------------------------------------------
+
+def _typed_meanwhile(uid, prompt, sec, origin="human", mode="prompt"):
+    """Claude Code gives it to the model between two calls. It writes no user
+    entry, only this one, with the time at which the user sent it."""
+    return {**_entry("attachment", uid, sec), "attachment": {
+        "type": "queued_command", "prompt": prompt, "commandMode": mode, "origin": {"kind": origin}}}
+
+
+@pytest.mark.anyio
+async def test_text_typed_in_the_terminal_meanwhile_is_in_the_chat(loop):
+    loop.start()
+    await loop.polls(1)
+    loop.write(_tool("t2", 5), _typed_meanwhile("q1", "use the small set", 3), _tool("t3", 6))
+    await loop.hook()
+    assert loop.chat(MessageRole.USER) == ["do it", "use the small set"]
+    assert loop.agent().status == AgentStatus.EXECUTING
+    loop.write(*END)
+    await loop.hook()
+    assert loop.chat(MessageRole.USER) == ["do it", "use the small set"]
+
+
+@pytest.mark.anyio
+async def test_web_message_that_got_there_meanwhile_is_delivered(loop):
+    db = loop.session()
+    db.add(Message(id="web1", agent_id=loop.id, role=MessageRole.USER, content="use the small set",
+                   source="web", status=MessageStatus.SENT))
+    db.commit()
+    db.close()
+    loop.start()
+    await loop.polls(1)
+    loop.write(_typed_meanwhile("q1", "use the small set", 3), _tool("t2", 5))
+    await loop.hook()
+    message = loop.get(Message, "web1")
+    assert (message.status, message.jsonl_uuid) == (MessageStatus.COMPLETED, "q1")
+    assert message.delivered_at
+
+
+@pytest.mark.anyio
+@pytest.mark.parametrize("last", [[], [_tool("t2", 5)]], ids=["at the end", "before a call"])
+async def test_text_typed_meanwhile_during_a_restart(loop, last):
+    loop.write(_typed_meanwhile("q1", "use the small set", 3), *last)
+    loop.start()
+    await loop.polls(1)
+    await loop.hook()
+    assert loop.chat(MessageRole.USER) == ["do it", "use the small set"]
+
+
+@pytest.mark.anyio
+async def test_old_text_typed_meanwhile_does_not_land_at_the_end_of_the_chat(loop):
+    """Chats from before it was imported: it is missing further up."""
+    old = [_typed_meanwhile("q1", "long ago", 3), _tool("t2", 5), *END]
+    loop.write(*old)
+    loop.start()
+    await loop.polls(1)
+    await loop.hook()
+    await loop.stop()
+    db = loop.session()
+    db.query(Message).filter(Message.jsonl_uuid == "q1").delete()
+    db.get(Agent, loop.id).sync_last_turn_count -= 1
+    db.commit()
+    db.close()
+    before = loop.chat()
+
+    loop.start()
+    await loop.polls(2)
+    loop.write(_user("u2", "and now?", 20), _tool("t3", 21))
+    await loop.hook()
+    assert loop.chat(MessageRole.USER) == ["do it", "and now?"]
+    assert loop.chat()[:len(before)] == before

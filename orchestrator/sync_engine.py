@@ -205,20 +205,39 @@ def _is_thinking_update(meta) -> bool:
     return isinstance(meta, dict) and bool(meta.get("thinking_update"))
 
 
+def _is_queued_prompt(meta) -> bool:
+    """True for text that the user sent while the agent was working."""
+    return isinstance(meta, dict) and bool(meta.get("queued_prompt"))
+
+
+def _first_unseen_prompt(turns, end: int, known) -> int:
+    """`end`, or the first queued prompt right before it that is not in the DB.
+
+    Its absence is not drift, so the full scan puts the pointer behind it, but
+    it may be new.
+    """
+    first = i = end
+    while i > 0 and _is_drift_exempt_turn(turns[i - 1]) and turns[i - 1][3] not in known:
+        i -= 1
+        if _is_queued_prompt(turns[i][2]):
+            first = i
+    return first
+
+
 def _is_drift_exempt_turn(turn) -> bool:
     """True for parser turns whose absence from the DB is not drift.
 
-    Unimported turns never get rows. Progress updates are imported only
-    when live (see _agent_row_watermark), so history from before the parser
-    emitted them stays absent for good. Both drift audits (sync_full_scan's
-    missing_in_db and the realtime snapshot) MUST use this same predicate —
-    see _is_unimported_turn for why an asymmetry rewinds the pointer on
-    every full scan.
+    Unimported turns never get rows. Progress updates and queued prompts are
+    imported only when live (see _agent_row_watermark), so history from before
+    the parser emitted them stays absent for good. Both drift audits
+    (sync_full_scan's missing_in_db and the realtime snapshot) MUST use this
+    same predicate — see _is_unimported_turn for why an asymmetry rewinds the
+    pointer on every full scan.
     """
     role = turn[0]
     meta = turn[2] if len(turn) > 2 else None
     kind = turn[4] if len(turn) > 4 else None
-    return _is_unimported_turn(role, kind) or _is_thinking_update(meta)
+    return _is_unimported_turn(role, kind) or _is_thinking_update(meta) or _is_queued_prompt(meta)
 
 
 def _naive_utc(dt: datetime | None) -> datetime | None:
@@ -954,6 +973,13 @@ async def sync_import_new_turns(ad, ctx: SyncContext, hook: bool = True):
         # Lazily read once per batch, before any of this batch's inserts.
         _update_watermark: datetime | None = None
         _update_watermark_read = False
+        # A queued prompt is history if a later turn has a row already: that
+        # one would not have been imported without it.
+        _last_known = -1
+        if any(_is_queued_prompt(t[2]) for t in new_turns):
+            _known = {r[0] for r in db.query(Message.jsonl_uuid).filter(
+                Message.agent_id == ctx.agent_id, Message.source == "cli", Message.jsonl_uuid.isnot(None))}
+            _last_known = max((i for i, t in enumerate(new_turns) if t[3] in _known), default=-1)
         for i, (role, content, *rest) in enumerate(new_turns):
             seq = ctx.last_turn_count + i
             meta = rest[0] if rest else None
@@ -973,6 +999,11 @@ async def sync_import_new_turns(ad, ctx: SyncContext, hook: bool = True):
             # occurrence carries the signal, the duplicate doesn't.
             if jsonl_uuid and jsonl_uuid in _queued_uuids:
                 _drift_skipped_dedup.append((seq, role, kind, jsonl_uuid))
+                _replayed_idx.add(i)
+                continue
+
+            if _is_queued_prompt(meta) and i < _last_known:
+                _drift_skipped_other_role.append((seq, role))
                 _replayed_idx.add(i)
                 continue
 
@@ -1712,6 +1743,9 @@ async def sync_full_scan(ad, ctx: SyncContext, reason: str = "startup"):
             ctx.last_turn_count = len(turns)
             ctx.last_offset = current_size
             ctx.last_content_hash = _content_hash(turns[-1][1]) if turns else ""
+        _unseen = _first_unseen_prompt(turns, ctx.last_turn_count, db_by_uuid)
+        if _unseen < ctx.last_turn_count:
+            ctx.last_turn_count, ctx.last_offset = _unseen, 0
         # Persist to DB so restart resumes from this pointer.
         _agent_for_pointer = db.get(Agent, ctx.agent_id)
         if _agent_for_pointer:
