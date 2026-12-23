@@ -172,6 +172,47 @@ async def test_queued_messages_wait_for_the_end_of_the_turn(claude):  # noqa: F8
     assert claude.chat()[-1] == "Whole"  # the answer is above the next prompt
 
 
+INTERRUPTED = "[Request interrupted by user for tool use]"
+
+
+def states(claude):  # noqa: F811
+    return [d["status"] for kind, d in claude.events if kind == "agent_update"]
+
+
+@pytest.mark.anyio
+@pytest.mark.parametrize("end", [lambda: user("i2", INTERRUPTED), lambda: turn_end("s2")], ids=["interrupt", "stop"])
+async def test_a_prompt_that_is_read_together_with_the_end_before_it(claude, end):  # noqa: F811
+    """A big transcript takes seconds to read: the next prompt is there by then."""
+    from display_writer import pre_sent_create, pre_sent_list
+    claude.write(user("u2", "Work"), calls("t2"))
+    await claude.hook("UserPromptSubmit")
+    await until(lambda: claude.chat()[-1] == "> `Read` x/notes.txt")
+    claude.agent().status = AgentStatus.IDLE  # as the interrupt button does
+    claude.db.commit()
+    await claude.quiet()
+    pre_sent_create(claude.id, {"id": "m1", "role": "USER", "content": "Later", "status": "queued",
+                                "created_at": "2026-12-22T08:00:00Z", "source": "web", "metadata": None})
+    claude.events.clear()
+
+    claude.write(end(), user("u3", "Draw it instead"))
+    await claude.hook("UserPromptSubmit")
+    await until(lambda: claude.chat()[-1] == "Draw it instead")
+    await claude.quiet()
+    assert claude.agent().status == AgentStatus.EXECUTING
+    assert set(states(claude)) == {"EXECUTING"}
+    assert not [kind for kind, _ in claude.events if kind == "agent_stream_end"]
+    assert len(pre_sent_list(claude.id)) == 1  # nothing is sent into the new turn
+
+
+@pytest.mark.anyio
+@pytest.mark.parametrize("last", [[], [user("u3", "Again"), user("i3", INTERRUPTED)]], ids=["one", "two"])
+async def test_a_prompt_and_its_interrupt_that_are_read_together(claude, last):  # noqa: F811
+    claude.write(user("u2", "Work"), user("i2", INTERRUPTED), *last)
+    await claude.hook("UserPromptSubmit")
+    await until(lambda: claude.chat()[-1] == ("Again" if last else "Work"))
+    await claude.quiet()
+    assert claude.agent().status == AgentStatus.IDLE
+
 @pytest.mark.anyio
 async def test_a_failed_call_is_told_as_an_error(claude):  # noqa: F811
     await claude.hook("PostToolUseFailure", error="No such file", is_interrupt=False, **READ)

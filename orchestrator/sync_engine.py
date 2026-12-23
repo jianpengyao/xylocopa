@@ -344,9 +344,9 @@ def _infer_status_from_signals(
       saw_user_turn | saw_assistant_turn (and no stop signal) → EXECUTING
         (only if status is IDLE/STARTING — never overrides STOPPED/ERROR)
 
-    EXECUTING vs IDLE in the same cycle: stop signals always come at the
-    end of a Claude turn, so any cycle that contains a stop signal ends
-    in IDLE regardless of preceding user/assistant turns.
+    EXECUTING vs IDLE in the same cycle: a stop signal ends the turn, so
+    IDLE wins over the user/assistant turns of the cycle. The caller leaves
+    out a stop signal that a later prompt follows.
 
     saw_assistant_turn covers the recovery case where user_prompt hook
     was missed (network/config/restart) but Claude is clearly working
@@ -1237,6 +1237,10 @@ async def sync_import_new_turns(ad, ctx: SyncContext, hook: bool = True):
         _saw_stop_hook = False
         _saw_interrupt = False
         _saw_rate_limit = False
+        # A prompt after the last stop signal has begun the next turn. Both
+        # come in one batch when the reading takes longer than the sending: a
+        # message sent with an interrupt, and a transcript of 100 MB or more.
+        _next_turn = False
         for _i, _t in enumerate(new_turns):
             if _i in _replayed_idx:
                 continue
@@ -1244,10 +1248,12 @@ async def sync_import_new_turns(ad, ctx: SyncContext, hook: bool = True):
             _k = _t[4] if len(_t) > 4 else None
             if _r == "user":
                 if _k != "slash_signal":
-                    _saw_user_turn = True
+                    _saw_user_turn = _next_turn = True
             elif _r == "assistant":
                 _saw_assistant_turn = True
             elif _r == "system":
+                if _k in ("stop_hook", "interrupt", "rate_limit"):
+                    _next_turn = False
                 if _k == "stop_hook":
                     _saw_stop_hook = True
                 elif _k == "interrupt":
@@ -1261,9 +1267,9 @@ async def sync_import_new_turns(ad, ctx: SyncContext, hook: bool = True):
             db, ctx,
             saw_user_turn=_saw_user_turn,
             saw_assistant_turn=_saw_assistant_turn,
-            saw_stop_hook=_saw_stop_hook,
-            saw_rate_limit=_saw_rate_limit,
-            saw_interrupt=_saw_interrupt,
+            saw_stop_hook=_saw_stop_hook and not _next_turn,
+            saw_rate_limit=_saw_rate_limit and not _next_turn,
+            saw_interrupt=_saw_interrupt and not _next_turn,
         )
         if _inferred_status:
             from websocket import emit_agent_update as _emit_agent_update
@@ -1272,6 +1278,13 @@ async def sync_import_new_turns(ad, ctx: SyncContext, hook: bool = True):
                 ctx.agent_id, _inferred_status,
                 _agent_for_emit.project if _agent_for_emit else "",
             ))
+
+        # Called HERE (after db.commit) rather than inside the turn loop to
+        # avoid a self-deadlock: the loop holds uncommitted SAVEPOINTs on one
+        # connection, and whatever opens a second one to write — same async
+        # task, SQLite single-writer lock — waits 5s and crashes.
+        if (_saw_stop_hook or _saw_interrupt or _saw_rate_limit) and not _next_turn:
+            ad._stop_generating(ctx.agent_id)
 
         # Rate limit detected: transition to IDLE but do NOT dispatch queued
         # messages — the agent cannot process them while rate-limited.  The
@@ -1283,16 +1296,9 @@ async def sync_import_new_turns(ad, ctx: SyncContext, hook: bool = True):
                 "transitioning to IDLE (no dispatch)",
                 ctx.agent_id[:8],
             )
-            ad._stop_generating(ctx.agent_id)
 
-        # Interrupt detected in JSONL: stop generating and dispatch PENDING
-        # messages.  _stop_generating is called HERE (after db.commit) rather
-        # than inside the turn loop to avoid a self-deadlock: the loop holds
-        # uncommitted SAVEPOINTs on one connection while _stop_generating
-        # opens a second connection that tries to write — same async task,
-        # two connections, SQLite single-writer lock → 5s timeout → crash.
+        # Interrupt detected in JSONL: dispatch PENDING messages.
         if _saw_interrupt:
-            ad._stop_generating(ctx.agent_id)
             if not _saw_rate_limit:
                 asyncio.ensure_future(ad.dispatch_pending_message(ctx.agent_id, delay=0))
             # Dismiss any unanswered interactive cards — the interrupt killed
@@ -1319,15 +1325,14 @@ async def sync_import_new_turns(ad, ctx: SyncContext, hook: bool = True):
         # stop_hook_summary in JSONL: this is the authoritative signal that
         # the agent finished a turn.  Perform all stop-hook operations here
         # (the HTTP handler only wakes sync; this is the sole executor).
-        # _stop_generating is idempotent; unread/notify/dispatch run once
-        # because the HTTP handler no longer does them.
+        # unread/notify/dispatch run once because the HTTP handler no longer
+        # does them.
         if _saw_stop_hook:
             logger.info(
                 "sync: stop_hook_summary detected for agent %s — "
                 "executing stop-hook operations",
                 ctx.agent_id[:8],
             )
-            ad._stop_generating(ctx.agent_id)
             # unread + notify
             _sh_db = SessionLocal()
             _sh_project = None
