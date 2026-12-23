@@ -421,6 +421,7 @@ def test_the_card_goes_to_the_chat_of_the_caller(world, db_session, monkeypatch,
 @pytest.mark.parametrize("arguments, says", [
     ({"target": " "}, "target is required"), ({"target": "x", "kind": "page"}, "kind must be"),
     ({"target": "1"}, "port must be"), ({"target": "x", "agent_id": "none"}, "agent none not found"),
+    ({"target": "javascript:alert(1)", "kind": "url"}, "http"), ({"target": "6006/run", "kind": "port"}, "port must be"),
 ])
 def test_no_card_from_wrong_values(world, db_session, arguments, says):
     assert says in call("webapp_present", **{"agent_id": APP, **arguments})

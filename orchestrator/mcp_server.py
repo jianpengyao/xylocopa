@@ -2012,7 +2012,7 @@ def webapp_present(target: str, title: str = "", description: str = "",
                 return (f"Error: {target} not found in project {project}. "
                         f"Create the file first.")
         elif kind == "port":
-            port = int(target)
+            port = int(target) if target.isdecimal() else 0
             if not 1024 <= port <= 65535:
                 return "Error: port must be in 1024-65535."
             backend_port = int(os.environ.get("PORT", "8080"))
@@ -2025,6 +2025,8 @@ def webapp_present(target: str, title: str = "", description: str = "",
                     f"(TensorBoard, http.server) work as-is; vite dev needs "
                     f"base:'./'.")
         else:
+            if not re.match(r"^https?://", target):
+                return "Error: a url must start with http:// or https://."
             meta["src"] = target
 
         now = _utcnow()
