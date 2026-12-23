@@ -87,6 +87,17 @@ def _normalize_totals(totals: dict | None) -> dict[str, int]:
     return out
 
 
+def _set_totals(row: CCSession, totals: dict) -> None:
+    norm = _normalize_totals(totals)
+    row.total_input_tokens = norm["input"]
+    row.total_output_tokens = norm["output"]
+    row.total_cache_creation_tokens = norm["cache_creation"]
+    row.total_cache_creation_5m_tokens = norm["cache_create_5m"]
+    row.total_cache_creation_1h_tokens = norm["cache_create_1h"]
+    row.total_cache_read_tokens = norm["cache_read"]
+    row.turn_count = norm["turn_count"]
+
+
 # ---------------------------------------------------------------------------
 # upsert_cc_session
 # ---------------------------------------------------------------------------
@@ -130,7 +141,6 @@ def upsert_cc_session(
     db = SessionLocal()
     try:
         row = db.get(CCSession, session_id)
-        norm_totals = _normalize_totals(totals) if totals is not None else None
 
         if row is None:
             # INSERT path
@@ -147,14 +157,6 @@ def upsert_cc_session(
                 end_reason=end_reason,
                 model=model,
             )
-            if norm_totals is not None:
-                row.total_input_tokens = norm_totals["input"]
-                row.total_output_tokens = norm_totals["output"]
-                row.total_cache_creation_tokens = norm_totals["cache_creation"]
-                row.total_cache_creation_5m_tokens = norm_totals["cache_create_5m"]
-                row.total_cache_creation_1h_tokens = norm_totals["cache_create_1h"]
-                row.total_cache_read_tokens = norm_totals["cache_read"]
-                row.turn_count = norm_totals["turn_count"]
             db.add(row)
         else:
             # UPDATE path — only patch non-None scalars; preserve
@@ -186,16 +188,10 @@ def upsert_cc_session(
                 row.end_reason = end_reason
             if model is not None:
                 row.model = model
-            if norm_totals is not None:
-                row.total_input_tokens = norm_totals["input"]
-                row.total_output_tokens = norm_totals["output"]
-                row.total_cache_creation_tokens = norm_totals["cache_creation"]
-                row.total_cache_creation_5m_tokens = norm_totals["cache_create_5m"]
-                row.total_cache_creation_1h_tokens = norm_totals["cache_create_1h"]
-                row.total_cache_read_tokens = norm_totals["cache_read"]
-                row.turn_count = norm_totals["turn_count"]
             row.updated_at = _utcnow()
 
+        if totals is not None:
+            _set_totals(row, totals)
         db.commit()
         return session_id
     except (DatabaseError, IntegrityError) as exc:
@@ -252,12 +248,7 @@ def mark_session_ended(
         row.ended_at = _utcnow()
         row.end_reason = end_reason
         if totals is not None:
-            norm = _normalize_totals(totals)
-            row.total_input_tokens = norm["input"]
-            row.total_output_tokens = norm["output"]
-            row.total_cache_creation_tokens = norm["cache_creation"]
-            row.total_cache_read_tokens = norm["cache_read"]
-            row.turn_count = norm["turn_count"]
+            _set_totals(row, totals)
         row.updated_at = _utcnow()
         db.commit()
         return True
@@ -434,6 +425,13 @@ def detect_and_record_subsessions(
                     "output_tokens": sub_meta.get("total_output_tokens", 0),
                     "cache_creation_input_tokens": sub_meta.get(
                         "total_cache_creation_tokens", 0
+                    ),
+                    # The cost is made of these two, not of their sum above.
+                    "cache_creation_5m_tokens": sub_meta.get(
+                        "total_cache_creation_5m_tokens", 0
+                    ),
+                    "cache_creation_1h_tokens": sub_meta.get(
+                        "total_cache_creation_1h_tokens", 0
                     ),
                     "cache_read_input_tokens": sub_meta.get(
                         "total_cache_read_tokens", 0
