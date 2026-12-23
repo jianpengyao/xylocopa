@@ -1,22 +1,30 @@
-# Data locations & uninstall
+# Keep a copy, or remove it
 
-## Where your data lives
+## Keep a copy
 
-- SQLite DB: `data/orchestrator.db` in the install directory (tasks, projects, agent metadata, configs)
-- Agent sessions: `~/.claude/projects/<encoded-path>/*.jsonl` — Claude Code's native files, not duplicated
-- Per-project memory: `<project>/PROGRESS.md` inside each project's repo
-- Backups: `backups/`; uploads: `~/.xylocopa/uploads/` (global) and `<project>/.xylocopa/uploads/` (per-project)
+Four folders have everything:
 
-A full snapshot is the install directory plus `~/.claude/projects/`.
+- `~/xylocopa-main`: your tasks and settings, and the backups if you turned them on
+- `~/.xylocopa`: files you attached to messages
+- `~/.claude/projects`: your chats
+- `~/xylocopa-projects`: your projects
 
-## Uninstall
+Stop the app with `./run.sh stop` before you copy the first one.
+
+## Remove it
+
+Your projects and chats stay where they are. The list of tasks, the settings, the backups and the files you attached go for good. Copy the first two folders if you might want them back.
 
 ```bash
-pm2 delete xylocopa-remote-mcp   # only if you turned on the remote MCP endpoint
-pm2 delete xylocopa-backend xylocopa-frontend && pm2 save
-rm -rf ~/xylocopa-main          # or wherever you cloned it
-rm -rf ~/.xylocopa              # global uploaded files (per-project uploads live in <project>/.xylocopa/)
-rm -rf ~/xylocopa-projects      # optional: your project directories
+pm2 delete xylocopa-backend xylocopa-frontend
+pm2 delete xylocopa-remote-mcp   # only if you connected Claude Duet
+pm2 save
+rm -rf ~/xylocopa-main ~/.xylocopa
 ```
 
-Project code, git history, and session JSONL files in `~/.claude/projects/` are untouched. If you want Claude Code's default cleanup window back, remove `cleanupPeriodDays` from `~/.claude/settings.json`.
+A few traces are left:
+
+- In `~/.claude/settings.json`: a `SessionStart` hook, `skipDangerousModePermissionPrompt` and `cleanupPeriodDays`. Careful with the last one. Without it, Claude Code deletes old chats by itself again.
+- In each project: the hooks in `.claude/settings.local.json` and the entry `xylocopa` in `.mcp.json`.
+- On Linux, if you had it start with the computer: `systemctl --user disable xylocopa-tmux.service`. If nothing else of yours runs in pm2, `pm2 unstartup` removes the rest.
+- The certificate called "xylocopa" on your phone and your computers.
