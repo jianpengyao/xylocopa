@@ -3,7 +3,6 @@ that go into PROGRESS.md, and whether the agent is deleted for good."""
 
 import json
 import os
-import subprocess
 from unittest.mock import MagicMock
 
 import pytest
@@ -231,3 +230,53 @@ async def test_ask_for_insights_again(client, db_session, agent, jobs, fields, r
     assert agent.insight_status == "generating"
     (name, arguments), = jobs
     assert name == "_run_agent_summary_background" and arguments[2] == ("Tables" if agent.task_id else "Unknown task")
+
+
+# ---- Delete for good ----
+
+def _session(folder, session):
+    """A transcript with its folder of tool results."""
+    sessions = session_source_dir(str(folder))
+    os.makedirs(os.path.join(sessions, session))
+    path = os.path.join(sessions, f"{session}.jsonl")
+    with open(path, "w") as f:
+        f.write(json.dumps({"type": "user"}) + "\n")
+    return path
+
+
+@pytest.mark.anyio
+async def test_delete_for_good(client, db_session, agent, launches, tmp_path, with_or_without_dispatcher):
+    """Everything of this agent goes, and nothing of another one."""
+    worktree = tmp_path / "app" / ".claude" / "worktrees" / "fix"
+    worktree.mkdir(parents=True)
+    agent.status, agent.worktree = AgentStatus.STOPPED, "fix"
+    db_session.add_all([
+        Agent(id="cccc11112222", project="app", name="sub", status=AgentStatus.STOPPED, parent_id=agent.id, is_subagent=True),
+        Agent(id="bbbb11112222", project="app", name="next", status=AgentStatus.IDLE, parent_id=agent.id, session_id="other")])
+    db_session.flush()
+    db_session.add_all([
+        Message(id="sub1", agent_id="cccc11112222", role=MessageRole.AGENT, content="x"),
+        Message(id="next1", agent_id="bbbb11112222", role=MessageRole.USER, content="Go on")])
+    db_session.flush()
+    db_session.add_all(BookmarkedMessage(message_id=m, agent_id=a, project="app") for m, a in [
+        ("prompt", agent.id), ("next1", "bbbb11112222")])
+    db_session.commit()
+    gone, stays = _session(worktree, SID), _session(tmp_path / "app", "other")
+    for one in (agent.id, "bbbb11112222"):
+        display_writer.pre_sent_create(one, {"id": f"q-{one}", "role": "USER", "content": "later", "status": "queued",
+                                             "source": "web", "created_at": "2026-01-01T00:00:00+00:00"})
+
+    assert (await client.delete(f"{AGENT}/permanent")).json()["deleted_subagents"] == 1
+
+    db_session.expire_all()
+    assert [a.id for a in db_session.query(Agent)] == ["bbbb11112222"]
+    assert [m.id for m in db_session.query(Message)] == ["next1"]
+    assert [b.message_id for b in db_session.query(BookmarkedMessage)] == ["next1"]
+    assert db_session.get(Agent, "bbbb11112222").parent_id is None
+    assert db_session.get(Task, "task1").agent_id is None  # the task itself stays
+    assert (os.path.exists(gone), os.path.exists(gone[:-6]), os.path.exists(stays), os.path.exists(stays[:-6])) == (
+        False, False, True, True)
+    assert os.listdir(display_writer.DISPLAY_DIR) == ["bbbb11112222.jsonl"]
+    assert display_writer.pre_sent_list("aaaa11112222") == []
+    assert launches.sessions() == []  # it had lingered
+    assert (await client.get(AGENT)).status_code == 404
