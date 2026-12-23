@@ -2852,9 +2852,10 @@ Here are the day's conversations (with timestamps):
                 asyncio.ensure_future(self.dispatch_pending_message(agent_id, delay=wait))
                 return
 
-            if not verify_tmux_pane(agent.tmux_pane):
+            # In a pane that Claude has left, a shell would run the text.
+            if agent.tmux_pane not in _build_tmux_claude_map():
                 logger.warning(
-                    "dispatch_pending: tmux pane gone for agent %s, skipping",
+                    "dispatch_pending: no Claude in the tmux pane of agent %s, skipping",
                     agent_id[:8],
                 )
                 return
@@ -3427,6 +3428,8 @@ Here are the day's conversations (with timestamps):
                 )
                 self._clear_agent_pane(db, agent, kill_tmux=False)
                 continue
+            if agent.tmux_pane not in self._get_tmux_map():
+                continue  # a shell would run the text; _reap_dead_agents stops the agent
 
             self._promote_pre_sent_to_sent(db, agent, entry, send_path="scheduled")
 

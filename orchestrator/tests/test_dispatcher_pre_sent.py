@@ -74,6 +74,8 @@ def ad_env(db_engine, monkeypatch):
 
     # Default tmux stubs — tests override as needed.
     monkeypatch.setattr("agent_dispatcher.verify_tmux_pane", lambda _pane: True)
+    panes = {"%42": {"is_orchestrator": False}}
+    monkeypatch.setattr("agent_dispatcher._build_tmux_claude_map", lambda: panes)
     sent: list[tuple[str, str]] = []
     from agent_dispatcher import send_tmux_message as real_send
 
@@ -117,6 +119,7 @@ def ad_env(db_engine, monkeypatch):
         "Session": Session,
         "sent": sent,
         "real_send": real_send,
+        "panes": panes,
         "mk_agent": _mk_agent,
     }
     yield ctx
@@ -556,3 +559,25 @@ async def test_scheduled_messages_go_out_one_by_one(ad_env):
     pre_sent_create(agent_id, _due("m2"))
     await _try_to_send(ad_env, agent_id)
     assert len(ad_env["sent"]) == 1
+
+
+# ---------------------------------------------------------------------------
+# Agents that end and come back
+# ---------------------------------------------------------------------------
+
+@pytest.mark.anyio
+@pytest.mark.parametrize("entry", [_mk_entry("m1", content="deploy it"), _due("m1")],
+                         ids=["queued", "scheduled"])
+async def test_nothing_is_typed_into_the_shell_that_claude_left_behind(ad_env, entry):
+    """The shell would run the text as a command."""
+    from display_writer import pre_sent_create, pre_sent_list
+    agent_id = ad_env["mk_agent"]()
+    pre_sent_create(agent_id, entry)
+    claude = ad_env["panes"].pop("%42")
+    await _try_to_send(ad_env, agent_id)
+    assert ad_env["sent"] == []
+    assert len(pre_sent_list(agent_id)) == 1
+
+    ad_env["panes"]["%42"] = claude
+    await _try_to_send(ad_env, agent_id)
+    assert ad_env["sent"] == [("%42", "deploy it")]
