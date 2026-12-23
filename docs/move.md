@@ -15,7 +15,7 @@ cd ~/tidier
 
 This changes nothing. It tells you what would move and how much that is, which files it would change, and what is still in the way. That can be a question from an agent that you haven't answered yet.
 
-The chats and tasks from your trial don't come along. They are set aside, not deleted, and the files in those projects stay. So finish there first.
+The chats and tasks from your trial don't come along. They are set aside, not deleted, and the files in those projects stay. So finish there first, and stop the agents you started in Tidier.
 
 ## Move
 
@@ -23,7 +23,7 @@ The chats and tasks from your trial don't come along. They are set aside, not de
 ./tidier move run
 ```
 
-Run this in a terminal of your own, not through an agent. It makes a copy of the database, stops Xylocopa, and gives its chats, tasks, settings and backups to Tidier. Agents that are working go on. Your projects stay in the folder they are in.
+Run this in a terminal of your own, not through an agent. It asks before it begins. Then it makes a copy of the database, stops Xylocopa, and gives its chats, tasks, settings and backups to Tidier. Agents that are working go on. Your projects stay in the folder they are in. If Tidier doesn't come up, everything goes back by itself.
 
 Tidier also takes over the old address and the old password. Your phone finds it where Xylocopa was, and you stay signed in. If the icon on your Home Screen is still the old one, remove it and add it again.
 
@@ -33,7 +33,9 @@ Tidier also takes over the old address and the old password. Your phone finds it
 ./tidier move back
 ```
 
-Xylocopa starts again. What you did in between is still there.
+Xylocopa starts again. What you did in between is still there. Stop the agents you started in Tidier first, because Xylocopa doesn't know them.
+
+This works until an update changes the way Tidier keeps its data. Then it tells you so and changes nothing.
 
 ## Remove the old one
 
