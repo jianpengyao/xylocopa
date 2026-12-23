@@ -45,7 +45,7 @@ from route_helpers import (
     graceful_kill_tmux_agent,
     subprocess_clean_env, tmux_launch_sem,
     tmux_session_candidates, tmux_session_name,
-    TMUX_CMD_TIMEOUT, TMUX_SESSION_PREFIX,
+    TMUX_CMD_TIMEOUT,
     TUI_STARTUP_TIMEOUT, TUI_SETTLE_DELAY,
     MAX_STARTING_AGENTS,
     IMPORT_CHECK_TIMEOUT, SUBPROCESS_STRIP_VARS,
@@ -507,9 +507,7 @@ async def create_agent(body: AgentCreate, request: Request, db: Session = Depend
     is_sync = body.sync_session and body.resume_session_id
     initial_status = AgentStatus.IDLE if is_sync else AgentStatus.STARTING
 
-    # Pre-generate agent ID so we can use it for worktree naming
-    import uuid
-    agent_id = uuid.uuid4().hex[:12]
+    agent_id = _allocate_agent_id(db)
 
     # Resolve worktree name: "auto" → GPT-generated branch name
     wt = body.worktree
@@ -569,24 +567,9 @@ async def create_agent(body: AgentCreate, request: Request, db: Session = Depend
     else:
         # Non-sync mode: launch a tmux session and send the prompt.
         # All agents must be tmux-managed — no subprocess dispatch.
-        import secrets
-        import subprocess as _sp
         import uuid as _uuid
 
-        # Get existing tmux session names for collision check
-        try:
-            _tmux_ls = _sp.run(
-                ["tmux", "list-sessions", "-F", "#{session_name}"],
-                capture_output=True, text=True, timeout=5,
-            )
-            _existing_tmux = set(_tmux_ls.stdout.strip().splitlines()) if _tmux_ls.returncode == 0 else set()
-        except (OSError, _sp.TimeoutExpired):
-            _existing_tmux = set()
-
         tmux_session = tmux_session_name(agent_id)
-        if tmux_session in _existing_tmux:
-            # Collision — regenerate (extremely unlikely since agent_id is unique)
-            tmux_session = f"{TMUX_SESSION_PREFIX}{secrets.token_hex(4)}"
 
         # Pre-generate session UUID and write .owner sidecar
         pre_session_id = str(_uuid.uuid4())
@@ -706,28 +689,8 @@ async def launch_tmux_agent(request: Request, db: Session = Depends(get_db)):
     # Enforce per-project capacity
     _check_project_capacity(db, project_name)
 
-    # Each agent gets its own tmux session: tmux_session_name(agent_id)
-    # Pre-generate agent ID, ensuring no DB or tmux session name collision
-    import secrets
-    import subprocess as _sp
-
-    # Get existing tmux session names for collision check
-    try:
-        _tmux_ls = _sp.run(
-            ["tmux", "list-sessions", "-F", "#{session_name}"],
-            capture_output=True, text=True, timeout=5,
-        )
-        _existing_tmux = set(_tmux_ls.stdout.strip().splitlines()) if _tmux_ls.returncode == 0 else set()
-    except (OSError, _sp.TimeoutExpired):
-        _existing_tmux = set()
-
-    for _ in range(20):
-        agent_hex = secrets.token_hex(6)
-        tmux_session = tmux_session_name(agent_hex)
-        if db.get(Agent, agent_hex) is None and tmux_session not in _existing_tmux:
-            break
-    else:
-        raise HTTPException(status_code=500, detail="Failed to generate unique agent ID")
+    agent_hex = _allocate_agent_id(db)
+    tmux_session = tmux_session_name(agent_hex)
 
     # Resolve worktree name: "auto" → GPT-generated branch name
     if worktree == "auto" and prompt:
@@ -1224,11 +1187,14 @@ def _safe_unlink(path: str) -> bool:
 
 
 def _allocate_agent_id(db) -> str:
-    """Generate a unique 12-hex-char agent ID. Raises on failure."""
+    """Generate a unique 12-hex-char agent ID. Raises on failure.
+
+    Its first 8 characters are unique, too: they name the agent's tmux session.
+    """
     import secrets
     for _ in range(20):
         agent_hex = secrets.token_hex(6)
-        if db.get(Agent, agent_hex) is None:
+        if not db.query(Agent.id).filter(Agent.id.startswith(agent_hex[:8])).first():
             return agent_hex
     raise HTTPException(status_code=500, detail="Failed to generate agent ID")
 

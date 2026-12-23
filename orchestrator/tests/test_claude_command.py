@@ -103,3 +103,13 @@ async def test_command(client, db_session, project, launches, monkeypatch, url, 
     launched, = launches.commands
     new_id = re.compile(r"[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}")
     assert new_id.sub(lambda found: SID if found[0] == SID else "NEW", launched) == command
+
+
+def test_no_two_agents_share_a_tmux_session(db_session, project, monkeypatch):
+    """The session is named after the first 8 characters of the agent's id."""
+    from routers.agents import _allocate_agent_id
+    db_session.add(Agent(id="aaaa11112222", project="app", name="a"))
+    db_session.commit()
+    ids = iter(["aaaa11112222", "aaaa1111bbbb", "cccc11112222"])
+    monkeypatch.setattr("secrets.token_hex", lambda size: next(ids))
+    assert _allocate_agent_id(db_session) == "cccc11112222"
