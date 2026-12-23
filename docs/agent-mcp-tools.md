@@ -18,7 +18,7 @@ at the name level alone.
 
 | Allowed verbs | Forbidden verbs |
 |---|---|
-| `list`, `get`, `read`, `tail`, `count`, `health`, `create`, `update`, `dispatch`, `scaffold`, `regenerate` | `delete`, `archive`, `kill`, `force`, `reset`, `drop`, `wipe`, `clean`, `cancel`, `stop`, `purge`, `restore`, `truncate`, `restart` |
+| `list`, `get`, `read`, `tail`, `count`, `health`, `create`, `update`, `dispatch`, `scaffold`, `regenerate`, `present` | `delete`, `archive`, `kill`, `force`, `reset`, `drop`, `wipe`, `clean`, `cancel`, `stop`, `purge`, `restore`, `truncate`, `restart` |
 
 A tool whose verb falls in the forbidden column **does not exist** in the
 MCP surface — there is no `confirm=True` override. If an agent needs a
@@ -29,9 +29,14 @@ the chat, who performs it through the web UI.
 Other guarantees:
 
 - **Idempotent writes.** Calling `project_create` twice with the same name
-  is a no-op (or re-activates an archived project). `project_scaffold` and
-  `project_regenerate_claude_md` are safe to repeat. `task_dispatch` on an
-  already-PENDING task is a no-op.
+  is a no-op (or re-activates an archived project). `project_scaffold` leaves
+  files alone that it made before. `task_dispatch` on an already-PENDING task is
+  a no-op. `task_create` is not idempotent: each call makes a new task.
+- **CLAUDE.md is the exception.** `project_regenerate_claude_md` keeps only the
+  text under `## Project-Specific Rules`; what was added elsewhere in the file is
+  lost. `project_scaffold` and `project_create` rewrite a CLAUDE.md that Xylocopa
+  didn't make, and move its text into that section or, if it has more than 40
+  lines, into README.md. The tool descriptions tell the agent to look first.
 - **Rollback on partial failure.** `project_create` rolls back the DB row
   if the registry write fails.
 - **Read-only queries use a read-only sqlite connection** (`mode=ro`); they
@@ -52,19 +57,19 @@ Other guarantees:
 |---|---|---|
 | `project_list(include_archived=False)` | list | List active (or all) projects. |
 | `project_get(name)` | get | Full project info: path, git remote, agent/task/session counts. |
-| `project_create(name, path="", git_url="", description="")` | create | Register a new project. Idempotent on name; re-activates if archived. Does **not** clone — caller must clone first. Rolls back DB insert if registry write fails. |
-| `project_scaffold(name)` | scaffold | Create CLAUDE.md / PROGRESS.md if missing. No-op if already scaffolded. |
-| `project_regenerate_claude_md(name)` | regenerate | Force-rewrite CLAUDE.md via the deterministic scaffolder, preserving the project-specific rules block. Synchronous — distinct from the web UI's AI-powered async refresh. |
+| `project_create(name, path="", git_url="", description="")` | create | Register a new project, and set up its files like `project_scaffold`. Creates the folder if it is missing. Idempotent on name; re-activates if archived. Does **not** clone — caller must clone first. Rolls back DB insert if registry write fails. |
+| `project_scaffold(name)` | scaffold | Set up CLAUDE.md, PROGRESS.md and a `.gitignore` line. No-op if already scaffolded; a CLAUDE.md that Xylocopa didn't make is rewritten (see above). |
+| `project_regenerate_claude_md(name)` | regenerate | Force-rewrite CLAUDE.md via the deterministic scaffolder, keeping only the project-specific rules block. Synchronous — distinct from the web UI's AI-powered async refresh, whose changes the user accepts first. |
 
 ### task
 
 | Tool | Verb | Effect |
 |---|---|---|
 | `task_list(project="", status="", limit=30)` | list | List tasks, optionally filtered. Capped at 100. |
-| `task_get(task_id)` | get | Full task detail: title, description, status, attempt, timestamps, agent_summary, error_message. |
+| `task_get(task_id)` | get | Full task detail: title, whole description, status, attempt, timestamps, agent_summary, error_message. |
 | `task_counts(project="")` | count | Per-status counts. Cheaper than `task_list` for backlog summaries. |
-| `task_create(title, project="", description="", model="", effort="", priority=0)` | create | Drop a task into INBOX. Project inferred from cwd if empty. Defaults inherit from project settings. |
-| `task_update(task_id, title="", description="", project="", model="", effort="", priority=None)` | update | Update fields. Status is intentionally **not** mutable here — use `task_dispatch`. |
+| `task_create(title, project="", description="", model="", effort="", priority=0)` | create | Drop a task into INBOX. Project inferred from cwd if empty. An empty model means the project's default model, an empty effort Claude Code's default for the model. The priority is only stored; it doesn't change when a task starts. |
+| `task_update(task_id, title="", description="", project="", model="", effort="", priority=None)` | update | Update fields; a new description replaces the whole old one. Model, effort and lengths are checked as in `task_create`. Status is intentionally **not** mutable here — use `task_dispatch`. |
 | `task_dispatch(task_id)` | dispatch | INBOX/FAILED/TIMEOUT → PENDING. Background poller picks up PENDING within seconds. Also serves as "retry" for FAILED/TIMEOUT (state machine permits the transition). Returns to INBOX if the project starts programs that the user has not allowed yet; `task_get` shows the reason. |
 
 ### session
@@ -91,7 +96,7 @@ and burns the token.
 
 | Tool | Verb | Effect |
 |---|---|---|
-| `probe_create(agent_id, message, expires_in_hours=24)` | create | Register a one-shot webhook; returns the trigger URL. Max 10 active per agent; max expiry 168 h. |
+| `probe_create(agent_id, message, expires_in_hours=24)` | create | Register a one-shot webhook; returns the trigger URL. Needs the whole agent id (an agent's own is in `$XY_AGENT_ID`). Max 10 active per agent; max expiry 168 h. |
 | `probe_list(agent_id="", include_fired=False)` | list | Active probes, optionally including fired ones. |
 | `probe_get(probe_id)` | get | Full probe record. |
 | `probe_update(probe_id, expires_at="")` | update | Extend or shrink expiry. Setting a past time is the supported cancel path (`delete` is forbidden by the verb whitelist). |
@@ -99,8 +104,9 @@ and burns the token.
 ### webapp
 
 Interactive deliverables presented as tappable cards in chat. Three target
-kinds, auto-detected: `static` (project-relative .html, served in a
-credential-less sandboxed iframe), `port` (localhost service reverse-proxied,
+kinds, auto-detected: `static` (an .html file in the project, by its path from
+the project's main folder or, for one in a git worktree, its absolute path;
+served in a credential-less sandboxed iframe), `port` (localhost service reverse-proxied,
 e.g. TensorBoard — cookie-session apps must use `url` instead), `url`
 (external dashboard, opens in a new tab).
 
@@ -123,7 +129,7 @@ survive the process.
 
 | Tool | Verb | Effect |
 |---|---|---|
-| `system_health()` | health | DB liveness + registry parseability + project/task/agent counts. Use before queuing work. |
+| `system_health()` | health | DB liveness + registry parseability + project/task/agent counts. Doesn't ask the backend, so it says OK also when Xylocopa isn't running (the one of the [remote endpoint](remote-mcp.md) does ask). |
 
 ### dropbox
 
@@ -136,7 +142,7 @@ survive the process.
 
 `list_sessions`, `read_session`, `create_task`, `update_task`,
 `dispatch_task`, `list_tasks` — thin wrappers, byte-identical output to
-their domain-prefixed counterparts.
+their domain-prefixed counterparts. Their descriptions only name those.
 
 ---
 
@@ -157,8 +163,9 @@ The web UI exposes these. The MCP surface does not — by design.
 - **Hooks, push subscriptions, file uploads, auth.**
 - **Async AI workflows** that produce review-pending changes
   (refresh-claudemd, summarize-progress, rebuild-insights, apply-progress,
-  apply-claudemd) — agent should use the synchronous deterministic
-  scaffolder via `project_regenerate_claude_md` instead.
+  apply-claudemd). An agent edits CLAUDE.md itself;
+  `project_regenerate_claude_md` is no replacement, because it drops text (see
+  above).
 
 If a use case really needs one of these from inside an agent, it's a
 deliberate design conversation, not a tool addition.
@@ -177,7 +184,13 @@ deliberate design conversation, not a tool addition.
   matched via `path.startswith(project_path + "/")`.
 - **Media files**: when generating images/videos/plots, save them inside
   the project directory so the web UI can preview them. Files in `/tmp/`
-  cannot be displayed.
+  cannot be displayed. Files in a git worktree need their absolute path in the
+  message: a relative one is looked up in the project's main folder.
+- **What the agent has read**: Claude Code puts the server's `instructions` into
+  every session, but of the tools only the names. A description comes when Claude
+  looks for the tool. Whatever has to be known before belongs in the
+  `instructions`. Claude Code cuts them after 4,096 characters without a warning;
+  `orchestrator/tests/test_mcp_texts.py` checks the length of every text.
 
 ---
 

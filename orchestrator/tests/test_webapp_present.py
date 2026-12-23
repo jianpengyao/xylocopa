@@ -47,6 +47,16 @@ def test_an_absolute_path(db_session, present, tmp_path):
     assert _card(db_session)["target"] == PAGE
 
 
+def test_a_page_in_a_worktree(db_session, present, tmp_path):
+    """Most tasks run in one. A relative path is looked up in the project."""
+    page = tmp_path / "app/.claude/worktrees/fix/webapps/tides/index.html"
+    page.parent.mkdir(parents=True)
+    page.write_text("<p>")
+    assert "absolute path" in present("webapps/tides/index.html")
+    assert not present(str(page)).startswith("Error")
+    assert _card(db_session)["target"] == ".claude/worktrees/fix/webapps/tides/index.html"
+
+
 @pytest.mark.parametrize("target", ["../outside.html", "webapps/../../outside.html", "none.html", "/etc/none.html"])
 def test_no_card_for_a_page_that_is_not_there(db_session, present, target):
     assert present(target).startswith("Error")

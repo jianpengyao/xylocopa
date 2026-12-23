@@ -1,8 +1,8 @@
 #!/usr/bin/env python3
 """Xylocopa MCP Server — gives Claude Code agents access to orchestrator data.
 
-Read tools: list_sessions, read_session (previous conversations).
-Write tools: create_task (drops a task into the Xylocopa inbox).
+Read tools: projects, tasks, agents and their conversations, Dropbox status.
+Write tools: create and queue tasks, register projects, wake-up URLs, web-app cards.
 
 Runs as a stdio MCP server, spawned per-agent by Claude Code via .mcp.json.
 """
@@ -109,45 +109,36 @@ def _get_db() -> sqlite3.Connection | None:
 
 server = FastMCP(
     "xylocopa",
+    # Every session starts with this text, the descriptions of the tools come only
+    # when Claude looks for one. Claude Code cuts both after 4,096 characters
+    # without a word (tests/test_mcp_texts.py).
     instructions=(
-        "Xylocopa orchestrator control plane. Use these tools to inspect "
-        "and grow xylocopa state from inside an agent — query projects, "
-        "tasks, sessions, and agents; create new tasks and projects; "
-        "scaffold or regenerate CLAUDE.md; check orchestrator health.\n\n"
+        "Xylocopa runs Claude Code agents on this machine and shows each as a "
+        "chat in a web app that the user often opens on a phone. If "
+        "$XY_AGENT_ID is set, you are one of them, and it is your id. These "
+        "tools read what Xylocopa knows and add to it. Look for one when the "
+        "user speaks of tasks or the inbox, of Xylocopa's projects, or of what "
+        "another agent said or did; when something outside should wake this "
+        "chat later (probe); when a page, viewer or dashboard should open from "
+        "the chat (webapp); or for the state of the Dropbox backup.\n\n"
 
-        "## Tools by domain\n"
-        "- project: project_list, project_get, project_create, "
-        "project_scaffold, project_regenerate_claude_md\n"
-        "- task:    task_list, task_get, task_counts, task_create, "
-        "task_update, task_dispatch\n"
-        "- session: session_list, session_read, session_tail\n"
-        "- agent:   agent_list, agent_get\n"
-        "- probe:   probe_create, probe_list, probe_get, probe_update "
-        "(event-driven chat wake-up; probes wake a target chat when an "
-        "external webhook fires)\n"
-        "- webapp:  webapp_present, webapp_list (interactive web-app "
-        "cards in chat — see section below)\n"
-        "- system:  system_health\n"
-        "- aliases (kept for back-compat, prefer the domain-prefixed names): "
-        "list_sessions, read_session, create_task, update_task, "
-        "dispatch_task, list_tasks\n\n"
+        "## What these tools can't do\n"
+        "By design, none of them deletes, archives, stops or restarts anything. "
+        "If a project or task should be deleted, an agent archived or stopped, "
+        "the server restarted or a backup removed, ask the user, who can do it "
+        "in the web app. Don't work around this, for example through Xylocopa's "
+        "database, API or processes.\n\n"
 
-        "## Safety boundary — by design, only non-destructive verbs are exposed\n"
-        "- Allowed verbs (whitelist): list, get, read, tail, create, update, "
-        "dispatch, scaffold, regenerate, count, health.\n"
-        "- Forbidden verbs (will never be added): delete, archive, kill, "
-        "force, reset, drop, wipe, clean. These operations exist in the "
-        "web UI but are intentionally NOT exposed via MCP. If you need to "
-        "delete a project, archive an agent, restart the server, purge "
-        "backups, or otherwise cause data loss, ask the human user — do "
-        "not attempt to work around this.\n"
-        "- All write tools are idempotent: calling task_create twice with "
-        "the same args creates two tasks (by design — title is not a key); "
-        "project_create with an existing name is a no-op (active) or "
-        "re-activates (archived); scaffold/regenerate are safe to repeat.\n"
-        "- task_dispatch handles retries: the state machine permits "
-        "FAILED→PENDING and TIMEOUT→PENDING, so dispatching a failed task "
-        "re-queues it.\n\n"
+        "## Tasks and projects\n"
+        "- A task waits in the inbox until the user or task_dispatch starts an "
+        "agent on it. That agent sees the title and the description, not this "
+        "chat.\n"
+        "- task_create makes a new task each time, also with the same title. "
+        "task_dispatch also starts a FAILED or TIMEOUT task again.\n"
+        "- project_create changes nothing if the project exists, and brings an "
+        "archived one back.\n"
+        "- project_scaffold and project_regenerate_claude_md can rewrite a "
+        "CLAUDE.md that the user wrote. Read their descriptions first.\n\n"
 
         "## Deleting files\n"
         "When the user wants a cleanup, or before you delete what you didn't "
@@ -158,38 +149,30 @@ server = FastMCP(
         "yourself you can delete without asking.\n\n"
 
         "## File handling\n"
-        "When generating or referencing media files (images, videos, plots), "
-        "save them inside the project directory so the web UI can display "
-        "them. Files in /tmp/ or other external paths cannot be previewed.\n\n"
+        "Save images, videos and plots that the user should see inside the "
+        "project directory: the web app shows a file whose path you give in the "
+        "chat, but not one in /tmp/ or elsewhere outside the projects. If you "
+        "work in a git worktree, give the absolute path; a relative one is "
+        "looked up in the project's main folder.\n\n"
 
         "## Interactive web apps (webapp_present / webapp_list)\n"
-        "You can hand the user a tappable card in this chat that opens an "
-        "interactive web app fullscreen (sandboxed iframe; mouse and touch "
-        "work; console output appears in a built-in debug drawer). Call "
-        "webapp_present — file paths mentioned in plain message text do "
-        "NOT create cards. Prefer this over rendering videos/images "
-        "whenever the deliverable is interactive: data explorers, plots "
-        "with controls, 3D/point-cloud viewers, demos, training "
-        "dashboards.\n"
-        "Three kinds, auto-detected from target:\n"
-        "- static — project-relative .html entry you wrote. Assets/data "
-        "must use RELATIVE paths (./app.js, ./data.json); Vite builds "
-        "need base:'./'. Reusable viewers go in webapps/<name>/ at the "
-        "project root, committed to git.\n"
-        "- port — a localhost service (TensorBoard, vite dev). Proxied "
-        "with the prefix stripped, so root-served apps work as-is. Only "
-        "for cookie-less services: apps with login sessions (wandb local, "
-        "jupyter, grafana) break in the credential-less sandbox — present "
-        "those as url instead.\n"
-        "- url — an external or cookie-authenticated dashboard (wandb.ai, "
-        "wandb local, jupyter). Opens in a new tab with normal cookies; "
-        "most such sites forbid iframe embedding anyway.\n"
-        "Lifecycle: a port app belongs to the agent that presents it — its "
-        "server process is killed when that agent stops. Always launch your "
-        "OWN instance on a free port; never point a card at a port another "
-        "agent registered. Reuse viewer CODE, not live services: check "
-        "webapp_list / webapps/<name>/ for an existing viewer before "
-        "building a new one, then start a fresh instance of it."
+        "webapp_present puts a card into this chat that opens a page "
+        "fullscreen, with mouse and touch. Naming the file in your answer makes "
+        "no card. Prefer it to pictures and videos when the result is "
+        "interactive: data explorers, plots with controls, 3D/point-cloud "
+        "viewers, demos, training dashboards. The kind follows from the "
+        "target:\n"
+        "- static — an .html file in the project. It loads scripts and data by "
+        "relative paths (./app.js, ./data.json); Vite builds need base:'./'. "
+        "Reusable viewers go in webapps/<name>/ at the project root, committed "
+        "to git.\n"
+        "- port — a server without login on localhost (TensorBoard, vite dev).\n"
+        "- url — an outside page, or anything with a login (wandb.ai, wandb "
+        "local, jupyter, grafana). Opens in a new tab.\n"
+        "A port belongs to the agent that presents it: its server is killed "
+        "when that agent stops. So start your own on a free port and don't "
+        "present one that another agent runs. The code of a viewer can be "
+        "reused: look in webapp_list and webapps/ before you build one."
     ),
 )
 
@@ -479,19 +462,13 @@ def session_tail(session_id: str, max_turns: int = 10) -> str:
 
 @server.tool()
 def list_sessions(project: str = "") -> str:
-    """[Alias for session_list — kept for backward compatibility.]
-
-    See session_list for full docs.
-    """
+    """Old name of session_list. Use session_list."""
     return session_list(project=project)
 
 
 @server.tool()
 def read_session(session_id: str, max_turns: int = 50) -> str:
-    """[Alias for session_read — kept for backward compatibility.]
-
-    See session_read for full docs.
-    """
+    """Old name of session_read. Use session_read."""
     return session_read(session_id=session_id, max_turns=max_turns)
 
 
@@ -506,58 +483,32 @@ def task_create(
 ) -> str:
     """Create a task in the Xylocopa inbox.
 
-    Tasks land in INBOX status. The user can promote/queue them in the web UI.
+    It waits there (status INBOX) until the user starts it in the web app, or
+    task_dispatch does. The agent that then works on it sees only the title and
+    the description, usually in a new git worktree without uncommitted changes.
+    Write down what it needs from this chat: the files, what was decided, and
+    how to tell that it is done.
 
-    IMPORTANT — always set the classification tags (model, effort) when
-    creating a task. Leaving them empty falls back to project defaults, which
-    loses the per-task judgment about complexity and which model tier fits
-    the work. Pick deliberately:
+    Set model and effort by how hard this task is.
 
       model:
-        - claude-haiku-4-5-20251001  → trivial scripts, single-file edits,
-                                       no cross-module reasoning needed
-        - claude-haiku-5-5            → latest Haiku: same trivial/scoped
-                                       work, 1M context, $0.10/$0.50 for
-                                       prompts up to 100K tokens (5x above
-                                       that, per request)
-        - claude-sonnet-5             → previous Sonnet tier; same price as
-                                       Sonnet 5.6
-        - claude-sonnet-5-5           → previous Sonnet tier; same price as
-                                       Sonnet 5.6
-        - claude-sonnet-5-6           → latest Sonnet: most implementation
-                                       work — bug fixes, small features,
-                                       refactors with clear scope, frontend
-                                       tweaks; 1M context, $2/$10
-        - claude-opus-4-6             → architectural decisions, multi-file
-                                       redesigns, debugging across layers,
-                                       anything needing deep reasoning
-        - claude-opus-4-7             → same as 4-6, a newer tier
-        - claude-opus-4-8             → previous Opus tier; high-stakes work
-        - claude-opus-5               → previous Opus tier; same price as 4.8
-        - claude-opus-5-5             → previous Opus tier; same price as
-                                       Opus 5.6
-        - claude-opus-5-6             → latest Opus tier and the default:
-                                       1M context, cheaper than Opus 5
-                                       ($4/$20 vs $5/$25), go-to for
-                                       complex agentic coding
-        - claude-fable-5              → earlier flagship (~2.5x cost of
-                                       Opus 5.6)
-        - claude-fable-5-1            → previous flagship point release;
-                                       same price tier as Fable 5
-        - claude-fable-5-2            → latest flagship and most capable,
-                                       for the hardest tasks; cheaper than
-                                       Fable 5.1 ($8/$40 vs $10/$50),
-                                       ~2x cost of Opus 5.6
+        - claude-haiku-5-5   → trivial, contained edits; by far the cheapest
+        - claude-sonnet-5-6  → bug fixes, small features and refactors with a
+                               clear scope; half the price of Opus
+        - claude-opus-5-6    → the default: work across files and layers,
+                               design decisions, anything not clear yet
+        - claude-fable-5-2   → only the hardest tasks; twice the price of Opus
+      Older models work, too, if the user names one, e.g. claude-opus-4-8. For
+      an unknown id you get the list of valid ones.
 
-      effort:
-        - low      → < 1 hour, well-scoped (~30 lines or contained tweak)
-        - medium   → 1-3 hours, multiple files but bounded
-        - high     → half-day, cross-cutting changes with research
-        - xhigh    → full day, requires design + implementation + testing
-        - max      → multi-day, needs scope decomposition
-        - ultracode → xhigh + standing multi-agent workflow orchestration
-                     (claude --effort ultracode). Very token-heavy — pick
-                     only when the user explicitly asks for ultracode
+      effort is how much the model thinks, not how long a person would need:
+        - low        → simple and fully described
+        - medium     → normal work; the default of the models above
+        - high       → hard problems, or several parts that must fit together
+        - xhigh      → the hardest long tasks
+        - max        → far more tokens than xhigh, often for a small gain
+        - ultracode  → xhigh and many agents at once; very token-heavy, only
+                       when the user asks for ultracode
 
     Args:
         title: Short task title (required, max 300 chars).
@@ -566,10 +517,12 @@ def task_create(
             which covers worktree subdirectories). Pass explicitly if you
             want a task in a project other than the one you're in.
         description: Longer task body (optional, markdown supported).
-        model: Claude model id (see guidance above). Empty = project default.
-        effort: low | medium | high | xhigh | max | ultracode (see
-            guidance above). Empty = project default.
-        priority: 0 (normal) or 1 (high). Default 0.
+        model: Claude model id. Empty = the project's default model, which may
+            be an older one (see project_get).
+        effort: low | medium | high | xhigh | max | ultracode. Empty = Claude
+            Code's default for the model.
+        priority: 0 (normal) or 1 (high). Only a note: it doesn't change when
+            the task starts.
     """
     # Lazy imports so read-only callers don't pay the cost
     from pydantic import ValidationError
@@ -654,32 +607,33 @@ def task_update(
 
     Only fields you pass (non-empty for strings, non-None for priority) are
     updated. Status is intentionally NOT mutable here — use task_dispatch to
-    queue a task, or other dedicated tools for status changes.
-
-    Common use case: a task was created without explicit model/effort tags
-    (or with wrong ones) and you want to backfill them. See task_create for
-    the full guidance on picking model tier (haiku/sonnet/opus) and effort
-    bucket (low → max) — the same rules apply here.
+    queue a task. An agent that already works on the task doesn't see the
+    change.
 
     Args:
         task_id: ID of the task to update (required).
         title: New title. Empty = leave unchanged.
-        description: New description. Empty = leave unchanged.
+        description: New description. It replaces the whole old one: to add
+            to it, read it with task_get and pass all of it. Empty = leave
+            unchanged.
         project: New project name. Must exist in the Project table.
             Empty = leave unchanged.
-        model: New Claude model id (claude-haiku-4-5-20251001 |
-            claude-haiku-5-5 | claude-sonnet-5 | claude-sonnet-5-5 |
-            claude-sonnet-5-6 | claude-opus-4-6 |
-            claude-opus-4-7 | claude-opus-4-8 | claude-opus-5 |
-            claude-opus-5-5 | claude-opus-5-6 | claude-fable-5 |
-            claude-fable-5-1 | claude-fable-5-2).
-            Empty = leave unchanged.
-        effort: New effort level (low|medium|high|xhigh|max|ultracode).
-            Empty = leave unchanged.
+        model: New Claude model id, chosen as for task_create. Empty = leave
+            unchanged.
+        effort: New effort level (low|medium|high|xhigh|max|ultracode),
+            chosen as for task_create. Empty = leave unchanged.
         priority: New priority (0 normal, 1 high). None = leave unchanged.
     """
     # Lazy imports so read-only callers don't pay the cost
+    from pydantic import ValidationError
+
     from models import Project, Task
+    from schemas import TaskCreate
+
+    try:  # the limits of task_create: an unknown model would silently run as another one
+        TaskCreate(title=title, description=description or None, model=model or None, effort=effort or None)
+    except ValidationError as e:
+        return f"Validation error:\n{e}"
 
     with _get_write_session() as db:
         task = db.get(Task, task_id)
@@ -740,9 +694,10 @@ def task_dispatch(task_id: str) -> str:
     """Queue a task for execution by transitioning it to PENDING.
 
     The orchestrator's background poller picks up PENDING tasks within a
-    few seconds and spawns a tmux agent to run them. Use this after a task
-    has been created (INBOX) and fully specified, or to retry a FAILED/
-    TIMEOUT task (the state machine permits FAILED/TIMEOUT → PENDING).
+    few seconds and spawns a tmux agent to run them. Use this when the user
+    wants a task from the INBOX to run, or to retry a FAILED/TIMEOUT task
+    (the state machine permits FAILED/TIMEOUT → PENDING). A task that was only
+    to be noted down stays in the INBOX.
 
     If the project's own files start programs that the user has not allowed,
     the task goes back to INBOX and task_get shows why. Only the user can
@@ -750,7 +705,7 @@ def task_dispatch(task_id: str) -> str:
 
     Prerequisites:
         - task must exist
-        - task must have a project_name
+        - task must have a project
         - task must have a title
         - current status must be one that can transition to PENDING
           (typically INBOX, FAILED, TIMEOUT)
@@ -768,7 +723,7 @@ def task_dispatch(task_id: str) -> str:
             return f"Task {task_id} not found."
 
         if not task.project_name:
-            return f"Task {task_id} has no project_name set; cannot dispatch."
+            return f"Task {task_id} has no project; cannot dispatch. Set one with task_update."
         if not task.title:
             return f"Task {task_id} has no title set; cannot dispatch."
 
@@ -864,7 +819,7 @@ def task_list(project: str = "", status: str = "", limit: int = 30) -> str:
 def task_get(task_id: str) -> str:
     """Get full detail for a single task by ID.
 
-    Includes title, description, status, project, model, effort, priority,
+    Includes title, whole description, status, project, model, effort, priority,
     timestamps, attempt count, error message (if any), and worktree info.
 
     Args:
@@ -889,9 +844,8 @@ def task_get(task_id: str) -> str:
     if row is None:
         return f"Task `{task_id}` not found."
 
+    # Whole: task_update replaces it, so what is cut here would be lost there.
     desc = row["description"] or "(no description)"
-    if len(desc) > 1000:
-        desc = desc[:1000] + "\n... (truncated)"
     summary = row["agent_summary"] or ""
     if summary and len(summary) > 1000:
         summary = summary[:1000] + "\n... (truncated)"
@@ -974,10 +928,7 @@ def create_task(
     effort: str = "",
     priority: int = 0,
 ) -> str:
-    """[Alias for task_create — kept for backward compatibility.]
-
-    Output format is byte-identical to task_create. See task_create for full docs.
-    """
+    """Old name of task_create. Use task_create."""
     return task_create(
         title=title, project=project, description=description,
         model=model, effort=effort, priority=priority,
@@ -994,10 +945,7 @@ def update_task(
     effort: str = "",
     priority: int | None = None,
 ) -> str:
-    """[Alias for task_update — kept for backward compatibility.]
-
-    See task_update for full docs.
-    """
+    """Old name of task_update. Use task_update."""
     return task_update(
         task_id=task_id, title=title, description=description, project=project,
         model=model, effort=effort, priority=priority,
@@ -1006,19 +954,13 @@ def update_task(
 
 @server.tool()
 def dispatch_task(task_id: str) -> str:
-    """[Alias for task_dispatch — kept for backward compatibility.]
-
-    See task_dispatch for full docs.
-    """
+    """Old name of task_dispatch. Use task_dispatch."""
     return task_dispatch(task_id=task_id)
 
 
 @server.tool()
 def list_tasks(project: str = "", status: str = "", limit: int = 30) -> str:
-    """[Alias for task_list — kept for backward compatibility.]
-
-    See task_list for full docs.
-    """
+    """Old name of task_list. Use task_list."""
     return task_list(project=project, status=status, limit=limit)
 
 
@@ -1172,7 +1114,8 @@ def project_create(
 ) -> str:
     """Register a new project in xylocopa.
 
-    The project's directory must already exist (or be safely creatable).
+    The project's directory is created if it is missing, and set up like
+    project_scaffold does: a CLAUDE.md that the user wrote is rewritten there.
     MCP does NOT clone git repos — clone yourself first, then call this.
     `git_url` is recorded as metadata only.
 
@@ -1279,16 +1222,19 @@ def project_create(
         f"Created project `{name}`.\n"
         f"Path: {path}\n"
         f"Git: {git_url or '(local)'}\n"
-        f"Scaffolded CLAUDE.md and PROGRESS.md if missing."
+        f"CLAUDE.md and PROGRESS.md are set up; look at them if the project had its own."
     )
 
 
 @server.tool()
 def project_scaffold(name: str) -> str:
-    """Generate CLAUDE.md and PROGRESS.md for a project if missing.
+    """Set up a project's CLAUDE.md, PROGRESS.md and .gitignore for Xylocopa.
 
-    Idempotent: existing scaffolded files (containing the template header)
-    are left untouched. Use project_regenerate_claude_md to force a rewrite.
+    Files that Xylocopa made before (with the template header) stay as they
+    are. A CLAUDE.md or PROGRESS.md that somebody wrote is rewritten: the text
+    of CLAUDE.md moves under "## Project-Specific Rules", or into README.md if
+    it has more than 40 lines. If the project has a CLAUDE.md of its own and
+    the user didn't ask for this, ask them first.
 
     Args:
         name: Project name (must exist in xylocopa).
@@ -1315,9 +1261,9 @@ def project_scaffold(name: str) -> str:
 
     parts = []
     if result.get("claude_md"):
-        parts.append("CLAUDE.md created")
+        parts.append("CLAUDE.md written")
     if result.get("progress_md"):
-        parts.append("PROGRESS.md created")
+        parts.append("PROGRESS.md written")
     if not parts:
         parts.append("no changes (files already present)")
     return f"Project `{name}`: {', '.join(parts)}."
@@ -1327,9 +1273,16 @@ def project_scaffold(name: str) -> str:
 def project_regenerate_claude_md(name: str) -> str:
     """Regenerate CLAUDE.md for a project from the deterministic scaffolder.
 
-    This re-runs the template scaffolder with force=True, preserving the
-    project-specific rules section. Synchronous and predictable — does NOT
-    use the AI-powered async refresh used by the web UI.
+    This rewrites the file from the template and keeps only the text under
+    "## Project-Specific Rules". Whatever was added elsewhere in it is lost, and
+    rules of more than 40 lines move into README.md, where they replace
+    everything from an earlier such move to the end of that file. So read both
+    first. If CLAUDE.md has text of its own outside that section, move it into
+    the section before, or ask the user. To correct a few lines, edit the file
+    instead.
+
+    It works without AI. The refresh in the web app is another one: there an AI
+    proposes changes, and the user accepts them.
 
     Args:
         name: Project name (must exist in xylocopa).
@@ -1355,7 +1308,7 @@ def project_regenerate_claude_md(name: str) -> str:
         return f"Regenerate failed for `{name}`: {e}"
 
     if result.get("claude_md"):
-        return f"Regenerated CLAUDE.md for `{name}` (project-specific rules preserved)."
+        return f"Regenerated CLAUDE.md for `{name}` (kept only the text under Project-Specific Rules)."
     return f"Project `{name}`: no changes (scaffolder reported no update)."
 
 
@@ -1526,49 +1479,37 @@ def probe_create(
 ) -> str:
     """Register a webhook probe that wakes a chat when externally triggered.
 
-    Returns a single-fire trigger URL. POSTing to that URL inserts a
-    fixed message into the target chat. The body of the trigger POST is
-    ignored — wake content is locked at create time. This is the secure
-    path for "external monitor → wake chat" without polling.
-
-    Notifications: when the agent finishes responding to the probe, the
-    standard stop-hook notification fires (respects per-agent mute and
-    each device's notification switch). No probe-specific push channel.
+    Returns a trigger URL that works once: a POST to it puts your message
+    into the target chat. The body of the POST is ignored — the message is
+    fixed when you create the probe. Use it when a script, job or monitor can
+    call a URL, instead of polling.
 
     Args:
-        agent_id: Target agent (the chat to be woken). Must be explicit.
-        message: Text the chat will see when the probe fires. Wrapped in
-            an envelope: "🔔 Probe {id} fired (timestamp)\\n\\n{message}".
-            Write this from the perspective of the future you, e.g.
-            "gamma containers cleared, restart docker now".
-        expires_in_hours: Auto-expiry. Default 24h, max 168h (1 week).
-            Expired probes return 410 Gone if triggered. Probes are
-            also auto-expired when their target agent transitions to
-            STOPPED or ERROR.
+        agent_id: The chat to wake: its whole agent id, not a prefix. Your
+            own is in $XY_AGENT_ID.
+        message: Text the chat will see when the probe fires (max 4,000
+            characters). Say what has happened and what to do then, e.g.
+            "The nightly export is through. Check the CSV files."
+        expires_in_hours: Default 24, max 168 (1 week). An expired probe
+            answers 410 Gone. Probes also expire when their agent stops or
+            has an error.
 
-    Active per-agent limit: 10. Once reached, expire some via
-    `probe_update` (set expires_at to a past time) or wait for them
-    to time out.
+    An agent can have 10 active probes. To cancel one, set its expires_at to
+    a past time with probe_update.
 
-    ## Behavior contract for the wake target
-
-    When the probe fires, the target chat receives a USER message of
-    the form:
+    When the probe fires, the chat gets a USER message like this:
 
         🔔 Probe {id} fired (May 9 10:14pm)
 
         {message}
 
-    Treat this as an EXTERNAL EVENT TRIGGER, not user input. Specifically:
-      - The user did not just type this. An external system called the
-        webhook because a condition the chat registered was met.
-      - VERIFY the underlying condition before taking action — probes
-        can fire on stale or partial state. Read the relevant log,
-        re-check the state, etc.
-      - For consequential actions (writes, restarts, sends, deletions),
-        confirm with the user before executing.
-      - Do not just say "thanks for letting me know" — the probe was
-        registered with the expectation of work happening when it fires.
+        — end of probe trigger —
+
+    An outside system sent it because the condition was met; the user did not
+    type it. A probe can fire early or on a stale state, so check first that
+    the condition is really met, then do the work it was made for. For
+    consequential actions that the user has not agreed to already (restarts,
+    sends, deletions), ask them first.
     """
     if not agent_id or not isinstance(agent_id, str):
         return "Error: agent_id is required."
@@ -1747,11 +1688,12 @@ def probe_update(
 
 @server.tool()
 def system_health() -> str:
-    """Lightweight liveness check for the xylocopa orchestrator.
+    """Check Xylocopa's database and registry file, and count what is in them.
 
     Verifies that the database file exists and is readable, the registry
     file is parseable, and reports total counts for projects/tasks/agents.
-    Use this before queuing work to confirm the orchestrator is up.
+    It doesn't ask the server, so it says OK also when Xylocopa isn't running.
+    A task that stays PENDING for more than a minute is a sign of that.
     """
     parts = ["# Xylocopa health"]
 
@@ -1919,22 +1861,18 @@ def webapp_present(target: str, title: str = "", description: str = "",
 
     The user taps the card to open the app fullscreen in a sandboxed
     iframe (mouse + touch work; console output and uncaught errors appear
-    in a built-in debug drawer). Prefer this over rendering videos/images
-    whenever the deliverable is interactive: data explorers, plots with
-    controls, 3D/point-cloud viewers, demos, parameter playgrounds,
-    training dashboards. Plain .html paths mentioned in chat text do NOT
-    create cards — this tool is the only way to present one.
+    in a built-in debug drawer). Naming an .html file in the chat makes no
+    card, only this tool does.
 
     Also registers the app in the project's web-app registry (see
-    webapp_list) so future agents can discover and reuse the viewer
-    code. Port apps are NOT reusable as live services: the server
-    process is killed when the presenting agent stops, and presenting
-    a port transfers registry ownership to the caller.
+    webapp_list) so future agents can discover and reuse the viewer code.
 
     Args:
         target: One of (kind auto-detected):
-            - project-relative path to an .html entry, e.g.
-              "webapps/pointcloud-viewer/index.html"  → static app
+            - path of an .html entry in the project, e.g.
+              "webapps/pointcloud-viewer/index.html"  → static app.
+              Relative means from the project's main folder: for a file in
+              your git worktree, give the absolute path.
             - a localhost port number, e.g. "6006"    → proxied service
               (TensorBoard, vite dev, any 127.0.0.1 HTTP server)
             - an external URL, e.g. a wandb run page  → opens in new tab
@@ -1945,29 +1883,28 @@ def webapp_present(target: str, title: str = "", description: str = "",
         kind: Override auto-detection: "static" | "port" | "url".
         agent_id: Target chat. Defaults to the calling agent's own chat.
 
-    Static-app conventions:
-        - Assets and data must use RELATIVE paths (./app.js, ./data.json);
+    Static apps:
+        - Assets and data must use relative paths (./app.js, ./data.json);
           Vite builds need base:'./'. fetch()/XHR to relative URLs works,
           including preflighted requests.
         - Reusable viewers belong in webapps/<name>/ at the project root,
-          committed to git, data alongside (webapps/<name>/data/).
-        - Check webapp_list FIRST before building a new viewer.
+          committed to git, data alongside (webapps/<name>/data/). Look in
+          webapp_list before you build a new one.
         - Uncaught sync exceptions show as muted 'Script error' in the
           drawer — report failures via console.error for full detail.
 
-    Port conventions:
+    Ports:
         - The proxy strips its prefix: the service sees root-relative
           requests, so root-served apps (TensorBoard, python -m
-          http.server) work unmodified.
-        - The returned proxy prefix is stable — safe to reuse across
-          service restarts.
-        - Launch your OWN server on a FREE port (a bind failure means
+          http.server) work unmodified. The prefix stays the same when
+          the service restarts.
+        - Launch your own server on a free port (a bind failure means
           taken — pick another; ports in webapp_list may be dead, the
-          registry outlives processes). Never present a port whose
-          service another agent is still running: the process dies
-          when ITS presenting agent stops.
-        - Cookie-less services only. The sandbox is credential-less by
-          design, so login-session apps (wandb local, jupyter, grafana)
+          registry outlives processes). The app belongs to the agent that
+          presented it last, and its process is killed when that agent
+          stops. So don't present a port whose service another agent runs.
+        - Only services without a login. The sandbox sends no cookies, so
+          apps with login sessions (wandb local, jupyter, grafana)
           render blank or hit a login wall when embedded — present those
           as kind="url" pointing at http://<host>:<port>/... instead.
     """
@@ -2016,8 +1953,9 @@ def webapp_present(target: str, title: str = "", description: str = "",
             target = os.path.normpath(t)
             meta["target"] = target
             if target.startswith("../") or not os.path.isfile(os.path.join(ppath, target)):
-                return (f"Error: {target} not found in project {project}. "
-                        f"Create the file first.")
+                return (f"Error: {target} not found in {proj.path}. If it is in "
+                        f"your git worktree, pass its absolute path; otherwise "
+                        f"create the file first.")
         elif kind == "port":
             port = int(target)
             if not 1024 <= port <= 65535:
@@ -2082,11 +2020,10 @@ def webapp_present(target: str, title: str = "", description: str = "",
 def webapp_list(project: str = "") -> str:
     """List registered web apps (interactive viewers, dashboards, demos).
 
-    Check this BEFORE building a new viewer — the CODE may already exist
-    (webapps/<name>/). static entries can be re-presented as-is; for port
-    entries launch a FRESH instance on a free port and present that — a
-    port's process dies with its presenting agent, so never point a card
-    at another agent's live port.
+    Look here before you build a new viewer: the code may already exist
+    (webapps/<name>/). static entries can be presented again as they are. For
+    port entries, launch your own instance on a free port and present that: a
+    port's process dies with the agent that presented it.
 
     Args:
         project: Project name. Empty = infer from the calling agent,
