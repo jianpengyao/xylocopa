@@ -922,29 +922,6 @@ async def sync_import_new_turns(ad, ctx: SyncContext, hook: bool = True):
         if not agent or agent.status in (AgentStatus.STOPPED, AgentStatus.ERROR):
             return "exit"
 
-        # Sanity check: previous turn content should not grow between syncs.
-        # Claude Code buffers responses and flushes to JSONL on completion,
-        # so content should be final when hook-driven sync imports it.
-        if ctx.last_turn_count > 0:
-            prev_role, prev_content, *prev_rest = turns[ctx.last_turn_count - 1]
-            if prev_role == "assistant":
-                last_agent_msg = db.query(Message).filter(
-                    Message.agent_id == ctx.agent_id,
-                    Message.role == MessageRole.AGENT,
-                ).order_by(Message.created_at.desc()).first()
-                if (last_agent_msg
-                        and len(last_agent_msg.content or "") < len(prev_content)):
-                    logger.warning(
-                        "Agent %s: previous turn content grew between syncs "
-                        "(db_len=%d, jsonl_len=%d, msg_id=%s, jsonl_uuid=%s). "
-                        "DB message may have stale content.",
-                        ctx.agent_id[:8],
-                        len(last_agent_msg.content or ""),
-                        len(prev_content),
-                        last_agent_msg.id,
-                        last_agent_msg.jsonl_uuid,
-                    )
-
         _actually_inserted = 0
         # DRIFT_INSTRUMENT: track per-turn outcomes for end-of-loop reconciliation
         _drift_skipped_dedup: list[tuple[int, str, str | None, str | None]] = []
@@ -961,6 +938,7 @@ async def sync_import_new_turns(ad, ctx: SyncContext, hook: bool = True):
         _deferred_updates: list[str] = []
         _pending_inserts: list[Message] = []
         _queued_uuids: set[str] = set()
+        _slash_commands: list[str] = []  # that Claude Code has accepted
         # Batch indices of turns that were UUID-dedup'd against rows already
         # in the DB — i.e. replayed history (pointer rewind / full-scan drift
         # repair), not live events. The status-signal accumulator below must
@@ -979,6 +957,17 @@ async def sync_import_new_turns(ad, ctx: SyncContext, hook: bool = True):
             _known = {r[0] for r in db.query(Message.jsonl_uuid).filter(
                 Message.agent_id == ctx.agent_id, Message.source == "cli", Message.jsonl_uuid.isnot(None))}
             _last_known = max((i for i, t in enumerate(new_turns) if t[3] in _known), default=-1)
+        # A text without a call after it goes on in the next entry: complete
+        # what was imported of it.
+        if ctx.last_turn_count > 0:
+            role, content, _, uuid, *_ = turns[ctx.last_turn_count - 1]
+            grown = role == "assistant" and uuid and db.query(Message).filter(
+                Message.agent_id == ctx.agent_id, Message.role == MessageRole.AGENT, Message.jsonl_uuid == uuid,
+                func.length(Message.content) < len(content)).first()
+            if grown:
+                grown.content = content
+                agent.last_message_preview = content[:200]
+                _deferred_updates.append(grown.id)
         for i, (role, content, *rest) in enumerate(new_turns):
             seq = ctx.last_turn_count + i
             meta = rest[0] if rest else None
@@ -991,6 +980,7 @@ async def sync_import_new_turns(ad, ctx: SyncContext, hook: bool = True):
                          ctx.agent_id[:8], seq, role, kind, jsonl_uuid, len(content or ""))
 
             if _is_unimported_turn(role, kind):
+                _slash_commands.append(content)
                 _drift_skipped_other_role.append((seq, role))
                 continue
 
@@ -1218,6 +1208,11 @@ async def sync_import_new_turns(ad, ctx: SyncContext, hook: bool = True):
             from display_writer import update_last as _update_last
             for _updated_id in _deferred_updates:
                 _update_last(ctx.agent_id, _updated_id)
+        # A slash command gets no row from its turn, but the message that sent
+        # it has arrived. What ends it is the business of slash_commands.py.
+        for _command in _slash_commands:
+            from slash_commands import mark_delivered
+            mark_delivered(ctx.agent_id, _command)
 
         # Flush remaining undisplayed messages (AGENT/SYSTEM and any USER
         # turns not matched to a sent row — i.e. genuine CLI input).

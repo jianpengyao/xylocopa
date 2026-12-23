@@ -136,7 +136,7 @@ def _is_image_metadata(text: str) -> bool:
 def derive_selected_index(item: dict) -> None:
     """Derive selected_index and selected_indices from an interactive item's answer text.
 
-    For ask_user_question, matches the ="label" pattern against each question's options.
+    For ask_user_question, looks for "question"="label" with each question's options.
     Populates both selected_index (Q0, backward compat) and selected_indices (all Qs).
     For exit_plan_mode, uses keyword matching on the answer.
     """
@@ -149,31 +149,11 @@ def derive_selected_index(item: dict) -> None:
             or answer.startswith("Tool use rejected")):
         return
     if item.get("type") == "ask_user_question":
-        questions = item.get("questions", [])
-        if not questions:
-            return
-        # Find all ="label" patterns in order
-        matches = re.findall(r'="([^"]+)"', answer)
-        if not matches:
-            return
         sel_indices = item.get("selected_indices", {})
-        # Positional matching: consume match indices so duplicate labels
-        # across questions don't cross-match.
-        used_match_indices: set[int] = set()
-        for qi, q in enumerate(questions):
-            if sel_indices.get(str(qi)) is not None:
-                continue  # Already set for this question
-            options = q.get("options", [])
-            for mi, label in enumerate(matches):
-                if mi in used_match_indices:
-                    continue
-                for oi, opt in enumerate(options):
-                    if opt.get("label") == label:
-                        sel_indices[str(qi)] = oi
-                        used_match_indices.add(mi)
-                        break
-                if sel_indices.get(str(qi)) is not None:
-                    break
+        for qi, q in enumerate(item.get("questions", [])):
+            for oi, opt in enumerate(q.get("options", [])):
+                if sel_indices.get(str(qi)) is None and f'"{q.get("question")}"="{opt.get("label")}"' in answer:
+                    sel_indices[str(qi)] = oi
         if sel_indices:
             item["selected_indices"] = sel_indices
         # Backward compat: set selected_index from Q0
@@ -217,7 +197,9 @@ def derive_selected_index(item: dict) -> None:
             if a == lbl:
                 item["selected_index"] = i
                 return
-        # Keyword fallback for answers from Claude's tool_result (may differ in wording)
+        # Keyword fallback for answers from Claude's tool_result (may differ in
+        # wording). Its first line only: the plan itself may follow.
+        a = a.split("\n", 1)[0]
         if "bypass" in a and "manual" not in a:
             item["selected_index"] = 0
         elif "manual" in a:
@@ -513,6 +495,8 @@ def parse_session_turns_from_lines(
     text_uuid: str | None = None
     # Timestamp for the current accumulated text segment
     text_ts: str | None = None
+    # When the first of pending_interactive was asked
+    interactive_ts: str | None = None
 
     def flush_text():
         """Emit accumulated text as a kind='text' turn."""
@@ -537,12 +521,12 @@ def parse_session_turns_from_lines(
             # Deterministic UUID from first tool_use_id for dedup on restart
             _first_tid = pending_interactive[0].get("tool_use_id", "")
             _interactive_uuid = f"interactive-{_first_tid}" if _first_tid else None
-            turns.append(("assistant", "", meta, _interactive_uuid, None, None))
+            turns.append(("assistant", "", meta, _interactive_uuid, None, interactive_ts))
             pending_interactive.clear()
 
     def read_entry(line: str):
         """Add what one line of the transcript says to the turns."""
-        nonlocal text_uuid, text_ts
+        nonlocal text_uuid, text_ts, interactive_ts
         line = line.strip()
         if not line:
             return
@@ -782,6 +766,8 @@ def parse_session_turns_from_lines(
                                 "plan": str(tool_input.get("plan") or ""),
                                 "answer": None,
                             }
+                        if not pending_interactive:
+                            interactive_ts = entry_ts
                         pending_interactive.append(entry_data)
                         interactive_by_id[tool_use_id] = entry_data
                     else:

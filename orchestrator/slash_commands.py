@@ -292,7 +292,7 @@ def mark_delivered_and_completed(agent_id: str, command: str) -> str | None:
     """Mark a command as completed whose delivery and completion are one hook
     (/clear via SessionStart)."""
     return _mark(agent_id, _newest(command),
-                 Message.source == "web", Message.status == MessageStatus.EXECUTING, done=True)
+                 Message.source == "web", Message.status.in_([MessageStatus.SENT, MessageStatus.EXECUTING]), done=True)
 
 
 def mark_long_running_completed(agent_id: str) -> str | None:
