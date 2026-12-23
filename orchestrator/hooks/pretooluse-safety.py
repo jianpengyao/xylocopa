@@ -645,6 +645,8 @@ class CommandCheck:
                 run.argv = [[FOUND.sub(lambda _: found, w)] for w in argv]
                 if run.name() in CHECKED:
                     self.visit(run)
+                else:
+                    self.programs.add(run.name())
 
     # -- git -----------------------------------------------------------------
 

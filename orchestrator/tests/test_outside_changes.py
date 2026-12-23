@@ -708,6 +708,13 @@ def test_command_is_shown_if_the_list_does_not_tell_everything(world):
     assert review(world, bash(f"{delete} && python3 x.py"))["show_command"]
 
 
+@pytest.mark.parametrize("program, shown", [
+    ("truncate -s 0", True), ("shred -u", True), ("sudo truncate -s 0", True), ("grep -l x", False)])
+def test_command_is_shown_if_find_runs_something_else(world, program, shown):
+    command = f"rm -rf {world.path}/runs/a; find {world.path}/runs/b -name '*.log' -exec {program} {{}} +"
+    assert review(world, bash(command))["show_command"] == shown
+
+
 def test_long_list(world, monkeypatch):
     monkeypatch.setattr(outside_changes, "_MEASURE_SECONDS", -1)
     [group] = review(world, bash("rm -rf " + " ".join(f"{world.path}/runs/{i}" for i in ["a", *range(300)])))["groups"]
