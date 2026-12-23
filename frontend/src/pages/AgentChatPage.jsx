@@ -77,7 +77,7 @@ import { safeSetItem } from "../lib/safeStorage";
 import { deliver, dropUndelivered, useUndelivered } from "../lib/undelivered";
 import ImageLightbox from "../components/ImageLightbox";
 import {
-  AGENT_STATUS_COLORS, AGENT_STATUS_TEXT_COLORS, modelDisplayName,
+  AGENT_STATUS_COLORS, AGENT_STATUS_LABELS, AGENT_STATUS_TEXT_COLORS, modelDisplayName,
   POLL_ACTIVE_INTERVAL, POLL_IDLE_INTERVAL,
   COPY_TOAST_DURATION, ERROR_TOAST_DURATION, TOAST_DURATION,
   ESCAPE_COOLDOWN, LONG_PRESS_DELAY, DOUBLE_TAP_WINDOW,
@@ -160,7 +160,7 @@ function SystemBubble({ message }) {
   const [expanded, setExpanded] = useState(false);
   const isLong = message.content.length > 80;
   const label = isLong
-    ? message.content.slice(0, 60).replace(/\n/g, " ") + "..."
+    ? message.content.slice(0, 60).replace(/\n/g, " ") + "…"
     : message.content;
 
   return (
@@ -171,9 +171,9 @@ function SystemBubble({ message }) {
         className={`inline-block max-w-[80%] px-3 py-1 rounded-lg bg-elevated text-xs text-dim text-left ${isLong ? "cursor-pointer hover:bg-hover transition-colors" : "cursor-default"}`}
       >
         <div className="flex items-center gap-1.5">
-          <span className="shrink-0 opacity-60">sys</span>
-          <span className="truncate">{label}</span>
-          <span className="shrink-0 opacity-40 ml-1">{relativeTime(message.completed_at || message.created_at)}</span>
+          <span className="shrink-0">sys</span>
+          <span className="truncate text-label">{label}</span>
+          <span className="shrink-0 ml-1">{relativeTime(message.completed_at || message.created_at)}</span>
           {isLong && (
             <svg className={`w-3 h-3 shrink-0 opacity-50 transition-transform ${expanded ? "rotate-180" : ""}`} fill="none" stroke="currentColor" strokeWidth={2} viewBox="0 0 24 24">
               <path strokeLinecap="round" d="m19 9-7 7-7-7" />
@@ -239,7 +239,7 @@ function SubAgentBubble({ message, project }) {
         >
           <div className="flex items-center gap-2">
             <span className="text-xs font-semibold text-purple-400">Sub-agent</span>
-            <span className={`text-xs font-medium ${statusColor}`}>{status}</span>
+            <span className={`text-xs font-medium ${statusColor}`}>{status === "completed" ? "done" : status}</span>
             <svg className={`w-3 h-3 shrink-0 text-dim transition-transform ml-auto ${expanded ? "rotate-180" : ""}`} fill="none" stroke="currentColor" strokeWidth={2} viewBox="0 0 24 24">
               <path strokeLinecap="round" d="m19 9-7 7-7-7" />
             </svg>
@@ -548,7 +548,7 @@ function PermissionPromptBubble({ item, agentId, onAnswered }) {
       }
       onAnswered?.();
     } catch (e) {
-      setError("Failed: " + (e.message || "Unknown error"));
+      setError("Couldn't send the answer: " + (e.message || "Unknown error"));
       setChosenIdx(null);
     } finally {
       setSubmitting(false);
@@ -784,7 +784,7 @@ function ProgressSuggestionsCard({ agentId, onApplied, onDiscarded }) {
                   return next;
                 });
               }}
-              className="mt-1 w-4 h-4 rounded border-divider bg-input text-amber-500 focus:ring-amber-500/50 shrink-0"
+              className="mt-1 w-4 h-4 rounded border-divider bg-input form-accent shrink-0"
             />
             <div className="flex-1 min-w-0">
               {editingId === s.id ? (
@@ -1467,7 +1467,7 @@ function ChatBubbleImpl({ message, project, onCancelMessage, onUpdateMessage, on
                   : isPreQueued
                     ? "bg-bubble-60 text-bubble-ink-80 rounded-br-md"
                     : isUndeliveredTimedOut
-                      ? "bg-red-600/40 text-white/70 rounded-br-md"
+                      ? "danger-tint-20 text-body rounded-br-md"
                       : "bg-bubble text-bubble-ink rounded-br-md"
               : "bg-surface shadow-card text-body rounded-bl-md"
           } ${canModify ? "select-none" : ""} ${isBeingEdited ? "ring-2 ring-white/70" : ""} overflow-hidden`}
@@ -1478,7 +1478,7 @@ function ChatBubbleImpl({ message, project, onCancelMessage, onUpdateMessage, on
         >
           {isUser ? (
             displayContent && (
-              <div className="text-sm user-md break-words chat-bubble-content">
+              <div className={`text-sm ${isUndeliveredTimedOut ? "" : "user-md"} break-words chat-bubble-content`}>
                 <SafeMarkdown fallback={displayContent}>
                   {renderedContent}
                 </SafeMarkdown>
@@ -1493,7 +1493,7 @@ function ChatBubbleImpl({ message, project, onCancelMessage, onUpdateMessage, on
           )}
           <div className={`text-xs mt-1 flex items-center gap-1.5 ${
             isUser
-              ? isCancelled ? "text-gray-100" : isScheduled ? "text-amber-200" : "text-bubble-dim"
+              ? isCancelled ? "text-gray-100" : isScheduled ? "text-amber-200" : isUndeliveredTimedOut ? "text-dim" : "text-bubble-dim"
               : "text-dim"
           }`}>
             {isScheduled ? (
@@ -1508,10 +1508,10 @@ function ChatBubbleImpl({ message, project, onCancelMessage, onUpdateMessage, on
               relativeTime(message.completed_at || message.created_at)
             )}
             {isCancelled && (
-              <span className="text-gray-200/90">cancelled</span>
+              <span className="text-gray-100">cancelled</span>
             )}
             {!isCancelled && isPreQueued && (
-              <span className="text-accent-70">
+              <span className="text-bubble-dim">
                 {queueTotal > 1 ? `queued (${queuePosition} of ${queueTotal})` : "queued"}
               </span>
             )}
@@ -1519,6 +1519,8 @@ function ChatBubbleImpl({ message, project, onCancelMessage, onUpdateMessage, on
               <span className={`px-1 py-0.5 rounded text-[10px] font-medium leading-none ${
                 isCancelled
                   ? "bg-gray-500/40 text-gray-100"
+                  : isUndeliveredTimedOut
+                  ? "danger-tint-15 text-danger"
                   : message.source === "web"
                     ? isUser
                       ? "bg-white/20 text-bubble-ink"
@@ -2353,10 +2355,10 @@ function ChatInput({ agentId, project, onSend, onSendLater, disabled, disabledRe
           placeholder={isEditing ? "Edit message" : tmuxMode ? "Message" : isBusy ? "Message (sent when the agent is done)" : disabled ? disabledReason : "Message"}
           disabled={!canType}
           rows={2}
-          className="w-full min-h-[48px] max-h-[180px] rounded-xl bg-transparent px-3 py-2 text-sm text-heading placeholder-hint resize-none focus:outline-none transition-colors disabled:opacity-50"
+          className="w-full min-h-[48px] max-h-[180px] rounded-xl bg-transparent px-3 py-2 text-sm text-heading placeholder-hint resize-none focus:outline-none transition-colors"
         />
         {(voice.streamingText || voice.refining) && (
-          <div className="px-3 pb-1 text-sm text-accent-70 italic animate-pulse">
+          <div className="px-3 pb-1 text-sm text-accent italic animate-pulse">
             {voice.refining ? "Refining…" : voice.streamingText}
           </div>
         )}
@@ -4073,7 +4075,7 @@ function AgentChat({ id, embedded, onClose, onNavigateAgent }) {
       showToast(`Goes out at ${timeStr}`);
       loadData();
     } catch (err) {
-      showToast("Failed: " + err.message, "error");
+      showToast("Couldn't save it for later: " + err.message, "error");
       throw err;
     }
   };
@@ -4095,7 +4097,7 @@ function AgentChat({ id, embedded, onClose, onNavigateAgent }) {
       setSentMessages((prev) => prev.filter((m) => m.id !== messageId));
       showToast("Message deleted");
     } catch (err) {
-      showToast("Failed: " + err.message, "error");
+      showToast("Couldn't delete it: " + err.message, "error");
     }
   }, [id, showToast, endEdit]);
 
@@ -4107,7 +4109,7 @@ function AgentChat({ id, embedded, onClose, onNavigateAgent }) {
       showToast("Message updated");
       return true;
     } catch (err) {
-      showToast("Failed: " + err.message, "error");
+      showToast("Couldn't change it: " + err.message, "error");
       return false;
     }
   }, [id, showToast]);
@@ -4130,7 +4132,7 @@ function AgentChat({ id, embedded, onClose, onNavigateAgent }) {
       setPreSentMessages((prev) => prev.map((m) => (m.id === messageId ? updated : m)));
       showToast("Sending now");
     } catch (err) {
-      showToast("Failed: " + err.message, "error");
+      showToast("Couldn't send it: " + err.message, "error");
     }
   }, [id, showToast]);
 
@@ -4165,7 +4167,7 @@ function AgentChat({ id, embedded, onClose, onNavigateAgent }) {
       loadData();
       window.dispatchEvent(new CustomEvent("agents-data-changed"));
     } catch (err) {
-      showToast("Failed: " + err.message, "error");
+      showToast("Couldn't stop: " + err.message, "error");
     } finally {
       setStopping(false);
     }
@@ -4191,7 +4193,7 @@ function AgentChat({ id, embedded, onClose, onNavigateAgent }) {
           return;
         }
       } catch {}
-      showToast("Failed: " + err.message, "error");
+      showToast("Couldn't resume: " + err.message, "error");
     } finally {
       setResuming(false);
     }
@@ -4245,7 +4247,7 @@ function AgentChat({ id, embedded, onClose, onNavigateAgent }) {
   if (health === null) {
     healthChipCls = "bg-gray-500/15 text-gray-400";
     healthDotColor = "bg-gray-400";
-    healthLabel = "...";
+    healthLabel = "…";
     healthTitle = "Checking…";
   } else if (!isHealthy) {
     healthChipCls = "danger-tint-15 text-danger";
@@ -4331,7 +4333,7 @@ function AgentChat({ id, embedded, onClose, onNavigateAgent }) {
                       : agent.status === "ERROR" ? "bg-red-400"
                       : "bg-zinc-400/50"
                   }`}
-                  title={agent.status.toLowerCase().replace("_", " ")}
+                  title={AGENT_STATUS_LABELS[agent.status] || agent.status}
                 />
                 <h1
                   onDoubleClick={startRename}
@@ -4350,7 +4352,7 @@ function AgentChat({ id, embedded, onClose, onNavigateAgent }) {
                   <button type="button" onClick={() => handleResume()} disabled={resuming}
                     className="px-2 py-0.5 flex items-center gap-0.5 rounded-full text-[10px] font-medium accent-tint-15 text-accent transition-colors disabled:opacity-50 enabled:hover:accent-tint-25">
                     <svg className="w-2.5 h-2.5" fill="currentColor" viewBox="0 0 24 24"><path d="M6 4l14 8-14 8V4z" /></svg>
-                    {resuming ? "..." : "Resume"}
+                    {resuming ? "…" : "Resume"}
                   </button>
                 ) : (
                   <button type="button" onClick={() => setShowStopConfirm(true)}
@@ -4391,7 +4393,7 @@ function AgentChat({ id, embedded, onClose, onNavigateAgent }) {
                     <svg className="w-2.5 h-2.5" fill="currentColor" viewBox="0 0 24 24">
                       <path d="M6 4l14 8-14 8V4z" />
                     </svg>
-                    {resuming ? "..." : "Resume"}
+                    {resuming ? "…" : "Resume"}
                   </button>
                 ) : (
                   <button
@@ -4679,10 +4681,10 @@ function AgentChat({ id, embedded, onClose, onNavigateAgent }) {
                 has lazy-loaded all the way back — matching the natural
                 position of "first thing said in this conversation". */}
             {loadingMore && (
-              <div className="text-center py-3 text-xs opacity-60">Loading older messages…</div>
+              <div className="text-center py-3 text-xs text-dim">Loading older messages…</div>
             )}
             {!hasMore && messages.length > 0 && (
-              <div className="text-center py-3 text-xs opacity-40">Start of the chat</div>
+              <div className="text-center py-3 text-xs text-faint">Start of the chat</div>
             )}
 
             {(() => {
@@ -4886,11 +4888,11 @@ function AgentChat({ id, embedded, onClose, onNavigateAgent }) {
                               <path strokeLinecap="round" strokeLinejoin="round" d="M12 9v4m0 4h.01M12 2L2 20h20L12 2z" />
                             </svg>
                           </div>
-                          <div className="rounded-2xl px-4 py-2.5 bg-red-600/40 text-white/70 rounded-br-md overflow-hidden">
+                          <div className="rounded-2xl px-4 py-2.5 danger-tint-20 text-body rounded-br-md overflow-hidden">
                             <div className="text-sm break-words chat-bubble-content">
                               <SafeMarkdown fallback={msg.content}>{renderMarkdown(msg.content, agent?.project)}</SafeMarkdown>
                             </div>
-                            <div className="text-xs mt-1 flex items-center gap-1.5 text-red-300">
+                            <div className="text-xs mt-1 flex items-center gap-1.5 text-dim">
                               {relativeTime(msg.created_at)}
                               <span className="text-red-400">not delivered</span>
                               <span className="ml-auto text-red-400" title="Not delivered">
@@ -5139,7 +5141,7 @@ function AgentChat({ id, embedded, onClose, onNavigateAgent }) {
                     type="checkbox"
                     checked={generateSummary}
                     onChange={(e) => setGenerateSummary(e.target.checked)}
-                    className="w-4 h-4 rounded border-divider bg-input text-amber-500 focus:ring-amber-500/50"
+                    className="w-4 h-4 rounded border-divider bg-input form-accent"
                   />
                   <span className="text-sm text-body">Write down what it learned</span>
                 </label>

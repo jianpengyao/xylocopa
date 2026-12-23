@@ -106,7 +106,7 @@ describe("a message for later", () => {
     await open();
     await menu();
     await tap(button("Delete"));
-    expect(screen.getByText("Failed: database is locked")).toBeInTheDocument();
+    expect(screen.getByText("Couldn't delete it: database is locked")).toBeInTheDocument();
     expect(screen.getByText("water the plants")).toBeInTheDocument();
   });
 });
@@ -167,7 +167,7 @@ describe("a request for permission", () => {
     refuse("POST /api/agents/a1/permission/:request/respond", "Request expired");
     await open();
     await tap(option("Yes"));
-    expect(screen.getByText("Failed: Request expired")).toBeInTheDocument();
+    expect(screen.getByText("Couldn't send the answer: Request expired")).toBeInTheDocument();
     expect(screen.queryByText("Allowed")).toBeNull();
     expect(option("Yes")).toBeEnabled();
   });

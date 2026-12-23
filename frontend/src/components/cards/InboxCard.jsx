@@ -590,7 +590,7 @@ export default memo(function InboxCard({ task, selecting, selected, onToggle, on
                   </span>
                 )}
                 {voice.refining && (
-                  <div className="px-1 pb-1 text-sm text-accent-70 italic animate-pulse">
+                  <div className="px-1 pb-1 text-sm text-accent italic animate-pulse">
                     Refining…
                   </div>
                 )}
@@ -673,7 +673,7 @@ export default memo(function InboxCard({ task, selecting, selected, onToggle, on
                       <p className="text-xs text-dim/80 whitespace-pre-wrap">{task.agent_summary}</p>
                     ) : (
                       <button
-                        className="text-xs text-accent-70 hover:text-accent"
+                        className="text-xs text-accent hover:opacity-80"
                         onClick={(e) => { e.stopPropagation(); regenerateTaskSummary(task.id); }}
                       >Write a summary</button>
                     )}

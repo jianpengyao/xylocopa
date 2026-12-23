@@ -240,7 +240,7 @@ describe("the update of CLAUDE.md", () => {
     await tap(button(/Apply selected/));
     await type(screen.getByRole("textbox", { name: "" }), "my own words");
     await tap(button("Apply"));
-    expect(screen.getByText(/Apply failed: CLAUDE.md has changed/)).toBeInTheDocument();
+    expect(screen.getByText(/Couldn't save: CLAUDE.md has changed/)).toBeInTheDocument();
     expect(screen.getByDisplayValue("my own words")).toBeInTheDocument();
   });
 

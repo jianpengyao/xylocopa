@@ -229,7 +229,7 @@ export default function LoginPage() {
                 className="w-full py-2 rounded-lg text-sm font-medium transition-all bg-accent-90 text-accent-ink hover:bg-accent disabled:opacity-40 disabled:cursor-not-allowed active:scale-[0.98]"
               >
                 {submitting
-                  ? "..."
+                  ? "…"
                   : needsSetup
                     ? "Set password"
                     : "Unlock"}

@@ -646,7 +646,7 @@ export default function AgentsPage({ theme, onToggleTheme, isActive = true }) {
               {allSelected ? "Deselect all" : "Select all"}
             </button>
             <span className="justify-self-center text-sm text-label">
-              {selected.size > 0 ? `${selected.size} selected` : "Select items"}
+              {selected.size > 0 ? `${selected.size} selected` : "Select chats"}
             </span>
             <button
               type="button"
@@ -865,9 +865,9 @@ export default function AgentsPage({ theme, onToggleTheme, isActive = true }) {
       {/* Agent list */}
       <div className={`${selecting ? "pb-32" : "pb-24"} px-4 py-2 space-y-3`}>
         {error && (
-          <div className="bg-red-950/40 border border-red-800 rounded-xl p-4">
-            <p className="text-red-400 text-sm">Couldn't load the chats: {error}</p>
-            <button type="button" onClick={load} className="mt-2 text-xs text-red-300 underline hover:text-red-200">
+          <div className="danger-tint-10 border danger-edge-40 rounded-xl p-4">
+            <p className="text-danger text-sm">Couldn't load the chats: {error}</p>
+            <button type="button" onClick={load} className="mt-2 text-xs text-danger underline hover:opacity-80">
               Retry
             </button>
           </div>
@@ -879,7 +879,7 @@ export default function AgentsPage({ theme, onToggleTheme, isActive = true }) {
               <path strokeLinecap="round" strokeLinejoin="round" d="M8 12h.01M12 12h.01M16 12h.01M21 12c0 4.418-4.03 8-9 8a9.863 9.863 0 01-4.255-.949L3 20l1.395-3.72C3.512 15.042 3 13.574 3 12c0-4.418 4.03-8 9-8s9 3.582 9 8z" />
             </svg>
             <p className="text-sm">{agents.length > 0 ? "Nothing here" : "No chats yet"}</p>
-            {agents.length === 0 && <p className="text-xs mt-1 text-ghost">Tap + and tell an agent what to do</p>}
+            {agents.length === 0 && <p className="text-xs mt-1 text-faint">Tap + and tell an agent what to do</p>}
           </div>
         )}
 
