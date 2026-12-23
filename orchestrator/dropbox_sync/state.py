@@ -98,14 +98,23 @@ def _utcnow() -> str:
     return datetime.now(timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ")
 
 
+def _is_in(rel_path: str, places: set[str]) -> bool:
+    """Whether *rel_path* is one of *places* or below one; "" is the project."""
+    while rel_path and rel_path not in places:
+        rel_path = rel_path.rpartition("/")[0]
+    return rel_path in places
+
+
 def diff_entries(
     known: dict[str, FileRecord],
     entries: list[_ScanEntryLike],
+    unseen: set[str] = frozenset(),
 ) -> tuple[list[_ScanEntryLike], list[str], list[_ScanEntryLike]]:
     """Compare scanned entries against known state.
 
     Returns (changed_or_new, deleted_rel_paths, unchanged).
-    Comparison is by (size, mtime_ns) equality.
+    Comparison is by (size, mtime_ns) equality. What is in *unseen*
+    (SkipStats.unseen) doesn't count as deleted.
     """
     changed: list[_ScanEntryLike] = []
     unchanged: list[_ScanEntryLike] = []
@@ -119,7 +128,7 @@ def diff_entries(
         else:
             unchanged.append(entry)
 
-    deleted = [rp for rp in known if rp not in seen]
+    deleted = [rp for rp in known if rp not in seen and not _is_in(rp, unseen)]
     return changed, deleted, unchanged
 
 
