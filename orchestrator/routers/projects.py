@@ -619,15 +619,6 @@ Here are today's conversations (with timestamps):
     # Grep-based dedup against existing PROGRESS.md
     if existing_progress:
         from agent_dispatcher import _grep_dedup_insights
-        # Update session snapshot before dedup LLM call
-        try:
-            _pre_sessions.update(
-                f.replace(".jsonl", "")
-                for f in os.listdir(_session_dir)
-                if f.endswith(".jsonl")
-            )
-        except OSError:
-            pass
         new_section = _grep_dedup_insights(new_section, existing_progress, project_path)
 
     # For manual flow: show proposed section for user review before appending

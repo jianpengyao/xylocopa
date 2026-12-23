@@ -375,3 +375,27 @@ def test_progress_notes_of_the_user_are_kept_whole(home):
     scaffold_project("app", str(home / "projects"))
     text = progress.read_text()
     assert text.index("Lessons Learned") < text.index("Important plan: ship in May") < text.index("Did x")
+
+
+# ---- PROGRESS.md summary ----
+
+@pytest.mark.anyio
+async def test_progress_summary_ends(client, home, register, db_session, monkeypatch):
+    import routers.projects as rp
+    register("app", **{"PROGRESS.md": "# Notes\n\n## 2026-01-02\n1. The cache key is the file path (`cache.py`)\n"})
+    db_session.add(Agent(id="a1", project="app", name="a", status=AgentStatus.STOPPED))
+    db_session.flush()
+    db_session.add(Message(agent_id="a1", role=MessageRole.USER, content="hi"))
+    db_session.commit()
+    section = "## 2026-01-03 — Daily Insights\n1. The cache key also has the size (`cache.py`)"
+    answers = [section, "1"]  # the summary, then which of its items are new
+    monkeypatch.setattr(subprocess, "run", lambda args, **kw: subprocess.CompletedProcess(args, 0, answers.pop(0), ""))
+    try:
+        r = await client.post("/api/projects/app/summarize-progress")
+        assert r.json() == {"status": "started"}
+        await until(lambda: rp._progress_job_get("app")["status"] != "running")
+        r = await client.get("/api/projects/app/summarize-progress/status")
+        assert r.json() == {"status": "complete", "data": {"proposed": section, "is_append": True}}
+        assert answers == []
+    finally:
+        rp._progress_job_clear("app")
