@@ -1649,6 +1649,8 @@ def _replay_session_start(db: Session, ev: dict, project_reals: list, pane_map: 
             Agent.status.notin_([AgentStatus.STOPPED, AgentStatus.ERROR]),
         ).first()
         if owner:
+            if owner.session_id and ev.get("source") == "startup":
+                return "skipped"  # `claude -p` that the agent runs, as in the live hook
             try:
                 with open(session_signal_path(owner.id), "w") as sf:
                     sf.write(sid)

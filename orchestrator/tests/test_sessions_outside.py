@@ -378,6 +378,37 @@ async def test_replay_of_a_new_session_in_an_agents_pane(client, db_session, tmp
 
 
 @pytest.mark.anyio
+@pytest.mark.parametrize("source, result", [("clear", "rotated"), ("resume", "rotated"), ("startup", "skipped")])
+async def test_replay_knows_the_agent_from_what_it_runs(
+        client, db_session, tmp_path, synced, terminal, stash, source, result):
+    """`claude -p` in a command of the agent has its pane. The chat stays where it is."""
+    claude = await terminal()
+    db_session.add(Agent(id="aaaa11112222", project="app", name="a", status=AgentStatus.EXECUTING,
+                         tmux_pane=claude.pane, session_id=OTHER))
+    db_session.commit()
+    stash("a", "app", pane=claude.pane, source=source)
+    assert await _replay(client, tmp_path) == {result: 1}
+    assert (tmp_path / "signals" / "aaaa11112222").exists() == (result == "rotated")
+    assert await _shown(client) == []
+
+
+@pytest.mark.parametrize("source", ["clear", "resume", "startup"])
+def test_what_an_agent_runs_leaves_no_signal_while_the_server_is_off(tmp_path, source):
+    script = (Path(__file__).parents[1] / "hooks" / "tidier-session-start.sh").read_text()
+    (tmp_path / "hook.sh").write_text(script.replace("/tmp/td-", f"{tmp_path}/td-"))
+    subprocess.run(["bash", str(tmp_path / "hook.sh")], input=json.dumps({"session_id": SID, "source": source}),
+                   env={"PATH": os.environ["PATH"], "HOME": str(tmp_path), "TIDIER_PORT": "1", "TMUX_PANE": "%7",
+                        "TIDIER_AGENT_ID": "aaaa11112222", "TMUX_TMPDIR": str(tmp_path)},
+                   cwd=tmp_path, text=True, timeout=20, check=True)
+    left, = tmp_path.glob("td-*")
+    if source == "startup":
+        event = json.loads((left / "pane-7.json").read_text())
+        assert (event["session_id"], event["source"], event["tmux_pane"]) == (SID, source, "%7")
+    else:
+        assert (left.name, left.read_text().strip()) == ("td-aaaa11112222.newsession", SID)
+
+
+@pytest.mark.anyio
 async def test_replay_with_nothing_left_behind(client, tmp_path, synced):
     (tmp_path / "stash").rmdir()
     assert (await client.post("/api/unlinked-sessions/replay")).json()["replayed"] == 0
