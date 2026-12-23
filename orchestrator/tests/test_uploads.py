@@ -395,3 +395,15 @@ def test_is_outside_path(monkeypatch, path, outside):
         return here[top]
     monkeypatch.setattr(files.os, "listdir", listdir)
     assert files._is_outside_path(path) is outside
+
+
+@pytest.mark.anyio
+async def test_upload_does_not_follow_a_link_out_of_the_project(client, db_session, tmp_path):
+    (tmp_path / "app").mkdir()
+    (tmp_path / "elsewhere").mkdir()
+    (tmp_path / "app" / ".xylocopa").symlink_to("../elsewhere")
+    db_session.add(Project(name="app", display_name="App", path=str(tmp_path / "app")))
+    db_session.commit()
+    resp = await client.post("/api/upload", files={"file": ("a.txt", b"a", "text/plain")}, data={"project": "app"})
+    assert resp.status_code == 200 and resp.json()["storage"] == "global"
+    assert list((tmp_path / "elsewhere").iterdir()) == []

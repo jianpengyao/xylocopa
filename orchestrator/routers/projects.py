@@ -2081,7 +2081,7 @@ async def update_project_file(name: str, body: ProjectFileUpdate, db: Session = 
         if os.path.isfile(filepath):
             with open(filepath, "r", encoding="utf-8", errors="replace") as f:
                 return {"saved": True, "content": f.read(), "scaffolded": True, "version": _file_version(filepath)}
-        return {"saved": False, "detail": "Scaffolder did not generate the file"}
+        raise HTTPException(status_code=500, detail=f"{body.path} could not be created")
 
     try:
         if body.version and body.version != _file_version(filepath):
