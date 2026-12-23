@@ -1,6 +1,7 @@
 """Automatic backup — periodic DB and config snapshots."""
 
 import asyncio
+import contextlib
 import glob
 import logging
 import os
@@ -99,6 +100,34 @@ async def run_backup_loop():
             logger.exception("Backup failed")
 
 
+def _copy_database(source: str, dest: str):
+    """Use sqlite3 backup API for WAL-safe copy."""
+    src_conn = sqlite3.connect(source)
+    dst_conn = sqlite3.connect(dest)
+    try:
+        src_conn.backup(dst_conn)
+    finally:
+        dst_conn.close()
+        src_conn.close()
+
+
+def _copy_state(folder: str) -> int:
+    """Copy what a restore replaces: the database and registry.yaml.
+    Returns the number of files."""
+    files = 0
+    if os.path.exists(DB_PATH):
+        _copy_database(DB_PATH, os.path.join(folder, "orchestrator.db"))
+        files += 1
+        logger.debug("Backed up database")
+
+    from config import PROJECT_CONFIGS_PATH
+    registry = os.path.join(PROJECT_CONFIGS_PATH, "registry.yaml")
+    if os.path.isfile(registry):
+        shutil.copy2(registry, os.path.join(folder, "registry.yaml"))
+        files += 1
+    return files
+
+
 def do_backup():
     """Perform a single backup. Returns the backup directory name."""
     os.makedirs(BACKUP_DIR, exist_ok=True)
@@ -106,20 +135,8 @@ def do_backup():
     backup_subdir = os.path.join(BACKUP_DIR, f"backup_{ts}")
     os.makedirs(backup_subdir, exist_ok=True)
 
-    files_backed = 0
-
-    # 1. SQLite database — use sqlite3 backup API for WAL-safe copy
-    if os.path.exists(DB_PATH):
-        dest = os.path.join(backup_subdir, "orchestrator.db")
-        src_conn = sqlite3.connect(DB_PATH)
-        dst_conn = sqlite3.connect(dest)
-        try:
-            src_conn.backup(dst_conn)
-        finally:
-            dst_conn.close()
-            src_conn.close()
-        files_backed += 1
-        logger.debug("Backed up database")
+    # 1. SQLite database and registry.yaml
+    files_backed = _copy_state(backup_subdir)
 
     # 2. All PROGRESS.md files from projects (keyed by DB project name, not folder)
     from database import SessionLocal
@@ -138,16 +155,9 @@ def do_backup():
                 shutil.copy2(pm, os.path.join(progress_dir, f"{proj.name}_PROGRESS.md"))
                 files_backed += 1
 
-    # 3. registry.yaml
-    from config import PROJECT_CONFIGS_PATH
-    registry = os.path.join(PROJECT_CONFIGS_PATH, "registry.yaml")
-    if os.path.isfile(registry):
-        shutil.copy2(registry, os.path.join(backup_subdir, "registry.yaml"))
-        files_backed += 1
-
     logger.info("Backup complete: %s (%d files)", backup_subdir, files_backed)
 
-    # 4. Prune old backups
+    # 3. Prune old backups
     _prune_old_backups()
 
     return os.path.basename(backup_subdir)
@@ -176,8 +186,8 @@ def list_backups():
     result = []
     for d in sorted(glob.glob(os.path.join(BACKUP_DIR, "backup_*")), reverse=True):
         name = os.path.basename(d)
-        # Parse timestamp from name: backup_YYYYMMDD_HHMMSS or backup_YYYYMMDD_HHMMSS_imported
-        m = re.match(r"backup_(\d{8})_(\d{6})(_imported)?$", name)
+        # Parse timestamp from name: backup_YYYYMMDD_HHMMSS, maybe with _imported or _before_restore
+        m = re.match(r"backup_(\d{8})_(\d{6})(_imported|_before_restore)?$", name)
         if not m:
             continue
         ts_str = f"{m.group(1)}_{m.group(2)}"
@@ -233,29 +243,47 @@ def delete_backup(name: str):
 
 # ── Restore ──
 
-def restore_backup(name: str):
+def _check_database(path: str):
+    """Raise ValueError unless this is a whole database of Xylocopa."""
+    problem = "the tables of projects, agents, messages and tasks are missing"
+    with contextlib.closing(sqlite3.connect(path)) as conn:
+        try:
+            tables = {row[0] for row in conn.execute("SELECT name FROM sqlite_master WHERE type = 'table'")}
+            if tables >= {"projects", "agents", "messages", "tasks"}:
+                problem = conn.execute("PRAGMA quick_check(1)").fetchone()[0]
+        except sqlite3.DatabaseError as e:
+            problem = str(e)
+    if problem != "ok":
+        raise ValueError(f"The backup has no whole Xylocopa database: {problem}")
+
+
+async def restore_backup(name: str):
     """Restore database and registry from a backup snapshot.
 
-    Returns dict with what was restored. Caller should restart the server
-    after this completes.
+    Returns dict with what was restored, and in "before" the name of a new
+    backup with what was replaced. Caller should restart the server after this
+    completes.
     """
     path = os.path.join(BACKUP_DIR, name)
     if not os.path.isdir(path) or not name.startswith("backup_"):
         raise FileNotFoundError(f"Backup not found: {name}")
 
+    backup_db = os.path.join(path, "orchestrator.db")
+    has_db = os.path.isfile(backup_db)
+    if has_db:
+        await asyncio.to_thread(_check_database, backup_db)  # a minute for 1 GB
+
+    # Without pruning, which could remove the backup that is wanted
+    ts = datetime.now(timezone.utc).strftime("%Y%m%d_%H%M%S")
+    before = f"backup_{ts}_before_restore"
+    os.makedirs(os.path.join(BACKUP_DIR, before))
+    _copy_state(os.path.join(BACKUP_DIR, before))
+
     restored = []
 
     # 1. Restore database
-    backup_db = os.path.join(path, "orchestrator.db")
-    if os.path.isfile(backup_db):
-        # Use sqlite3 backup API in reverse: backup → current DB
-        src_conn = sqlite3.connect(backup_db)
-        dst_conn = sqlite3.connect(DB_PATH)
-        try:
-            src_conn.backup(dst_conn)
-        finally:
-            dst_conn.close()
-            src_conn.close()
+    if has_db:
+        _copy_database(backup_db, DB_PATH)
         restored.append("database")
         logger.info("Restored database from %s", name)
 
@@ -268,7 +296,7 @@ def restore_backup(name: str):
         restored.append("registry")
         logger.info("Restored registry from %s", name)
 
-    return {"name": name, "restored": restored}
+    return {"name": name, "restored": restored, "before": before}
 
 
 # ── Import (upload zip) ──
@@ -330,6 +358,7 @@ def import_backup(zip_path: str):
         if not os.path.isfile(os.path.join(backup_path, "orchestrator.db")):
             shutil.rmtree(backup_path, ignore_errors=True)
             raise ValueError("Zip must contain orchestrator.db")
+        _check_database(os.path.join(backup_path, "orchestrator.db"))
 
         logger.info("Imported backup: %s from %s", backup_name, zip_path)
         return backup_name

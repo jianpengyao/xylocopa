@@ -1,6 +1,9 @@
 """Backups through the API: made, downloaded, imported, restored, pruned."""
 
+import contextlib
 import os
+import shutil
+import sqlite3
 
 import pytest
 from sqlalchemy import create_engine
@@ -84,3 +87,67 @@ async def test_zips_of_earlier_downloads(client, state):
     result = (await client.delete("/api/system/backup")).json()
     assert result["deleted"] == 5
     assert state.folders() == []
+
+
+def _damage(path, how):
+    if how == "empty":
+        path.write_bytes(b"")
+    elif how == "no database":
+        path.write_bytes(b"\xff" * 8192)
+    elif how == "broken off":
+        os.truncate(path, path.stat().st_size // 2)
+    elif how == "a page overwritten":
+        with open(path, "r+b") as f:
+            f.seek(4096 * 3)
+            f.write(b"\xff" * 4096)
+    elif how == "of another program":
+        path.unlink()
+        with contextlib.closing(sqlite3.connect(path)) as conn:
+            conn.execute("CREATE TABLE projects (name TEXT)")
+
+
+DAMAGES = pytest.mark.parametrize(
+    "how", ["empty", "no database", "broken off", "a page overwritten", "of another program"])
+
+
+@DAMAGES
+@pytest.mark.anyio
+async def test_restore_refuses_what_is_not_a_whole_database(client, state, how):
+    name = await _make(client, state, 1)
+    _damage(state.backups / name / "orchestrator.db", how)
+    response = await client.post(f"/api/system/backup/{name}/restore")
+    assert state.project == "garden"
+    assert response.status_code == 400
+    assert state.folders() == [name]
+
+
+@DAMAGES
+@pytest.mark.anyio
+async def test_import_refuses_what_is_not_a_whole_database(client, state, tmp_path, how):
+    name = await _make(client, state, 1)
+    _damage(state.backups / name / "orchestrator.db", how)
+    zipped = shutil.make_archive(tmp_path / "upload", "zip", state.backups, name)
+    with open(zipped, "rb") as f:
+        response = await client.post("/api/system/backup/import", files={"file": f})
+    assert response.status_code == 400
+    assert state.folders() == [name]
+
+
+@pytest.mark.anyio
+async def test_restore_keeps_the_present_state_as_a_backup(client, state, tmp_path):
+    registry = tmp_path / "registry.yaml"
+    registry.write_text("old")
+    names = [await _make(client, state, day) for day in (1, 2, 3)]
+    state.rename("orchard")
+    registry.write_text("new")
+
+    result = (await client.post(f"/api/system/backup/{names[0]}/restore")).json()
+    assert result["restored"] == ["database", "registry"]
+    assert (state.project, registry.read_text()) == ("garden", "old")
+    assert state.folders() == names + [result["before"]]  # over the limit until the next backup
+    assert result["before"] in [b["name"] for b in (await client.get("/api/system/backup")).json()["backups"]]
+
+    earlier = "backup_20261204_080000_before_restore"
+    os.rename(state.backups / result["before"], state.backups / earlier)
+    await client.post(f"/api/system/backup/{earlier}/restore")
+    assert (state.project, registry.read_text()) == ("orchard", "new")

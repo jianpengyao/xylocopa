@@ -969,9 +969,11 @@ async def restore_from_backup(name: str):
     """Restore database and registry from a backup snapshot."""
     from backup import restore_backup
     try:
-        result = restore_backup(name)
+        result = await restore_backup(name)
     except FileNotFoundError:
         raise HTTPException(status_code=404, detail="Backup not found")
+    except ValueError as e:
+        raise HTTPException(status_code=400, detail=str(e))
     return {"detail": "ok", **result}
 
 
@@ -1018,7 +1020,7 @@ async def import_backup_upload(request: Request):
         content = await file.read()
         tmp.write(content)
         tmp.close()
-        name = import_backup(tmp.name)
+        name = await asyncio.to_thread(import_backup, tmp.name)
         return {"detail": "ok", "name": name}
     except ValueError as e:
         raise HTTPException(status_code=400, detail=str(e))
