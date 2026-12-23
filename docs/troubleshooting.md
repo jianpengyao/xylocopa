@@ -1,12 +1,47 @@
-# Troubleshooting
+# When something is wrong
 
-- **Conversation not updating** — use the refresh button at the top of the chat to re-sync from the CLI.
-- **Agent shows IDLE after a server restart but is still working** — expected; status returns to EXECUTING on its next tool call.
-- **tmux naming** — don't name your own sessions with the `xy-` or `ah-` prefix; those are managed by Xylocopa.
-- **PWA stuck on the loading screen** — stale Service Worker cache. Run `.venv/bin/python tools/push_reset.py` on the host, then fully close and reopen the PWA.
-- **Browser certificate warnings on other devices** — expected with the self-signed certificate until you install the CA cert; per-platform steps in [install-cert.md](install-cert.md).
-- **Forgotten password or `Too many failed attempts`** — run `./run.sh reset-password` on the host (`--help` lists the options). It works while the server is running, signs out every device unless `--keep-sessions` is given, and lifts login lockouts at once. A lockout only ever applies to the failing device's IP and lasts at most 15 minutes; logins from the host itself are never locked.
-- **Agent hooks rejected with `403 Hook nonce mismatch`** — set `XY_HOOK_NONCE_MODE=log` (or `off`) in `.env` and restart; mismatches are logged as `HOOK_NONCE_MISMATCH` in `logs/orchestrator.log`.
-- **`403 Host not allowed` or `Cross-origin request blocked`** — the backend answers only requests addressed to an IP, `localhost`, this machine's hostname or a `*.ts.net` name, and only same-origin writes. To reach it under another name (e.g. a reverse proxy on your own domain), add the name to `XY_ALLOWED_HOSTS` in `.env`. Each rejection is logged as `REQUEST_GUARD` in `logs/orchestrator.log`.
+Run the commands on this page on your computer, in `~/tidier`. To restart the app, run `./run.sh` there.
 
-Server logs live in `logs/server.log` and `logs/orchestrator.log` in the install directory.
+**My phone can't connect.**
+Is the computer on and awake? At home, are both on the same Wi-Fi? Outside, is Tailscale on? If the computer has a new address, it needs [a new certificate](phone.md#1-pick-an-address).
+
+**The browser warns me, or the app only says "Reconnecting".**
+The phone doesn't trust the certificate. On an iPhone it's usually [the second switch](phone.md#2-open-it). If it worked for a year and then stopped, the certificate has run out. [Make a new one](phone.md#1-pick-an-address).
+
+**It's stuck on loading.**
+The phone still has an old copy of the app. Run `.venv/bin/python tools/push_reset.py` and pick your phone. It throws the old copy away, your chats and settings stay. Then close the app on your phone and open it again. If that phone never had notifications on, remove the app from the Home Screen and add it again.
+
+**I forgot my password.**
+Run `./run.sh reset-password`. It asks for a new one and signs out all your devices. To keep them signed in, add `--keep-sessions`.
+
+**"Too many failed attempts".**
+Wait as long as it says. It's never more than 15 minutes. Signing in on the computer itself always works.
+
+**The microphone doesn't work.**
+It needs an OpenAI key in `.env`, as `OPENAI_API_KEY`, and a restart. It also needs an address that begins with `https://`.
+
+**No notifications.**
+Tap the bell at the top of Agents. An iPhone only shows them if you opened the app from the Home Screen.
+
+**The chat is out of date.**
+Tap the round arrow at the top of the chat.
+
+**It says idle, but the agent is working.**
+Normal after a restart. It fixes itself at the agent's next step.
+
+**"403 Host not allowed".**
+You opened it under a name it doesn't know. Add that name to `TIDIER_ALLOWED_HOSTS` in `.env` and restart.
+
+**"Cross-origin request blocked".**
+You probably have a proxy in front of the app, and it changes the `Host` header. Let it pass that on as it came. Or add the address you open, such as `https://my.name:8439`, to `CORS_ORIGINS` in `.env`, after a comma, and restart.
+
+**"403 Hook nonce mismatch".**
+Every agent proves with a secret number that its messages really come from it, and this one has the wrong number. Stop the agent and resume it. If that doesn't help, set `TIDIER_HOOK_NONCE_MODE=log` in `.env` and restart. Then the check only writes into the log. Take the line out again when your agents work.
+
+**My own tmux session.**
+Don't let its name begin with `td-`. The app thinks those are its own.
+
+**I still see xylocopa somewhere.**
+That was the name before Tidier. Old chats keep the paths they were written with, and those still open. If you still have the old app, [move over](move.md).
+
+Still stuck? Look at the end of `logs/server.log` and `logs/orchestrator.log`, and [tell me what happened](https://github.com/jianpengyao/xylocopa/issues/new/choose).

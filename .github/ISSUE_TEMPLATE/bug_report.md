@@ -1,46 +1,18 @@
 ---
-name: Bug Report
-about: Report a bug to help us improve Xylocopa
-title: "[Bug] "
+name: Something is broken
+about: Tell me what went wrong
+title: ""
 labels: bug
 assignees: ''
 ---
 
-## Description
+**What did you do, and what happened?**
 
-What the bug is, in a sentence or two.
 
-## Steps to Reproduce
+**What did you expect?**
 
-1. Go to '...'
-2. Click on '...'
-3. See error
 
-## Expected Behavior
+**Your setup** (computer, phone and browser, `git describe --tags`, `claude --version`)
 
-What you expected to happen.
 
-## Actual Behavior
-
-What actually happened, including any error messages.
-
-## Screenshots
-
-If applicable.
-
-## Environment
-
-- **OS:** (e.g., Ubuntu 24.04)
-- **Python version:** (e.g., 3.11.6)
-- **Node.js version:** (e.g., 20.10.0)
-- **Browser:** (e.g., Chrome 120, Safari 17)
-- **Access method:** (e.g., local, Tailscale, LAN)
-- **Claude Code CLI version:** (run `claude --version`)
-
-## Logs
-
-Relevant log output from `logs/server.log` or `logs/orchestrator.log` (truncated to the relevant section).
-
-## Additional Context
-
-Add any other context about the problem here.
+A screenshot helps. So do the last lines of `logs/server.log` or `logs/orchestrator.log`. Take out names, addresses and keys first, because everybody can read this.

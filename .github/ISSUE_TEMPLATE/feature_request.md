@@ -1,23 +1,14 @@
 ---
-name: Feature Request
-about: Suggest an idea for Xylocopa
-title: "[Feature] "
+name: I have an idea
+about: Something you miss
+title: ""
 labels: enhancement
 assignees: ''
 ---
 
-## Problem Description
+**What were you trying to do?**
 
-A clear and concise description of the problem or limitation you're experiencing. Ex. "I'm always frustrated when..."
 
-## Proposed Solution
+**What would have helped?**
 
-A clear and concise description of what you'd like to happen. Include details about the expected behavior and any UI/UX considerations.
 
-## Alternatives Considered
-
-A clear and concise description of any alternative solutions or features you've considered, and why the proposed solution is preferable.
-
-## Additional Context
-
-Add any other context, mockups, or screenshots about the feature request here.
