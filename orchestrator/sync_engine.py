@@ -1186,7 +1186,7 @@ async def sync_import_new_turns(ad, ctx: SyncContext):
             # the tool_use before a tool_result could be written, so the
             # PostToolUse backfill path will never fire.
             from routers.agents import _dismiss_pending_interactive_cards
-            _dismissed = _dismiss_pending_interactive_cards(db, ctx.agent_id)
+            _dismissed = _dismiss_pending_interactive_cards(db, ctx.agent_id, interrupted=True)
             if _dismissed:
                 from websocket import emit_metadata_update
                 for _d in _dismissed:

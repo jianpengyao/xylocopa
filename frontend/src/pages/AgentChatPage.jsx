@@ -348,8 +348,9 @@ function QuestionBubble({ item, agentId, onAnswered }) {
 
   // Resolve which option index was selected for a specific question
   const resolveIdx = (q, qi) => {
-    // Dismissed = no valid selection, regardless of stored indices
-    if (isDismissed) return null;
+    // Dismissed: nothing was selected, unless the agent moved on when only some
+    // of the questions had an answer. Those stay visible.
+    if (isDismissed) return item.selected_indices?.[String(qi)] ?? null;
     // 1. Best: per-question index from backend (new field)
     if (item.selected_indices && item.selected_indices[String(qi)] != null)
       return item.selected_indices[String(qi)];

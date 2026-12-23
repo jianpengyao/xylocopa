@@ -1385,11 +1385,19 @@ async def _handle_ask_user_question(request, agent_id: str, tool_input: dict, to
 
     # Block until user answers (reuse permission timeout)
     _perm_timeout = int(os.getenv("XY_PERMISSION_TIMEOUT") or os.getenv("AHIVE_PERMISSION_TIMEOUT") or "7200")
+    answered = asyncio.ensure_future(pm.wait_for_decision(req.id))
+    gone = asyncio.ensure_future(request.receive())  # after the body comes "http.disconnect"
     try:
-        decision, reason, updated_input = await asyncio.wait_for(
-            pm.wait_for_decision(req.id), timeout=_perm_timeout,
-        )
-    except asyncio.TimeoutError:
+        await asyncio.wait({answered, gone}, timeout=_perm_timeout, return_when=asyncio.FIRST_COMPLETED)
+        in_time = answered.done()
+    finally:
+        answered.cancel()
+        gone.cancel()
+    if in_time:
+        decision, reason, updated_input = answered.result()
+    else:
+        # Too late, or Claude Code has ended the call: nobody waits any more, so
+        # the card can be dismissed (_dismiss_pending_interactive_cards).
         pm.respond(req.id, "deny", "Question timed out")
         return {"hookSpecificOutput": {
             "hookEventName": "PreToolUse",
@@ -1883,7 +1891,8 @@ async def get_pending_permissions(agent_id: str, request: Request):
     pm: PermissionManager | None = getattr(request.app.state, "permission_manager", None)
     if not pm:
         return []
-    return pm.get_pending(agent_id)
+    # A question that nobody waits for any more is still in there, denied.
+    return [p for p in pm.get_pending(agent_id) if pm.get(p["request_id"]).decision is None]
 
 
 def _internal_worker_lineage(session_id: str) -> str | None:

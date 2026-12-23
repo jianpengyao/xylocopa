@@ -459,7 +459,7 @@ _LIVE_STATUSES = ("STARTING", "IDLE", "EXECUTING")
 def _pending_cards(db, project: str = "", agent_id: str = "") -> list[dict]:
     """Unanswered interactive cards (AskUserQuestion, plan approval,
     permission prompt) of live agents from the last 3 days, newest first,
-    one entry per tool_use_id."""
+    one entry per tool_use_id. "open" has the questions still to answer."""
     sql = (
         "SELECT m.agent_id, a.name, a.project, m.tool_use_id, m.metadata, m.created_at "
         "FROM messages m JOIN agents a ON a.id = m.agent_id "
@@ -486,11 +486,12 @@ def _pending_cards(db, project: str = "", agent_id: str = "") -> list[dict]:
             if not tuid or tuid in seen:
                 continue
             seen.add(tuid)
-            if it.get("answer") not in (None, ""):
+            still_open = card_text.open_questions(it)
+            if it.get("answer") not in (None, "") and not still_open:
                 continue
             cards.append({"agent_id": r["agent_id"], "agent_name": r["name"],
                           "project": r["project"], "asked_at": r["created_at"],
-                          "tool_use_id": tuid, "type": it.get("type"), "item": it})
+                          "tool_use_id": tuid, "type": it.get("type"), "item": it, "open": still_open})
     return cards
 
 
@@ -505,9 +506,17 @@ def _card_lines(card: dict) -> list[str]:
     head = (f"- **{card['agent_name']}** — {card['project']} · agent `{card['agent_id']}`"
             f" · asked {str(card['asked_at'])[:16]}")
     if card["type"] == "ask_user_question":
+        questions = it.get("questions") or []
+        which = "question" if len(card["open"]) == len(questions) else "question that is still open"
         lines = [head, f"  question card `{card['tool_use_id']}` — reply with agent_answer "
-                       "(one option number per question), or in the Xylocopa web UI"]
-        for qi, q in enumerate(it.get("questions") or []):
+                       f"(one option number per {which}), or in the Xylocopa web UI"]
+        for qi, q in enumerate(questions):
+            if qi not in card["open"]:
+                chosen, options = it["selected_indices"][str(qi)], q.get("options") or []
+                label = options[chosen].get("label") if chosen < len(options) else chosen
+                lines.append(f"  Q{qi + 1} [{q.get('header', '')}] {_one_line(q.get('question'))}"
+                             f" — already answered: {_one_line(label)}")
+                continue
             multi = " (multi-select: answer in the web UI)" if q.get("multiSelect") else ""
             lines.append(f"  Q{qi + 1} [{q.get('header', '')}] {_one_line(q.get('question'))}{multi}")
             for oi, opt in enumerate(q.get("options") or []):
@@ -732,13 +741,14 @@ def agent_answer(agent_id: str, tool_use_id: str, choices: list[int]) -> str:
 
     attention_summary lists pending cards with their tool_use_id, questions
     and numbered options. Pass one 0-based option number per question, in
-    question order. Multi-select questions, plans and approval cards are
-    answered by the user in the Xylocopa web UI.
+    question order. If the card has some answers already, pass numbers only for
+    the questions that are still open. Multi-select questions, plans and approval
+    cards are answered by the user in the Xylocopa web UI.
 
     Args:
         agent_id: Agent id (or a unique prefix of 6+ characters).
         tool_use_id: The card's id, as listed by attention_summary.
-        choices: Option number for each question, e.g. [0] or [2, 0].
+        choices: Option number for each open question, e.g. [0] or [2, 0].
     """
     row, err = _resolve_live_agent(agent_id)
     if err:
@@ -758,18 +768,31 @@ def agent_answer(agent_id: str, tool_use_id: str, choices: list[int]) -> str:
     if card["type"] != "ask_user_question":
         return ("Only the user can answer this card, in the Xylocopa web UI. "
                 "Telling the agent that they agree doesn't answer it either.")
-    questions = card["item"].get("questions") or []
-    if not isinstance(choices, list) or len(choices) != len(questions):
-        return f"This card has {len(questions)} question(s); pass exactly that many choices."
+    questions, still_open = card["item"].get("questions") or [], card["open"]
+    if not isinstance(choices, list) or len(choices) != len(still_open):
+        what = "question(s)" if len(still_open) == len(questions) else (
+            f"open question(s), {', '.join(f'Q{qi + 1}' for qi in still_open)}")
+        return f"This card has {len(still_open)} {what}; pass exactly that many choices."
     picked = []
-    for qi, (q, sel) in enumerate(zip(questions, choices)):
+    for qi, sel in zip(still_open, choices):
+        q = questions[qi]
         options = q.get("options") or []
         if q.get("multiSelect"):
             return f"Q{qi + 1} is multi-select; answer this card in the Xylocopa web UI."
         if not isinstance(sel, int) or not 0 <= sel < len(options):
             return f"Q{qi + 1} has options 0–{len(options) - 1}; got {sel!r}."
-        picked.append(options[sel].get("label", str(sel)))
-    for qi, sel in enumerate(choices):
+        picked.append(f"Q{qi + 1} → {options[sel].get('label', str(sel))}")
+    if len(still_open) < len(questions):
+        # The agent may have moved on since the first answer. The last one would
+        # then send an Escape into its turn, so look for the hook that waits.
+        try:
+            status, waiting = backend_call("GET", f"/api/agents/{row['id']}/permissions/pending")
+        except BridgeError as e:
+            return str(e)
+        if status >= 400 or card["item"].get("request_id") not in [w["request_id"] for w in waiting]:
+            return (f"**{row['name']}** no longer waits for this card: it has moved on, or "
+                    "Xylocopa was restarted. Nothing was sent.")
+    for qi, sel in zip(still_open, choices):
         try:
             status, data = backend_call("POST", f"/api/agents/{row['id']}/answer", {
                 "tool_use_id": tool_use_id, "type": "ask_user_question",
@@ -780,8 +803,7 @@ def agent_answer(agent_id: str, tool_use_id: str, choices: list[int]) -> str:
         if status >= 400:
             done = f" Questions 1–{qi} were answered." if qi else ""
             return f"Xylocopa refused the answer to Q{qi + 1} ({status}): {data.get('detail', data)}.{done}"
-    return (f"Answered **{row['name']}**: "
-            + "; ".join(f"Q{i + 1} → {label}" for i, label in enumerate(picked)) + ".")
+    return f"Answered **{row['name']}**: {'; '.join(picked)}."
 
 
 _RO = ToolAnnotations(readOnlyHint=True, destructiveHint=False,

@@ -18,6 +18,7 @@ from sqlalchemy import case, func, or_
 from sqlalchemy.exc import IntegrityError
 from sqlalchemy.orm import Session
 
+import card_text
 import hook_auth
 from config import CC_MODEL, CLAUDE_HOME, DISPLAY_DIR, PORT, VALID_MODELS
 from database import SessionLocal, get_db
@@ -3781,10 +3782,15 @@ def _is_waiting(request_id: str) -> bool:
     return req is not None and req.decision is None
 
 
-def _dismiss_pending_interactive_cards(db: Session, agent_id: str) -> list[dict]:
+def _dismiss_pending_interactive_cards(db: Session, agent_id: str, interrupted: bool = False) -> list[dict]:
     """Mark all unanswered interactive items as dismissed for an agent, except
-    permission cards whose hook still waits: when the agent's own turn is over,
-    a background subagent can go on and need an answer.
+    cards whose hook still waits: when the agent's own turn is over, a background
+    subagent can go on and need an answer. An interrupt also ends the agent's
+    question, whether or not its hook has noticed yet.
+
+    A question card with only some of its answers is unanswered, too: left open,
+    the last answer would send an Escape into whatever the agent does by then
+    (answer_agent_interactive). It keeps the answers it has.
 
     Returns list of {"message_id": ..., "metadata": ...} for each patched message,
     used by callers to emit websocket updates.
@@ -3808,13 +3814,15 @@ def _dismiss_pending_interactive_cards(db: Session, agent_id: str) -> list[dict]
         for item in items:
             if item.get("auto_approved"):
                 continue
-            if item.get("answer") is not None:
+            some_answers = item.get("answer") and card_text.open_questions(item)
+            if item.get("answer") is not None and not some_answers:
                 continue
-            if item.get("selected_index") is not None:
+            if item.get("selected_index") is not None and not some_answers:
                 continue
-            if item.get("type") == "permission_prompt" and _is_waiting(item.get("request_id")):
+            if _is_waiting(item.get("request_id")) and not (
+                    interrupted and item.get("type") == "ask_user_question"):
                 continue
-            item["answer"] = _DISMISS_ANSWER
+            item["answer"] = f"{_DISMISS_ANSWER}\n{item['answer']}" if some_answers else _DISMISS_ANSWER
             changed = True
         if changed:
             msg.meta_json = json.dumps(meta)
@@ -3968,6 +3976,10 @@ async def answer_agent_interactive(
             if not has_tmux:
                 return {"detail": "ok", "method": "tmux", "keys_sent": 0, "auto_approved": True}
             if total_questions > 1:
+                if not patched:
+                    # The card was over before this answer, so there is no picker,
+                    # and an Escape would interrupt what the agent does now.
+                    raise HTTPException(status_code=409, detail="This question is no longer open")
                 # Multi-Q fallback can't replay per-question Down×N navigation
                 # from a single final-question request — would corrupt earlier
                 # answers (CC then writes "User declined"). Dismiss the picker

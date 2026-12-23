@@ -30,6 +30,21 @@ def listed(review: dict, date=ago) -> list[str]:
     return lines
 
 
+def open_questions(item: dict) -> list[int]:
+    """Positions of the questions on a question card that have no answer yet. The
+    web UI sends one answer at a time, and each is added to the card's text as
+    `"question"="label"` (routers/agents.py). With any other text the card is
+    over: that is the result of the call, or says that it was dismissed."""
+    questions, answer = item.get("questions") or [], item.get("answer")
+    if item.get("type") != "ask_user_question":
+        return []
+    if answer and (item.get("auto_approved") or not str(answer).startswith(
+            tuple(f'"{q.get("question", "")}"="' for q in questions))):
+        return []
+    chosen = item.get("selected_indices") or {}
+    return [i for i in range(len(questions)) if chosen.get(str(i)) is None]
+
+
 def card_lines(item: dict) -> list[str]:
     """One card: what it asks, what it lists, and the answer."""
     answer, review = item.get("answer"), item.get("review") or {}
