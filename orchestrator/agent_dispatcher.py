@@ -1414,8 +1414,10 @@ def send_tmux_message(pane_id: str, text: str) -> bool:
             # send-keys -l sends literal characters — no paste-buffer needed.
             # "--" terminates option parsing so text starting with "-" (e.g.
             # a markdown bullet "- foo") isn't misread as a tmux flag.
+            # A ";" at the end would separate two tmux commands and get lost.
+            literal = text[:-1] + "\\;" if text.endswith(";") else text
             r = _sp.run(
-                ["tmux", "send-keys", "-t", pane_id, "-l", "--", text],
+                ["tmux", "send-keys", "-t", pane_id, "-l", "--", literal],
                 capture_output=True, text=True, timeout=5,
             )
             if r.returncode != 0:

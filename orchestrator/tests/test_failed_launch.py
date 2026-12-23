@@ -2,6 +2,7 @@
 background, and their task can be started again."""
 
 import asyncio
+import subprocess
 from datetime import datetime, timedelta, timezone
 from unittest.mock import MagicMock
 
@@ -116,3 +117,13 @@ async def test_a_second_try_of_the_recovery_leaves_new_agents_alone(db_session, 
     assert starting.status == AgentStatus.STARTING
     assert db_session.get(Task, "task1").status == TaskStatus.EXECUTING
     assert launches.sessions() == ["xy-aaaa1111"]
+
+
+def test_no_start_in_another_folder(tmp_path):
+    """The disk of the project isn't mounted: tmux would take the home folder."""
+    from fastapi import HTTPException
+    from route_helpers import create_tmux_claude_session
+    with pytest.raises(HTTPException, match="Project folder not found"):
+        create_tmux_claude_session("xy-nofolder", str(tmp_path / "usb" / "app"), "sleep 100")
+    sessions = subprocess.run(["tmux", "list-sessions", "-F", "#{session_name}"], capture_output=True, text=True)
+    assert "xy-nofolder" not in sessions.stdout

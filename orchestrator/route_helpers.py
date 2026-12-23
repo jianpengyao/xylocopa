@@ -249,6 +249,9 @@ def create_tmux_claude_session(
     agent_id: str | None = None,
 ) -> str:
     """Create a tmux session running Claude. Returns pane_id."""
+    # tmux would start in the home folder instead, without a word.
+    if not os.path.isdir(project_path):
+        raise HTTPException(status_code=409, detail=f"Project folder not found: {project_path}")
     # Kill any stale session with same name
     _sp.run(["tmux", "kill-session", "-t", session_name],
             capture_output=True, timeout=TMUX_CMD_TIMEOUT)
