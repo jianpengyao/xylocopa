@@ -352,14 +352,14 @@ def mark_delivered_and_completed(agent_id: str, content: str) -> str | None:
                 Message.agent_id == agent_id,
                 Message.role == MessageRole.USER,
                 Message.source == "web",
-                Message.status == MessageStatus.EXECUTING,
+                Message.status.in_([MessageStatus.SENT, MessageStatus.EXECUTING]),
                 Message.content.startswith(cmd),
             )
             .order_by(Message.created_at.desc())
             .first()
         )
         if not msg:
-            logger.debug("mark_delivered_and_completed: no EXECUTING %s for %s", cmd, agent_id[:8])
+            logger.debug("mark_delivered_and_completed: no open %s for %s", cmd, agent_id[:8])
             return None
 
         now = _utcnow()

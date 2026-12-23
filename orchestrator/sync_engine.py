@@ -961,6 +961,7 @@ async def sync_import_new_turns(ad, ctx: SyncContext, hook: bool = True):
         _deferred_updates: list[str] = []
         _pending_inserts: list[Message] = []
         _queued_uuids: set[str] = set()
+        _slash_commands: list[str] = []  # that Claude Code has accepted
         # Batch indices of turns that were UUID-dedup'd against rows already
         # in the DB — i.e. replayed history (pointer rewind / full-scan drift
         # repair), not live events. The status-signal accumulator below must
@@ -991,6 +992,7 @@ async def sync_import_new_turns(ad, ctx: SyncContext, hook: bool = True):
                          ctx.agent_id[:8], seq, role, kind, jsonl_uuid, len(content or ""))
 
             if _is_unimported_turn(role, kind):
+                _slash_commands.append(content)
                 _drift_skipped_other_role.append((seq, role))
                 continue
 
@@ -1218,6 +1220,11 @@ async def sync_import_new_turns(ad, ctx: SyncContext, hook: bool = True):
             from display_writer import update_last as _update_last
             for _updated_id in _deferred_updates:
                 _update_last(ctx.agent_id, _updated_id)
+        # A slash command gets no row from its turn, but the message that sent
+        # it has arrived. What ends it is the business of slash_commands.py.
+        for _command in _slash_commands:
+            from slash_commands import mark_delivered
+            mark_delivered(ctx.agent_id, _command)
 
         # Flush remaining undisplayed messages (AGENT/SYSTEM and any USER
         # turns not matched to a sent row — i.e. genuine CLI input).
