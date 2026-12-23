@@ -12,6 +12,7 @@ import useVoiceRecorder from "../hooks/useVoiceRecorder";
 import { useToast } from "../contexts/ToastContext";
 import { attachmentUrl } from "../lib/urls";
 import { draftAttachmentForCache, restoreDraftAttachment } from "../lib/draftAttachments";
+import { keepUntilSent, restoreUnsent } from "../lib/unsentLaunches";
 import { designPx } from "../lib/textScale";
 
 function deriveTitle(description) {
@@ -47,6 +48,7 @@ export default function NewTaskPage({ embedded = false, onClose, contextPath }) 
   const navigate = useNavigate();
   const location = useLocation();
   const hasBackground = !!onClose || !!location.state?.backgroundLocation;
+  useState(restoreUnsent); // once, before the drafts are read
   // useTmux removed — all tasks use tmux now
   const [description, setDescription, clearDesc] = useDraft("new-task:description", "");
   const [project, setProject, clearProject] = useDraft("new-task:project", "");
@@ -460,11 +462,16 @@ export default function NewTaskPage({ embedded = false, onClose, contextPath }) 
 
     // Background: create + dispatch. Toast on failure only.
     (async () => {
+      let left = "your text is back when you open New Task again";
       try {
-        const task = await createTaskV2(payload);
+        const task = await keepUntilSent(
+          { description, attachments: uploaded.map(draftAttachmentForCache) },
+          () => createTaskV2(payload),
+        );
+        left = "the task is in the inbox";
         await dispatchTask(task.id);
       } catch (err) {
-        showToast("Launch failed: " + err.message, "error");
+        showToast(`Launch failed: ${err.message} — ${left}`, "error");
       } finally {
         submittingRef.current = false;
         setSubmitting(false);
