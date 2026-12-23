@@ -10,7 +10,7 @@ import {
   setAuthSession,
   withTimeout,
 } from "../lib/api";
-import beeLogo from "../assets/logo.svg";
+import Logo from "../components/Logo";
 import { APP_NAME } from "../lib/brand";
 
 // Same minimum as the server (set-password / change-password).
@@ -162,14 +162,9 @@ export default function LoginPage() {
       </div>
 
       <div className={`relative z-10 w-full max-w-md ${shake ? "animate-shake" : ""}`}>
-        {/* Single horizontal liquid-glass card: bee | form */}
+        {/* Single horizontal liquid-glass card: logo | form */}
         <div className="glass-bar rounded-3xl p-5 flex items-center gap-5">
-          <img
-            src={beeLogo}
-            alt={APP_NAME}
-            className="w-24 h-24 shrink-0 select-none drop-shadow-[0_2px_8px_rgba(0,0,0,0.15)]"
-            draggable={false}
-          />
+          <Logo className="w-24 h-24 p-2 shrink-0" />
 
           <div className="flex-1 min-w-0">
             <h1 className="text-base font-semibold text-heading leading-tight">{APP_NAME}</h1>

@@ -94,7 +94,7 @@ const androidPwaSteps = [
   {
     num: 3,
     title: "Done!",
-    desc: `The ${APP_NAME} icon appears on your Home Screen. The bee icon loads from a public CDN, so it shows up correctly even though the server uses a private certificate.`,
+    desc: `The ${APP_NAME} icon appears on your Home Screen. It loads from a public address, so it shows up even though the server uses a private certificate.`,
   },
 ];
 

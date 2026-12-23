@@ -18,9 +18,11 @@ const httpsConfig = fs.existsSync(path.join(certsDir, 'selfsigned.key'))
 
 // PWA manifest icons must be reachable from Google's WebAPK minting server
 // (public internet) — self-hosted Tailscale/LAN URLs aren't, so Android
-// falls back to "host first-letter" placeholder. jsDelivr mirrors GitHub
-// tagged releases on a public CDN; pin to the current version so each
-// release immutably points at its own icons.
+// falls back to "host first-letter" placeholder. iOS doesn't accept our own
+// certificate when it fetches the icon for the Home Screen (index.html).
+// jsDelivr mirrors GitHub tagged releases on a public CDN; pin to the current
+// version so each release immutably points at its own icons. The tag has to be
+// pushed before anybody adds the app to a Home Screen.
 const pkg = JSON.parse(fs.readFileSync(path.join(__dirname, 'package.json'), 'utf8'))
 const ICON_BASE = `https://cdn.jsdelivr.net/gh/${APP_REPO}@v${pkg.version}/frontend/public`
 
