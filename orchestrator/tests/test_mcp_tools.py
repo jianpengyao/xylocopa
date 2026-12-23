@@ -154,6 +154,16 @@ def test_wrong_values_create_no_task(world, db_session, wrong, says):
     assert db_session.query(Task).count() == 0
 
 
+@pytest.mark.parametrize("wrong, says", WRONG)
+def test_wrong_values_change_no_task(world, db_session, wrong, says):
+    """An effort that Claude doesn't know came to light only when the agent didn't start."""
+    task = _task(db_session, model="claude-opus-5", effort="low")
+    assert says in call("task_update", task_id=task.id, **{"description": "New", **wrong})
+    db_session.refresh(task)
+    assert (task.title, task.description, task.project_name, task.model, task.effort) == (
+        "Fix it", None, "app", "claude-opus-5", "low")
+
+
 def test_update_changes_only_what_is_given(world, db_session):
     task = _task(db_session, description="Old", priority=1)
     assert call("task_update", task_id=task.id, project="web", effort="max") == \

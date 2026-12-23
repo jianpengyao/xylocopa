@@ -682,7 +682,15 @@ def task_update(
         priority: New priority (0 normal, 1 high). None = leave unchanged.
     """
     # Lazy imports so read-only callers don't pay the cost
+    from pydantic import ValidationError
+
     from models import Project, Task
+    from schemas import TaskCreate
+
+    try:
+        TaskCreate(title=title, description=description or None, model=model or None, effort=effort or None)
+    except ValidationError as e:
+        return f"Validation error:\n{e}"
 
     with _get_write_session() as db:
         task = db.get(Task, task_id)
