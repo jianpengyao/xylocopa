@@ -200,7 +200,7 @@ def sum_jsonl_usage(jsonl_path: str) -> dict[str, int]:
                     d = json.loads(line)
                 except (json.JSONDecodeError, ValueError):
                     continue
-                if d.get("type") != "assistant":
+                if not isinstance(d, dict) or d.get("type") != "assistant":
                     continue
                 msg = d.get("message")
                 if not isinstance(msg, dict):

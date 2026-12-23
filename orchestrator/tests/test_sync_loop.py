@@ -448,3 +448,42 @@ def test_system_without_malloc_trim(monkeypatch):
     jsonl_parser._give_memory_back()
     monkeypatch.setattr(jsonl_parser.ctypes, "CDLL", lambda name: object())
     jsonl_parser._give_memory_back()
+
+
+def _question(**tool_input):
+    return _tool("q1", 5, name="AskUserQuestion", **tool_input)
+
+
+@pytest.mark.anyio
+@pytest.mark.parametrize("odd", [
+    _tool("x1", 5, name="Grep", pattern=404),
+    _tool("x1", 5, name="Grep", pattern=None),
+    _tool("x1", 5, name="Bash", command=["ls", "-l"]),
+    _tool("x1", 5, name="Bash", description=None, command="ls"),
+    _tool("x1", 5, name="Read", file_path=None),
+    _tool("x1", 5, name="Edit", file_path=7),
+    _tool("x1", 5, name="Skill", skill=None, args=3),
+    _entry("assistant", "x1", 5, message={"id": "m-x1", "content": [
+        {"type": "tool_use", "id": "x1", "name": "Bash", "input": "ls"}]}),
+    _question(questions="Which one?"),
+    _question(questions=["Which one?"]),
+    _question(questions=[{"question": None}]),
+    _tool("p1", 5, name="ExitPlanMode", plan=["step 1"]),
+    _entry("assistant", "x1", 5, message={"id": "m-x1", "content": None}),
+    _entry("assistant", "x1", 5, message={"id": "m-x1", "content": [{"type": "text", "text": None}]}),
+    _entry("assistant", "x1", 5, message=None),
+    _entry("user", "x1", 5, message="hi"),
+    ["not", "an", "entry"],
+    404,
+    _text("x1", "half of an emoji: \ud83d", 5),
+    _user("x1", "half of an emoji: \ud83d", 5),
+], ids=lambda odd: json.dumps(odd.get("message") if isinstance(odd, dict) else odd)[:90])
+async def test_odd_entry_does_not_end_the_chat(loop, odd):
+    """What the transcript holds is up to Claude Code and the model."""
+    loop.start()
+    await loop.polls(1)
+    loop.write(odd, *END)
+    await loop.hook()
+    await loop.until(lambda: loop.task.done() or loop.agent().status == AgentStatus.IDLE)
+    assert not loop.task.done(), loop.task.exception()
+    assert any(text.endswith("FINAL ANSWER") for text in loop.chat())

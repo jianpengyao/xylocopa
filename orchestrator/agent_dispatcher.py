@@ -385,7 +385,7 @@ def _parse_session_model(jsonl_path: str) -> str | None:
                         model = entry.get("message", {}).get("model")
                         if model:
                             return model
-                except json.JSONDecodeError:
+                except (json.JSONDecodeError, AttributeError):
                     logger.debug("Skipped malformed JSONL line in _parse_session_model")
                     continue
     except OSError as e:
@@ -4781,9 +4781,9 @@ Here are the day's conversations (with timestamps):
                 continue
             try:
                 event = json.loads(line)
-                if event.get("type") == "result":
+                if isinstance(event, dict) and event.get("type") == "result":
                     return True
-            except (json.JSONDecodeError, KeyError, TypeError):
+            except json.JSONDecodeError:
                 logger.debug("Skipped malformed JSONL line in _session_has_result")
                 continue
         return False

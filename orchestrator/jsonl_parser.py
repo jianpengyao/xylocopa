@@ -380,6 +380,10 @@ def strip_agent_preamble(content: str) -> str:
 
 def format_tool_summary(name: str, input_data: dict) -> str | None:
     """Format a tool call as a brief one-line markdown summary."""
+    if name == "Skill":
+        return format_skill_summary(input_data)
+    # The model may have sent null or a number.
+    input_data = {key: "" if value is None else str(value) for key, value in input_data.items()}
     if name == "Bash":
         desc = input_data.get("description", "")
         if not desc:
@@ -406,12 +410,17 @@ def format_tool_summary(name: str, input_data: dict) -> str | None:
         return f"> `Glob` {input_data.get('pattern', '')}"
     if name == "Task":
         return f"> `Task` {input_data.get('description', '')}"
-    if name == "Skill":
-        return format_skill_summary(input_data)
     # Skip noisy internal tools
     if name in ("ToolSearch",):
         return None
     return f"> `{name}`"
+
+
+def _well_formed_questions(questions) -> list[dict]:
+    """The questions of an AskUserQuestion call that a card can show."""
+    if not isinstance(questions, list):
+        return []
+    return [q for q in questions if isinstance(q, dict) and isinstance(q.get("question"), str)]
 
 
 # ---------------------------------------------------------------------------
@@ -531,15 +540,20 @@ def parse_session_turns_from_lines(
             turns.append(("assistant", "", meta, _interactive_uuid, None, None))
             pending_interactive.clear()
 
-    for line in lines:
+    def read_entry(line: str):
+        """Add what one line of the transcript says to the turns."""
+        nonlocal text_uuid, text_ts
         line = line.strip()
         if not line:
-            continue
+            return
         try:
             entry = json.loads(line)
         except json.JSONDecodeError:
             logger.debug("Skipped malformed JSONL line in parse_jsonl_to_turns")
-            continue
+            return
+        if "\\ud" in line:
+            # Half an emoji, cut off by a length limit: SQLite refuses it.
+            entry = json.loads(json.dumps(entry, ensure_ascii=False).encode("utf-8", "replace"))
 
         entry_type = entry.get("type")
         entry_uuid = entry.get("uuid")  # present on user/assistant entries
@@ -549,7 +563,7 @@ def parse_session_turns_from_lines(
             msg = entry.get("message", {})
             content = msg.get("content", "")
             if is_hidden_meta_entry(entry):
-                continue
+                return
             # Check for tool_result in list-type content
             if isinstance(content, list):
                 has_tool_result = False
@@ -610,14 +624,14 @@ def parse_session_turns_from_lines(
                             # own message bubble.
                             flush_all()
                 if has_tool_result:
-                    continue
+                    return
                 # Extract text from list content blocks (e.g. interrupt messages)
                 content = "\n".join(
                     b.get("text", "") for b in content
                     if isinstance(b, dict) and b.get("type") == "text"
                 ).strip()
                 if not content:
-                    continue
+                    return
             # Real user message = string content (not tool_result list)
             if isinstance(content, str) and content.strip():
                 stripped = content.strip()
@@ -644,7 +658,7 @@ def parse_session_turns_from_lines(
                     # parser imported as a USER row (jsonl_uuid=entry uuid).
                     _compact_meta = {"entry_uuid": entry_uuid} if entry_uuid else None
                     turns.append(("system", _compact_text, _compact_meta, _compact_uuid, None, entry_ts))
-                    continue
+                    return
                 # Slash-command wrapper.  The <command-name>/<command-message>
                 # prefixes are owned exclusively by _parse_command_wrapper —
                 # they must NOT fall through to the system-injection skip-list
@@ -666,7 +680,7 @@ def parse_session_turns_from_lines(
                             "dropping turn (uuid=%s shape=%r)",
                             entry_uuid, stripped[:200],
                         )
-                    continue
+                    return
                 # System-injected messages — not real user input, drop silently
                 # (by design; these are CC's local-command output / system
                 # reminders / task notifications, none of which belong in the
@@ -677,14 +691,14 @@ def parse_session_turns_from_lines(
                     or stripped.startswith("<system-reminder>")
                     or stripped.startswith("<task-notification>")
                 ):
-                    continue
+                    return
                 # Interrupt marker → system message with kind="interrupt"
                 if is_interrupt_message(stripped):
                     flush_all()
                     # Strip brackets for display: "[Request interrupted by user]" → "Request interrupted by user"
                     display = stripped[1:-1]
                     turns.append(("system", display, None, entry_uuid, "interrupt", entry_ts))
-                    continue
+                    return
                 flush_all()
                 clean = strip_agent_preamble(stripped)
                 turns.append(("user", clean, None, entry_uuid, None, entry_ts))
@@ -693,14 +707,14 @@ def parse_session_turns_from_lines(
             msg = entry.get("message", {})
             # Skip subagent messages
             if entry.get("parent_tool_use_id"):
-                continue
+                return
             # Skip CC's internal bootstrap synthetic ack
             # ("No response requested." paired with isMeta user
             # "Continue from where you left off."). model="<synthetic>"
             # is CC's sentinel — the meta user is already dropped by
             # is_hidden_meta_entry above, this drops the matching ack.
             if msg.get("model") == "<synthetic>":
-                continue
+                return
             # Rate limit error → system message with kind="rate_limit"
             if entry.get("isApiErrorMessage") and entry.get("error") == "rate_limit":
                 flush_all()
@@ -710,7 +724,7 @@ def parse_session_turns_from_lines(
                 ]
                 _rl_display = " ".join(t.strip() for t in _rl_texts if t.strip()) or "Rate limit reached"
                 turns.append(("system", _rl_display, None, entry_uuid, "rate_limit", entry_ts))
-                continue
+                return
             for block in msg.get("content", []):
                 if not isinstance(block, dict):
                     continue
@@ -745,7 +759,9 @@ def parse_session_turns_from_lines(
                     ))
                 elif block.get("type") == "tool_use":
                     tool_name = block.get("name", "")
-                    tool_input = block.get("input", {})
+                    tool_input = block.get("input")
+                    if not isinstance(tool_input, dict):
+                        tool_input = {}
                     tool_use_id = block.get("id", "")
 
                     if tool_name in ("AskUserQuestion", "ExitPlanMode"):
@@ -755,7 +771,7 @@ def parse_session_turns_from_lines(
                             entry_data = {
                                 "type": "ask_user_question",
                                 "tool_use_id": tool_use_id,
-                                "questions": tool_input.get("questions", []),
+                                "questions": _well_formed_questions(tool_input.get("questions")),
                                 "answer": None,
                             }
                         else:
@@ -763,7 +779,7 @@ def parse_session_turns_from_lines(
                                 "type": "exit_plan_mode",
                                 "tool_use_id": tool_use_id,
                                 "allowedPrompts": tool_input.get("allowedPrompts", []),
-                                "plan": tool_input.get("plan", ""),
+                                "plan": str(tool_input.get("plan") or ""),
                                 "answer": None,
                             }
                         pending_interactive.append(entry_data)
@@ -777,7 +793,7 @@ def parse_session_turns_from_lines(
                             tool_meta = {"tool_name": tool_name, "tool_use_id": tool_use_id}
                             if tool_name == "Skill":
                                 tool_meta.update(skill_turn_metadata(tool_input))
-                            elif isinstance(tool_input, dict):
+                            else:
                                 # Full paths for the project Assets index — the
                                 # summary truncates non-media paths and drops
                                 # NotebookEdit / SendUserFile paths entirely.
@@ -800,7 +816,7 @@ def parse_session_turns_from_lines(
         elif entry_type == "system":
             subtype = entry.get("subtype", "")
             if subtype == "turn_duration":
-                continue
+                return
             flush_all()
             content = entry.get("content", "")
             if subtype or content:
@@ -810,6 +826,13 @@ def parse_session_turns_from_lines(
                 # fall back to content-derived hash for other system entries.
                 _sys_uuid = entry_uuid or f"sys-{hashlib.md5(label.encode()).hexdigest()[:16]}"
                 turns.append(("system", label, None, _sys_uuid, _kind, entry_ts))
+
+    for line in lines:
+        try:
+            read_entry(line)
+        except (AttributeError, KeyError, TypeError, ValueError) as e:
+            # An unknown shape must not cost the user the rest of the chat.
+            logger.warning("jsonl_parser: skipped an entry of unknown shape (%s): %.200s", e, line)
 
     # Flush remaining
     flush_all()
