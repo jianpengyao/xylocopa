@@ -92,10 +92,11 @@ async def test_page_can_not_read_xylocopas_own_data(client, db_session):
     db_session.add(Project(name="self", display_name="Self", path=config._PROJECT_ROOT))
     db_session.commit()
     token = (await client.post("/api/preview/token", json={"project": "self"})).json()["token"]
-    for path, status in [("data/orchestrator.db", 403), ("data/remote_mcp/x.json", 403),
-                         (os.path.relpath(config.BACKUP_DIR, config._PROJECT_ROOT) + "/b.zip", 403),
-                         ("package.json", 200)]:
+    for path, status in [("data/orchestrator.db", 403), ("data/remote_mcp/x.json", 403), ("package.json", 200)]:
         assert (await client.get(f"/api/preview/t/{token}/self/{path}")).status_code == status, path
+    # Database and backups can be anywhere; in tests they aren't in this folder.
+    for path in (config.DB_PATH, os.path.join(config.BACKUP_DIR, "b.zip")):
+        assert preview._may_hold_secrets(os.path.realpath(path), os.sep), path
 
 
 @pytest.fixture()
