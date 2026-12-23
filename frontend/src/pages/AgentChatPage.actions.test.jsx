@@ -185,7 +185,11 @@ describe("a plan", () => {
     expect(option("Yes, bypass")).toBeDisabled();
   });
 
-  it.each([["User declined the plan", "Dismissed"], ["Yes, bypass permissions", "Choice Sent"]])("answered with %s says %s", async (answer, badge) => {
+  it.each([
+    ["User declined the plan", "Dismissed"], ["Yes, bypass permissions", "Choice Sent"],
+    // In the terminal. Words of the plan were taken for the choice, or the card looked open.
+    ["User has approved your plan.\n\n1. Write the manual", "Answered"],
+  ])("answered with %s says %s", async (answer, badge) => {
     plan({ answer });
     await open();
     expect(screen.getByText(badge)).toBeInTheDocument();

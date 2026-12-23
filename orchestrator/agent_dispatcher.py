@@ -3584,8 +3584,10 @@ Here are the day's conversations (with timestamps):
         stale_threshold = _STALE_SESSION_THRESHOLD
 
         # Include STARTING so launched tmux agents that never got a
-        # session_id are still reaped when their process dies.
+        # session_id are still reaped when their process dies. A subagent has no
+        # process of its own: it ends with its hook, or with its agent.
         candidates = db.query(Agent).filter(
+            Agent.is_subagent.is_(False),
             Agent.status.in_([
                 AgentStatus.STARTING, AgentStatus.IDLE,
                 AgentStatus.ERROR, AgentStatus.EXECUTING,

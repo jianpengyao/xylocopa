@@ -666,10 +666,12 @@ function _detectPlanIdx(answer) {
   const exactLabels = PLAN_OPTIONS.map((o) => o.label.toLowerCase());
   const exactIdx = exactLabels.indexOf(a);
   if (exactIdx !== -1) return exactIdx;
-  // Keyword fallback for answers from Claude's tool_result (may differ in wording)
-  if (/bypass/.test(a) && !/manual/.test(a)) return 0;
-  if (/manual/.test(a)) return 1;
-  if (/feedback|type here|tell claude/.test(a)) return 2;
+  // Keyword fallback for answers from Claude's tool_result (may differ in wording).
+  // Its first line only: the plan itself may follow.
+  const [first] = a.split("\n");
+  if (/bypass/.test(first) && !/manual/.test(first)) return 0;
+  if (/manual/.test(first)) return 1;
+  if (/feedback|type here|tell claude/.test(first)) return 2;
   if (/^yes\b/.test(a) || a === "approve" || a === "approved") return 1; // safe default: manual approval
   if (/^no\b/.test(a) || a === "reject") return 2; // feedback mode, not destructive
   return null; // unrecognized input — do not select any option
@@ -991,7 +993,7 @@ function PlanBubble({ item, agentId, onAnswered }) {
   // When dismissed, do NOT fall back to index detection — no option should highlight
   const serverIdx = isDismissed ? null : (item.selected_index ?? (item.answer != null ? _detectPlanIdx(item.answer) : null));
   const effectiveIdx = isDismissed ? null : (serverIdx ?? chosenIdx);
-  const isAnswered = effectiveIdx != null || isDismissed || item.auto_approved;
+  const isAnswered = effectiveIdx != null || item.answer != null || item.auto_approved;
 
   // Plan content comes directly from metadata (extracted from ExitPlanMode tool_input)
   const planContent = item.plan || null;
@@ -1025,8 +1027,8 @@ function PlanBubble({ item, agentId, onAnswered }) {
   } else if (item.auto_approved) {
     badgeText = "Auto-approved";
     badgeClass = "bg-elevated text-dim";
-  } else if (effectiveIdx != null) {
-    badgeText = "Choice Sent";
+  } else if (isAnswered) {
+    badgeText = effectiveIdx != null ? "Choice Sent" : "Answered";
     badgeClass = "accent-tint-15 text-accent";
   }
 

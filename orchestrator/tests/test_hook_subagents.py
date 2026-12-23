@@ -4,6 +4,7 @@ its own, which is read when they stop."""
 
 import pytest
 
+import main
 from models import AgentStatus
 from tests.background import until
 from tests.claude_session import calls, claude, says, user  # noqa: F401
@@ -136,3 +137,12 @@ async def test_subagents_end_with_their_agent(claude):  # noqa: F811
     await claude.hook("SessionEnd", reason="other")
     [sub] = claude.subagents()
     assert (claude.agent().status, sub.status) == (AgentStatus.STOPPED, AgentStatus.STOPPED)
+
+
+@pytest.mark.anyio
+async def test_looking_for_dead_agents_leaves_a_running_subagent_alone(claude):  # noqa: F811
+    """It has neither a pane nor a session, so it looked dead."""
+    await start(claude)
+    main.app.state.agent_dispatcher._reap_dead_agents(claude.db)
+    claude.db.commit()
+    assert [sub.status for sub in claude.subagents()] == [AgentStatus.IDLE]
