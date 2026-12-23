@@ -525,6 +525,14 @@ def test_without_a_transcript_nothing_is_its_own(own):
         assert own.problem(f"rm -rf {own.runs}/gone", transcript) is None
 
 
+@pytest.mark.parametrize("actions", ["-exec ls -l {} ';' -delete", "-exec grep -q x {} ';' -exec rm -rf {} ';'",
+                                     "-exec echo {} + -exec rm {} +", "-print -exec true ';' -execdir rm -r {} ';'"])
+def test_every_action_of_find_counts(own, actions):
+    own.make("run2", 30)
+    assert "the user has to agree first" in own.problem(f"find {own.runs}/run2 -name '*' {actions}")
+    assert own.problem(f"find {own.runs}/run1 -name '*' {actions}") is None
+
+
 def test_plain_rm_in_the_project_is_free(own):
     old = own.path / "proj/.git/index.lock"
     old.parent.mkdir()

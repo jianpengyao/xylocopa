@@ -42,6 +42,7 @@ from __future__ import annotations  # runs on whatever python3 the agent has
 import contextlib
 import fnmatch
 import glob
+import itertools
 import json
 import os
 import re
@@ -110,6 +111,9 @@ QUIET = SCRIPTED | {"rm", "find", "echo", "printf", "ls", "du", "df", "stat", "d
 NO_SQL = "destructive database operations (DROP TABLE / TRUNCATE) are prohibited."
 SQL = re.compile(r"\b(DROP\s+TABLE|TRUNCATE\s+(?:TABLE|ONLY))\b", re.IGNORECASE)
 FOUND = re.compile(r"{}|" + re.escape(unquoted("{}")))  # what `find -exec` puts in
+# Actions of `find`, beside those that run a command, with the number of their arguments.
+FIND_ACTIONS = {"-delete": 0, "-print": 0, "-print0": 0, "-ls": 0,
+                "-printf": 1, "-fprint": 1, "-fprint0": 1, "-fls": 1, "-fprintf": 2}
 
 
 class Blocked(Exception):
@@ -571,25 +575,26 @@ class CommandCheck:
     def _find(self, command):
         """`find ROOT... -exec COMMAND {} +` and `-delete` work on things below its roots."""
         words = command.texts(1)
-        start = next((i for i, w in enumerate(words) if w in ("-exec", "-execdir", "-ok", "-okdir")), len(words))
-        inner = words[start + 1:]
-        inner = inner[:next((i for i, w in enumerate(inner) if w in (";", "+")), len(inner))]
-        roots = []
-        for word in words[:start]:
-            if word[0] not in "-(!":
-                roots.append(word)
-            elif roots or word not in ("-H", "-L", "-P"):
-                break
+        first = next((i for i, w in enumerate(words) if w[0] in "-(!" and w not in ("-H", "-L", "-P")), len(words))
+        roots = [w for w in words[:first] if w[0] != "-"]
+        deletes, runs, rest = False, [], iter(words[first:])
+        for word in rest:
+            if word in ("-exec", "-execdir", "-ok", "-okdir"):
+                runs.append(list(itertools.takewhile(lambda w: w not in (";", "+"), rest)))
+            elif word in FIND_ACTIONS:
+                deletes |= word == "-delete"
+                for _ in range(FIND_ACTIONS[word]):
+                    next(rest, None)
         for root in roots or ["."]:
-            if "-delete" in words[:start]:
+            found = os.path.join(root, "{}")
+            if deletes:
                 for directory in command.scope.directories:
-                    self._delete("find -delete", os.path.join(root, "{}"), directory, command.scope)
-            if not inner:
-                continue
-            run = command.tail(0)
-            run.argv = [[FOUND.sub(lambda _: os.path.join(root, "{}"), w)] for w in inner]
-            if run.name() in CHECKED:
-                self.visit(run)
+                    self._delete("find -delete", found, directory, command.scope)
+            for argv in filter(None, runs):
+                run = command.tail(0)
+                run.argv = [[FOUND.sub(lambda _: found, w)] for w in argv]
+                if run.name() in CHECKED:
+                    self.visit(run)
 
     # -- git -----------------------------------------------------------------
 
