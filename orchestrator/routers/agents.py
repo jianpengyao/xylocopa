@@ -19,6 +19,7 @@ from sqlalchemy.orm import Session
 
 import card_text
 import hook_auth
+from asset_index import iso_utc
 from config import CC_MODEL, DISPLAY_DIR, PORT, VALID_MODELS
 from database import get_db
 from models import (
@@ -1825,7 +1826,7 @@ async def agents_unread_list(db: Session = Depends(get_db)):
             {
                 "id": r[0],
                 "unread_count": int(r[1] or 0),
-                "last_message_at": r[2].isoformat() if r[2] else None,
+                "last_message_at": iso_utc(r[2]),
             }
             for r in rows
         ],
