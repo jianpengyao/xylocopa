@@ -494,9 +494,9 @@ function QuestionBubble({ item, agentId, onAnswered }) {
 // --- Interactive: Native Permission Prompt ---
 
 const PERM_PROMPT_OPTIONS = [
-  { label: "Yes", description: "Allow this operation", color: "emerald" },
-  { label: "Yes, and always allow", description: "Don't ask again for this scope", color: "amber" },
-  { label: "No", description: "Block this operation", color: "red" },
+  { label: "Yes", description: "Just this once", color: "emerald" },
+  { label: "Yes, and always allow", description: "Don't ask again for this", color: "amber" },
+  { label: "No", description: "Don't run it", color: "red" },
 ];
 
 function PermissionPromptBubble({ item, agentId, onAnswered }) {
