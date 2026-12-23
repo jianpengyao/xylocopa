@@ -3277,6 +3277,7 @@ async def diverge_message(
     except Exception as e:
         logger.exception("diverge: tmux launch failed")
         _safe_unlink(new_jsonl)
+        _safe_unlink(os.path.join(session_dir, f"{new_sid}.owner"))
         raise HTTPException(status_code=500, detail=f"tmux launch failed: {e}")
 
     try:
