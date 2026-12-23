@@ -37,7 +37,7 @@ from schemas import (
 from task_state import COMPLETED_STATES
 from route_helpers import (
     resolve_project_path, enrich_agent_briefs, get_project_or_404,
-    subprocess_clean_env, tmux_session_candidates,
+    tmux_session_candidates,
 )
 from utils import is_interrupt_message
 
@@ -461,25 +461,6 @@ SUMMARY_MAX_CHARS = 8000
 PROGRESS_MAX_CHARS = 200_000
 
 
-def _log_claude_subproc(label: str, key: str, rc: int, stdout: str | bytes,
-                        stderr: str | bytes, elapsed_s: float) -> None:
-    """Log subprocess stdout/stderr sizes from a claude -p invocation.
-
-    Helps spot the leak vector where a single agent's insight run buffers
-    100 MB+ of stdout via proc.communicate(). Internal-only, INFO level —
-    not exposed to user.
-    """
-    try:
-        out_len = len(stdout) if stdout is not None else 0
-        err_len = len(stderr) if stderr is not None else 0
-        logger.info(
-            "claude_subproc %s %s rc=%d took=%.1fs stdout=%dB stderr=%dB",
-            label, key, rc, elapsed_s, out_len, err_len,
-        )
-    except Exception:
-        pass
-
-
 def cancel_insight_run(agent_id: str) -> bool:
     """Cancel an in-flight `_run_agent_summary_background` run for `agent_id`.
 
@@ -784,6 +765,24 @@ def _run_agent_summary_background(agent_id: str, agent_name: str,
             _INSIGHT_RUNS.pop(agent_id, None)
 
 
+def _retry_prompt(task_title: str, incomplete_reason: str | None, conversation: str) -> str:
+    feedback = f"\n\nWhen the user stopped it, they wrote:\n{material('feedback', incomplete_reason)}" if incomplete_reason else ""
+    return f"""{material("conversation", conversation)}
+
+This was an attempt at the task "{task_title}". Now another agent starts over.{feedback}
+
+Write the summary of the attempt that this agent gets. It can look details up in the conversation, but should be able to start without that.
+
+It needs to know:
+- what was tried and how each approach ended, with the evidence: exact error messages, names of failing tests, the wrong behaviour that was seen
+- which causes were found or ruled out, and which of them are only assumed
+- what the attempt left behind: what was changed, in which files and functions, and whether it is committed, uncommitted or undone
+- what the user decided, wanted or forbade in the course of the conversation
+- what is still open, and the most promising next step if the conversation suggests one
+
+{"The agent gets the text in <feedback> too, so don't repeat it. " if incomplete_reason else ""}Write bullet points, 5 to 10 in most cases, with enough detail that nothing has to be investigated twice. What goes beyond {SUMMARY_MAX_CHARS} characters is cut off."""
+
+
 def _generate_retry_summary_background(agent_id: str, task_id: str,
                                        task_title: str, project_name: str,
                                        project_path: str,
@@ -803,8 +802,6 @@ def _generate_retry_summary_impl(agent_id: str, task_id: str,
                                  task_title: str, project_name: str,
                                  project_path: str,
                                  incomplete_reason: str | None):
-    from config import CLAUDE_BIN
-
     own_db = SessionLocal()
     try:
         context = _gather_agent_conversation_context(own_db, agent_id)
@@ -815,52 +812,17 @@ def _generate_retry_summary_impl(agent_id: str, task_id: str,
         logger.info("No conversation context for agent %s — skipping retry summary", agent_id)
         return
 
-    reason_line = ""
-    if incomplete_reason:
-        reason_line = f"\nUser's reason for stopping: {incomplete_reason}"
-
-    prompt = f"""Summarize this agent conversation for a retry attempt. The next agent starts from scratch and this summary is its ONLY window into the previous attempt — err on the side of detail (5-10 bullet points, up to ~1500 chars).
-
-Focus on:
-1. What approaches the agent tried and their outcomes — name the specific files/functions touched
-2. What worked vs what didn't, with the concrete failure evidence (exact error messages, failing test names, wrong behavior observed)
-3. Root causes identified or ruled out, so the next agent doesn't re-investigate dead ends
-4. Core unsolved issues remaining and the most promising next step, if the conversation suggests one
-
-Do NOT include user feedback — that will be provided separately to the next agent.
-
-Task: {task_title}{reason_line}
-
-{context}"""
-
     try:
-        # Run from /tmp to avoid loading project hooks (PreToolUse permission
-        # hook returns {} for non-agent subprocesses, causing empty output).
-        _t0 = _time.monotonic()
-        result = subprocess.run(
-            [CLAUDE_BIN, "-p", "-", "--output-format", "text",
-             "--no-session-persistence", "--model", SUMMARY_MODEL],
-            input=prompt,
-            capture_output=True, text=True, timeout=120,
-            cwd="/tmp",
-            env=subprocess_clean_env(),
-        )
-        _log_claude_subproc("retry_summary", task_id, result.returncode,
-                            result.stdout, result.stderr, _time.monotonic() - _t0)
-
-        if result.returncode != 0:
-            logger.warning("Retry summary failed for task %s (rc=%d): %s",
-                           task_id, result.returncode, result.stderr[:300])
-            return
-        summary = _clip_summary(result.stdout.strip())
+        result = run_claude(_retry_prompt(task_title, incomplete_reason, context), job="retry_summary", key=task_id,
+                            model=SUMMARY_MODEL, effort="medium", timeout=120)
     except subprocess.TimeoutExpired:
-        logger.warning("Retry summary timed out for task %s", task_id)
         return
-
-    # CC prints the literal string "Execution error" (rc=0) when the inner
-    # API call fails — don't save it as the summary.
-    if not summary or summary == "Execution error":
-        logger.warning("Retry summary returned empty/error output for task %s", task_id)
+    if result.returncode != 0:
+        logger.warning("Retry summary failed for task %s: %s", task_id, result.stderr[:300])
+        return
+    summary = _clip_summary(result.stdout.strip())
+    if not summary:
+        logger.warning("Retry summary returned empty output for task %s", task_id)
         return
 
     # Save summary and notify frontend
