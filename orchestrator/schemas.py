@@ -8,6 +8,7 @@ from typing import Annotated, Literal
 
 from pydantic import AliasChoices, BaseModel, Field, field_validator
 
+import brand
 from config import DEFAULT_CLAUDE_MODEL
 from models import AgentMode, AgentStatus, MessageRole, TaskStatus
 
@@ -422,7 +423,7 @@ class AgentInsightSuggestionOut(BaseModel):
 
 class HealthResponse(BaseModel):
     status: str
-    service: str = "xylocopa"
+    service: str = brand.NOW.slug
     db: str = "ok"
     claude_cli: str = "unknown"
     dispatcher: str = "ok"

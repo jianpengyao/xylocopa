@@ -9,6 +9,8 @@ _PROJECT_ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 # (run.sh, bare uvicorn, systemd, etc.)
 from dotenv import load_dotenv
 
+import brand
+
 load_dotenv(os.path.join(_PROJECT_ROOT, ".env"), override=False)
 
 # run.sh maps HOST_PROJECTS_DIR → PROJECTS_DIR; replicate that here
@@ -28,7 +30,7 @@ def _resolve(path: str) -> str:
 # HTTP server port — shared by the FastAPI bind (main.py) and hook URL
 # construction (routers/agents.py).  mcp_server.py reads the PORT env var
 # itself by design (it avoids importing config.py).
-PORT = int(os.getenv("PORT", "8080"))
+PORT = int(os.getenv("PORT", brand.PORTS["backend"]))
 
 # Interface uvicorn listens on — ecosystem.config.cjs passes the same .env
 # key as --host, and main.py's single-instance port probe binds it too.
@@ -202,14 +204,13 @@ VAPID_PRIVATE_KEY = os.getenv("VAPID_PRIVATE_KEY", "")
 VAPID_PUBLIC_KEY = os.getenv("VAPID_PUBLIC_KEY", "")
 VAPID_SUBJECT = os.getenv("VAPID_SUBJECT", "mailto:xylocopa@example.com")
 
-# Uploads — startup migration moves legacy ~/.agenthive/uploads to the new
-# location (see migrate_legacy_paths() in main.py).
-UPLOADS_DIR = os.path.expanduser(os.getenv("UPLOADS_DIR", "~/.xylocopa/uploads"))
+# Uploads
+UPLOADS_DIR = os.path.expanduser(os.getenv("UPLOADS_DIR", f"~/{brand.NOW.uploads}"))
 
 # CORS
 CORS_ORIGINS = [
     o.strip() for o in
-    os.getenv("CORS_ORIGINS", "http://localhost:3000,http://localhost:8080").split(",")
+    os.getenv("CORS_ORIGINS", "http://localhost:{page},http://localhost:{backend}".format(**brand.PORTS)).split(",")
     if o.strip()
 ]
 

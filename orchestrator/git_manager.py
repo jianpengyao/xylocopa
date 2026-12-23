@@ -4,19 +4,21 @@ import logging
 import os
 import subprocess
 
+import brand
+
 logger = logging.getLogger("orchestrator.git")
 
 # Identity written into each managed repo's local git config (and used for
 # orchestrator-made commits such as merges). Both halves are overridable via
 # env so a deployment can commit as e.g. its bot account.
-DEFAULT_GIT_USER_NAME = "Xylocopa"
-DEFAULT_GIT_USER_EMAIL = "xylocopa@localhost"
+DEFAULT_GIT_USER_NAME = brand.NOW.name
+DEFAULT_GIT_USER_EMAIL = brand.NOW.git_email
 
-# Pre-rebrand identity that older orchestrators baked into project repos'
-# .git/config. Only these exact values are ever rewritten — a user-set
-# identity is never touched.
-LEGACY_GIT_USER_NAMES = frozenset({"AgentHive"})
-LEGACY_GIT_USER_EMAILS = frozenset({"agenthive@localhost"})
+# What the app baked into project repos' .git/config under its former names.
+# Only these exact values are ever rewritten — a user-set identity is never
+# touched.
+LEGACY_GIT_USER_NAMES = frozenset(b.name for b in brand.PREVIOUS)
+LEGACY_GIT_USER_EMAILS = frozenset(b.git_email for b in brand.PREVIOUS)
 
 
 def git_identity() -> tuple[str, str]:
@@ -203,17 +205,16 @@ class GitManager:
         self._run_git(project_path, ["config", "user.email", email])
 
     def migrate_legacy_identity(self, project_path: str) -> bool:
-        """Rewrite a pre-rebrand ``AgentHive`` local identity to the current one.
+        """Rewrite the local identity of a former name of the app to the current one.
 
-        Older orchestrators wrote ``user.name=AgentHive`` /
-        ``user.email=agenthive@localhost`` into each project's ``.git/config``
-        during merges; the rebrand changed the code but not configs already on
+        Older orchestrators wrote it into each project's ``.git/config``
+        during merges; a new name changes the code but not configs already on
         disk, so agents (and their worktrees, which share the parent's config)
-        kept committing as AgentHive. Only the exact legacy values are
-        rewritten — anything else is left alone. Returns True if changed.
+        would go on committing under the old one. Only the exact legacy values
+        are rewritten — anything else is left alone. Returns True if changed.
         """
         # Quiet probe first — _run_git logs a warning on failure, and this
-        # runs for every project at startup (some aren't repos, e.g. .xylo-internal).
+        # runs for every project at startup (some aren't repos, e.g. the internal one).
         try:
             probe = subprocess.run(
                 ["git", "rev-parse", "--is-inside-work-tree"],

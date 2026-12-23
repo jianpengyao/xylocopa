@@ -6,6 +6,8 @@ the rest of the package can stay free of magic numbers.
 """
 from __future__ import annotations
 
+import brand
+
 
 # Per-model context window caps. Defaults to 200K for any model not listed.
 # Opus 4.7 has a 1M native window — see the CHANGELOG entry "Fixed Opus 4.7
@@ -38,7 +40,7 @@ DEFAULT_LIMIT = 200_000
 # rough ranges for known servers. Unknown servers get a conservative default.
 # Numbers come from observed token costs in CC sessions, not exact lookups.
 MCP_SERVER_ESTIMATES: dict[str, int] = {
-    "xylocopa": 6_500,    # ~30 tools (project_*, task_*, session_*, agent_*, system_*)
+    brand.NOW.slug: 6_500,  # ~30 tools (project_*, task_*, session_*, agent_*, system_*)
     "filesystem": 4_500,
     "github": 12_000,
     "playwright": 18_000,

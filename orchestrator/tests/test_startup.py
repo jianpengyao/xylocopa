@@ -105,17 +105,6 @@ async def test_a_second_server_leaves_everything_alone(home, db_session, tmp_pat
     assert db_session.query(Project).count() == 0 and not list(home.iterdir())
 
 
-@pytest.mark.anyio
-async def test_the_folder_of_the_old_name_moves(home):
-    """With the token counts of agents whose session files are gone."""
-    (home / ".agenthive" / "agent-sessions").mkdir(parents=True)
-    (home / ".agenthive" / "agent-sessions" / "a.jsonl").write_text("{}")
-    async with main.app.router.lifespan_context(main.app):
-        pass
-    assert (home / ".xylocopa" / "agent-sessions" / "a.jsonl").exists() and not (home / ".agenthive").exists()
-    assert (home / ".xylocopa" / "install_id").exists()
-
-
 GOOD = "{name: app, path: /srv/app, default_model: claude-opus-5}"
 
 

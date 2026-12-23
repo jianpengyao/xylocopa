@@ -41,6 +41,7 @@ from datetime import datetime, timezone
 from urllib.parse import quote
 
 import artifact_index
+import brand
 
 logger = logging.getLogger(__name__)
 
@@ -101,10 +102,11 @@ _RE_BARE_PATH = re.compile(
 )
 _RE_TOOL_SUMMARY = re.compile(r"^> `([^`]+)`(?: (.+))?$")
 _RE_API_FILES = re.compile(r"^/?api/files/([^/]+)/(.+)$")
+_RE_PROJECTS_FOLDER = re.compile(rf"/(?:{'|'.join(b.projects_folder for b in brand.ALL)})/")
 
 _NOISE_CHARS = frozenset("*?{}<>$")
 _NOISE_SUBSTR = (
-    "/path/to/", "/.thumbcache/", "/.xylocopa/uploads/", "/.agenthive/uploads/",
+    "/path/to/", "/.thumbcache/", *(f"/{b.uploads}/" for b in brand.ALL),
     "/node_modules/", "/.git/", "://",
 )
 _NOISE_SUFFIX = (".thumb.jpg", ".ios.mp4")
@@ -258,7 +260,7 @@ def extract_message_refs(kind: str | None, content: str | None,
 def _keep_rel(rel: str, any_ext: bool = False) -> bool:
     if not rel or rel.startswith("../") or _is_noise(rel):
         return False
-    if rel.startswith((".xylocopa/uploads/", ".agenthive/uploads/", ".thumbcache/")):
+    if rel.startswith((*(f"{b.uploads}/" for b in brand.ALL), ".thumbcache/")):
         return False
     return any_ext or _ext_of(rel) in EXT_KIND
 
@@ -317,7 +319,10 @@ class Resolver:
         if not p or _is_noise(p):
             return None
         p = os.path.expanduser(p)
-        p = p.replace("/agenthive-projects/", "/xylocopa-projects/")
+        # A path from before the projects folder had the name it has now.
+        folder = _RE_PROJECTS_FOLDER.search(self.project_paths[project])
+        if folder:
+            p = _RE_PROJECTS_FOLDER.sub(folder.group(), p)
         m = _RE_API_FILES.match(p)
         if m:
             if m.group(1) != project:

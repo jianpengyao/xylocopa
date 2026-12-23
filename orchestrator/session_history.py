@@ -29,13 +29,14 @@ import threading
 from datetime import datetime, timezone
 from typing import Any
 
+import brand
 from growing_file import GrowingFile
 
 logger = logging.getLogger(__name__)
 
 
 XYLOCOPA_DATA_DIR = os.path.expanduser(
-    os.environ.get("XYLOCOPA_DATA_DIR", "~/.xylocopa")
+    os.environ.get("XYLOCOPA_DATA_DIR", f"~/{brand.NOW.folder}")
 )
 HISTORY_DIR = os.path.join(XYLOCOPA_DATA_DIR, "agent-sessions")
 
