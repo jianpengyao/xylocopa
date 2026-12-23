@@ -514,16 +514,16 @@ from jsonl_parser import (  # noqa: E402
 
 _WRAPPED_PROMPT = (
     "\n\n<pasted_content id=\"9671\">\n"
-    "You are working in project: gsv-tc-fusion\n"
-    "Project path: /tmp/gsv-tc-fusion\n\n"
+    "You are working in project: my-project\n"
+    "Project path: /tmp/my-project\n\n"
     "First read the project's CLAUDE.md to understand project conventions.\n"
     "Do NOT write to memory files (.claude/memory/, MEMORY.md) or modify CLAUDE.md.\n"
     "\n"
-    "这个citation似乎不太对，@article{labs2025flux,\n  title={Flux. 1 kontext},\n}\n"
+    "这个citation似乎不太对，@article{doe2025demo,\n  title={A demo paper},\n}\n"
     "\n\nIf you make code changes, commit with message format: [scope] short description\n"
     "</pasted_content id=\"9671\">\n"
 )
-_WRAPPED_BODY = "这个citation似乎不太对，@article{labs2025flux,\n  title={Flux. 1 kontext},\n}"
+_WRAPPED_BODY = "这个citation似乎不太对，@article{doe2025demo,\n  title={A demo paper},\n}"
 
 
 class TestUnwrapPastedContent:

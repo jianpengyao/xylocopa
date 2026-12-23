@@ -19,7 +19,7 @@ function loadWorker({ fetchImpl }) {
 
 function navEvent(overrides = {}) {
   const request = {
-    url: "https://100.122.52.79:3000/agents/606011a9b2d3",
+    url: "https://100.64.0.10:3000/agents/aaaa1111bbbb",
     mode: "navigate",
     method: "GET",
     destination: "document",

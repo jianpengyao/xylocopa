@@ -377,7 +377,7 @@ async def test_sync_matches_sent_row_through_pasted_content_wrapper(sync_env):
             id=sent_msg_id,
             agent_id=agent_id,
             role=MessageRole.USER,
-            content="这个citation似乎不太对，@article{labs2025flux}",
+            content="这个citation似乎不太对，@article{doe2025demo}",
             status=MessageStatus.SENT,
             source="web",
             jsonl_uuid=None,
@@ -391,7 +391,7 @@ async def test_sync_matches_sent_row_through_pasted_content_wrapper(sync_env):
 
     wrapped = (
         "<pasted_content id=\"9671\">\n"
-        "这个citation似乎不太对，@article{labs2025flux}\n"
+        "这个citation似乎不太对，@article{doe2025demo}\n"
         "</pasted_content id=\"9671\">"
     )
     db = Session()

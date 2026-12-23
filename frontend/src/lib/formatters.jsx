@@ -467,7 +467,7 @@ function tokenizeBoldItalic(text) {
  * Normalise a file path relative to a project.
  * Strips common prefixes that Claude outputs:
  *  - /projects/{name}/...
- *  - {project-name}/...  (e.g. "splitvla/file.webp" when project is "splitvla")
+ *  - {project-name}/...  (e.g. "my-project/file.webp" when project is "my-project")
  *  - absolute paths containing the project name
  *  - leading slashes
  */
@@ -479,7 +479,7 @@ function cleanProjectPath(raw, project) {
   if (project) {
     const absRe = new RegExp(`^.*/` + project.replace(/[.*+?^${}()|[\]\\]/g, "\\$&") + `/`);
     p = p.replace(absRe, "");
-    // relative project-name prefix: "splitvla/file.webp" → "file.webp"
+    // relative project-name prefix: "my-project/file.webp" → "file.webp"
     if (p.startsWith(project + "/")) {
       p = p.slice(project.length + 1);
     }

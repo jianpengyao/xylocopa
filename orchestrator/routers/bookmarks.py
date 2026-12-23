@@ -180,7 +180,7 @@ Good titles:
   "p99 −38% after PR #142"
   "stash unlinked sessions"
   "rejected masonry layout"
-  "TruFor A2_det cross-model table"
+  "FID per seed, cross-model table"
 
 Bad titles (avoid):
   "Discussion about the bug"          (vague + filler)

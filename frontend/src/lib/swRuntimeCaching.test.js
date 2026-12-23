@@ -12,7 +12,7 @@ function matches(route, url, request) {
   return false;
 }
 
-const ORIGIN = "https://100.122.52.79:3000";
+const ORIGIN = "https://100.64.0.10:3000";
 const req = (path, mode = "cors", method = "GET") => {
   const url = new URL(path, ORIGIN);
   return { url, request: { url: url.href, mode, method, destination: "" } };
