@@ -28,7 +28,7 @@ One tap switches between chat and terminal. With an OpenAI key you can [talk](do
 You need a Mac or Linux with git, Node.js 22.12+, Python 3.11+, tmux, OpenSSL and Claude Code. Run `claude` once and log in. A Pro or Max plan is enough. For use away from home, [set up Tailscale first](docs/phone.md#1-pick-an-address).
 
 ```bash
-git clone https://github.com/jianpengyao/xylocopa.git ~/tidier
+git clone -b main https://github.com/jianpengyao/xylocopa.git ~/tidier
 cd ~/tidier && ./setup.sh
 ```
 

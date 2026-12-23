@@ -2,9 +2,9 @@
 
 If you find a bug, [tell me about it](https://github.com/jianpengyao/xylocopa/issues/new/choose). Small fixes can go straight into a pull request. For anything bigger, open an issue first, so you don't build something that won't fit.
 
-You need a Mac or a Linux computer. Fork the repository, clone it, and run `./setup.sh`. After a change, `./run.sh` builds the app again and restarts it.
+You need a Mac or a Linux computer. Fork the repository, clone the branch `main`, and run `./setup.sh`. After a change, `./tidier restart` builds the app again and restarts it.
 
-If you use the app yourself, take a second folder for this. Only one copy can run at a time, and each has its own tasks and settings, so the new one starts empty and yours wait in `~/tidier`. Stop your agents before you switch. To get back to yours, run `./run.sh` in `~/tidier`.
+If you use the app yourself, take a second folder for this. Only one copy can run at a time, and each has its own tasks and settings, so the new one starts empty and yours wait in `~/tidier`. Stop your agents before you switch. To get back to yours, run `./tidier start` in `~/tidier`.
 
 Before you send your change, run the tests.
 

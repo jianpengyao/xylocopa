@@ -1,6 +1,6 @@
 # When something is wrong
 
-Run the commands on this page on your computer, in `~/tidier`. To restart the app, run `./run.sh` there.
+Run the commands on this page on your computer, in `~/tidier`. To restart the app, run `./tidier restart` there.
 
 **My phone can't connect.**
 Is the computer on and awake? At home, are both on the same Wi-Fi? Outside, is Tailscale on? If the computer has a new address, it needs [a new certificate](phone.md#1-pick-an-address).
@@ -12,7 +12,7 @@ The phone doesn't trust the certificate. On an iPhone it's usually [the second s
 The phone still has an old copy of the app. Run `.venv/bin/python tools/push_reset.py` and pick your phone. It throws the old copy away, your chats and settings stay. Then close the app on your phone and open it again. If that phone never had notifications on, remove the app from the Home Screen and add it again.
 
 **I forgot my password.**
-Run `./run.sh reset-password`. It asks for a new one and signs out all your devices. To keep them signed in, add `--keep-sessions`.
+Run `./tidier password`. It asks for a new one and signs out all your devices. To keep them signed in, add `--keep-sessions`.
 
 **"Too many failed attempts".**
 Wait as long as it says. It's never more than 15 minutes. Signing in on the computer itself always works.

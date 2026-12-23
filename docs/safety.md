@@ -18,7 +18,7 @@ No answer within two hours means no. A forced push never runs.
 
 ## It is not a wall
 
-This catches accidents. It doesn't look inside scripts, and it misses things like `ls | xargs rm`. Inside its project an agent can delete smaller things without a card. It can read what you can read, use the network, and push code. Turn Auto off when it matters, and keep backups. For a daily copy of your tasks and chats, put `BACKUP_ENABLED=1` into `.env` and run `./run.sh`. Your projects aren't in it.
+This catches accidents. It doesn't look inside scripts, and it misses things like `ls | xargs rm`. Inside its project an agent can delete smaller things without a card. It can read what you can read, use the network, and push code. Turn Auto off when it matters, and keep backups. For a daily copy of your tasks and chats, put `BACKUP_ENABLED=1` into `.env` and run `./tidier restart`. Your projects aren't in it.
 
 ## Who can get in
 

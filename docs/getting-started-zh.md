@@ -1,4 +1,3 @@
-<!-- follows getting-started.md 55344402 -->
 # 第一个 agent
 
 先交给 agent 一件小事试试，别的慢慢看。还没装的话，[先装上](../README.md#install)。App 里的按钮都是英文，下面照原样写。[English](getting-started.md)
@@ -64,7 +63,7 @@ agent 这就开工了，聊天在 **Chats** 里。不用一直盯着。
 
 ## 动动嘴就行
 
-这个要 OpenAI 的 key，录音也会发给 OpenAI。把 key 写进 `~/tidier/.env` 的 `OPENAI_API_KEY`，再运行 `./run.sh`。之后点麦克风，说话，说完再点一下。红色的数字是还能说多久。
+这个要 OpenAI 的 key，录音也会发给 OpenAI。把 key 写进 `~/tidier/.env` 的 `OPENAI_API_KEY`，在 `~/tidier` 里运行 `./tidier restart`。之后点麦克风，说话，说完再点一下。红色的数字是还能说多久。
 
 <p align="center">
 <picture><source media="(prefers-color-scheme: dark)" srcset="pictures/guide-voice-dark.webp"><img src="pictures/guide-voice-light.webp" alt="说话的时候麦克风是红的，旁边是剩下的时间。" width="392" align="top"></picture>

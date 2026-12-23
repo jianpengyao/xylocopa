@@ -78,7 +78,7 @@ TIDIER_REMOTE_MCP_TIER=inbox
 ```
 
 ```bash
-./run.sh restart
+./tidier restart
 sudo tailscale funnel --bg 8441   # the first time, it may show a link where you allow it
 ```
 

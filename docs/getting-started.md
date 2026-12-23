@@ -63,7 +63,7 @@ If you started Claude Code yourself inside one of your projects, it's listed at 
 
 ## Talk to it
 
-This needs an OpenAI key, and your recordings go to OpenAI. Put the key into `~/tidier/.env` as `OPENAI_API_KEY` and run `./run.sh`. Then tap the microphone, talk, and tap again. The red number is the time you have left.
+This needs an OpenAI key, and your recordings go to OpenAI. Put the key into `~/tidier/.env` as `OPENAI_API_KEY` and run `./tidier restart` there. Then tap the microphone, talk, and tap again. The red number is the time you have left.
 
 <p align="center">
 <picture><source media="(prefers-color-scheme: dark)" srcset="pictures/guide-voice-dark.webp"><img src="pictures/guide-voice-light.webp" alt="The microphone is red while you talk. Next to it, the time that is left." width="392" align="top"></picture>

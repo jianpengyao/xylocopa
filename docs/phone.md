@@ -6,9 +6,9 @@
 
 ## 1. Pick an address
 
-**Only at home.** Your phone finds the computer over your own Wi-Fi. The setup looks up the address and shows it as "Detected LAN IP". To see it again, run `ipconfig getifaddr en0` on a Mac, or `hostname -I` on Linux and take the first one.
+**Only at home.** Your phone finds the computer over your own Wi-Fi. The setup looks up the address and asks if it's right. Press Enter. To see it again, run `ipconfig getifaddr en0` on a Mac, or `hostname -I` on Linux and take the first one.
 
-**On the train, too.** Install [Tailscale](https://tailscale.com/download) on both, best before the setup, and log in with the same account. It connects your own devices to each other, and nothing is open to the internet. Then run `tailscale ip -4` on the computer. That's your address from now on, also at home. Type it in when the setup asks for "LAN IP for certificate".
+**On the train, too.** Install [Tailscale](https://tailscale.com/download) on both, best before the setup, and log in with the same account. It connects your own devices to each other, and nothing is open to the internet. Then run `tailscale ip -4` on the computer. That's your address from now on, also at home. Type it in when the setup asks for "This computer's address in your network".
 
 The certificate fits one address only. If you've already done the setup with another one, make a new certificate:
 
@@ -53,7 +53,7 @@ certutil -addstore Root tidier.crt
 
 ## Before you rely on it
 
-It works with Claude Code only. Your computer has to stay on and awake, because that's where the agents run. If you didn't let the setup start Tidier with the computer, run `./run.sh startup` once. It may show you one more command to copy.
+It works with Claude Code only. Your computer has to stay on and awake, because that's where the agents run. If you didn't let the setup start Tidier with the computer, run `./tidier startup` in `~/tidier` once. It may show you one more command to copy.
 
 If you lose your phone, sign it out from another device: Monitor & Settings, Signed-in devices.
 
