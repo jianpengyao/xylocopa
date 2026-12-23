@@ -14,7 +14,7 @@ from sqlalchemy.orm import Session
 import hook_auth
 import outside_changes
 from database import SessionLocal, get_db
-from models import Agent, AgentStatus, Message, MessageRole, MessageStatus, Project
+from models import Agent, AgentMode, AgentStatus, Message, MessageRole, MessageStatus, Project
 from utils import utcnow as _utcnow
 
 logger = logging.getLogger(__name__)
@@ -516,6 +516,7 @@ async def hook_agent_session_end(request: Request):
                     add_message=True,
                     fail_executing=False,
                     cancel_tasks=True,
+                    cascade_subagents=True,  # they ran in the same process
                     by_user=reason == "prompt_input_exit",
                 )
                 _db.commit()
@@ -868,6 +869,63 @@ def _schedule_asset_catch_up() -> None:
         logger.debug("asset_index schedule failed", exc_info=True)
 
 
+def _subagent(db: Session, agent_id: str, claude_id: str) -> Agent | None:
+    """The row of a subagent by Claude Code's id for it."""
+    return db.query(Agent).filter(
+        Agent.parent_id == agent_id, Agent.is_subagent.is_(True), Agent.claude_agent_id == claude_id,
+    ).order_by(Agent.created_at.desc()).first()
+
+
+def _subagent_started(ad, agent_id: str, claude_id: str, description: str) -> None:
+    """Show a subagent, or show it again: a finished one goes on under the same
+    id when the agent sends it another message."""
+    from websocket import emit_agent_update
+    with SessionLocal() as db:
+        sub = _subagent(db, agent_id, claude_id)
+        if not sub:
+            sub = Agent(
+                project=db.get(Agent, agent_id).project,
+                name=description[:60] or f"subagent-{claude_id[:8]}",
+                mode=AgentMode.AUTO,
+                cli_sync=True,
+                parent_id=agent_id,
+                is_subagent=True,
+                claude_agent_id=claude_id,
+            )
+            db.add(sub)
+        sub.status = AgentStatus.IDLE
+        db.commit()
+        ad._known_subagents.setdefault(agent_id, {})[claude_id] = {
+            "agent_id": sub.id, "last_size": 0, "idle_polls": 0,
+        }
+        ad._emit(emit_agent_update(sub.id, "IDLE", sub.project))
+        logger.info("SubagentStart hook: subagent %s (%s) of parent %s", sub.id, sub.name, agent_id[:8])
+
+
+async def _subagent_stopped(ad, agent_id: str, claude_id: str, body: dict) -> bool:
+    """Import what a subagent wrote and mark it STOPPED. False if there is no
+    such subagent. The database knows it, not only ad._known_subagents: that is
+    empty after a restart of the backend and after a compaction of the agent."""
+    from agent_dispatcher import _parse_session_turns
+    from display_writer import flush_agent
+    transcript = body.get("agent_transcript_path") or ""
+    turns = await asyncio.to_thread(_parse_session_turns, transcript) if os.path.isfile(transcript) else []
+    with SessionLocal() as db:
+        sub = _subagent(db, agent_id, claude_id)
+        if not sub:
+            return False
+        imported = db.query(Message).filter(Message.agent_id == sub.id).count()
+        ad._import_turns_as_messages_deduped(db, sub.id, turns[imported:])
+        said = body.get("last_assistant_message")
+        if said:
+            sub.last_message_preview = str(said if isinstance(said, str) else said.get("content", ""))[:200]
+        ad.stop_agent_cleanup(db, sub, "", kill_tmux=False, add_message=False, cancel_tasks=False)
+        db.commit()
+        flush_agent(sub.id)
+        logger.info("SubagentStop hook: marked subagent %s STOPPED", sub.id)
+    return True
+
+
 @router.post("/api/hooks/agent-tool-activity")
 async def hook_agent_tool_activity(request: Request):
     """Receive PreToolUse/PostToolUse hooks — broadcast tool activity to frontend.
@@ -1044,46 +1102,10 @@ async def hook_agent_tool_activity(request: Request):
                                   tool_input={"description": desc} if desc else None)
         # Create Agent record immediately so UI shows the subagent
         sub_agent_id = body.get("agent_id", "")
-        if not sub_agent_id:
-            logger.warning("SubagentStart hook: no agent_id in body for parent %s", agent_id[:8])
-        elif not ad:
-            logger.warning("SubagentStart hook: no agent_dispatcher for parent %s", agent_id[:8])
         if ad and sub_agent_id:
-            from database import SessionLocal as _SL
-            from models import Agent as _Agent, AgentMode as _AM, AgentStatus as _AS
-            from websocket import emit_agent_update as _eau
-            _db = _SL()
-            try:
-                # Look up parent to get project name
-                _parent = _db.get(Agent, agent_id)
-                _project_name = _parent.project if _parent else ""
-                _name = desc[:60] or f"subagent-{sub_agent_id[:8]}"
-                _sub = _Agent(
-                    project=_project_name,
-                    name=_name,
-                    mode=_AM.AUTO,
-                    status=_AS.IDLE,
-                    cli_sync=True,
-                    parent_id=agent_id,
-                    is_subagent=True,
-                    claude_agent_id=sub_agent_id,
-                )
-                _db.add(_sub)
-                _db.commit()
-                # Register in known_subagents
-                known = ad._known_subagents.setdefault(agent_id, {})
-                known[sub_agent_id] = {
-                    "agent_id": _sub.id,
-                    "last_size": 0,
-                    "idle_polls": 0,
-                }
-                ad._emit(_eau(_sub.id, "IDLE", _project_name))
-                logger.info(
-                    "SubagentStart hook: created subagent %s (%s) for parent %s",
-                    _sub.id, _name, agent_id[:8],
-                )
-            finally:
-                _db.close()
+            _subagent_started(ad, agent_id, sub_agent_id, desc)
+        else:
+            logger.warning("SubagentStart hook: no agent_id in body, or no dispatcher, for parent %s", agent_id[:8])
     elif hook_event == "SubagentStop":
         agent_type = body.get("agent_type", "subagent")
         tool_name = f"Agent:{agent_type}"
@@ -1091,73 +1113,22 @@ async def hook_agent_tool_activity(request: Request):
         await emit_tool_activity(agent_id, tool_name, phase, tool_output="done")
         # Final import of subagent messages + mark STOPPED
         sub_agent_id = body.get("agent_id", "")
-        last_msg = body.get("last_assistant_message", "")
-        transcript_path = body.get("agent_transcript_path", "")
-        if not sub_agent_id:
-            logger.warning("SubagentStop hook: no agent_id in body for parent %s", agent_id[:8])
-        elif not ad:
-            logger.warning("SubagentStop hook: no agent_dispatcher for parent %s", agent_id[:8])
-        if ad and sub_agent_id:
-            from database import SessionLocal as _SL
-            from agent_dispatcher import _parse_session_turns
-            from websocket import emit_agent_update as _eau
-            known = ad._known_subagents.get(agent_id, {})
-            info = known.get(sub_agent_id)
-            if not info:
-                logger.warning(
-                    "SubagentStop hook: unknown subagent %s for parent %s (known: %s)",
-                    sub_agent_id[:12], agent_id[:8], list(known.keys()),
-                )
-                # The compaction's own summary fork never sends SubagentStart
-                # and returns a <summary> block (CC extracts it the same way);
-                # other unknown stops (e.g. ~30s agent_summary forks of a
-                # background agent) don't. An applied compaction sends
-                # PostCompact within ~3s of the fork; a summary precompute
-                # never does — release the hold if nothing follows.
-                _hold = _idle_compact_holds.get(agent_id)
-                if _hold is not None and "<summary>" in (last_msg or ""):
-                    asyncio.ensure_future(_idle_compact_watchdog(
-                        ad, agent_id, _hold, _IDLE_COMPACT_FORK_GRACE_S,
-                        "compaction fork finished, no PostCompact",
-                    ))
-            if info:
-                sub_db_id = info["agent_id"]
-                _db = _SL()
-                try:
-                    # Final parse of subagent JSONL if transcript path available
-                    if transcript_path and os.path.isfile(transcript_path):
-                        turns = _parse_session_turns(transcript_path)
-                        existing_count = _db.query(Message).filter(
-                            Message.agent_id == sub_db_id,
-                        ).count()
-                        if len(turns) > existing_count:
-                            ad._import_turns_as_messages_deduped(
-                                _db, sub_db_id, turns[existing_count:],
-                            )
-                    sub_ag = _db.get(Agent, sub_db_id)
-                    if sub_ag and sub_ag.status == AgentStatus.IDLE:
-                        if last_msg:
-                            _preview = str(last_msg)[:200] if isinstance(last_msg, str) else str(last_msg.get("content", ""))[:200]
-                            sub_ag.last_message_preview = _preview
-                        ad.stop_agent_cleanup(
-                            _db, sub_ag, "",
-                            kill_tmux=False, add_message=False,
-                            cancel_tasks=False,
-                        )
-                        _db.commit()
-                        _project_name = sub_ag.project or ""
-                        ad._emit(_eau(sub_db_id, "STOPPED", _project_name))
-                        # Flush the subagent's "stopped" sys message to its
-                        # display file. flush_agent auto-emits new_message,
-                        # so no explicit _enm needed.
-                        from display_writer import flush_agent as _sub_flush
-                        _sub_flush(sub_db_id)
-                        logger.info(
-                            "SubagentStop hook: marked subagent %s STOPPED",
-                            sub_db_id,
-                        )
-                finally:
-                    _db.close()
+        if not (ad and sub_agent_id):
+            logger.warning("SubagentStop hook: no agent_id in body, or no dispatcher, for parent %s", agent_id[:8])
+        elif not await _subagent_stopped(ad, agent_id, sub_agent_id, body):
+            logger.warning("SubagentStop hook: unknown subagent %s for parent %s", sub_agent_id[:12], agent_id[:8])
+            # The compaction's own summary fork never sends SubagentStart
+            # and returns a <summary> block (CC extracts it the same way);
+            # other unknown stops (e.g. ~30s agent_summary forks of a
+            # background agent) don't. An applied compaction sends
+            # PostCompact within ~3s of the fork; a summary precompute
+            # never does — release the hold if nothing follows.
+            _hold = _idle_compact_holds.get(agent_id)
+            if _hold is not None and "<summary>" in (body.get("last_assistant_message") or ""):
+                asyncio.ensure_future(_idle_compact_watchdog(
+                    ad, agent_id, _hold, _IDLE_COMPACT_FORK_GRACE_S,
+                    "compaction fork finished, no PostCompact",
+                ))
     # --- Context compaction ---
     # Not of a subagent: that has its own context and transcript. The main
     # agent goes on as it is, and may be waiting for the user while a workflow
