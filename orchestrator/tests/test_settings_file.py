@@ -228,6 +228,15 @@ def test_preflight_answers_the_dialogs_once(home):
     assert state.stat().st_mtime_ns == before
 
 
+def test_a_linked_project_is_trusted_where_it_really_is(home):
+    """Claude Code looks up the folder without links. Else it asks, and nobody answers."""
+    (home / "real").mkdir()
+    (home / "link").symlink_to(home / "real")
+    agents_router._preflight_claude_project(str(home / "link"))
+    projects = read(home / ".claude.json")["projects"]
+    assert projects[os.path.realpath(home / "real")]["hasTrustDialogAccepted"] is True
+
+
 def test_project_hooks_only_the_old_session_hook_goes(tmp_path):
     path = tmp_path / ".claude" / "settings.local.json"
     path.parent.mkdir()

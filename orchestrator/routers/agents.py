@@ -392,8 +392,10 @@ def _preflight_claude_project(project_path: str):
     - .claude/settings.local.json — agent hooks + MCP approval
     """
     # --- 1. ~/.claude.json (global state + per-project trust) ---
+    folder = os.path.realpath(project_path)  # Claude Code looks it up without links
+
     def skip_dialogs(state: dict):
-        project = state.setdefault("projects", {}).setdefault(project_path, {})
+        project = state.setdefault("projects", {}).setdefault(folder, {})
         before = state.get("hasCompletedOnboarding"), dict(project)
         state["hasCompletedOnboarding"] = True  # dialog 1
         for flag in (  # dialogs 3-5, 8
@@ -895,7 +897,8 @@ async def _launch_tmux_background(
         #
         # Also handles the project trust dialog ("Is this a project you
         # trust?") which can appear despite pre-acceptance if ~/.claude.json
-        # was regenerated.  If detected, we press Enter to accept it.
+        # was regenerated.  If detected, we accept it: Enter takes the marked
+        # answer, and at first that can be "No".
         tui_ready = False
         trust_dialog_handled = False
         for _ in range(_TUI_STARTUP_TIMEOUT * 5):
@@ -917,10 +920,13 @@ async def _launch_tmux_background(
 
             # Check for the project trust dialog and auto-accept it
             if not trust_dialog_handled and "trust this folder" in pane_text.lower():
+                no_is_marked = "❯ No" in pane_text
                 subprocess.run(
-                    ["tmux", "send-keys", "-t", pane_id, "Enter"],
+                    ["tmux", "send-keys", "-t", pane_id, "Down" if no_is_marked else "Enter"],
                     capture_output=True, text=True, timeout=_TMUX_CMD_TIMEOUT,
                 )
+                if no_is_marked:
+                    continue
                 trust_dialog_handled = True
                 logger.info(
                     "Auto-accepted project trust dialog in pane %s for agent %s",

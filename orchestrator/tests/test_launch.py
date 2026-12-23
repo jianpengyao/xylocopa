@@ -19,6 +19,12 @@ from worker_manager import WorkerManager
 LAUNCH = "/api/agents/launch-tmux"
 TRUST = "echo 'Yes, I trust this folder'; read answer; clear; "
 READY = "echo '? for shortcuts'; cat"
+NO_IS_MARKED = r"""
+show() { clear; echo 'Trust this folder?'; echo "$1 No, exit"; echo "$2 Yes, I trust this folder"; }
+show '❯' ' '; yes=
+while IFS= read -rsn1 key && [ "$key" ]; do [ "$key" = B ] && yes=1 && show ' ' '❯'; done
+[ "$yes" ] || exit 1; clear
+"""
 
 
 @pytest.fixture()
@@ -74,7 +80,7 @@ async def _session_starts(client, agent, session="new-session"):
 
 @pytest.mark.anyio
 @pytest.mark.parametrize("url, status", [(LAUNCH, 201), ("/api/agents", 201)])
-@pytest.mark.parametrize("script", [READY, TRUST + READY])
+@pytest.mark.parametrize("script", [READY, TRUST + READY, NO_IS_MARKED + READY], ids=["ready", "trust", "no is marked"])
 async def test_the_prompt_arrives(client, db_session, project, dispatcher, claude, url, status, script):
     claude.script = script
     answer = await client.post(url, json={"project": "app", "prompt": "Fix the tables"})
