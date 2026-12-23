@@ -326,9 +326,9 @@ async def _summarize_bookmark(message_id: str):
             emoji, summary = await _call_llm_for_bookmark(snapshot)
             if not summary:
                 return
-            bm.summary = summary
-            if emoji:
-                bm.summary_emoji = emoji
+            # Not through `bm`: the user may have removed it meanwhile.
+            db.query(BookmarkedMessage).filter(BookmarkedMessage.message_id == message_id).update(
+                {"summary": summary, "summary_emoji": emoji or None})
             db.commit()
         finally:
             db.close()
