@@ -1,5 +1,8 @@
-"""An imported backup stays in its own folder, and a restore also works when it is needed most."""
+"""An imported backup stays in its own folder, a restore also works when it is needed
+most, and a link in a project doesn't fill the disk."""
 
+import os
+import resource
 import shutil
 import zipfile
 
@@ -50,3 +53,23 @@ async def test_a_damaged_live_database_can_be_replaced(client, state, tmp_path, 
     response = await client.post(f"/api/system/backup/{made}/restore")
     assert response.status_code == 200
     assert state.project == "garden"
+
+
+@pytest.fixture
+def small_files():
+    """Let endless writing fail after 20 MB, instead of filling the disk."""
+    old = resource.getrlimit(resource.RLIMIT_FSIZE)
+    resource.setrlimit(resource.RLIMIT_FSIZE, (20 * 2**20, old[1]))
+    yield
+    resource.setrlimit(resource.RLIMIT_FSIZE, old)
+
+
+@pytest.mark.anyio
+@pytest.mark.skipif(not os.path.exists("/proc/self/pagemap"), reason="needs Linux")
+async def test_progress_notes_that_never_end(client, state, tmp_path, small_files):
+    """A cloned repository can have PROGRESS.md as a link, also to a file without an end."""
+    (tmp_path / "garden").mkdir()
+    (tmp_path / "garden" / "PROGRESS.md").symlink_to("/proc/self/pagemap")
+    made = await _make(client, state, 1)
+    sizes = [file.stat().st_size for file in (state.backups / made).rglob("*") if file.is_file()]
+    assert max(sizes) < 10 * 2**20
