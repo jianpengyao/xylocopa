@@ -82,3 +82,45 @@ async def test_refused(client, agent, change, detail):
     if change != {"content": "  "}:
         assert (await client.post(URL, json={"content": "x", **change})).json()["detail"] == detail
     assert await _waiting(client) == [("Deploy it", "scheduled")]
+
+
+# ---- Search ----
+
+@pytest.mark.anyio
+@pytest.mark.parametrize("query, found", [
+    ("tables", ["The TABLES are fixed"]),
+    ("tab*fix", ["The TABLES are fixed"]),
+    ("t?bles", ["The TABLES are fixed"]),
+    ("fixed*tab", []),
+    # % and _ are letters here
+    ("0%", ["It is 100% done, really"]), ("is*100%", ["It is 100% done, really"]), ("%d", []), ("e_f", ["the_file"]),
+    ("a\\", ["a\\b"]),
+    ("**", ["The TABLES are fixed", "It is 100% done, really", "the_file", "a\\b"]),
+    # The name of the agent
+    ("fix_it", ["The TABLES are fixed", "It is 100% done, really", "the_file", "a\\b"]),
+])
+async def test_search(client, db_session, agent, query, found):
+    for text in ("The TABLES are fixed", "It is 100% done, really", "the_file", "a\\b"):
+        db_session.add(Message(agent_id=agent.id, role=MessageRole.AGENT, content=text))
+    db_session.commit()
+    answer = (await client.get("/api/messages/search", params={"q": query})).json()
+    assert sorted(r["content_snippet"] for r in answer["results"]) == sorted(found) and answer["total"] == len(found)
+
+
+@pytest.mark.anyio
+@pytest.mark.parametrize("query", ["needle", "nee*le", "need?e"])
+async def test_search_shows_the_words_around(client, db_session, agent, query):
+    db_session.add(Message(agent_id=agent.id, role=MessageRole.AGENT, content="a" * 200 + "Needle" + "b" * 200))
+    db_session.commit()
+    result, = (await client.get("/api/messages/search", params={"q": query, "limit": 999})).json()["results"]
+    assert result["content_snippet"] == "..." + "a" * 80 + "Needle" + "b" * 80 + "..."
+
+
+@pytest.mark.anyio
+async def test_search_without_subagents(client, db_session, agent):
+    db_session.add(Agent(id="cccc11112222", project="app", name="sub", is_subagent=True, parent_id=agent.id))
+    db_session.flush()
+    db_session.add_all(Message(agent_id=a, role=MessageRole.AGENT, content="Needle") for a in (agent.id, "cccc11112222"))
+    db_session.commit()
+    for include, count in (("true", 2), ("false", 1)):
+        assert (await client.get("/api/messages/search", params={"q": "needle", "include_subagents": include})).json()["total"] == count

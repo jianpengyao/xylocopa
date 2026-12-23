@@ -1800,9 +1800,7 @@ async def search_messages(
 ):
     """Full-text search across all message content.
 
-    Supports glob-style wildcards * and ? in q. Without wildcards, performs
-    a substring (contains) match. With wildcards, the pattern controls
-    anchoring (e.g. `foo*` = starts-with, `*foo` = ends-with, `*foo*` = contains).
+    Finds messages that contain q, in which * and ? are glob-style wildcards.
     """
     if len(q) < 2:
         raise HTTPException(status_code=400, detail="Query must be at least 2 characters")
@@ -1810,18 +1808,11 @@ async def search_messages(
         limit = 200
 
     has_wildcard = "*" in q or "?" in q
-    # Always escape SQL LIKE meta-chars in the raw input
+    # Escape SQL LIKE meta-chars, then convert the glob wildcards. With % at both
+    # ends wildcards add flexibility without forcing anchoring —
+    # `fetch*Project` means "contains fetch...Project anywhere".
     safe_q = q.replace("\\", "\\\\").replace("%", "\\%").replace("_", "\\_")
-    if has_wildcard:
-        # Convert glob wildcards to LIKE wildcards (after escaping above).
-        # Auto-wrap with % so wildcards add flexibility without forcing
-        # anchoring — `fetch*Project` means "contains fetch...Project anywhere".
-        converted = safe_q.replace("*", "%").replace("?", "_")
-        like_pattern = converted if converted.startswith("%") else f"%{converted}"
-        if not like_pattern.endswith("%"):
-            like_pattern = f"{like_pattern}%"
-    else:
-        like_pattern = f"%{safe_q}%"
+    like_pattern = f"%{safe_q.replace('*', '%').replace('?', '_')}%"
 
     query = (
         db.query(Message, Agent.name, Agent.project)
