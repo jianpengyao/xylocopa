@@ -48,6 +48,10 @@ def _stop_test_tmux_server():
     fails fast on ``/tmp/`` fixture dirs (not a git repo), but the wrapping
     bash shell + tmux session linger forever.
     """
+    # Without a session a tmux server ends, and one that is just ending refuses the
+    # session of the next test.
+    subprocess.run(["tmux", "start-server", ";", "set-option", "-g", "exit-empty", "off"],
+                   capture_output=True, timeout=30)
     yield
     # By its socket: a bare `kill-server` could reach the user's agents.
     socket = os.path.join(TMUX_DIR, f"tmux-{os.getuid()}", "default")
@@ -88,6 +92,9 @@ def db_engine(_empty_database, tmp_path_factory):
     """A new database with all tables, and no chat files: tests use the same agent ids."""
     shutil.rmtree(os.environ["DISPLAY_DIR"])
     os.mkdir(os.environ["DISPLAY_DIR"])
+    import display_writer  # it remembers the messages that wait
+    display_writer._pre_sent_index.clear()
+    display_writer._pre_sent_index_ready.clear()
     path = tmp_path_factory.mktemp("db") / "test.db"
     shutil.copy(_empty_database, path)
     engine = _open_database(path)

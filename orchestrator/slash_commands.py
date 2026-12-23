@@ -16,6 +16,7 @@ import asyncio
 import logging
 from dataclasses import dataclass
 
+from models import Message, MessageRole, MessageStatus
 from utils import utcnow as _utcnow
 
 logger = logging.getLogger(__name__)
@@ -211,253 +212,97 @@ def completes_on_stop(content: str) -> bool:
 # Lifecycle helpers — delivery + completion
 # ---------------------------------------------------------------------------
 
-def mark_delivered(agent_id: str, content: str) -> str | None:
-    """Mark the matching undelivered slash command message as delivered.
+def _mark(agent_id: str, pick, *where, done: bool) -> str | None:
+    """Mark a sent command as delivered, and with `done` as completed, too.
 
-    Called by hooks that confirm a slash command was received:
-    - PreCompact  -> /compact
-    - SessionStart(source=clear) -> /clear
-    - Stop hook   -> fallback for USP-delivered commands
-
-    Returns the message ID if found, None otherwise.
+    `pick` chooses it from the user's messages that fit `where`, newest first.
+    Returns its message ID, None if there is none.
     """
     from database import SessionLocal
-    from models import Message, MessageRole, MessageStatus
-
-    cmd, _ = parse(content)
-    if not cmd:
-        return None
 
     db = SessionLocal()
     try:
-        msg = (
+        msg = pick(
             db.query(Message)
-            .filter(
-                Message.agent_id == agent_id,
-                Message.role == MessageRole.USER,
-                Message.source == "web",
-                Message.delivered_at.is_(None),
-                Message.content.startswith(cmd),
-            )
+            .filter(Message.agent_id == agent_id, Message.role == MessageRole.USER, *where)
             .order_by(Message.created_at.desc())
-            .first()
+            .all()
         )
         if not msg:
-            logger.debug("mark_delivered: no undelivered %s for %s", cmd, agent_id[:8])
             return None
 
+        cmd, _ = parse(msg.content)
         now = _utcnow()
-        msg.delivered_at = now
-        # Transition QUEUED → EXECUTING so the UI drops the "pending" muted
-        # styling and the single-check delivered state becomes visible against
-        # the saturated bubble.  completion happens later (PostCompact etc.).
-        if msg.status == MessageStatus.SENT:
+        newly_delivered = not msg.delivered_at
+        if newly_delivered:
+            msg.delivered_at = now
+        if done:
+            msg.status = MessageStatus.COMPLETED
+            msg.completed_at = now
+            # Session-changing slash commands never appear in post-change JSONL.
+            # Set synthetic jsonl_uuid so promotion queries skip them.
+            if cmd in COMMANDS and COMMANDS[cmd].changes_session and not msg.jsonl_uuid:
+                msg.jsonl_uuid = f"slash-{msg.id[:8]}"
+        elif msg.status == MessageStatus.SENT:
+            # The UI drops the "pending" muted styling and the single-check
+            # delivered state becomes visible against the saturated bubble.
             msg.status = MessageStatus.EXECUTING
         db.commit()
 
         from display_writer import update_last
         update_last(agent_id, msg.id)
 
-        from websocket import emit_message_delivered, emit_message_update
-        asyncio.ensure_future(emit_message_delivered(agent_id, msg.id))
+        from websocket import emit_message_delivered, emit_message_executed, emit_message_update
+        if newly_delivered:
+            asyncio.ensure_future(emit_message_delivered(agent_id, msg.id))
+        if done:
+            asyncio.ensure_future(emit_message_executed(agent_id, msg.id))
         asyncio.ensure_future(emit_message_update(agent_id, msg.id))
-        logger.info("slash_commands: %s delivered for %s (msg=%s)", cmd, agent_id[:8], msg.id)
+        logger.info("slash_commands: %s %s for %s (msg=%s)",
+                    cmd, "completed" if done else "delivered", agent_id[:8], msg.id)
         return msg.id
     finally:
         db.close()
+
+
+def _newest(*commands: str):
+    """Picks the newest message with one of these commands. The whole word:
+    "/compact-notes" is a command of the user's own."""
+    return lambda messages: next((m for m in messages if parse(m.content)[0] in commands), None)
+
+
+def mark_delivered(agent_id: str, command: str) -> str | None:
+    """Mark a command as delivered. PreCompact says it for /compact, and
+    completion comes later (PostCompact)."""
+    return _mark(agent_id, _newest(command),
+                 Message.source == "web", Message.delivered_at.is_(None), done=False)
 
 
 def mark_completed(agent_id: str) -> str | None:
-    """Mark the oldest EXECUTING slash command as completed + delivered.
+    """Mark the newest running message as completed, if it is a command that ends
+    with a Stop hook. /loop, /goal, /compact and /clear don't."""
+    def pick(messages):
+        newest = messages[0] if messages else None
+        return newest if newest and is_slash_command(newest.content) and completes_on_stop(newest.content) else None
 
-    Called by the Stop hook as a catch-all for commands whose completed_by
-    is "Stop".  Skips /loop and /goal (completed by SessionEnd/CronDelete)
-    and any command whose completed_by is not "Stop".
-
-    Returns the message ID if found, None otherwise.
-    """
-    from database import SessionLocal
-    from models import Message, MessageRole, MessageStatus
-
-    db = SessionLocal()
-    try:
-        msg = (
-            db.query(Message)
-            .filter(
-                Message.agent_id == agent_id,
-                Message.role == MessageRole.USER,
-                Message.status == MessageStatus.EXECUTING,
-            )
-            .order_by(Message.created_at.desc())
-            .first()
-        )
-        if not msg or not is_slash_command(msg.content or ""):
-            return None
-
-        # Skip commands that are not completed by Stop (e.g. /loop, /goal, /compact, /clear)
-        if not completes_on_stop(msg.content):
-            cmd, _ = parse(msg.content)
-            logger.info(
-                "slash_commands: skipping mark_completed for %s — "
-                "not completed by Stop (agent=%s, msg=%s)",
-                cmd, agent_id[:8], msg.id,
-            )
-            return None
-
-        now = _utcnow()
-        msg.status = MessageStatus.COMPLETED
-        msg.completed_at = now
-        # Also mark delivered if USP didn't (safety net).
-        if not msg.delivered_at:
-            msg.delivered_at = now
-        db.commit()
-
-        from display_writer import update_last
-        update_last(agent_id, msg.id)
-
-        from websocket import emit_message_executed, emit_message_update
-        asyncio.ensure_future(emit_message_update(agent_id, msg.id))
-        asyncio.ensure_future(emit_message_executed(agent_id, msg.id))
-        if msg.delivered_at == now:
-            from websocket import emit_message_delivered
-            asyncio.ensure_future(emit_message_delivered(agent_id, msg.id))
-
-        cmd, _ = parse(msg.content)
-        logger.info("slash_commands: %s completed for %s (msg=%s)", cmd, agent_id[:8], msg.id)
-        return msg.id
-    finally:
-        db.close()
+    return _mark(agent_id, pick, Message.status == MessageStatus.EXECUTING, done=True)
 
 
-def mark_delivered_and_completed(agent_id: str, content: str) -> str | None:
-    """Atomically mark a slash command as both delivered and completed.
-
-    Used for commands where delivery and completion happen in the same hook
-    (e.g. /clear via SessionStart).
-
-    Returns the message ID if found, None otherwise.
-    """
-    from database import SessionLocal
-    from models import Message, MessageRole, MessageStatus
-
-    cmd, _ = parse(content)
-    if not cmd:
-        return None
-
-    db = SessionLocal()
-    try:
-        msg = (
-            db.query(Message)
-            .filter(
-                Message.agent_id == agent_id,
-                Message.role == MessageRole.USER,
-                Message.source == "web",
-                Message.status == MessageStatus.EXECUTING,
-                Message.content.startswith(cmd),
-            )
-            .order_by(Message.created_at.desc())
-            .first()
-        )
-        if not msg:
-            logger.debug("mark_delivered_and_completed: no EXECUTING %s for %s", cmd, agent_id[:8])
-            return None
-
-        now = _utcnow()
-        msg.delivered_at = now
-        msg.status = MessageStatus.COMPLETED
-        msg.completed_at = now
-        # Session-changing slash commands never appear in post-change JSONL.
-        # Set synthetic jsonl_uuid so promotion queries skip them.
-        cmd_cfg = COMMANDS.get(cmd)
-        if cmd_cfg and cmd_cfg.changes_session and not msg.jsonl_uuid:
-            msg.jsonl_uuid = f"slash-{msg.id[:8]}"
-        db.commit()
-
-        from display_writer import update_last
-        update_last(agent_id, msg.id)
-
-        from websocket import (
-            emit_message_delivered,
-            emit_message_executed,
-            emit_message_update,
-        )
-        asyncio.ensure_future(emit_message_delivered(agent_id, msg.id))
-        asyncio.ensure_future(emit_message_executed(agent_id, msg.id))
-        asyncio.ensure_future(emit_message_update(agent_id, msg.id))
-
-        logger.info("slash_commands: %s delivered+completed for %s (msg=%s)", cmd, agent_id[:8], msg.id)
-        return msg.id
-    finally:
-        db.close()
+def mark_delivered_and_completed(agent_id: str, command: str) -> str | None:
+    """Mark a command as completed whose delivery and completion are one hook
+    (/clear via SessionStart)."""
+    return _mark(agent_id, _newest(command),
+                 Message.source == "web", Message.status == MessageStatus.EXECUTING, done=True)
 
 
 def mark_long_running_completed(agent_id: str) -> str | None:
-    """Mark an EXECUTING long-running slash command (/loop, /goal) as completed.
+    """Mark a running long-running command (/loop, /goal) as completed.
 
-    Called from SessionEnd hook or when CronDelete is detected in JSONL.
-    This is the only way long-running commands get completed — the Stop hook
-    explicitly skips them because Stop fires after each iteration/round,
-    but SessionEnd is terminal.
+    Called from the SessionEnd hook. This is the only way long-running commands
+    get completed — the Stop hook explicitly skips them because Stop fires after
+    each iteration/round, but SessionEnd is terminal.
 
-    The prefix set is derived from COMMANDS: any command whose completed_by
-    contains "SessionEnd" is treated as long-running. To add a new one,
-    just add it to COMMANDS — no change needed here.
-
-    Returns the message ID if found, None otherwise.
+    They are the ones in COMMANDS whose completed_by contains "SessionEnd".
     """
-    from sqlalchemy import or_
-    from database import SessionLocal
-    from models import Message, MessageRole, MessageStatus
-
-    long_running_prefixes = [
-        cmd for cmd, cfg in COMMANDS.items()
-        if "SessionEnd" in cfg.completed_by
-    ]
-    if not long_running_prefixes:
-        return None
-
-    db = SessionLocal()
-    try:
-        prefix_filter = or_(
-            *[Message.content.startswith(p) for p in long_running_prefixes]
-        )
-        msg = (
-            db.query(Message)
-            .filter(
-                Message.agent_id == agent_id,
-                Message.role == MessageRole.USER,
-                Message.status == MessageStatus.EXECUTING,
-                prefix_filter,
-            )
-            .order_by(Message.created_at.desc())
-            .first()
-        )
-        if not msg:
-            logger.debug(
-                "mark_long_running_completed: no EXECUTING long-running cmd for %s",
-                agent_id[:8],
-            )
-            return None
-
-        now = _utcnow()
-        msg.status = MessageStatus.COMPLETED
-        msg.completed_at = now
-        if not msg.delivered_at:
-            msg.delivered_at = now
-        db.commit()
-
-        from display_writer import update_last
-        update_last(agent_id, msg.id)
-
-        from websocket import emit_message_executed, emit_message_update
-        asyncio.ensure_future(emit_message_update(agent_id, msg.id))
-        asyncio.ensure_future(emit_message_executed(agent_id, msg.id))
-        if msg.delivered_at == now:
-            from websocket import emit_message_delivered
-            asyncio.ensure_future(emit_message_delivered(agent_id, msg.id))
-
-        cmd, _ = parse(msg.content)
-        logger.info("slash_commands: %s completed for %s (msg=%s)", cmd, agent_id[:8], msg.id)
-        return msg.id
-    finally:
-        db.close()
+    long_running = [cmd for cmd, cfg in COMMANDS.items() if "SessionEnd" in cfg.completed_by]
+    return _mark(agent_id, _newest(*long_running), Message.status == MessageStatus.EXECUTING, done=True)

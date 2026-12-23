@@ -80,11 +80,19 @@ class LinuxPlatform(PlatformBase):
                 ["pgrep", "-f", name],
                 capture_output=True, text=True, timeout=5,
             )
-            if result.returncode == 0:
-                return [int(p) for p in result.stdout.strip().splitlines() if p.strip()]
-        except (subprocess.TimeoutExpired, FileNotFoundError, OSError, ValueError):
-            pass
-        return []
+        except (subprocess.TimeoutExpired, OSError):
+            return []
+        # -f also finds an editor, a shell or a `tail` with the name somewhere in
+        # its arguments.
+        return [pid for pid in map(int, result.stdout.split()) if self._program(pid) == name]
+
+    def _program(self, pid: int) -> str:
+        """The name of the program that a process runs, "" if it has ended."""
+        program, *arguments = self.get_process_cmdline(pid) or [""]
+        if os.path.basename(program) in ("node", "bun") and arguments:
+            program = arguments[0]
+        # .../claude/versions/2.1.140 is a claude, too
+        return os.path.basename(re.sub(r"/versions/[\d.]+$", "", program))
 
     def get_process_tty(self, pid: int) -> str:
         try:
