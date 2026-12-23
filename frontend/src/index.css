@@ -737,7 +737,7 @@ html { font-size: calc(var(--td-text-scale, 1) * 100%); }
   --login-glow-2:   rgba(210,166,60,0.22);
   --login-glow-3:   rgba(124,196,174,0.25);
 
-  --color-amber-200: #fbe9b7;   /* on the filled bubble of a planned message */
+  --color-amber-200: #fff6dc;   /* on the filled bubble of a planned message */
   --color-amber-300: #755506;
   --color-amber-400: #755506;
   --color-amber-500: #755506;
@@ -852,7 +852,7 @@ html:is(.theme-cream, .theme-pine):not(.eink) .needs-you {
   --color-amber-500:  var(--color-attn);
   --color-amber-600:  var(--color-attn-text);
 }
-html:is(.theme-cream, .theme-pine):not(.eink) .needs-you:is(.text-accent, .text-amber-500) { color: var(--color-attn-text); }
+html:is(.theme-cream, .theme-pine):not(.eink) .needs-you:is(.text-accent, .text-amber-500, [class*="text-amber-400/"]) { color: var(--color-attn-text); }
 html:is(.theme-cream, .theme-pine):not(.eink) .needs-you:is(.bg-accent, .bg-attn, .bg-amber-500, .bg-red-500),
 html:is(.theme-cream, .theme-pine):not(.eink) .needs-you .bg-amber-600 {
   background-color: var(--color-attn);
@@ -864,6 +864,10 @@ html:is(.theme-cream, .theme-pine):not(.eink) .ring-amber-400 { --tw-ring-color:
 html:is(.theme-cream, .theme-pine):not(.eink) .tag-quiet { background-color: var(--color-elevated); color: var(--color-label); }
 html.theme-cream:not(.eink) .icon-gold { color: #a77c10; }
 html.theme-cream:not(.eink) .bg-amber-500:not(.needs-you, .needs-you *) { background-color: #8f6a0c; }
+/* half-transparent small print would be too pale on cream */
+html.theme-cream:not(.eink) :is([class*="text-amber-300/"], [class*="text-amber-400/"]):not(.needs-you) { color: var(--color-amber-400); }
+html.theme-cream:not(.eink) :is([class*="text-red-300/"], [class*="text-red-400/"]) { color: var(--color-danger); }
+html.theme-cream:not(.eink) [class*="text-blue-300/"] { color: var(--color-blue-300); }
 html.theme-pine:not(.eink) :is(.bg-amber-500, .bg-orange-500).text-white { color: var(--color-attn-ink); }
 .theme-cream ::selection { background-color: rgba(43,100,85,0.22); }
 .theme-pine ::selection { background-color: rgba(124,196,174,0.30); }

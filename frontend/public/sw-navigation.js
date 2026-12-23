@@ -66,7 +66,7 @@
     ':root{color-scheme:light dark}',
     'html,body{height:100%;margin:0}',
     'body{display:flex;align-items:center;justify-content:center;font:15px/1.5 -apple-system,BlinkMacSystemFont,"Segoe UI",Roboto,sans-serif;background:#f3efe6;color:#16211e;padding:env(safe-area-inset-top) env(safe-area-inset-right) env(safe-area-inset-bottom) env(safe-area-inset-left)}',
-    '@media (prefers-color-scheme:dark){body{background:#16211e;color:#f3efe6}}',
+    '@media (prefers-color-scheme:dark){body{background:#16211e;color:#f3efe6}html button{background:#7cc4ae;color:#16211e}}',
     '.box{text-align:center;padding:24px;max-width:320px}',
     '.spin{width:28px;height:28px;margin:0 auto 16px;border:3px solid rgba(69,152,129,.3);border-top-color:#459881;border-radius:50%;animation:s .9s linear infinite}',
     '@keyframes s{to{transform:rotate(360deg)}}',
