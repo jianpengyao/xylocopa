@@ -2,6 +2,7 @@ import { describe, it, expect, vi, beforeAll, beforeEach, afterEach } from "vite
 /* global process */
 import fs from "node:fs";
 import path from "node:path";
+import { fillBrand } from "./brand";
 
 // The "Reconnecting…" page lives inline in public/sw-navigation.js (OFFLINE_HTML)
 // and is only reachable through the worker's fetch handler. Get it the way a
@@ -9,7 +10,7 @@ import path from "node:path";
 // read the Response body. Then mount its markup into jsdom and run its inline
 // <script> with injected fakes (fetch, location, navigator, caches, window).
 // vitest runs with cwd = frontend/ (see swNavigation.test.js).
-const WORKER = fs.readFileSync(path.resolve(process.cwd(), "public/sw-navigation.js"), "utf8");
+const WORKER = fillBrand(fs.readFileSync(path.resolve(process.cwd(), "public/sw-navigation.js"), "utf8"));
 
 const FLAG = "xy-offline-probe-ok";
 const BOUNCES = "xy-offline-bounces";

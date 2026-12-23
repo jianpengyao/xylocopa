@@ -1,4 +1,5 @@
 import { useState, useRef } from "react";
+import { APP_NAME } from "../lib/brand";
 
 /**
  * Token budget pill — sits between Stop and Monitor in the chat header.
@@ -207,7 +208,7 @@ function LifetimeSection({ lifetime }) {
         className="w-full flex items-center justify-between py-0.5 hover:bg-input rounded px-1 -mx-1"
       >
         <span className="flex items-center gap-1.5">
-          <span className="font-semibold text-body">Xylo session lifetime</span>
+          <span className="font-semibold text-body">{APP_NAME} session lifetime</span>
           <svg className={`w-3 h-3 text-dim transition-transform ${expanded ? "rotate-90" : ""}`} fill="none" stroke="currentColor" strokeWidth={2} viewBox="0 0 24 24">
             <path strokeLinecap="round" strokeLinejoin="round" d="M9 5l7 7-7 7" />
           </svg>
@@ -314,7 +315,7 @@ function BySessionList({ sessions, fmtTok, fmtCost }) {
             />
           ))}
           <div className="text-faint italic mt-1.5 leading-snug">
-            One xylo session can span multiple CC sessions (rotated by /compact
+            One {APP_NAME} session can span multiple CC sessions (rotated by /compact
             or /clear) plus any Agent-tool sub-sessions spawned from within.
           </div>
         </div>

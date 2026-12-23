@@ -2,12 +2,13 @@ import { describe, it, expect, vi, beforeEach, afterEach } from "vitest";
 /* global process */
 import fs from "node:fs";
 import path from "node:path";
+import { fillBrand } from "./brand";
 
 // public/sw-navigation.js is a classic worker script (no exports). Evaluate
 // it with a fake `self` and capture the fetch listener it registers.
 // vitest runs with cwd = frontend/ (see package.json "test"); under the jsdom
 // environment import.meta.url is not a file: URL, so resolve from cwd.
-const SCRIPT = fs.readFileSync(path.resolve(process.cwd(), "public/sw-navigation.js"), "utf8");
+const SCRIPT = fillBrand(fs.readFileSync(path.resolve(process.cwd(), "public/sw-navigation.js"), "utf8"));
 
 function loadWorker({ fetchImpl }) {
   const listeners = {};

@@ -11,6 +11,7 @@ import ThemeSettings from "../components/ThemeSettings";
 import TextSizeSettings from "../components/TextSizeSettings";
 import SecuritySettings from "../components/SecuritySettings";
 import RemoteMcpSettings from "../components/RemoteMcpSettings";
+import { APP_NAME, APP_SLUG, APP_ENV, APP_REPO } from "../lib/brand";
 
 
 const HEALTH_COLORS = {
@@ -376,11 +377,11 @@ export default function MonitorPage({ theme, onToggleTheme }) {
                     detail={`${sysStats.disk.used_gb} / ${sysStats.disk.total_gb} GB`}
                   />
                 )}
-                {(sysStats.xylocopa || sysStats.agenthive) && (() => {
-                  const proc = sysStats.xylocopa || sysStats.agenthive;
+                {sysStats[APP_SLUG] && (() => {
+                  const proc = sysStats[APP_SLUG];
                   return (
                     <UsageBar
-                      label="Xylocopa"
+                      label={APP_NAME}
                       pct={sysStats.memory ? Math.min(Math.round(proc.mem_mb / (sysStats.memory.total_gb * 1024) * 100), 100) : 0}
                       detail={`${proc.mem_mb} MB / ${proc.cpu_pct}% CPU`}
                     />
@@ -497,16 +498,16 @@ export default function MonitorPage({ theme, onToggleTheme }) {
           </div>
         </section>
 
-        {/* Help improve Xylocopa (telemetry toggle) */}
+        {/* Telemetry toggle */}
         <section className="rounded-xl bg-surface shadow-card p-4">
           <div className="flex items-start justify-between gap-4">
             <div className="min-w-0">
-              <h3 className="text-sm font-medium text-heading">Help improve Xylocopa</h3>
+              <h3 className="text-sm font-medium text-heading">Help improve {APP_NAME}</h3>
               <p className="text-xs text-dim mt-1 leading-relaxed">
                 A simple anonymous heartbeat helps me know the project is being used.
                 No IPs, prompts, code, or paths.{" "}
                 <a
-                  href="https://github.com/jianpengyao/xylocopa#telemetry"
+                  href={`https://github.com/${APP_REPO}#telemetry`}
                   target="_blank"
                   rel="noopener noreferrer"
                   className="text-accent hover:underline"
@@ -516,7 +517,7 @@ export default function MonitorPage({ theme, onToggleTheme }) {
               </p>
               {telemetry?.env_locked && (
                 <p className="text-xs text-amber-500 mt-2">
-                  Locked off via <code className="font-mono">XYLOCOPA_TELEMETRY</code> env var.
+                  Locked off via <code className="font-mono">{APP_ENV}_TELEMETRY</code> env var.
                 </p>
               )}
             </div>

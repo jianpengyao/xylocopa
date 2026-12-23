@@ -4,7 +4,7 @@
  * closing the overlay only detaches the web tmux client — the session and
  * the Claude process inside it keep running. With `shell`, it attaches to
  * the shared plain shell instead (/ws/terminal-shell, tmux session
- * xylocopa-shell), not tied to any agent.
+ * <slug>-shell), not tied to any agent.
  *
  * Protocol (mirrors orchestrator/routers/terminal.py):
  *   send: {type:"input", data} | {type:"resize", cols, rows}
@@ -43,6 +43,7 @@ import { getTerminalTheme, THEME_EVENT } from "../lib/themes";
 import { designPx } from "../lib/textScale";
 import { useAuth } from "../contexts/AuthContext";
 import { bufferText, parseOsc52, writeClipboard } from "../lib/terminalClipboard";
+import { APP_SLUG } from "../lib/brand";
 
 const SESSION_ENDED_MSG = "Session locked — sign in again";
 
@@ -730,7 +731,7 @@ export default function TerminalOverlay({ agentId, agentName, shell = false, onC
             {shell ? "Terminal" : agentName || "Terminal"}
           </div>
           <div className="text-[10px] text-dim leading-tight">
-            {shell ? "tmux xylocopa-shell" : "tmux"} · {meta.label}
+            {shell ? `tmux ${APP_SLUG}-shell` : "tmux"} · {meta.label}
           </div>
         </div>
         <button

@@ -17,6 +17,7 @@ import {
 import { relativeTime } from "../lib/formatters";
 import { useToast } from "../contexts/ToastContext";
 import { forwardState } from "../lib/nav";
+import { APP_SLUG } from "../lib/brand";
 
 // --- Parts of the prompts below ---
 // Their agents work in the project folder itself, while others may be at work there.
@@ -386,7 +387,7 @@ export default function GitPage({ theme, onToggleTheme, isActive = true }) {
           `\n\nAfter that, remove each worktree whose branch is merged (git worktree remove) and delete its branch (git branch -d). ` +
           `Keep the worktree and its branch, and tell me what is in it, if` +
           `\n- it has uncommitted or untracked files,` +
-          `\n- an agent that isn't stopped uses it, also an idle one (the xylocopa MCP tool agent_list shows the status, agent_get the worktree), or` +
+          `\n- an agent that isn't stopped uses it, also an idle one (the ${APP_SLUG} MCP tool agent_list shows the status, agent_get the worktree), or` +
           `\n- its git-ignored files (git status --ignored) are results that can't simply be made again. git worktree remove deletes those without a warning.` +
           `\n\nDon't use --force. A worktree can still be locked after its Claude session has ended: unlock it if the process named in the lock is gone.`,
       });

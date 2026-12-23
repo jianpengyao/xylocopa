@@ -2,10 +2,11 @@ import { describe, it, expect, vi, beforeEach } from "vitest";
 /* global process */
 import fs from "node:fs";
 import path from "node:path";
+import { fillBrand } from "./brand";
 
 // public/push-handler.js is a classic worker script (no exports). It runs here with the
 // parts of a service worker that it uses, as in swNavigation.test.js.
-const SCRIPT = fs.readFileSync(path.resolve(process.cwd(), "public/push-handler.js"), "utf8");
+const SCRIPT = fillBrand(fs.readFileSync(path.resolve(process.cwd(), "public/push-handler.js"), "utf8"));
 const ORIGIN = "https://100.64.0.10:3000";
 
 let listeners, windows, openWindow, registration, cacheNames, fetchMock;

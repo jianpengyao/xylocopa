@@ -1,4 +1,4 @@
-/* Xylocopa Service Worker — Web Push notifications */
+/* Service worker, Web Push notifications. vite.config.js puts the app's name in. */
 
 function sendAck(nid, shown) {
   if (!nid) return Promise.resolve();
@@ -22,7 +22,7 @@ function sendAck(nid, shown) {
 }
 
 self.addEventListener("push", (event) => {
-  let data = { title: "Xylocopa", body: "An agent finished.", url: "/" };
+  let data = { title: "__APP_NAME__", body: "An agent finished.", url: "/" };
   try {
     data = Object.assign(data, event.data.json());
   } catch {
@@ -36,7 +36,7 @@ self.addEventListener("push", (event) => {
   // afterwards for a clean fetch (no SW left to intercept).
   if (data.type === "reset") {
     const shownPromise = self.registration
-      .showNotification("Xylocopa", {
+      .showNotification("__APP_NAME__", {
         body: "Reset done — please re-open the app",
         icon: "/icon-192.png",
         badge: "/icon-192.png",

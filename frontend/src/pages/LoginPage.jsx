@@ -11,6 +11,7 @@ import {
   withTimeout,
 } from "../lib/api";
 import beeLogo from "../assets/xylocopa-bee.svg";
+import { APP_NAME } from "../lib/brand";
 
 // Same minimum as the server (set-password / change-password).
 const MIN_PASSWORD_LENGTH = 8;
@@ -165,13 +166,13 @@ export default function LoginPage() {
         <div className="glass-bar rounded-3xl p-5 flex items-center gap-5">
           <img
             src={beeLogo}
-            alt="Xylocopa"
+            alt={APP_NAME}
             className="w-24 h-24 shrink-0 select-none drop-shadow-[0_2px_8px_rgba(0,0,0,0.15)]"
             draggable={false}
           />
 
           <div className="flex-1 min-w-0">
-            <h1 className="text-base font-semibold text-heading leading-tight">Xylocopa</h1>
+            <h1 className="text-base font-semibold text-heading leading-tight">{APP_NAME}</h1>
             <p className="text-xs text-dim mb-3">
               {needsSetup ? "Set a password to get started" : lockedSubtitle(reason, idleMinutes)}
             </p>

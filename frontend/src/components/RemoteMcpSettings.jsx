@@ -1,6 +1,7 @@
 import { useCallback, useEffect, useState } from "react";
 import { createRemoteMcpToken, fetchRemoteMcp, setRemoteMcp } from "../lib/api";
 import { relativeTime } from "../lib/formatters";
+import { APP_NAME } from "../lib/brand";
 
 // Monitor & Settings > Claude Duet: the setup of the remote MCP endpoint as
 // steps that check themselves (routers/remote_mcp.py, docs/remote-mcp.md).
@@ -213,14 +214,14 @@ export default function RemoteMcpSettings() {
                 {otherTunnel ? (
                   <p>
                     You use <span className="font-mono text-body [overflow-wrap:anywhere]">{status.public_host}</span>. Its tunnel has to
-                    forward to port {status.port} of the computer that Xylocopa runs on, and to nothing else there.
+                    forward to port {status.port} of the computer that {APP_NAME} runs on, and to nothing else there.
                   </p>
                 ) : published ? (
                   <p>The address leads to this connector{!tailscale.others.length && " and to nothing else"}.</p>
                 ) : (
                   <p>
                     Claude connects from Anthropic&apos;s servers, so the connector needs a public address. Tailscale Funnel
-                    gives it one.{!tailscale.others.length && " Xylocopa itself stays private."}
+                    gives it one.{!tailscale.others.length && ` ${APP_NAME} itself stays private.`}
                   </p>
                 )}
                 {published && !otherTunnel && tailscale.others.length > 0 && (
@@ -232,7 +233,7 @@ export default function RemoteMcpSettings() {
                 {renamed && (
                   <>
                     <Warning>
-                      The Tailscale address of this Xylocopa is {tailscale.host}, but step 2 has {status.public_host}. After
+                      The Tailscale address of this {APP_NAME} is {tailscale.host}, but step 2 has {status.public_host}. After
                       you change it, add the connector in Claude again, with the new URL.
                     </Warning>
                     <button type="button" onClick={() => setHost(tailscale.host)} className={`${smallButton} mt-2`}>
@@ -242,14 +243,14 @@ export default function RemoteMcpSettings() {
                 )}
                 {!published && !otherTunnel && !tailscale.installed && (
                   <p className="mt-2">
-                    Tailscale isn&apos;t installed on the computer that Xylocopa runs on.{" "}
+                    Tailscale isn&apos;t installed on the computer that {APP_NAME} runs on.{" "}
                     <a href={TAILSCALE_URL} target="_blank" rel="noopener noreferrer" className="text-accent hover:underline">Get Tailscale</a>
                     , or use another tunnel that forwards an HTTPS address to port {status.port} there.
                   </p>
                 )}
                 {!published && !otherTunnel && tailscale.installed && !tailscale.host && (
                   <>
-                    <p className="mt-2">Tailscale isn&apos;t connected. Run this on the computer that Xylocopa runs on:</p>
+                    <p className="mt-2">Tailscale isn&apos;t connected. Run this on the computer that {APP_NAME} runs on:</p>
                     <CopyLine value={`${tailscale.command} up`} label="the command" />
                   </>
                 )}
@@ -267,7 +268,7 @@ export default function RemoteMcpSettings() {
                         {tailscale.others.join(", ")}. If it should stay private, give it another port in Tailscale first.
                       </Warning>
                     )}
-                    <p className="mt-2">Run this in a terminal on the computer that Xylocopa runs on:</p>
+                    <p className="mt-2">Run this in a terminal on the computer that {APP_NAME} runs on:</p>
                     <CopyLine value={`${tailscale.command} funnel --bg ${status.port}`} label="the command" />
                     <p className="mt-2">The first time, it may print a link where you have to allow Funnel.</p>
                   </>
@@ -330,7 +331,7 @@ export default function RemoteMcpSettings() {
               <Step number={3} title="Create a token" done={hasToken}>
                 {token ? (
                   <>
-                    <p>Copy it now and treat it like a password. Xylocopa can&apos;t show it again.</p>
+                    <p>Copy it now and treat it like a password. {APP_NAME} can&apos;t show it again.</p>
                     <CopyLine value={token} label="the token" />
                   </>
                 ) : (
