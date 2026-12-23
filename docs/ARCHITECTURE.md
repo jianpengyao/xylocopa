@@ -62,7 +62,7 @@ One more, `SessionStart`, is in `~/.claude/settings.json` and starts `hooks/tidi
 
 ## Safety
 
-What it does for the user is in [safety.md](safety.md). The exact rules are at the top of these three files:
+What it does for the user is in [safety.md](safety.md). The rules are at the top of these three files, the finer points in the comments further down:
 
 - `hooks/pretooluse-safety.py` looks at a command before it runs. Exit code 2 stops it.
 - `outside_changes.py` makes the card with Allow and Deny. Anything but a clear yes counts as no.
