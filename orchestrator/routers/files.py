@@ -24,6 +24,9 @@ logger = logging.getLogger("orchestrator")
 router = APIRouter(tags=["files"])
 
 _THUMB_IMAGE_EXTS = {".png", ".jpg", ".jpeg", ".gif", ".webp"}
+# The same for Pillow, which goes by the content: it would give an EPS file named
+# logo.png to Ghostscript.
+_THUMB_IMAGE_FORMATS = ("PNG", "JPEG", "GIF", "WEBP")
 _THUMB_VIDEO_EXTS = {".mp4", ".mov", ".webm", ".m4v"}
 _MP4_COMPAT_LOCKS: dict[str, asyncio.Lock] = {}
 _VIDEO_THUMB_LOCKS: dict[str, asyncio.Lock] = {}
@@ -441,7 +444,7 @@ def _render_image_thumb(src: str, dest: str, width: int, square: bool = False) -
     ``square`` center-crops to a width² square (never upscaled)."""
     from PIL import Image, ImageOps
     with _new_cache_file(dest) as tmp:
-        with Image.open(src) as img:
+        with Image.open(src, formats=_THUMB_IMAGE_FORMATS) as img:
             img = ImageOps.exif_transpose(img)
             if square:
                 side = min(width, img.width, img.height)

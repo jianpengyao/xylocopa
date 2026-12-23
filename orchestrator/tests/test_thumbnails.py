@@ -111,3 +111,37 @@ def test_folder_that_can_not_be_written(repo, video):
     folder.chmod(0o555)
 
     assert thumbnails.generate_thumbnail(str(folder / "demo.mp4")) is False
+
+
+@pytest.mark.anyio
+async def test_only_real_pictures_are_opened(client, repo, monkeypatch):
+    """Pillow goes by the content, and gives an EPS file to the program Ghostscript."""
+    from PIL import EpsImagePlugin, Image
+
+    programs = repo.parent / "bin"
+    programs.mkdir()
+    ghostscript = programs / "gs"
+    ghostscript.write_text(f'#!/bin/sh\necho "$@" >> {repo.parent}/started\necho 10\n')
+    ghostscript.chmod(0o755)
+    monkeypatch.setenv("PATH", str(programs), prepend=os.pathsep)
+    monkeypatch.setattr(EpsImagePlugin, "gs_binary", None)
+    eps = b"%!PS-Adobe-3.0 EPSF-3.0\n%%BoundingBox: 0 0 100 100\n%%EndComments\nshowpage\n%%EOF\n"
+    (repo / "logo.png").write_bytes(eps)
+
+    for tile in ("", "?tile=1"):
+        assert (await client.get("/api/thumbs/repo/logo.png" + tile)).content == eps
+    assert not (repo.parent / "started").exists()
+
+    picture = Image.new("RGB", (40, 30), "red")
+    picture.save(repo / "a.png")
+    picture.save(repo / "a.jpg")
+    picture.save(repo / "a.gif")
+    picture.save(repo / "a.webp")
+    # Phones store some photos as two pictures in one .jpg file.
+    picture.save(repo / "photo.jpg", format="MPO", save_all=True, append_images=[picture])
+    # A wrong name among these four doesn't matter.
+    picture.save(repo / "really-a-jpeg.png", format="JPEG")
+    for name in ("a.png", "a.jpg", "a.gif", "a.webp", "photo.jpg", "really-a-jpeg.png"):
+        response = await client.get(f"/api/thumbs/repo/{name}")
+        assert response.headers["content-type"] == "image/jpeg", name
+        assert (repo / ".thumbcache" / f"{name}.thumb.jpg").read_bytes() == response.content
