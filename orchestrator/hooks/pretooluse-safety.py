@@ -995,7 +995,8 @@ def problem_with(tool_name: str, tool_input: dict, cwd: str, asked: list | None 
 def ask_user(data: dict, changes: list) -> str:
     """Wait for the user's answer. Returns why the call must not run, or "" if it may."""
     if sys.argv[1:2] != ["--ask"]:
-        return "the user has to agree to this, but this session has older hooks and can't ask. Ask the user to restart it."
+        return "the user has to agree to this, but this session has older hooks and can't ask. " \
+               "Ask the user to restart Xylocopa, and this session if that doesn't help."
     import http.client
     import socket
     from urllib.parse import urlsplit
