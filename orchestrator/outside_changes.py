@@ -20,6 +20,7 @@ import glob
 import importlib.util
 import itertools
 import os
+import re
 import stat
 import subprocess
 import time
@@ -46,6 +47,9 @@ _MAX_COMMAND = 20_000
 _MAX_SECOND_LOOK = 8_000   # of a list that goes back to the agent
 _MEASURE_SECONDS = 10      # for everything that a command would delete
 _ALLOWED_SECONDS = 86_400  # in which a cleanup that the user allowed can be finished
+
+# {1..9}, [[:digit:]], [^a]: the shell finds something else with these than `glob`.
+_SHELL_PATTERN = re.compile(r"\{[^{}/]*\.\.[^{}/]*\}|\[\^|\[:")
 
 
 @functools.lru_cache(maxsize=None)
@@ -84,41 +88,45 @@ class _Allowed:
     changes: list
     since: float   # when the user answered. For a day it can cover other calls
     ended: set = field(default_factory=set)  # deletes that need a new answer, unless nothing is there
+    over: bool = False  # nothing on the card is left to do
 
     def covers(self, command: str, changes: list) -> bool:
         """Whether the user has agreed to all of this already: the same command, or
         one that only deletes some of the same paths. Not if it may hit something
         else this time, as `git reset --hard`, a path with a variable or a delete in
         another container can."""
-        if (time.time() >= self.since + _ALLOWED_SECONDS or any(map(self._is_over, changes))
-                or any(map(_in_container, changes))):
+        if self.over or time.time() >= self.since + _ALLOWED_SECONDS or any(map(self._is_over, changes)):
             return False
         if (command, changes) == (self.command, self.changes):
             return all(change.kind == "delete" and "$?" not in change.path
                        for change in changes if change.kind != "run" or change.reason)
         listed = _deletes(self.changes)
-        return all(change.kind == "delete" and not _found_later(change) and (change.host, change.path) in listed
-                   for change in changes)
+        return all(change.kind == "delete" and not _found_later(change) and not _in_container(change)
+                   and _target(change) in listed for change in changes)
 
     def _is_over(self, change) -> bool:
-        return (change.host, change.path) in self.ended and bool(change.host or _found_later(change) or _hits(change))
+        return _target(change) in self.ended and ("shopt" in self.command or not _nothing_there(change))
 
     def end(self, command: str, changes: list):
         """These deletes of a command need a new answer. The `x/{}` of a `find` doesn't
         say what it deletes there, so only the same command ends it."""
         self.ended |= _deletes(change for change in changes if not _found_later(change) or command == self.command)
 
-    def finished(self, changes: list) -> list:
-        """Which of its deletes a call has done that succeeded. The status alone doesn't
-        tell, it can be that of an `ls` after them, so what it left still can be
-        deleted. Where nobody can look, all is done if nothing is left here."""
+    def finished(self, changes: list, done: bool) -> list:
+        """Which of its deletes a call has done. That it succeeded doesn't tell, the
+        status can be that of an `ls` after them, so what it left still can be
+        deleted. Where nobody can look, all is done if it succeeded and left nothing here."""
+        if not done:
+            return list(filter(_nothing_there, changes))
         left = _leftovers(changes, self.since)
-        return [change for change in changes
-                if change not in left and not (left and (change.host or _found_later(change)))]
+        return [change for change in changes if change not in left and not (left and _out_of_sight(change))]
 
     def result(self, done: bool) -> dict:
-        """After a call: what the card shows then."""
-        return {"done": done, "left": still_there(self.changes, self.since)}
+        """After a call: what the card shows then. When nothing is left to delete,
+        what the user has agreed to is done."""
+        left = still_there(self.changes, self.since)
+        self.over |= done and not left
+        return {"done": done, "left": left}
 
 
 @dataclass
@@ -323,7 +331,8 @@ def review(command: str, changes: list) -> dict:
         "header": "Needs your OK" if others else "Delete", "title": title, "summary": summary, "groups": groups,
         "command": _cut(command, _MAX_COMMAND),
         "show_command": any(
-            change.kind != "delete" or _found_later(change) or _in_container(change) for change in changes),
+            change.kind != "delete" or _found_later(change) or _only_shell_knows(change) or _in_container(change)
+            for change in changes),
     }
 
 
@@ -363,7 +372,7 @@ def second_look(shown: dict) -> str:
 
 
 def _deletes(changes: list) -> set:
-    return {(change.host, change.path) for change in changes if change.kind == "delete"}
+    return {_target(change) for change in changes if change.kind == "delete"}
 
 
 def still_there(changes: list, since: float) -> list:
@@ -452,6 +461,26 @@ def _found_later(change) -> bool:
     return "$?" in change.path or "{}" in change.path
 
 
+def _only_shell_knows(change) -> bool:
+    """Whether only the shell can tell what this pattern finds, not `glob`."""
+    return not change.host and bool(_SHELL_PATTERN.search(change.pattern or change.path))
+
+
+def _out_of_sight(change) -> bool:
+    return bool(change.host) or _found_later(change) or _only_shell_knows(change)
+
+
+def _nothing_there(change) -> bool:
+    """Whether it is certain that a delete finds nothing now."""
+    return (change.kind == "delete" and not _out_of_sight(change) and _in_sight(change.path)
+            and not _left_by(change))
+
+
+def _target(change) -> tuple:
+    """What a delete is for. `'run[1]'` in quotes is another folder than run[1]."""
+    return change.host, change.path, change.pattern if glob.has_magic(change.path) else ""
+
+
 def _in_container(change) -> bool:
     """In which one, only the command says: the host is "docker" or "nas docker"."""
     return change.host.rpartition(" ")[2] in _rules().CONTAINERS
@@ -484,7 +513,7 @@ def _behind_links(change) -> list:
 def _find(change, deadline: float) -> _Found:
     if change.host:
         return _Found("on another machine, contents not checked", known=False)
-    if _found_later(change):
+    if _found_later(change) or _only_shell_knows(change) and not os.path.lexists(change.path):
         return _Found("depends on what the command finds when it runs", known=False)
     paths = _hits(change)
     if not paths:

@@ -1709,7 +1709,8 @@ async def hook_agent_outside_change(request: Request):
 
     changes = outside_changes.from_hook(body["changes"])
     pm = request.app.state.permission_manager
-    card = None if supervised else pm.outside.allowed_before(agent_id, call_id, tool_input["command"], changes)
+    card = None if supervised else await asyncio.to_thread(
+        pm.outside.allowed_before, agent_id, call_id, tool_input["command"], changes)
     if card:
         logger.info("hook_agent_outside_change: %s of agent %s was allowed on card %s", call_id, agent_id[:8], card)
         return {"allow": True}
@@ -1743,9 +1744,8 @@ async def _show_result(record: outside_changes.Record, agent_id: str, body: dict
     allowed, changes = record.end_call(agent_id, body.get("tool_use_id", ""))
     if allowed and not (body.get("tool_response") or {}).get("backgroundTaskId"):
         done = body["hook_event_name"] == "PostToolUse"
-        if done:
-            finished = await asyncio.to_thread(allowed.finished, changes)
-            record.end_answers(agent_id, body["tool_input"]["command"], finished)
+        finished = await asyncio.to_thread(allowed.finished, changes, done)
+        record.end_answers(agent_id, body["tool_input"]["command"], finished)
         result = await asyncio.to_thread(allowed.result, done)
         await _update_permission_card(agent_id, allowed.card, **result)
 

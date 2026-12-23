@@ -295,6 +295,94 @@ async def test_find_in_the_same_folder(world, decision):
     assert (await ask(world, bash(tmp[1]["command"], None, call=3), "deny"))[0]["allow"] is False
 
 
+@pytest.mark.anyio
+@pytest.mark.parametrize("rest", ["python3 prune.py", "find {b} -name '*.log' -delete"])
+async def test_an_answer_is_over_when_nothing_is_left(world, rest):
+    """What else the command does would hit something new now."""
+    a = world.path / "runs/a"
+    first = bash(f"rm -rf {a}; {rest.format(b=world.path / 'runs/b')}; ls")
+    if "find" in rest:
+        await before_call(world, first)  # the agent checks its list
+    await ask(world, first, "allow")
+    await after_call(world, first)
+    assert state(world) == [(True, [str(a)])]
+    again = bash(first[1]["command"], None, call=2)
+    if "python3" not in rest:
+        assert await before_call(world, again) == ALLOWED
+        await after_call(world, again)
+    assert await before_call(world, bash(f"rm -rf {a}")) == ALLOWED
+    a.rmdir()
+    await after_call(world, bash(f"rm -rf {a}"))
+    assert state(world) == [(True, [])]
+    assert (await ask(world, bash(first[1]["command"], None, call=3), "deny"))[0]["allow"] is False
+
+
+@pytest.mark.anyio
+async def test_patterns_that_only_the_shell_knows(world):
+    """`glob` finds nothing for these, but that doesn't mean that nothing is there."""
+    runs = world.path / "runs"
+    for number, pattern in enumerate(["ckpt_{1..2}", "ckpt_[[:digit:]]", "ckpt_[^a]", "ckpt_{1..2}/x*"]):
+        for folder in ("ckpt_1", "ckpt_2"):
+            (runs / folder).mkdir()
+            (runs / folder / "x").write_text("")
+        delete = bash(f"rm -rf {runs}/{pattern}", call=number)
+        _reply, card = await ask(world, delete, "allow")
+        assert listed(card["review"]) == [(f"{runs}/{pattern}", "depends on what the command finds when it runs")]
+        assert card["review"]["show_command"]
+        subprocess.run(["bash", "-c", delete[1]["command"]], check=True)
+        await after_call(world, delete)
+        for folder in ("ckpt_1", "ckpt_2"):
+            (runs / folder).mkdir(exist_ok=True)
+        assert (await ask(world, bash(delete[1]["command"], None, call=number + 10), "deny"))[0]["allow"] is False
+        shutil.rmtree(runs / "ckpt_1")
+        shutil.rmtree(runs / "ckpt_2")
+
+
+@pytest.mark.anyio
+async def test_an_emptied_link_is_done(world):
+    """The link stays, so that it is there says nothing."""
+    runs, other = world.path / "runs", world.path / "other"
+    (runs / "latest").symlink_to(other)
+    (other / "x").write_text("")
+    first = bash(f"rm -rf {runs}/latest/ {runs}/b; ls")
+    await before_call(world, first)
+    await ask(world, first, "allow")
+    (other / "x").unlink()
+    await after_call(world, first)
+    assert state(world) == [(True, [f"{runs}/b"])]
+    again = bash(first[1]["command"], None, call=2)
+    assert await before_call(world, again) == ALLOWED
+    await after_call(world, again, "PostToolUseFailure")
+    (other / "new").write_text("")
+    assert (await ask(world, bash(first[1]["command"], None, call=3), "deny"))[0]["allow"] is False
+
+
+@pytest.mark.anyio
+async def test_a_failed_call_ends_the_answer_for_what_is_gone(world):
+    a, b = world.path / "runs/a", world.path / "runs/b"
+    first = bash(f"rm -rf {a} {b}")
+    await before_call(world, first)
+    await ask(world, first, "allow")
+    a.rmdir()
+    await after_call(world, first, "PostToolUseFailure")
+    assert await before_call(world, bash(first[1]["command"], None, call=2)) == ALLOWED
+    a.mkdir()
+    assert (await ask(world, bash(f"rm -rf {a}"), "deny"))[0]["allow"] is False
+    assert await before_call(world, bash(f"rm -rf {b}")) == ALLOWED
+
+
+@pytest.mark.anyio
+async def test_quoted_brackets_are_another_folder(world):
+    runs = world.path / "runs"
+    for folder in ("run[1]", "run1"):
+        (runs / folder).mkdir()
+    first = bash(f"rm -rf '{runs}/run[1]'")
+    await ask(world, first, "allow")
+    await after_call(world, first, "PostToolUseFailure")
+    assert (await ask(world, bash(f"rm -rf {runs}/run[1]"), "deny"))[0]["allow"] is False
+    assert await before_call(world, bash(first[1]["command"], None, call=2)) == ALLOWED
+
+
 def test_what_was_there_before_is_left_over(world, monkeypatch):
     """What was made later isn't. If the file system can't tell when, it counts as left over."""
     a, now = world.path / "runs/a", time.time()
@@ -310,8 +398,8 @@ def test_what_was_there_before_is_left_over(world, monkeypatch):
 
 
 @pytest.mark.anyio
-async def test_a_delete_in_a_container_always_asks(world):
-    """Only the command says in which one, so the card opens it, and the next call may mean another."""
+async def test_a_delete_in_a_container(world):
+    """Only the command says in which one, so the card opens it, and only the same command goes on."""
     rest = f"rm -rf {world.path}/runs/a"
     delete = bash(f"docker exec db1 rm -rf /var/lib/x; {rest}")
     await before_call(world, delete)
@@ -319,6 +407,10 @@ async def test_a_delete_in_a_container_always_asks(world):
     assert card["review"]["show_command"]
     await after_call(world, delete, "PostToolUseFailure")
     assert await before_call(world, bash(rest)) == ALLOWED
+    again = bash(delete[1]["command"], None, call=2)
+    assert await before_call(world, again) == ALLOWED
+    (world.path / "runs/a").rmdir()
+    await after_call(world, again)
     for command in ("docker exec db1 rm -rf /var/lib/x", "docker exec db2 rm -rf /var/lib/x", delete[1]["command"]):
         assert (await ask(world, bash(command, call=2), "deny"))[0]["allow"] is False
     shown = review(world, bash("ssh me@nas docker exec db1 rm -rf /var/lib/x"))

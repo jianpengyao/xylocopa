@@ -286,11 +286,12 @@ only deletes some of the same paths (`_Allowed.covers`). Once a call has
 deleted a path, whatever is made there later needs a new answer, as after `rm -rf x
 && mkdir x`. A call that ends with status 0 can have left something, if it was the
 status of an `ls` after the `rm`. So Xylocopa looks when the folder that is there now
-was made. The agent has to ask again for what may hit something else the next time,
-a `git reset --hard`, a path with a variable in it or a delete in a container, and
-after the user has interrupted it. A "Deny" takes back earlier answers for the paths
-on its card, unless that command does more than delete them: the no may be about the
-rest. An agent without Auto always asks.
+was made. One that was made earlier and moved there counts as left over. The agent
+has to ask again for what may hit something else the next time, a `git reset --hard`
+or a path with a variable in it, and after the user has interrupted it. A delete in a
+container is only covered by the same command: nothing else says in which one. A
+"Deny" takes back earlier answers for the same paths, unless that command does more
+than delete them: the no may be about the rest. An agent without Auto always asks.
 
 - Everything but `{"allow": true}` blocks the call: no answer, an error, a
   session that Xylocopa doesn't manage, a hook entry without `--ask`. While
