@@ -12,6 +12,7 @@ Covers:
 
 import asyncio
 import os
+import subprocess
 import sys
 from datetime import timedelta
 from unittest.mock import AsyncMock, MagicMock, patch
@@ -751,3 +752,26 @@ async def test_dispatch_cancelled_task_invalid(client, db_engine):
 
     resp = await client.post(f"/api/v2/tasks/{task_id}/dispatch")
     assert resp.status_code == 409
+
+
+@pytest.mark.anyio
+@pytest.mark.parametrize("setup, worktree", [
+    ([], False),                                    # no git, like the first project of a new install
+    (["init -q"], False),                           # nothing to base a worktree on
+    (["init -q", "-c user.name=T -c user.email=t@example.com commit -q --allow-empty -m first"], True),
+])
+async def test_worktree_only_where_claude_can_make_one(client, db_session, tmp_path, launches, setup, worktree):
+    """Worktree is on by default, and the first task of a new user stopped at once."""
+    project = tmp_path / "random-things"
+    project.mkdir()
+    for command in setup:
+        subprocess.run(["git", "-C", str(project), *command.split()], check=True)
+    db_session.add(Project(name="random-things", display_name="random-things", path=str(project)))
+    task = Task(title="Moon", description="Draw a moon", project_name="random-things", status=TaskStatus.INBOX)
+    db_session.add(task)
+    db_session.commit()
+
+    assert (await client.post(f"/api/v2/tasks/{task.id}/dispatch")).status_code == 200
+    assert ("--worktree" in launches.commands[0]) == worktree
+    db_session.refresh(task)
+    assert bool(task.worktree_name) == bool(db_session.get(Agent, task.agent_id).worktree) == worktree

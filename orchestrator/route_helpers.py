@@ -418,6 +418,12 @@ def sanitize_worktree_name(name: str) -> str:
     return name or "task"
 
 
+def can_have_worktree(project_path: str) -> bool:
+    """`claude --worktree` ends at once in a folder without git, or without a first commit."""
+    return _sp.run(["git", "-C", project_path, "rev-parse", "-q", "--verify", "HEAD"],
+                   capture_output=True, timeout=5).returncode == 0
+
+
 def generate_worktree_name_local(prompt: str) -> str:
     """Generate a short branch-style worktree name from the prompt (no API)."""
     words = re.sub(r"[^a-zA-Z0-9\s]", "", prompt).lower().split()

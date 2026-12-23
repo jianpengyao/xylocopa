@@ -24,7 +24,7 @@ from task_state import TaskStateMachine
 from websocket import emit_task_update, emit_agent_update, emit_agent_created
 from task_service import build_task
 from route_helpers import (
-    check_project_capacity, claude_command, create_tmux_claude_session,
+    can_have_worktree, check_project_capacity, claude_command, create_tmux_claude_session,
     generate_worktree_name_local, get_task_or_404, graceful_kill_tmux_agent, resolve_project_path,
     sanitize_worktree_name, tmux_session_candidates, tmux_session_name,
 )
@@ -156,7 +156,7 @@ async def _dispatch_task_tmux(db: Session, task: Task, proj: Project, ad, **chan
         model = CC_MODEL
     effort = task.effort or "xhigh"
     worktree = None
-    if getattr(task, "use_worktree", True):
+    if getattr(task, "use_worktree", True) and await asyncio.to_thread(can_have_worktree, proj.path):
         # Sanitize here too (belt-and-suspenders): heals any already-stored bad
         # name (e.g. an over-long LLM name) on (re-)dispatch so the launch can't
         # be rejected by the CLI's 64-char `--worktree` limit.
