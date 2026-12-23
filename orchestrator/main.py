@@ -23,7 +23,7 @@ from sqlalchemy.orm import Session
 
 from config import BACKEND_HOST, CORS_ORIGINS, PORT, PROJECT_CONFIGS_PATH, CC_MODEL, VALID_MODELS, XY_ALLOWED_HOSTS
 from database import SessionLocal, get_db, init_db
-from log_config import setup_logging
+from log_config import LOG_DIR, setup_logging
 from models import Agent, Project, Task, TaskStatus, AgentStatus
 from auth import (auth_disabled, auth_error_response, get_password_hash, normalize_ip,
                   sync_disable_auth_from_env_file)
@@ -36,7 +36,7 @@ logger = logging.getLogger("orchestrator")
 # Frontend debug logger — writes to a dedicated file for easy tailing.
 # Size-rotated (20 MB × 3 files): unbounded FileHandler let this grow to 100 MB+.
 _fe_handler = RotatingFileHandler(
-    os.path.join(os.path.dirname(os.path.dirname(os.path.abspath(__file__))), "logs", "frontend-debug.log"),
+    os.path.join(LOG_DIR, "frontend-debug.log"),
     maxBytes=20 * 1024 * 1024, backupCount=2, encoding="utf-8",
 )
 _fe_handler.setFormatter(logging.Formatter("%(asctime)s %(message)s"))
@@ -49,7 +49,7 @@ _fe_logger.propagate = False  # dedicated file only — keep [fe] chatter out of
 # /api/debug/kb-log. Raw lines, no timestamp prefix (samples carry t=).
 # Size-rotated (20 MB × 3): the old raw-append writer grew to 1.2 GB.
 _kb_handler = RotatingFileHandler(
-    os.path.join(os.path.dirname(os.path.dirname(os.path.abspath(__file__))), "logs", "kb-debug.log"),
+    os.path.join(LOG_DIR, "kb-debug.log"),
     maxBytes=20 * 1024 * 1024, backupCount=2, encoding="utf-8",
 )
 _kb_handler.setFormatter(logging.Formatter("%(message)s"))

@@ -1,6 +1,8 @@
 """Shared pytest fixtures for Xylocopa backend tests."""
 
 import os
+import shutil
+import subprocess
 import sys
 import tempfile
 
@@ -13,6 +15,13 @@ os.environ["DISABLE_AUTH"] = "1"
 os.environ["DB_PATH"] = ":memory:"
 # Keep Dropbox sync state (token/config/state.db) out of the real data dir.
 os.environ["DROPBOX_SYNC_DIR"] = tempfile.mkdtemp(prefix="xylocopa-dropbox-test-")
+# Log lines of tests don't belong into the log of the running server.
+os.environ["LOG_DIR"] = tempfile.mkdtemp(prefix="xylocopa-log-test-")
+# A tmux server of their own: tests start real sessions, and the user's agents
+# run on the normal server. Short, because a socket path has at most 107 characters.
+TMUX_DIR = tempfile.mkdtemp(prefix="xy-tmux-", dir="/tmp")
+os.environ["TMUX_TMPDIR"] = TMUX_DIR
+os.environ.pop("TMUX", None)
 
 import pytest
 from sqlalchemy import create_engine, event
@@ -23,39 +32,20 @@ from models import Agent, AgentMode, AgentStatus, Base, Message, MessageRole, Me
 
 
 @pytest.fixture(scope="session", autouse=True)
-def _cleanup_test_tmux_sessions():
-    """Kill orphan ``xy-*`` tmux sessions spawned by this pytest run.
+def _stop_test_tmux_server():
+    """End the tmux server of this pytest run, with the sessions in it.
 
     Tests hit ``/api/v2/tasks/{id}/dispatch`` through the ASGI client, which
     runs production code that calls real ``tmux new-session``. Claude itself
     fails fast on ``/tmp/`` fixture dirs (not a git repo), but the wrapping
-    bash shell + tmux session linger forever. Snapshot existing ``xy-*``
-    sessions at startup and only kill ones that appeared during the run, so
-    pre-existing production agents are never touched.
+    bash shell + tmux session linger forever.
     """
-    import subprocess as _sp
-
-    def _list_xy_sessions() -> set[str]:
-        try:
-            result = _sp.run(
-                ["tmux", "list-sessions", "-F", "#{session_name}"],
-                capture_output=True, text=True, timeout=5,
-            )
-        except (OSError, _sp.SubprocessError):
-            return set()
-        if result.returncode != 0:
-            return set()
-        return {
-            line.strip() for line in result.stdout.splitlines()
-            if line.strip().startswith("xy-")
-        }
-
-    pre_existing = _list_xy_sessions()
     yield
-    new_sessions = _list_xy_sessions() - pre_existing
-    for name in new_sessions:
-        _sp.run(["tmux", "kill-session", "-t", name],
-                capture_output=True, timeout=5)
+    # By its socket: a bare `kill-server` could reach the user's agents.
+    socket = os.path.join(TMUX_DIR, f"tmux-{os.getuid()}", "default")
+    subprocess.run(["tmux", "-S", socket, "kill-server"], capture_output=True, timeout=5)
+    for folder in (TMUX_DIR, os.environ["LOG_DIR"]):
+        shutil.rmtree(folder, ignore_errors=True)
 
 
 @pytest.fixture()
