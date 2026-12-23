@@ -462,19 +462,13 @@ def session_tail(session_id: str, max_turns: int = 10) -> str:
 
 @server.tool()
 def list_sessions(project: str = "") -> str:
-    """[Alias for session_list — kept for backward compatibility.]
-
-    See session_list for full docs.
-    """
+    """Old name of session_list. Use session_list."""
     return session_list(project=project)
 
 
 @server.tool()
 def read_session(session_id: str, max_turns: int = 50) -> str:
-    """[Alias for session_read — kept for backward compatibility.]
-
-    See session_read for full docs.
-    """
+    """Old name of session_read. Use session_read."""
     return session_read(session_id=session_id, max_turns=max_turns)
 
 
@@ -934,10 +928,7 @@ def create_task(
     effort: str = "",
     priority: int = 0,
 ) -> str:
-    """[Alias for task_create — kept for backward compatibility.]
-
-    Output format is byte-identical to task_create. See task_create for full docs.
-    """
+    """Old name of task_create. Use task_create."""
     return task_create(
         title=title, project=project, description=description,
         model=model, effort=effort, priority=priority,
@@ -954,10 +945,7 @@ def update_task(
     effort: str = "",
     priority: int | None = None,
 ) -> str:
-    """[Alias for task_update — kept for backward compatibility.]
-
-    See task_update for full docs.
-    """
+    """Old name of task_update. Use task_update."""
     return task_update(
         task_id=task_id, title=title, description=description, project=project,
         model=model, effort=effort, priority=priority,
@@ -966,19 +954,13 @@ def update_task(
 
 @server.tool()
 def dispatch_task(task_id: str) -> str:
-    """[Alias for task_dispatch — kept for backward compatibility.]
-
-    See task_dispatch for full docs.
-    """
+    """Old name of task_dispatch. Use task_dispatch."""
     return task_dispatch(task_id=task_id)
 
 
 @server.tool()
 def list_tasks(project: str = "", status: str = "", limit: int = 30) -> str:
-    """[Alias for task_list — kept for backward compatibility.]
-
-    See task_list for full docs.
-    """
+    """Old name of task_list. Use task_list."""
     return task_list(project=project, status=status, limit=limit)
 
 
