@@ -82,7 +82,7 @@ afterEach(() => {
 describe("LoginPage subtitle", () => {
   it.each([
     [{ reason: "revoked" }, CHECK({ reason: "missing" }), "Signed out from another device"],
-    [{ reason: "expired" }, CHECK({ reason: "missing" }), "Session expired"],
+    [{ reason: "expired" }, CHECK({ reason: "missing" }), "Your sign-in expired"],
     [{ reason: "signed-out-elsewhere" }, CHECK({ reason: "missing" }), "Signed out in another tab"],
     [{ reason: "signed-out" }, CHECK({ reason: "missing" }), "Signed out"],
     [{ reason: "idle" }, CHECK({ reason: "idle", idle_timeout_minutes: 30 }), "Locked after 30 min of inactivity"],

@@ -34,7 +34,7 @@ function lockedSubtitle(reason, idleMinutes) {
     case "revoked":
       return "Signed out from another device";
     case "expired":
-      return "Session expired";
+      return "Your sign-in expired";
     case "signed-out-elsewhere":
       return "Signed out in another tab";
     case "signed-out":
