@@ -87,9 +87,9 @@ AN OWN DROPBOX APP
 4. DROPBOX_APP_KEY=<app key> in .env, then restart.
 
 FOR THE MAINTAINER
-The relay page is https://jianpengyao.github.io/dropbox-relay/. Xylocopa uses
-docs/oauth/dropbox/ of this repository. Both addresses have to be redirect URIs of
-the project's Dropbox app, and installed copies have them built in
+The relay page is https://jianpengyao.github.io/dropbox-relay/. Copies from before
+1.0.0 use docs/oauth/dropbox/ of this repository. Both addresses have to be redirect
+URIs of the project's Dropbox app, and installed copies have them built in
 (DROPBOX_RELAY_URL in config.py), so both pages have to stay. Dropbox wants an
 app to apply for production status once it has 50 linked users.
 """
