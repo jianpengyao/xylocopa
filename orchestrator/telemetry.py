@@ -9,6 +9,8 @@ Payload (anonymous — exactly these 5 fields, nothing else):
       "timestamp" (ISO8601) }
 
 Disable: env TIDIER_TELEMETRY=0 OR ~/.tidier/config.yaml with telemetry: false.
+Whoever turned it off under a former name of the app gets none either, until
+they turn it on here.
 
 All calls are fire-and-forget with a 2s socket timeout in a daemon thread.
 Errors are swallowed — telemetry must never crash or block the app.
@@ -89,14 +91,19 @@ def _env_disable() -> bool:
     return os.environ.get(ENV_ENABLED, "").strip().lower() in _OFF
 
 
-def _read_config() -> dict:
+def _config_files() -> list[Path]:
+    """Ours, then those of the app under its former names."""
+    return [CONFIG_FILE, *(TELEMETRY_DIR.parent / b.folder / CONFIG_FILE.name for b in brand.PREVIOUS)]
+
+
+def _read_config(path: Path) -> dict:
     """What config.yaml says. An error if nobody can tell what it says."""
     import yaml
-    if not CONFIG_FILE.exists():
+    if not path.exists():
         return {}
     # encoding pinned: the locale must not decide whether an opt-out is read.
     # The first-run notice once told users to write "telemetry=false".
-    text = re.sub(r"^(\s*telemetry\s*)=", r"\1: ", CONFIG_FILE.read_text(encoding="utf-8"), flags=re.M)
+    text = re.sub(r"^(\s*telemetry\s*)=", r"\1: ", path.read_text(encoding="utf-8"), flags=re.M)
     cfg = yaml.safe_load(text) or {}
     if not isinstance(cfg, dict):
         raise ValueError("config.yaml has no settings")
@@ -106,7 +113,10 @@ def _read_config() -> dict:
 def _config_disable() -> bool:
     """True if config.yaml turns it off, or can't be read: it may hold an opt-out."""
     try:
-        return str(_read_config().get("telemetry")).strip().lower() in _OFF
+        for path in _config_files():
+            if (value := _read_config(path).get("telemetry")) is not None:
+                return str(value).strip().lower() in _OFF
+        return False
     except Exception as e:
         logger.debug("No telemetry, config.yaml can't be read: %s", e)
         return True
@@ -240,7 +250,7 @@ def set_enabled(enabled: bool) -> dict:
         import yaml
         _ensure_dirs()
         try:
-            cfg = _read_config()
+            cfg = _read_config(CONFIG_FILE)
         except (ValueError, yaml.YAMLError):  # only telemetry reads this file
             cfg = {}
         cfg["telemetry"] = bool(enabled)

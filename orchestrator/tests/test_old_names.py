@@ -21,6 +21,7 @@ import mcp_remote
 import project_programs
 import project_scaffolder
 import route_helpers
+import telemetry
 from models import Agent, AgentStatus, Project
 from routers import agents, projects, terminal
 
@@ -256,6 +257,20 @@ def test_dropbox_rules(tmp_path):
     assert rules() == ["*.log"]
     (tmp_path / ".tidier-syncignore").write_text("*.tmp\n")
     assert rules() == ["*.tmp"]
+
+
+@pytest.mark.parametrize("folder", [".xylocopa", ".agenthive"])
+def test_whoever_turned_the_heartbeat_off_gets_none(tmp_path, monkeypatch, folder):
+    monkeypatch.setattr(telemetry, "TELEMETRY_DIR", tmp_path / ".tidier")
+    monkeypatch.setattr(telemetry, "CONFIG_FILE", tmp_path / ".tidier" / "config.yaml")
+    monkeypatch.delenv("TIDIER_TELEMETRY", raising=False)
+    assert telemetry.get_status()["enabled"]
+    (tmp_path / folder).mkdir()
+    for text in ("telemetry: false", "telemetry: ["):
+        (tmp_path / folder / "config.yaml").write_text(text)
+        assert not telemetry.get_status()["enabled"]
+    assert telemetry.set_enabled(True)["enabled"]  # in Tidier
+    assert (tmp_path / folder / "config.yaml").read_text() == "telemetry: ["
 
 
 # ---- Agents, here and in an installation of Xylocopa ----
