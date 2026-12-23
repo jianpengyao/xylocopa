@@ -5,11 +5,16 @@ to any server.
 """
 
 import os
+import threading
+from http.server import BaseHTTPRequestHandler, HTTPServer
 
 import pytest
+from sqlalchemy.orm import Session
 
 import config
-from models import Project
+from auth import get_jwt_secret
+from models import Project, WebApp
+from routers import preview
 
 PAGES = [
     "app/index.html", "app/data.json", "app/my.keys.js", "app/environment.json", "app/keyboard.csv",
@@ -91,3 +96,78 @@ async def test_page_can_not_read_xylocopas_own_data(client, db_session):
                          (os.path.relpath(config.BACKUP_DIR, config._PROJECT_ROOT) + "/b.zip", 403),
                          ("package.json", 200)]:
         assert (await client.get(f"/api/preview/t/{token}/self/{path}")).status_code == status, path
+
+
+@pytest.fixture()
+async def service(client, folder, db_session):
+    """A web app on a port: its address behind the proxy, and the paths it was asked for."""
+    asked = []
+
+    class Handler(BaseHTTPRequestHandler):
+        def do_GET(self):
+            asked.append(self.path)
+            self.send_response(200)
+            for name, value in (("Set-Cookie", "a=1; Path=/"), ("Set-Cookie", "b=2"), ("X-Run", "7"),
+                                ("Clear-Site-Data", '"storage"'), ("Strict-Transport-Security", "max-age=99"),
+                                ("Content-Type", "text/plain")):
+                self.send_header(name, value)
+            self.end_headers()
+            self.wfile.write(b"content")
+
+        def log_message(self, *args):
+            pass
+
+    server = HTTPServer(("127.0.0.1", 0), Handler)
+    threading.Thread(target=server.serve_forever).start()
+    port = server.server_port
+    db_session.add(WebApp(project="repo", kind="port", target=str(port), title=""))
+    db_session.commit()
+    signature = preview.port_proxy_sig(get_jwt_secret(db_session), "repo", port)
+    yield f"/api/preview/p/{signature}/repo/{port}", asked
+    server.shutdown()
+    server.server_close()
+
+
+@pytest.mark.anyio
+async def test_service_can_not_change_xylocopas_address(client, service):
+    """The browser would apply these headers to all of Xylocopa: clear-site-data removes the login."""
+    address, _ = service
+    response = await client.get(address + "/")
+    assert response.status_code == 200 and response.text == "content"
+    assert response.headers["x-run"] == "7" and "sandbox" in response.headers["content-security-policy"]
+    for name in ("set-cookie", "clear-site-data", "strict-transport-security"):
+        assert name not in response.headers
+
+
+@pytest.mark.anyio
+@pytest.mark.parametrize("path", [
+    "/", "/a/b.js", "/run%231.png", "/what%3F.txt", "/50%25.csv", "/a%20b.txt", "/%E5%9B%BE.png",
+    "/runs%2Ftrain", "/run%231.png?tag=a%2Fb&x=%23", "/a+b@c:d;e=f,g!$&'()*~.txt",
+])
+async def test_service_gets_the_path_of_the_browser(client, service, path):
+    address, asked = service
+    assert (await client.get(address + path)).status_code == 200
+    assert asked == [path]
+
+
+def test_socket_service_gets_the_path_of_the_browser(db_session, folder, monkeypatch):
+    from starlette.testclient import TestClient
+    from websockets.sync.server import serve
+
+    from main import app
+
+    def answer_with_path(connection):
+        connection.send(connection.request.path)
+
+    monkeypatch.setattr(preview, "SessionLocal", lambda: Session(db_session.get_bind()))
+    with serve(answer_with_path, "127.0.0.1", 0) as server:
+        threading.Thread(target=server.serve_forever).start()
+        port = server.socket.getsockname()[1]
+        db_session.add(WebApp(project="repo", kind="port", target=str(port), title=""))
+        db_session.commit()
+        signature = preview.port_proxy_sig(get_jwt_secret(db_session), "repo", port)
+        path = "/run%231/what%3F?tag=a%2Fb"
+        with TestClient(app).websocket_connect(
+                f"ws://localhost/api/preview/p/{signature}/repo/{port}{path}") as socket:
+            assert socket.receive_text() == path
+        server.shutdown()

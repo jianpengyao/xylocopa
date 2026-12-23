@@ -264,10 +264,13 @@ _HOP_BY_HOP = {
     "te", "trailers", "transfer-encoding", "upgrade",
 }
 # Stripped from upstream responses: hop-by-hop, length/encoding (httpx hands
-# us decoded bytes), and framing headers we override with _PREVIEW_HEADERS.
+# us decoded bytes), framing headers we override with _PREVIEW_HEADERS, and
+# what the browser would apply to the whole address and so to Xylocopa itself
+# ("clear-site-data" would remove the login and unsent drafts).
 _STRIP_RESP = _HOP_BY_HOP | {
     "content-length", "content-encoding", "content-security-policy",
     "access-control-allow-origin", "cache-control", "x-frame-options",
+    "set-cookie", "clear-site-data", "strict-transport-security",
 }
 
 
@@ -294,6 +297,14 @@ def _check_port_proxy(db, sig: str, project: str, port: int) -> None:
         raise HTTPException(status_code=403, detail="Port not registered")
 
 
+def _upstream_target(scope) -> str:
+    """What follows /api/preview/p/{sig}/{project}/{port}/, as the browser sent it.
+    In the decoded path a "#" or "?" of a file name would end the name."""
+    path = scope["raw_path"].decode("ascii").split("/", 7)[-1]
+    query = scope["query_string"].decode("ascii")
+    return f"{path}?{query}" if query else path
+
+
 @router.api_route("/api/preview/p/{sig}/{project}/{port}/{path:path}",
                   methods=["GET", "POST", "HEAD"])
 async def proxy_preview_port(sig: str, project: str, port: int, path: str,
@@ -301,9 +312,7 @@ async def proxy_preview_port(sig: str, project: str, port: int, path: str,
     """Reverse-proxy a registered localhost service for sandboxed preview."""
     _check_port_proxy(db, sig, project, port)
 
-    upstream_url = f"http://127.0.0.1:{port}/{path}"
-    if request.url.query:
-        upstream_url += "?" + request.url.query
+    upstream_url = f"http://127.0.0.1:{port}/{_upstream_target(request.scope)}"
     fwd_headers = {
         k: v for k, v in request.headers.items()
         if k.lower() not in _HOP_BY_HOP
@@ -352,10 +361,7 @@ async def proxy_preview_port_ws(websocket: WebSocket, sig: str, project: str,
     finally:
         db.close()
 
-    upstream_uri = f"ws://127.0.0.1:{port}/{path}"
-    query = websocket.scope.get("query_string", b"").decode()
-    if query:
-        upstream_uri += "?" + query
+    upstream_uri = f"ws://127.0.0.1:{port}/{_upstream_target(websocket.scope)}"
     requested_protocols = [
         p.strip() for p in
         websocket.headers.get("sec-websocket-protocol", "").split(",") if p.strip()
