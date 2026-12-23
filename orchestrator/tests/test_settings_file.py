@@ -50,7 +50,23 @@ def test_writes_nothing_without_a_change(tmp_path):
     assert not path.exists()
 
 
-@pytest.mark.parametrize("content", ["", '{"mine": 1,}', "[1]", "null"])
+@pytest.mark.parametrize("content", [b"", b"\n", b'\xef\xbb\xbf{}'])
+def test_an_empty_file_or_a_mark_at_its_start_is_no_obstacle(tmp_path, content):
+    path = tmp_path / "s.json"
+    path.write_bytes(content)
+    assert update_json(str(path), lambda d: d.update(new=1) or True) is True
+    assert read(path) == {"new": 1}
+
+
+def test_a_read_only_file_stays_as_the_user_wants_it(tmp_path):
+    path = tmp_path / ".mcp.json"
+    path.write_text("{}")
+    path.chmod(0o444)
+    assert update_json(str(path), lambda d: d.update(new=1) or True) is False
+    assert read(path) == {}
+
+
+@pytest.mark.parametrize("content", ['{"mine": 1,}', "[1]", "null"])
 def test_a_file_it_does_not_understand_stays(tmp_path, content):
     path = tmp_path / "s.json"
     path.write_text(content)
@@ -126,6 +142,29 @@ def test_unreadable_settings_are_not_replaced(home):
     session_cache.ensure_cleanup_disabled()
     agents_router._write_global_session_hook()
     assert settings.read_text() == '{"model": "opus",}'
+
+
+@pytest.mark.parametrize("linked", [True, False])
+def test_read_only_settings_get_the_hook_all_the_same(home, linked):
+    """Without it no agent starts. Tools that manage the home folder link the
+    file into a store where nothing can be written."""
+    settings = home / ".claude" / "settings.json"
+    real = settings
+    if linked:
+        (home / "store").mkdir()
+        real = home / "store" / "settings.json"
+        settings.symlink_to(real)
+    real.write_text('{"model": "opus"}')
+    real.chmod(0o444)
+    if linked:
+        (home / "store").chmod(0o555)
+    agents_router._write_global_session_hook()
+    session_cache.ensure_cleanup_disabled()
+    written = read(settings)
+    assert written["model"] == "opus" and written["hooks"]["SessionStart"] and written["cleanupPeriodDays"] == 36500
+    if linked:
+        assert read(real) == {"model": "opus"}
+        (home / "store").chmod(0o755)
 
 
 def test_cleanup_of_old_chats_is_switched_off(home):

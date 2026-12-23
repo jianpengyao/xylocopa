@@ -21,7 +21,7 @@ import shutil
 from typing import Callable
 
 from config import BACKUP_DIR, CLAUDE_HOME, SESSION_CACHE_INTERVAL
-from settings_file import update_json
+from settings_file import update_claude_settings
 
 logger = logging.getLogger("orchestrator.session_cache")
 
@@ -137,6 +137,8 @@ def _recorded_path(session_dir: str) -> str | None:
     transcripts. The folder name alone is ambiguous: ``/`` and ``-`` both become ``-``."""
     name = os.path.basename(session_dir)
     for transcript in glob.glob(os.path.join(glob.escape(session_dir), "*.jsonl")):
+        if not os.access(transcript, os.R_OK):
+            continue  # for example written by root in a container
         with open(transcript, encoding="utf-8", errors="replace") as f:
             for line in itertools.islice(f, 200):
                 match = _CWD_RE.search(line)
@@ -219,7 +221,7 @@ def ensure_cleanup_disabled() -> None:
         settings["cleanupPeriodDays"] = 36500
         return before != 36500
 
-    update_json(os.path.join(CLAUDE_HOME, "settings.json"), change)
+    update_claude_settings(change)
 
 
 def cache_session(session_id: str, project_path: str) -> bool:

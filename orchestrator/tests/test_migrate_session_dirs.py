@@ -89,3 +89,12 @@ def test_existing_target_is_not_touched(home):
     old = chats_of(home, home / "work" / "paper")
     assert session_cache.migrate_session_dirs(str(new)) is False
     assert old.is_dir()
+
+
+def test_a_transcript_that_cannot_be_read_is_no_obstacle(home):
+    """A container that runs as root leaves such files in a shared ~/.claude."""
+    folder = chats_of(home, home / "work" / "paper")
+    (folder / "s1.jsonl").chmod(0)
+    assert session_cache.migrate_session_dirs(str(project(home, "paper"))) is False
+    chats_of(home, home / "moved" / "paper")
+    assert session_cache.migrate_session_dirs(str(home / "projects" / "paper")) is True

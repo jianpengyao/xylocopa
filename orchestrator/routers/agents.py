@@ -29,7 +29,7 @@ from plat import platform as _platform
 from outside_changes import HOOK_ARGUMENTS
 from project_programs import AGENT_SETTINGS, require_allowed
 from project_scaffolder import link_out_of_project
-from settings_file import update_json
+from settings_file import update_claude_settings, update_json
 from schemas import (
     AgentBrief, AgentCreate, AgentInsightSuggestionOut, AgentOut,
     DisplayEntry, PreSentDisplayResponse, SentDisplayResponse,
@@ -398,7 +398,7 @@ def _write_global_session_hook():
         hooks["SessionStart"] = [*_without_own_session_hook(before), own]
         return hooks["SessionStart"] != before
 
-    update_json(os.path.expanduser("~/.claude/settings.json"), change)
+    update_claude_settings(change)
 
 
 def _preflight_claude_project(project_path: str):
@@ -426,8 +426,6 @@ def _preflight_claude_project(project_path: str):
     - ~/.claude/settings.json     — global settings (permissions, cleanup)
     - .claude/settings.local.json — agent hooks + MCP approval
     """
-    from config import CLAUDE_HOME
-
     # --- 1. ~/.claude.json (global state + per-project trust) ---
     def skip_dialogs(state: dict):
         project = state.setdefault("projects", {}).setdefault(project_path, {})
@@ -454,7 +452,7 @@ def _preflight_claude_project(project_path: str):
         settings["cleanupPeriodDays"] = 36500  # prevent session cleanup
         return settings != before
 
-    update_json(os.path.join(CLAUDE_HOME, "settings.json"), set_flags)
+    update_claude_settings(set_flags)
 
     # --- 3. .claude/settings.local.json (agent hooks, dialog 7) ---
     _write_agent_hooks_config(project_path, approve_mcp_servers=True)
@@ -470,7 +468,7 @@ def drop_blanket_trust():
     Runs once, when existing projects get their own permissions
     (project_programs.allow_existing).
     """
-    from config import CLAUDE_HOME, PROJECTS_DIR
+    from config import PROJECTS_DIR
 
     def untrust_projects_dir(data: dict):
         entry = data.get("projects", {}).get(PROJECTS_DIR or "", {})
@@ -478,8 +476,7 @@ def drop_blanket_trust():
         return entry.pop("hasTrustDialogAccepted", None)
 
     update_json(os.path.expanduser("~/.claude.json"), untrust_projects_dir)
-    update_json(os.path.join(CLAUDE_HOME, "settings.json"),
-                lambda data: data.pop("enableAllProjectMcpServers", None))
+    update_claude_settings(lambda data: data.pop("enableAllProjectMcpServers", None))
 
 
 # ---------------------------------------------------------------------------
