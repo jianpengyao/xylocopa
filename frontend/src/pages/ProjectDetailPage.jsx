@@ -1566,7 +1566,7 @@ export default function ProjectDetailPage({ theme, onToggleTheme }) {
           <div className="bg-surface rounded-2xl p-6 max-w-sm w-full space-y-4 shadow-card">
             <h3 className="text-lg font-bold text-heading">Delete "{project.display_name}"?</h3>
             <p className="text-sm text-label">
-              This will remove the project record. Agents will remain in history. This cannot be undone.
+              Its agents, chats and tasks are deleted for good. The project folder goes to the trash.
             </p>
             <div className="flex gap-3">
               <button
