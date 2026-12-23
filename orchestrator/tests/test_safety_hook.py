@@ -744,6 +744,12 @@ def test_plain_rm_on_another_machine(own):
     assert log.read_text() == ""
 
 
+def test_the_home_folder_of_another_machine(own):
+    for command in ("rm -rf ~/runs/a", "rm -rf $HOME/runs/a", "cd ~/runs && rm -rf a"):
+        assert "Write out the home folder of the other machine" in own.problem(f"ssh cluster '{command}'"), command
+    assert "home folder" not in own.problem("rm -rf $NAME/a")
+
+
 @pytest.mark.parametrize("ssh", ["ssh cluster", "timeout 9 ssh -p 22 -o X=y me@cluster", "ssh -t cluster --"])
 def test_the_same_on_another_machine(own, ssh):
     assert own.problem(f"{ssh} 'rm -rf {own.runs}/run1 {own.runs}/gone'") is None

@@ -546,13 +546,14 @@ class CommandCheck:
         # An unknown part may turn out empty: judge what would be deleted then. A plain
         # `rm` deletes nothing if that leaves a folder, so there it has a name.
         path = target.replace(UNKNOWN, "x" if only_files else "")
+        home = " Write out the home folder of the other machine, too, instead of ~ or $HOME." if scope.remote else ""
         if target.startswith(UNKNOWN) or not path:
             raise Blocked(f"can't tell what `{verb} {shown}` deletes: the path starts with a variable or "
-                          "command output. Write the path out literally.")
+                          f"command output. Write the path out literally.{home}")
         if not os.path.isabs(path):
             if directory is None:
                 raise Blocked(f"can't tell what `{verb} {shown}` deletes: the directory it runs in is "
-                              "unknown. Use an absolute path.")
+                              f"unknown. Use an absolute path.{home}")
             path = os.path.join(directory, path)
         head, glob, rest = _split_at_glob(path)
         # Only a pattern that begins with a dot finds names that do. `.*` finds `..`, too.
