@@ -2164,78 +2164,54 @@ class _ApplySuggestionsBody(BaseModel):
 @router.post("/api/agents/{agent_id}/apply-suggestions")
 async def apply_agent_suggestions(agent_id: str, body: _ApplySuggestionsBody,
                                   db: Session = Depends(get_db)):
-    """Accept/reject insight suggestions — write accepted ones to PROGRESS.md + FTS5."""
-    agent = get_agent_or_404(db, agent_id)
+    """Accept/reject insight suggestions — write accepted ones to PROGRESS.md + FTS5.
 
+    Decided when they are in the file: if that fails, all of them stay pending.
+    """
+    agent = get_agent_or_404(db, agent_id)
     project = get_project_or_404(db, agent.project)
 
-    accepted_ids = {item["id"] for item in body.accepted}
-
-    # Build PROGRESS.md section from accepted suggestions
+    pending = {row.id: row for row in db.query(AgentInsightSuggestion).filter(
+        AgentInsightSuggestion.agent_id == agent_id,
+        AgentInsightSuggestion.status == "pending",
+    )}
     accepted_contents = []
     for item in body.accepted:
-        row = db.get(AgentInsightSuggestion, item["id"])
-        if not row or row.agent_id != agent_id:
-            continue
-        content = item.get("edited_content") or row.content
-        row.edited_content = item.get("edited_content")
-        row.status = "accepted"
-        accepted_contents.append(content)
-
-    # Mark rejected
-    for rid in body.rejected_ids:
-        row = db.get(AgentInsightSuggestion, rid)
-        if row and row.agent_id == agent_id:
-            row.status = "rejected"
-
-    # Mark remaining pending as rejected too
-    remaining = (
-        db.query(AgentInsightSuggestion)
-        .filter(
-            AgentInsightSuggestion.agent_id == agent_id,
-            AgentInsightSuggestion.status == "pending",
-            AgentInsightSuggestion.id.notin_(accepted_ids),
-        )
-        .all()
-    )
-    for r in remaining:
-        r.status = "rejected"
-
-    # Clear flag
+        # Not pending: another agent's, or decided before (a second click, another device)
+        if row := pending.pop(item["id"], None):
+            row.edited_content = item.get("edited_content")
+            row.status = "accepted"
+            accepted_contents.append(row.edited_content or row.content)
+    # What was not accepted is rejected, whether it is in rejected_ids or not.
+    for row in pending.values():
+        row.status = "rejected"
     agent.has_pending_suggestions = False
+
+    if accepted_contents:
+        today = datetime.now(timezone.utc).date().isoformat()
+        task = db.get(Task, agent.task_id) if agent.task_id else None
+        new_section = "\n".join([
+            f"## {today} — {task.title if task else agent.name}",
+            *(f"{i}. {content}" for i, content in enumerate(accepted_contents, 1)),
+        ])
+        try:
+            with open(os.path.join(project.path, "PROGRESS.md"), "ab+") as f:
+                f.seek(0)
+                before = f.read()
+                gap = "" if not before or before.endswith(b"\n\n") else "\n" if before.endswith(b"\n") else "\n\n"
+                f.write(f"{gap}{new_section}\n".encode())
+        except OSError as e:
+            db.rollback()  # they stay pending
+            raise HTTPException(status_code=500, detail=str(e))
+
     db.commit()
 
     # Push has_pending_suggestions=False so AgentsPage / ProjectDetailPage
     # drop the Insights badge in real-time instead of waiting for the 5s poll.
     asyncio.ensure_future(emit_agent_update(agent.id, agent.status.value, agent.project))
 
-    # Write accepted insights to PROGRESS.md
     if accepted_contents:
         from agent_dispatcher import store_insights
-        today = datetime.now(timezone.utc).date().isoformat()
-        progress_path = os.path.join(project.path, "PROGRESS.md")
-
-        # Build section text
-        task = db.get(Task, agent.task_id) if agent.task_id else None
-        task_label = task.title if task else agent.name
-        section_lines = [f"## {today} — {task_label}"]
-        for i, c in enumerate(accepted_contents, 1):
-            section_lines.append(f"{i}. {c}")
-        new_section = "\n".join(section_lines)
-
-        try:
-            existing = ""
-            if os.path.isfile(progress_path):
-                with open(progress_path, "r", encoding="utf-8", errors="replace") as f:
-                    existing = f.read()
-            separator = "\n\n" if existing and not existing.endswith("\n\n") else (
-                "\n" if existing and not existing.endswith("\n") else "")
-            with open(progress_path, "w", encoding="utf-8") as f:
-                f.write(existing + separator + new_section + "\n")
-        except OSError as e:
-            raise HTTPException(status_code=500, detail=str(e))
-
-        # Store in FTS5
         n = store_insights(db, agent.project, today, new_section, agent_id=agent_id)
         if n:
             logger.info("Stored %d agent insights in FTS5 for %s", n, agent.project)

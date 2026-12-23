@@ -131,3 +131,103 @@ async def test_stop_ends_the_subagents(client, db_session, agent, launches, tmp_
     assert (await client.delete(AGENT)).status_code == 200
     db_session.expire_all()
     assert db_session.get(Agent, "cccc11112222").status == AgentStatus.STOPPED
+
+
+# ---- Insights ----
+
+@pytest.fixture()
+def insights(db_session, agent):
+    """Three suggestions that wait for the user, by their number."""
+    db_session.execute(text("CREATE VIRTUAL TABLE progress_insights_fts USING fts5(content, content='progress_insights', content_rowid='id')"))
+    agent.status, agent.has_pending_suggestions = AgentStatus.STOPPED, True
+    db_session.add_all(AgentInsightSuggestion(id=i, agent_id=agent.id, content=f"Insight {i}") for i in (1, 2, 3))
+    db_session.add(Agent(id="bbbb11112222", project="app", name="other", status=AgentStatus.STOPPED))
+    db_session.flush()
+    db_session.add(AgentInsightSuggestion(id=9, agent_id="bbbb11112222", content="Of another agent"))
+    db_session.commit()
+
+
+async def _listed(client, status):
+    return [s["id"] for s in (await client.get(f"{AGENT}/suggestions", params={"status": status})).json()]
+
+
+@pytest.mark.anyio
+@pytest.mark.parametrize("before, start", [
+    (None, ""), ("", ""), ("# Progress", "# Progress\n\n"), ("# Progress\n", "# Progress\n\n"),
+    ("# Progress\n\n", "# Progress\n\n")])
+async def test_apply_insights(client, db_session, agent, insights, tmp_path, before, start):
+    file = tmp_path / "app" / "PROGRESS.md"
+    if before is not None:
+        file.write_text(before)
+    answer = await client.post(f"{AGENT}/apply-suggestions", json={
+        "accepted": [{"id": 1}, {"id": 2, "edited_content": "Better words"}, {"id": 9}], "rejected_ids": [9]})
+    assert answer.json() == {"success": True, "accepted": 2}
+
+    written = file.read_text()
+    assert written.startswith(start + "## 20") and written.endswith(" — Tables\n1. Insight 1\n2. Better words\n")
+    assert [i.content for i in db_session.query(ProgressInsight).order_by(ProgressInsight.id)] == ["Insight 1", "Better words"]
+    assert (await _listed(client, "accepted"), await _listed(client, "rejected")) == ([1, 2], [3])
+    assert await _listed(client, "processed") == [1, 2, 3] and await _listed(client, "pending") == []
+    db_session.expire_all()
+    assert not agent.has_pending_suggestions
+    assert db_session.get(AgentInsightSuggestion, 9).status == "pending"
+
+
+@pytest.mark.anyio
+async def test_apply_insights_twice(client, db_session, insights, tmp_path):
+    """Two devices, or a slow answer and a second click."""
+    for _ in range(2):
+        assert (await client.post(f"{AGENT}/apply-suggestions", json={"accepted": [{"id": 1}]})).status_code == 200
+    assert (tmp_path / "app" / "PROGRESS.md").read_text().count("Insight 1") == 1
+    assert (await _listed(client, "accepted"), await _listed(client, "rejected")) == ([1], [2, 3])
+
+
+@pytest.mark.anyio
+async def test_insights_that_can_not_be_written_down_stay(client, db_session, agent, insights, tmp_path):
+    """They counted as accepted, and were nowhere."""
+    (tmp_path / "app" / "PROGRESS.md").mkdir()
+    answer = await client.post(f"{AGENT}/apply-suggestions", json={"accepted": [{"id": 1}], "rejected_ids": [2]})
+    assert answer.status_code == 500 and "PROGRESS.md" in answer.json()["detail"]
+    assert await _listed(client, "pending") == [1, 2, 3]
+    db_session.expire_all()
+    assert agent.has_pending_suggestions
+
+
+@pytest.mark.anyio
+async def test_insights_leave_the_rest_of_the_file_as_it_is(client, insights, tmp_path):
+    """A letter in an old encoding was replaced by a question mark."""
+    file = tmp_path / "app" / "PROGRESS.md"
+    file.write_bytes(b"caf\xe9\r\n")
+    await client.post(f"{AGENT}/apply-suggestions", json={"accepted": [{"id": 1}]})
+    assert file.read_bytes().startswith(b"caf\xe9\r\n\n## 20")
+
+
+@pytest.mark.anyio
+async def test_discard_insights(client, db_session, agent, insights, tmp_path):
+    assert (await client.delete(f"{AGENT}/suggestions")).json() == {"success": True}
+    assert await _listed(client, "rejected") == [1, 2, 3]
+    db_session.expire_all()
+    assert not agent.has_pending_suggestions and db_session.get(AgentInsightSuggestion, 9).status == "pending"
+    assert not (tmp_path / "app" / "PROGRESS.md").exists()
+
+
+@pytest.mark.anyio
+@pytest.mark.parametrize("fields, refused", [
+    ({}, None),
+    ({"insight_status": "failed", "task_id": None}, None),
+    ({"insight_status": "generating"}, "Already generating"),
+    ({"has_pending_suggestions": True}, "Suggestions already pending"),
+    ({"status": AgentStatus.IDLE}, "Agent must be stopped"),
+])
+async def test_ask_for_insights_again(client, db_session, agent, jobs, fields, refused):
+    for column, value in {"status": AgentStatus.STOPPED, **fields}.items():
+        setattr(agent, column, value)
+    db_session.commit()
+    answer = await client.post(f"{AGENT}/regenerate-insights")
+    if refused:
+        assert (answer.status_code, answer.json()["detail"], jobs) == (400, refused, [])
+        return
+    db_session.expire_all()
+    assert agent.insight_status == "generating"
+    (name, arguments), = jobs
+    assert name == "_run_agent_summary_background" and arguments[2] == ("Tables" if agent.task_id else "Unknown task")
