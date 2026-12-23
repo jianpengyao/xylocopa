@@ -2147,15 +2147,6 @@ Here are the day's conversations (with timestamps):
         # by extracting key terms, grepping for matches, then using a focused
         # LLM call with only the matched lines (not the full 50K context).
         if existing_progress:
-            pre_dedup = _pre_sessions.copy()
-            try:
-                _pre_sessions.update(
-                    f.replace(".jsonl", "")
-                    for f in os.listdir(_session_dir)
-                    if f.endswith(".jsonl")
-                )
-            except OSError:
-                pass
             new_section = _grep_dedup_insights(new_section, existing_progress, project_path)
             logger.info("Grep-dedup completed for %s", project_name)
 

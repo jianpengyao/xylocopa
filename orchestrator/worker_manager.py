@@ -77,21 +77,20 @@ class WorkerManager:
         if os.path.isdir(project_path):
             logger.info("Project dir %s already exists, skipping clone", project_path)
             return
+        # Under another name until it is complete, so that nobody takes half a clone for the project.
+        unfinished = os.path.join(os.path.dirname(project_path), f".{project_name}.cloning")
+        shutil.rmtree(unfinished, ignore_errors=True)
         try:
             subprocess.run(
-                ["git", "clone", git_url, project_path],
+                ["git", "clone", git_url, unfinished],
                 check=True, capture_output=True, text=True, timeout=120,
             )
-            logger.info("Cloned project %s from %s", project_name, git_url)
-        except subprocess.CalledProcessError as e:
-            logger.error(
-                "Git clone failed for %s: %s",
-                project_name, e.stderr.strip(),
-            )
-            # Clean up partial/empty directory left by failed clone
-            if os.path.isdir(project_path):
-                shutil.rmtree(project_path, ignore_errors=True)
+            os.rename(unfinished, project_path)
+        except (subprocess.SubprocessError, OSError) as e:
+            logger.error("Git clone failed for %s: %s", project_name, getattr(e, "stderr", None) or e)
+            shutil.rmtree(unfinished, ignore_errors=True)
             raise
+        logger.info("Cloned project %s from %s", project_name, git_url)
 
     def ensure_project_dir(self, project_name: str):
         """Ensure the project directory exists (for new projects only)."""

@@ -314,8 +314,8 @@ class GitManager:
         return "main"  # last resort default
 
     def remove_worktree(self, project_path: str, worktree_path: str) -> str:
-        """Remove a git worktree (force)."""
-        return self._run_git(project_path, ["worktree", "remove", worktree_path, "--force"])
+        """Remove a git worktree. Git refuses if it has uncommitted work."""
+        return self._run_git(project_path, ["worktree", "remove", worktree_path])
 
     def delete_branch(self, project_path: str, branch: str, *, force: bool = False) -> str:
         """Delete a local branch (-d, or -D if force=True)."""

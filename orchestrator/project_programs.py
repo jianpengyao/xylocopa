@@ -43,10 +43,14 @@ from sqlalchemy.orm import Session
 from config import PORT
 from models import Project
 from outside_changes import HOOK_ARGUMENTS
+from project_scaffolder import link_out_of_project
 
 logger = logging.getLogger("orchestrator.project_programs")
 
 _ORCHESTRATOR = os.path.dirname(os.path.abspath(__file__))
+
+# The file in a project that Xylocopa puts its hooks in.
+AGENT_SETTINGS = ".claude/settings.local.json"
 
 # Settings that name a command. Others are recognised by their shape: a name
 # ending in "Helper", or an object with a "command".
@@ -477,6 +481,10 @@ async def require_allowed(project: Project, worktree: str | None = None, cwd: st
     if worktree and (worktree.startswith("#") or "://" in worktree):
         # Claude Code would check out the pull request, whoever opened it.
         raise HTTPException(400, "A pull request can't be used as a worktree name.")
+    if link_out_of_project(project.path, AGENT_SETTINGS):
+        # Xylocopa doesn't write its hooks there, and an agent needs them.
+        raise HTTPException(400, f"No agent can start in this project: {AGENT_SETTINGS} leads out of it. "
+                                 "Replace the link by a file or folder of its own.")
     _update_own_entries(project.path)
     allowed = set(json.loads(project.allowed_programs or "[]"))
     programs = await asyncio.to_thread(_launch_programs, project.path, worktree, cwd)

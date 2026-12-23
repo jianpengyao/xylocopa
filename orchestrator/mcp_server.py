@@ -1040,47 +1040,14 @@ def _registry_path() -> str:
     return os.path.join(XYLOCOPA_ROOT, "project-configs", "registry.yaml")
 
 
-def _read_registry() -> dict:
-    """Read registry.yaml. Returns {} on missing/empty."""
-    import yaml
-    path = _registry_path()
-    if not os.path.isfile(path):
-        return {}
-    with open(path) as f:
-        return yaml.safe_load(f) or {}
-
-
-def _write_registry(data: dict) -> None:
-    import yaml
-    path = _registry_path()
-    with open(path, "w") as f:
-        yaml.dump(data, f, default_flow_style=False)
-
-
-def _registry_has(name: str) -> bool:
-    data = _read_registry()
-    return any(p.get("name") == name for p in (data.get("projects") or []))
-
-
 def _registry_append(entry: dict) -> None:
     """Append a project entry to registry.yaml. Idempotent on name."""
-    data = _read_registry()
-    if "projects" not in data or data["projects"] is None:
-        data["projects"] = []
+    from registry import read_registry, write_registry
+    data = read_registry(_registry_path())
     if any(p.get("name") == entry["name"] for p in data["projects"]):
         return  # already present, no-op
     data["projects"].append(entry)
-    _write_registry(data)
-
-
-def _registry_remove(name: str) -> None:
-    """Remove a project entry from registry.yaml. No-op if absent."""
-    data = _read_registry()
-    projects = data.get("projects") or []
-    filtered = [p for p in projects if p.get("name") != name]
-    if len(filtered) != len(projects):
-        data["projects"] = filtered
-        _write_registry(data)
+    write_registry(_registry_path(), data)
 
 
 @server.tool()
@@ -1821,9 +1788,9 @@ def system_health() -> str:
     if not os.path.isfile(reg_path):
         parts.append(f"- registry: MISSING ({reg_path})")
     else:
+        from registry import read_registry
         try:
-            data = _read_registry()
-            entries = len(data.get("projects") or [])
+            entries = len(read_registry(reg_path)["projects"])
             parts.append(f"- registry: OK ({entries} entries)")
         except Exception as e:
             parts.append(f"- registry: PARSE-ERROR ({e})")

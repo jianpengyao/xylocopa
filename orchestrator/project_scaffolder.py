@@ -127,19 +127,45 @@ def _load_template(name: str, default: str) -> str:
     return default
 
 
-def _needs_scaffold(filepath: str) -> bool:
-    """Return True if the file is missing or doesn't match the template header."""
-    if not os.path.isfile(filepath):
-        return True
+def link_out_of_project(project_path: str, *names: str) -> str | None:
+    """The first of these files that a link puts outside the project, if any.
+
+    A cloned repository can contain such links. Writing to one would change a
+    file of the user's, for example ~/.bashrc.
+    """
+    root = os.path.realpath(project_path)
+    for name in names:
+        if not os.path.realpath(os.path.join(root, name)).startswith(root + os.sep):
+            return name
+    return None
+
+
+def _read(filepath: str) -> str:
+    """The text of a project file. Nothing if it is missing or can't be read;
+    what isn't UTF-8 becomes a replacement character."""
+    if not os.path.isfile(filepath):  # it may be a link to /dev/zero
+        return ""
     try:
         with open(filepath, "r", encoding="utf-8", errors="replace") as f:
-            for _ in range(5):
-                line = f.readline()
-                if TEMPLATE_HEADER in line:
-                    return False
+            return f.read()
     except OSError:
-        return True
-    return True
+        return ""
+
+
+def _read_package_json(project_path: str) -> dict[str, dict]:
+    """The parts of package.json that name packages and commands."""
+    try:
+        package = json.loads(_read(os.path.join(project_path, "package.json")))
+    except (ValueError, RecursionError):
+        package = None
+    parts = package if isinstance(package, dict) else {}
+    return {part: parts[part] if isinstance(parts.get(part), dict) else {}
+            for part in ("dependencies", "devDependencies", "scripts")}
+
+
+def _needs_scaffold(filepath: str) -> bool:
+    """Return True if the file is missing or doesn't contain the template header."""
+    return TEMPLATE_HEADER not in _read(filepath)
 
 
 def _top_dirs(project_path: str) -> str:
@@ -158,62 +184,50 @@ def _detect_tech_stack(project_path: str) -> str:
     """Infer tech stack from project files."""
     indicators = []
 
-    pkg_json = os.path.join(project_path, "package.json")
-    if os.path.isfile(pkg_json):
-        try:
-            with open(pkg_json) as f:
-                pkg = json.load(f)
-            deps = {**pkg.get("dependencies", {}), **pkg.get("devDependencies", {})}
-            if "react" in deps:
-                indicators.append("React")
-            if "next" in deps:
-                indicators.append("Next.js")
-            if "vue" in deps:
-                indicators.append("Vue")
-            if "typescript" in deps or os.path.isfile(os.path.join(project_path, "tsconfig.json")):
-                indicators.append("TypeScript")
-            elif not any(x in indicators for x in ("React", "Next.js", "Vue")):
-                indicators.append("JavaScript/Node.js")
-            if "vite" in deps:
-                indicators.append("Vite")
-            if "tailwindcss" in deps:
-                indicators.append("TailwindCSS")
-        except (json.JSONDecodeError, OSError):
-            indicators.append("Node.js")
+    if os.path.isfile(os.path.join(project_path, "package.json")):
+        package = _read_package_json(project_path)
+        deps = {**package["dependencies"], **package["devDependencies"]}
+        if "react" in deps:
+            indicators.append("React")
+        if "next" in deps:
+            indicators.append("Next.js")
+        if "vue" in deps:
+            indicators.append("Vue")
+        if "typescript" in deps or os.path.isfile(os.path.join(project_path, "tsconfig.json")):
+            indicators.append("TypeScript")
+        elif not any(x in indicators for x in ("React", "Next.js", "Vue")):
+            indicators.append("JavaScript/Node.js")
+        if "vite" in deps:
+            indicators.append("Vite")
+        if "tailwindcss" in deps:
+            indicators.append("TailwindCSS")
 
-    if os.path.isfile(os.path.join(project_path, "requirements.txt")):
+    requirements = os.path.join(project_path, "requirements.txt")
+    if os.path.isfile(requirements):
         indicators.append("Python")
-        try:
-            with open(os.path.join(project_path, "requirements.txt")) as f:
-                reqs = f.read().lower()
-            if "torch" in reqs:
-                indicators.append("PyTorch")
-            if "tensorflow" in reqs:
-                indicators.append("TensorFlow")
-            if "fastapi" in reqs:
-                indicators.append("FastAPI")
-            if "django" in reqs:
-                indicators.append("Django")
-            if "flask" in reqs:
-                indicators.append("Flask")
-            if "ros" in reqs or "rospy" in reqs:
-                indicators.append("ROS")
-        except OSError:
-            logger.debug("Failed to read requirements.txt in %s", project_path, exc_info=True)
+        reqs = _read(requirements).lower()
+        if "torch" in reqs:
+            indicators.append("PyTorch")
+        if "tensorflow" in reqs:
+            indicators.append("TensorFlow")
+        if "fastapi" in reqs:
+            indicators.append("FastAPI")
+        if "django" in reqs:
+            indicators.append("Django")
+        if "flask" in reqs:
+            indicators.append("Flask")
+        if "ros" in reqs or "rospy" in reqs:
+            indicators.append("ROS")
 
     pyproject = os.path.join(project_path, "pyproject.toml")
     if os.path.isfile(pyproject):
         if "Python" not in indicators:
             indicators.append("Python")
-        try:
-            with open(pyproject) as f:
-                content = f.read().lower()
-            if "torch" in content:
-                indicators.append("PyTorch")
-            if "fastapi" in content:
-                indicators.append("FastAPI")
-        except OSError:
-            logger.debug("Failed to read pyproject.toml in %s", project_path, exc_info=True)
+        content = _read(pyproject).lower()
+        if "torch" in content:
+            indicators.append("PyTorch")
+        if "fastapi" in content:
+            indicators.append("FastAPI")
 
     if os.path.isfile(os.path.join(project_path, "Cargo.toml")):
         indicators.append("Rust")
@@ -224,15 +238,11 @@ def _detect_tech_stack(project_path: str) -> str:
     gemfile = os.path.join(project_path, "Gemfile")
     if os.path.isfile(gemfile):
         indicators.append("Ruby")
-        try:
-            with open(gemfile) as f:
-                content = f.read().lower()
-            if "jekyll" in content:
-                indicators.append("Jekyll")
-            if "rails" in content:
-                indicators.append("Rails")
-        except OSError:
-            logger.debug("Failed to read Gemfile in %s", project_path, exc_info=True)
+        content = _read(gemfile).lower()
+        if "jekyll" in content:
+            indicators.append("Jekyll")
+        if "rails" in content:
+            indicators.append("Rails")
 
     if os.path.isfile(os.path.join(project_path, "_config.yml")):
         if "Jekyll" not in indicators:
@@ -309,45 +319,26 @@ def _detect_commands(project_path: str) -> dict:
     """Detect build/test/lint commands."""
     result = {"build": "N/A", "test": "N/A", "lint": "N/A"}
 
-    pkg_json = os.path.join(project_path, "package.json")
-    if os.path.isfile(pkg_json):
-        try:
-            with open(pkg_json) as f:
-                pkg = json.load(f)
-            scripts = pkg.get("scripts", {})
-            if "build" in scripts:
-                result["build"] = f"`npm run build`"
-            if "test" in scripts:
-                result["test"] = f"`npm test`"
-            if "lint" in scripts:
-                result["lint"] = f"`npm run lint`"
-        except (json.JSONDecodeError, OSError):
-            logger.debug("Failed to read package.json scripts in %s", project_path, exc_info=True)
+    scripts = _read_package_json(project_path)["scripts"]
+    if "build" in scripts:
+        result["build"] = f"`npm run build`"
+    if "test" in scripts:
+        result["test"] = f"`npm test`"
+    if "lint" in scripts:
+        result["lint"] = f"`npm run lint`"
 
-    makefile = os.path.join(project_path, "Makefile")
-    if os.path.isfile(makefile):
-        try:
-            with open(makefile) as f:
-                content = f.read()
-            for target in ("build", "test", "lint"):
-                if f"\n{target}:" in content or content.startswith(f"{target}:"):
-                    if result[target] == "N/A":
-                        result[target] = f"`make {target}`"
-        except OSError:
-            logger.debug("Failed to read Makefile in %s", project_path, exc_info=True)
+    makefile = _read(os.path.join(project_path, "Makefile"))
+    for target in ("build", "test", "lint"):
+        if f"\n{target}:" in makefile or makefile.startswith(f"{target}:"):
+            if result[target] == "N/A":
+                result[target] = f"`make {target}`"
 
-    pyproject = os.path.join(project_path, "pyproject.toml")
-    if os.path.isfile(pyproject):
-        try:
-            with open(pyproject) as f:
-                content = f.read()
-            if "pytest" in content.lower() and result["test"] == "N/A":
-                result["test"] = "`pytest`"
-            if "black" in content.lower() or "ruff" in content.lower():
-                if result["lint"] == "N/A":
-                    result["lint"] = "`ruff check .`" if "ruff" in content.lower() else "`black --check .`"
-        except OSError:
-            logger.debug("Failed to read pyproject.toml commands in %s", project_path, exc_info=True)
+    pyproject = _read(os.path.join(project_path, "pyproject.toml")).lower()
+    if "pytest" in pyproject and result["test"] == "N/A":
+        result["test"] = "`pytest`"
+    if "black" in pyproject or "ruff" in pyproject:
+        if result["lint"] == "N/A":
+            result["lint"] = "`ruff check .`" if "ruff" in pyproject else "`black --check .`"
 
     if os.path.isfile(os.path.join(project_path, "Gemfile")):
         if result["build"] == "N/A":
@@ -360,18 +351,10 @@ def _detect_commands(project_path: str) -> dict:
 
 def _read_existing_content(filepath: str) -> str | None:
     """Read existing file content if it exists and doesn't already have the template header."""
-    if not os.path.isfile(filepath):
+    content = _read(filepath).strip()
+    if TEMPLATE_HEADER in content:
         return None
-    try:
-        with open(filepath, "r", encoding="utf-8", errors="replace") as f:
-            content = f.read().strip()
-        if not content:
-            return None
-        if TEMPLATE_HEADER in content:
-            return None
-        return content
-    except OSError:
-        return None
+    return content or None
 
 
 def _extract_project_rules(claude_path: str) -> str:
@@ -379,13 +362,7 @@ def _extract_project_rules(claude_path: str) -> str:
 
     Returns the content after the header, or empty string if not found.
     """
-    if not os.path.isfile(claude_path):
-        return ""
-    try:
-        with open(claude_path, "r", encoding="utf-8", errors="replace") as f:
-            text = f.read()
-    except OSError:
-        return ""
+    text = _read(claude_path)
 
     # Only extract from already-scaffolded files
     if TEMPLATE_HEADER not in text:
@@ -441,10 +418,7 @@ def _ensure_working_logs_ignored(project_path: str) -> None:
     """
     gi_path = os.path.join(project_path, ".gitignore")
     try:
-        content = ""
-        if os.path.isfile(gi_path):
-            with open(gi_path, "r", encoding="utf-8") as f:
-                content = f.read()
+        content = _read(gi_path)
         lines = {ln.strip() for ln in content.splitlines()}
         if lines & {"working_logs/", "working_logs", "/working_logs/", "/working_logs"}:
             return
@@ -472,6 +446,11 @@ def scaffold_project(project_name: str, project_path: str,
         return {"claude_md": False, "progress_md": False}
 
     result = {"claude_md": False, "progress_md": False}
+
+    # All or nothing: long rules move from CLAUDE.md to README.md.
+    if link := link_out_of_project(project_path, "CLAUDE.md", "PROGRESS.md", "README.md", ".gitignore"):
+        logger.warning("No files generated in %s: %s is a link out of the project", project_path, link)
+        return result
 
     _ensure_working_logs_ignored(project_path)
 
@@ -566,7 +545,7 @@ def scaffold_project(project_name: str, project_path: str,
                     flags=re.MULTILINE,
                 )
                 entries = re.sub(r"\n---\n", "\n", entries)
-                existing_entries = f"\n{entries}\n"
+                existing_entries = f"\n{existing_progress[:match.start()]}{entries}\n"
             else:
                 existing_entries = f"\n{existing_progress}\n"
 

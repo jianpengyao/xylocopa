@@ -17,7 +17,7 @@ from config import CC_MODEL, OPENAI_API_KEY, VALID_MODELS
 from database import get_db
 from models import Agent, AgentMode, AgentStatus, Message, MessageRole, MessageStatus, Project, Task, TaskStatus
 from project_programs import require_allowed
-from schemas import AttemptAgentOut, MessageOut, TaskCreate, TaskDetailOut, TaskOut, TaskUpdate
+from schemas import AttemptAgentOut, MessageOut, TaskCancelOut, TaskCreate, TaskDetailOut, TaskOut, TaskUpdate
 from task_state_machine import can_transition, InvalidTransitionError
 from task_state import TaskStateMachine
 from websocket import emit_task_update, emit_agent_update, emit_agent_created
@@ -910,7 +910,31 @@ async def dispatch_task_v2(task_id: str, request: Request, db: Session = Depends
     return TaskOut.model_validate(task)
 
 
-@router.post("/api/v2/tasks/{task_id}/cancel", response_model=TaskOut)
+def _remove_own_worktree(db: Session, task: Task, project_path: str) -> str | None:
+    """Remove the worktree that this task made, and its branch. Returns the reason if it stays."""
+    from git_manager import GitManager
+    users = {task_id for (task_id,) in db.query(Agent.task_id).filter(
+        Agent.project == task.project_name, Agent.worktree == task.worktree_name)}
+    if task.id not in users:
+        return None  # no agent of the task got that far
+    kept = f"Worktree {task.worktree_name} was kept"
+    if len(users) > 1:
+        return f"{kept}: other agents use it, too"
+    path = os.path.join(project_path, ".claude", "worktrees", task.worktree_name)
+    made_by_git = os.path.join(path, ".git")
+    created = task.created_at.replace(tzinfo=timezone.utc).timestamp()
+    if os.path.exists(made_by_git) and os.path.getmtime(made_by_git) < created:
+        return f"{kept}: it is older than the task"
+    gm = GitManager()
+    answer = gm.remove_worktree(project_path, path)
+    if os.path.exists(made_by_git):
+        return f"{kept}. {answer}"
+    if task.branch_name:
+        gm.delete_branch(project_path, task.branch_name, force=True)
+    return None
+
+
+@router.post("/api/v2/tasks/{task_id}/cancel", response_model=TaskCancelOut)
 async def cancel_task_v2(task_id: str, request: Request, db: Session = Depends(get_db)):
     """Cancel a task. Stops agent if running."""
     task = get_task_or_404(db, task_id)
@@ -919,23 +943,17 @@ async def cancel_task_v2(task_id: str, request: Request, db: Session = Depends(g
     ad = getattr(request.app.state, "agent_dispatcher", None)
     _stop_task_agents(db, task, ad, "Agent stopped — task cancelled")
     TaskStateMachine.transition(task, TaskStatus.CANCELLED)
-    # Clean up git artifacts
     proj = db.query(Project).filter(Project.name == task.project_name).first()
-    if proj:
-        from git_manager import GitManager
-        gm = GitManager()
-        if task.worktree_name:
-            wt_path = os.path.join(proj.path, ".claude", "worktrees", task.worktree_name)
-            gm.remove_worktree(proj.path, wt_path)
-        if task.branch_name:
-            gm.delete_branch(proj.path, task.branch_name, force=True)
+    kept = _remove_own_worktree(db, task, proj.path) if proj and task.worktree_name else None
+    if kept:
+        logger.info("Task %s cancelled. %s", task.id, kept)
     db.commit()
     db.refresh(task)
     asyncio.ensure_future(emit_task_update(
         task.id, task.status.value, task.project_name or "",
         title=task.title,
     ))
-    return TaskOut.model_validate(task)
+    return TaskCancelOut.model_validate(task).model_copy(update={"worktree_kept": kept})
 
 
 @router.post("/api/v2/tasks/{task_id}/complete", response_model=TaskOut)

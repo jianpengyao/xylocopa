@@ -14,7 +14,6 @@ import time as _time
 from concurrent.futures import ThreadPoolExecutor
 from datetime import datetime, timezone
 
-import yaml
 from pydantic import BaseModel
 from fastapi import APIRouter, Depends, HTTPException, Query, Request
 from sqlalchemy import case, func, update, text
@@ -27,6 +26,8 @@ from models import (
     MessageStatus, Project, StarredSession, Task, TaskStatus, WebApp,
 )
 from agent_dispatcher import ACTIVE_STATUSES, TERMINAL_STATUSES
+from project_scaffolder import link_out_of_project
+from registry import read_registry, write_registry
 from schemas import (
     AgentBrief, AgentInsightSuggestionOut, AgentOut, MessageOut,
     ProgramsAllow, ProjectCreate, ProjectOut, ProjectRename, ProjectWithStats,
@@ -191,17 +192,16 @@ def _validate_folder_name(name: str) -> None:
         raise HTTPException(status_code=400, detail=f"'{name}' is a reserved name")
 
 
+def _registry_path() -> str:
+    return os.path.join(PROJECT_CONFIGS_PATH, "registry.yaml")
+
+
 def _remove_from_registry(name: str):
     """Remove a project entry from registry.yaml."""
-    registry_path = os.path.join(PROJECT_CONFIGS_PATH, "registry.yaml")
-    if not os.path.exists(registry_path):
-        return
-    with open(registry_path) as f:
-        data = yaml.safe_load(f) or {}
-    projects = data.get("projects") or []
-    data["projects"] = [p for p in projects if p.get("name") != name]
-    with open(registry_path, "w") as f:
-        yaml.dump(data, f, default_flow_style=False)
+    data = read_registry(_registry_path())
+    kept = [p for p in data["projects"] if p.get("name") != name]
+    if kept != data["projects"]:
+        write_registry(_registry_path(), {**data, "projects": kept})
 
 
 def _check_no_active_agents(name: str, db: Session):
@@ -231,6 +231,13 @@ _enrich_agent_briefs = enrich_agent_briefs
 # ---- Project files (CLAUDE.md / PROGRESS.md only) ----
 
 _ALLOWED_PROJECT_FILES = {"CLAUDE.md", "PROGRESS.md"}
+
+
+def _path_to_write(project_path: str, name: str) -> str:
+    """Path of a project file, unless a link would make the write land outside."""
+    if link_out_of_project(project_path, name):
+        raise HTTPException(status_code=400, detail=f"Not saved: {name} is a link to a file outside the project")
+    return os.path.join(project_path, name)
 
 
 class ProjectFileUpdate(BaseModel):
@@ -613,15 +620,6 @@ Here are today's conversations (with timestamps):
     # Grep-based dedup against existing PROGRESS.md
     if existing_progress:
         from agent_dispatcher import _grep_dedup_insights
-        # Update session snapshot before dedup LLM call
-        try:
-            _pre_sessions.update(
-                f.replace(".jsonl", "")
-                for f in os.listdir(_session_dir)
-                if f.endswith(".jsonl")
-            )
-        except OSError:
-            pass
         new_section = _grep_dedup_insights(new_section, existing_progress, project_path)
 
     # For manual flow: show proposed section for user review before appending
@@ -1613,12 +1611,21 @@ async def scan_projects(request: Request, db: Session = Depends(get_db)):
         dirpath = os.path.join(projects_dir, dirname)
         if not os.path.isfile(os.path.join(dirpath, "CLAUDE.md")) or \
            not os.path.isfile(os.path.join(dirpath, "PROGRESS.md")):
-            scaffold_project(dirname, dirpath)
+            try:
+                scaffold_project(dirname, dirpath)
+            except OSError as e:  # a folder of another user, for example
+                logger.warning("No files generated in %s: %s", dirpath, e)
 
     if skipped_archived:
         logger.info("Scan skipped %d archived project(s): %s", len(skipped_archived), ", ".join(skipped_archived))
 
     return {"scanned": len(all_dirs), "added": added, "skipped_archived": skipped_archived}
+
+
+def _init_repository(path: str):
+    subprocess.run(["git", "init"], cwd=path, check=True, capture_output=True)
+    subprocess.run(["git", "add", "-A"], cwd=path, check=True, capture_output=True)
+    subprocess.run(["git", "commit", "--allow-empty", "-m", "Initial commit"], cwd=path, capture_output=True)
 
 
 @router.post("/api/projects", response_model=ProjectOut, status_code=201)
@@ -1659,7 +1666,7 @@ async def create_project(body: ProjectCreate, request: Request, db: Session = De
     if wm:
         if body.git_url:
             try:
-                wm.clone_project(body.name, body.git_url)
+                await asyncio.to_thread(wm.clone_project, body.name, body.git_url)
             except Exception as e:
                 # Clone failed — revert: re-archive if reactivated, else delete
                 if existing and existing.archived is False:
@@ -1677,10 +1684,7 @@ async def create_project(body: ProjectCreate, request: Request, db: Session = De
 
         # Auto-init git repo if not already one
         if os.path.isdir(proj.path) and not os.path.isdir(os.path.join(proj.path, ".git")):
-            import subprocess
-            subprocess.run(["git", "init"], cwd=proj.path, check=True, capture_output=True)
-            subprocess.run(["git", "add", "-A"], cwd=proj.path, check=True, capture_output=True)
-            subprocess.run(["git", "commit", "--allow-empty", "-m", "Initial commit"], cwd=proj.path, capture_output=True)
+            await asyncio.to_thread(_init_repository, proj.path)
             logger.info("Auto-initialized git repo for %s", body.name)
 
     # Migrate any old session directories that match this project
@@ -1688,22 +1692,14 @@ async def create_project(body: ProjectCreate, request: Request, db: Session = De
     migrate_session_dirs(proj.path)
 
     # Append to registry.yaml
-    registry_path = os.path.join(PROJECT_CONFIGS_PATH, "registry.yaml")
-    if os.path.exists(registry_path):
-        with open(registry_path) as f:
-            data = yaml.safe_load(f) or {}
-    else:
-        data = {}
-    if "projects" not in data or data["projects"] is None:
-        data["projects"] = []
+    data = read_registry(_registry_path())
     entry = {"name": body.name, "path": os.path.join(projects_dir, body.name)}
     if body.git_url:
         entry["git_remote"] = body.git_url
     if body.description:
         entry["description"] = body.description
     data["projects"].append(entry)
-    with open(registry_path, "w") as f:
-        yaml.dump(data, f, default_flow_style=False)
+    write_registry(_registry_path(), data)
 
     # Auto-generate CLAUDE.md / PROGRESS.md if missing
     from project_scaffolder import scaffold_project
@@ -1748,6 +1744,13 @@ async def rename_project(name: str, body: ProjectRename, request: Request, db: S
         )
 
     old_path = proj.path
+    new_path = old_path  # stays if the folder has another name than the project
+    if old_path.endswith(f"/{name}") and os.path.isdir(old_path):
+        new_path = old_path.rsplit("/", 1)[0] + f"/{new_name}"
+        # The same folder: a disk that ignores case, or a link
+        if os.path.exists(new_path) and not os.path.samefile(old_path, new_path):
+            raise HTTPException(status_code=409, detail=f"Folder '{new_name}' already exists")
+
     new_display = body.display_name or (new_name if proj.display_name == name else proj.display_name)
 
     # --- Database updates (single transaction, raw SQL for PK change) ---
@@ -1779,29 +1782,10 @@ async def rename_project(name: str, body: ProjectRename, request: Request, db: S
 
     new_proj = db.get(Project, new_name)
 
-    # --- Registry.yaml ---
-    registry_path = os.path.join(PROJECT_CONFIGS_PATH, "registry.yaml")
-    if os.path.exists(registry_path):
-        with open(registry_path) as f:
-            data = yaml.safe_load(f) or {}
-        projects_list = data.get("projects") or []
-        for entry in projects_list:
-            if entry.get("name") == name:
-                entry["name"] = new_name
-                # Update path in registry if it contained old name
-                if entry.get("path", "").endswith(f"/{name}"):
-                    entry["path"] = entry["path"].rsplit("/", 1)[0] + f"/{new_name}"
-                break
-        with open(registry_path, "w") as f:
-            yaml.dump(data, f, default_flow_style=False)
-
     # --- Rename directory on disk ---
-    new_path = old_path  # default: path unchanged
-    if old_path.endswith(f"/{name}") and os.path.isdir(old_path):
-        new_path = old_path.rsplit("/", 1)[0] + f"/{new_name}"
-        if not os.path.exists(new_path):
-            os.rename(old_path, new_path)
-            logger.info("Renamed project directory %s → %s", old_path, new_path)
+    if not os.path.exists(new_path) and new_path != old_path:
+        os.rename(old_path, new_path)
+        logger.info("Renamed project directory %s → %s", old_path, new_path)
 
     new_proj.path = new_path
 
@@ -1816,6 +1800,17 @@ async def rename_project(name: str, body: ProjectRename, request: Request, db: S
         )
 
     db.commit()
+
+    # --- Registry.yaml ---
+    data = read_registry(_registry_path())
+    for entry in data["projects"]:
+        if entry.get("name") == name:
+            entry["name"] = new_name
+            # Update path in registry if it contained old name
+            if entry.get("path", "").endswith(f"/{name}"):
+                entry["path"] = entry["path"].rsplit("/", 1)[0] + f"/{new_name}"
+            write_registry(_registry_path(), data)
+            break
 
     # --- Migrate Claude session directory and session cache ---
     # When the project path changes, the encoded directory name changes too.
@@ -1935,27 +1930,14 @@ async def delete_project(name: str, request: Request, db: Session = Depends(get_
                 except (OSError, _sp_del.TimeoutExpired):
                     pass
 
-        # Clean up session files for all agents being deleted
-        from session_cache import cleanup_source_session, evict_session
-        import glob as globmod
-        for agent in agents_to_delete:
-            if agent.session_id:
-                cleanup_source_session(agent.session_id, proj.path, agent.worktree)
-                evict_session(agent.session_id, proj.path, agent.worktree)
-
-        # Clean up output logs for all messages of these agents
+        # Read before the rows go; the files follow once the database has changed.
+        project_path = proj.path
+        sessions = [(a.session_id, a.worktree) for a in agents_to_delete if a.session_id]
         agent_ids = [a.id for a in agents_to_delete]
-        if agent_ids:
-            msg_ids = [m.id for m in db.query(Message.id).filter(Message.agent_id.in_(agent_ids)).all()]
-            for mid in msg_ids:
-                for f in globmod.glob(os.path.join(tempfile.gettempdir(), f"claude-output-*-{mid}.log")):
-                    try:
-                        os.remove(f)
-                    except OSError:
-                        pass
-            db.query(Message).filter(Message.agent_id.in_(agent_ids)).delete(synchronize_session=False)
-        # Delete Tasks before Agents (Task.agent_id FK references agents.id)
-        db.query(Task).filter(Task.project == name).delete(synchronize_session=False)
+        msg_ids = [m.id for m in db.query(Message.id).filter(Message.agent_id.in_(agent_ids))]
+        db.query(Message).filter(Message.agent_id.in_(agent_ids)).delete(synchronize_session=False)
+        # Tasks before agents: in databases of older versions, tasks.agent_id has no ON DELETE.
+        db.query(Task).filter(Task.project_name == name).delete(synchronize_session=False)
         db.query(Agent).filter(Agent.project == name).delete(synchronize_session=False)
         db.query(StarredSession).filter(StarredSession.project == name).delete(synchronize_session=False)
         from models import AssetRef, AssetMark
@@ -1966,17 +1948,33 @@ async def delete_project(name: str, request: Request, db: Session = Depends(get_
         db.commit()
         _remove_from_registry(name)
 
+        # Clean up session files and output logs of the deleted agents
+        from session_cache import cleanup_source_session, evict_session
+        import glob as globmod
+        for session_id, worktree in sessions:
+            cleanup_source_session(session_id, project_path, worktree)
+            evict_session(session_id, project_path, worktree)
+        for mid in msg_ids:
+            for f in globmod.glob(os.path.join(tempfile.gettempdir(), f"claude-output-*-{mid}.log")):
+                try:
+                    os.remove(f)
+                except OSError:
+                    pass
+
     # Move files to .trash regardless of DB registration
     from config import PROJECTS_DIR
     projects_dir = PROJECTS_DIR or "/projects"
     src = os.path.join(projects_dir, name)
+    trashed = name
     if os.path.isdir(src):
         trash_dir = os.path.join(projects_dir, ".trash")
         os.makedirs(trash_dir, exist_ok=True)
-        dst = os.path.join(trash_dir, name)
+        # The trash may hold an earlier project of this name: "name-2", "name-3", ...
+        number = 1
+        while os.path.lexists(dst := os.path.join(trash_dir, trashed)):
+            number += 1
+            trashed = f"{name}-{number}"
         try:
-            if os.path.exists(dst):
-                shutil.rmtree(dst)
             shutil.move(src, dst)
             logger.info("Moved %s to %s", src, dst)
         except OSError as e:
@@ -1991,8 +1989,8 @@ async def delete_project(name: str, request: Request, db: Session = Depends(get_
     except Exception:
         logger.debug("dropbox engine delete notify failed", exc_info=True)
 
-    logger.info("Project '%s' deleted (moved to .trash)", name)
-    return {"detail": f"Project '{name}' deleted — files moved to .trash"}
+    logger.info("Project '%s' deleted (moved to .trash/%s)", name, trashed)
+    return {"detail": f"Project '{name}' deleted — files moved to .trash/{trashed}"}
 
 
 @router.get("/api/projects/{name}/agents", response_model=list[AgentBrief])
@@ -2227,7 +2225,7 @@ async def update_project_file(name: str, body: ProjectFileUpdate, db: Session = 
         raise HTTPException(status_code=400, detail=f"Only {_ALLOWED_PROJECT_FILES} are accessible")
     project_path = resolve_project_path(name, db)
 
-    filepath = os.path.join(project_path, body.path)
+    filepath = _path_to_write(project_path, body.path)
 
     # If file doesn't exist and no content provided, scaffold it
     if not os.path.isfile(filepath) and not body.content.strip():
@@ -2360,8 +2358,7 @@ async def claudemd_pending():
 @router.post("/api/projects/{name}/apply-claudemd")
 async def apply_claudemd(name: str, body: ApplyClaudeMdRequest, db: Session = Depends(get_db)):
     """Apply proposed CLAUDE.md changes (all or selective hunks)."""
-    project_path = resolve_project_path(name, db)
-    claudemd_path = os.path.join(project_path, "CLAUDE.md")
+    claudemd_path = _path_to_write(resolve_project_path(name, db), "CLAUDE.md")
 
     job = _claudemd_job_get(name)
     if not job or job["status"] != "complete":
@@ -2464,8 +2461,7 @@ async def discard_progress_summary(name: str):
 @router.post("/api/projects/{name}/apply-progress")
 async def apply_progress(name: str, db: Session = Depends(get_db)):
     """Append proposed PROGRESS.md summary section."""
-    project_path = resolve_project_path(name, db)
-    progress_path = os.path.join(project_path, "PROGRESS.md")
+    progress_path = _path_to_write(resolve_project_path(name, db), "PROGRESS.md")
 
     job = _progress_job_get(name)
     if not job or job["status"] != "complete":
