@@ -33,10 +33,6 @@ case "$CMD" in
         exec "$ROOT/upgrade.sh"
         ;;
     move)
-        if [ ! -f "$ROOT/move/cli.py" ]; then
-            echo "This version of Tidier can't move anything over yet. Get a newer one with ./tidier update."
-            exit 1
-        fi
         exec python3 -I "$ROOT/move/cli.py" "$@"
         ;;
     *)

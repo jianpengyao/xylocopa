@@ -22,6 +22,10 @@ db/
 data/
 *.db
 
+# What ./tidier move keeps, and data of a trial that it set aside
+/.move/
+*.trial-*
+
 # Backups (in Docker volume, not local)
 backups/
 
