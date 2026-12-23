@@ -170,3 +170,10 @@ async def test_queued_messages_wait_for_the_end_of_the_turn(claude):  # noqa: F8
     await until(lambda: sent)
     assert sent == ["Next"]
     assert claude.chat()[-1] == "Whole"  # the answer is above the next prompt
+
+
+@pytest.mark.anyio
+async def test_a_failed_call_is_told_as_an_error(claude):  # noqa: F811
+    await claude.hook("PostToolUseFailure", error="No such file", is_interrupt=False, **READ)
+    [data] = [d for kind, d in claude.events if kind == "tool_activity"]
+    assert (data["phase"], data["is_error"], data["output_summary"]) == ("end", True, "error: No such file")

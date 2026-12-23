@@ -869,6 +869,44 @@ def _schedule_asset_catch_up() -> None:
         logger.debug("asset_index schedule failed", exc_info=True)
 
 
+async def _close_card(agent_id: str, body: dict) -> None:
+    """A question or a plan is over: write the answer into its card, if that is
+    still open because the user answered in the terminal. Left open, a later tap
+    on it would type into whatever the agent does by then."""
+    card_id = body.get("tool_use_id", "")
+    if body["hook_event_name"] == "PostToolUseFailure":
+        answer = str(body.get("error") or "")[:500]
+    elif body["tool_name"] == "ExitPlanMode":
+        answer = "Approved"
+    else:
+        response = body.get("tool_response")
+        answers = (response.get("answers") if isinstance(response, dict) else None) or {}
+        answer = " ".join(f'"{question}"="{label}"' for question, label in answers.items())
+    if not (card_id and answer):
+        return
+    from display_writer import update_after_metadata_change
+    from jsonl_parser import derive_selected_index
+    from websocket import emit_metadata_update
+    closed = []
+    with SessionLocal() as db:
+        auto = body["tool_name"] == "ExitPlanMode" and db.get(Agent, agent_id).skip_permissions
+        for message in db.query(Message).filter(
+                Message.agent_id == agent_id, Message.tool_use_id == card_id, Message.meta_json.is_not(None)):
+            meta = json.loads(message.meta_json)
+            items = [item for item in meta.get("interactive", [])
+                     if item.get("tool_use_id") == card_id and item.get("answer") is None]
+            for item in items:
+                item.update(answer=answer, **({"auto_approved": True} if auto else {}))
+                derive_selected_index(item)
+            if items:
+                message.meta_json = json.dumps(meta)
+                closed.append(message.id)
+        db.commit()
+    for message_id in closed:
+        update_after_metadata_change(agent_id, message_id)
+        await emit_metadata_update(agent_id, message_id)
+
+
 def _subagent(db: Session, agent_id: str, claude_id: str) -> Agent | None:
     """The row of a subagent by Claude Code's id for it."""
     return db.query(Agent).filter(
@@ -1015,10 +1053,8 @@ async def hook_agent_tool_activity(request: Request):
         tool_name = body.get("tool_name", "")
         phase = "end"
         is_error = hook_event == "PostToolUseFailure"
-        tool_input = body.get("tool_input")
-        tool_output = body.get("tool_output") or body.get("tool_error") or None
-        await emit_tool_activity(agent_id, tool_name, phase, tool_input=tool_input,
-                                  tool_output=tool_output, is_error=is_error)
+        await emit_tool_activity(agent_id, tool_name, phase, tool_input=body.get("tool_input"),
+                                 tool_output=body.get("error") if is_error else None, is_error=is_error)
         # Notify dropbox sync of write-like tool completions
         if (hook_event == "PostToolUse"
                 and not is_error
@@ -1031,67 +1067,8 @@ async def hook_agent_tool_activity(request: Request):
             asyncio.ensure_future(_show_edit(request, pm.outside, agent_id, body))
         elif pm and tool_name == "Bash":
             asyncio.ensure_future(_show_result(pm.outside, agent_id, body))
-        # Backfill interactive card answers from PostToolUse
-        if tool_name in ("AskUserQuestion", "ExitPlanMode") and tool_output:
-            tool_use_id = body.get("tool_use_id", "")
-            if tool_use_id:
-                from database import SessionLocal as _SL
-                _db = _SL()
-                try:
-                    # Check if agent has skip_permissions (auto-approval)
-                    _ag = _db.get(Agent, agent_id)
-                    is_auto = bool(_ag and _ag.skip_permissions) if _ag else False
-
-                    # Find ALL card messages with this tool_use_id and patch any
-                    # that still have answer=None.
-                    _answer_text = str(tool_output)[:500]
-                    _patched_any = False
-                    _msgs = _db.query(Message).filter(
-                        Message.agent_id == agent_id,
-                        Message.tool_use_id == tool_use_id,
-                    ).order_by(Message.created_at.desc()).all()
-                    for _msg in _msgs:
-                        try:
-                            _meta = json.loads(_msg.meta_json)
-                        except (json.JSONDecodeError, TypeError):
-                            logger.debug("Malformed meta_json for message %s", _msg.id)
-                            continue
-                        _msg_changed = False
-                        for _item in _meta.get("interactive", []):
-                            if _item.get("tool_use_id") != tool_use_id:
-                                continue
-                            if _item.get("answer") is not None:
-                                # Already answered (e.g. JSONL had tool_result).
-                                # Still tag auto_approved if missing.
-                                if is_auto and not _item.get("auto_approved"):
-                                    _item["auto_approved"] = True
-                                    _msg_changed = True
-                                continue
-                            _item["answer"] = _answer_text
-                            if is_auto:
-                                _item["auto_approved"] = True
-                            from jsonl_parser import derive_selected_index
-                            derive_selected_index(_item)
-                            _msg_changed = True
-                        if _msg_changed:
-                            _msg.meta_json = json.dumps(_meta)
-                            _patched_any = True
-                    if _patched_any:
-                        _db.commit()
-                        # Re-read and emit for each patched message
-                        for _msg in _msgs:
-                            try:
-                                _meta = json.loads(_msg.meta_json)
-                            except (json.JSONDecodeError, TypeError):
-                                logger.debug("Malformed meta_json for message %s", _msg.id)
-                                continue
-                            for _item in _meta.get("interactive", []):
-                                if _item.get("tool_use_id") == tool_use_id and _item.get("answer") == _answer_text:
-                                    from websocket import emit_metadata_update
-                                    await emit_metadata_update(agent_id, _msg.id)
-                                    break
-                finally:
-                    _db.close()
+        if tool_name in ("AskUserQuestion", "ExitPlanMode"):
+            await _close_card(agent_id, body)
     # --- Subagent lifecycle ---
     elif hook_event == "SubagentStart":
         agent_type = body.get("agent_type", "subagent")
