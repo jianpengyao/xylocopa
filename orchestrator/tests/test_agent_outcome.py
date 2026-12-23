@@ -85,13 +85,28 @@ async def test_stop_and_the_task(client, db_session, agent, launches, jobs, with
         # What the next try reads
         assert task.attempt_number == 2 and task.agent_summary == ":::generating:::"
         assert task.retry_context == ("User feedback: Wrong file" if said else None)
-        assert [name for name, _ in jobs] == ["_generate_retry_summary_background"]
+        (name, arguments), = jobs
+        assert name == "_generate_retry_summary_background" and arguments[-1] == ""  # no tries before this one
     else:
         assert jobs == []
     # The chat shows it, too
     shown = (await client.get(f"{AGENT}/display/sent")).json()["messages"]
     assert ["Agent stopped", *([choice["incomplete_reason"]] if said else [])] == [
         m["content"] for m in shown if m["role"] == "SYSTEM"]
+
+
+@pytest.mark.anyio
+async def test_the_third_try_also_hears_of_the_first(client, db_session, agent, jobs):
+    """The summary of a try was written without what its agent had been told, so
+    the user's words and the findings of the first try ended with the second."""
+    task = db_session.get(Task, "task1")
+    task.attempt_number, task.retry_context, task.agent_summary = 2, "User feedback: Not in red", "- the old library is too slow"
+    db_session.commit()
+
+    await client.delete(AGENT, params={"task_complete": False, "incomplete_reason": "Wider"})
+
+    (_, arguments), = jobs
+    assert arguments[-2:] == ("Wider", "User feedback: Not in red\n\n- the old library is too slow")
 
 
 @pytest.mark.anyio

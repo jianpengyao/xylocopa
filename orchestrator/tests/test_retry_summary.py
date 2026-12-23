@@ -118,6 +118,16 @@ def test_a_failed_summary_can_be_started_again(Session, add, monkeypatch, answer
     assert summary(Session) is None  # the UI shows "Generate summary"
 
 
+def test_the_summary_carries_the_earlier_tries_on(Session, add, monkeypatch):
+    add(TaskStatus.INBOX, attempt=3)
+    asked = []
+    monkeypatch.setattr(projects, "_ask_claude", lambda job, key, prompt, *args, **kwargs: asked.append(prompt) or "ok")
+    projects._generate_retry_summary_background("old", "t", "T", "p", "/p", "again", "User feedback: Not in red")
+    projects._generate_retry_summary_background("old", "t", "T", "p", "/p", "again")
+    assert "<earlier>\nUser feedback: Not in red\n</earlier>" in asked[0] and "- what still holds of <earlier>" in asked[0]
+    assert "earlier" not in asked[1]
+
+
 def test_no_conversation(Session, add, monkeypatch):
     add(TaskStatus.INBOX)
     db = Session()

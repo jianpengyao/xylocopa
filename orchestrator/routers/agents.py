@@ -1923,6 +1923,7 @@ async def stop_agent(agent_id: str, request: Request,
     _retry_task_id = None
     _retry_project_name = ""
     _retry_task_title = "Unknown task"
+    _retry_earlier = ""
     _should_summarize = generate_summary and agent.task_id
     if agent.task_id:
         _t = db.get(Task, agent.task_id)
@@ -2017,6 +2018,11 @@ async def stop_agent(agent_id: str, request: Request,
                 TaskStateMachine.transition(_linked_task, TaskStatus.COMPLETE, strict=False)
                 logger.info("Task %s marked COMPLETE (agent %s stopped by user)", _linked_task.id, agent.id)
             else:
+                # What this attempt was told about the ones before it. The
+                # conversation doesn't show it, and both fields change now.
+                if (_linked_task.attempt_number or 1) > 1 and _linked_task.status == TaskStatus.EXECUTING:
+                    _told = _linked_task.retry_context, _linked_task.agent_summary
+                    _retry_earlier = "\n\n".join(t for t in _told if t and t != ":::generating:::")
                 # Build human-readable retry_context for _build_task_prompt
                 _ctx_parts = []
                 if incomplete_reason:
@@ -2072,7 +2078,7 @@ async def stop_agent(agent_id: str, request: Request,
         INSIGHT_EXECUTOR.submit(
             _generate_retry_summary_background,
             agent.id, _retry_task_id, _retry_task_title,
-            _retry_project_name, _project_path, incomplete_reason,
+            _retry_project_name, _project_path, incomplete_reason, _retry_earlier,
         )
         logger.info("Spawned retry summary for task %s", _retry_task_id)
 

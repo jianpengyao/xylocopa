@@ -769,9 +769,13 @@ def _store_insight_suggestions(agent_id: str, insights: list[str], project_name:
         logger.debug("Main event loop not available for WS emit")
 
 
-def _retry_prompt(task_title: str, incomplete_reason: str | None, conversation: str) -> str:
+def _retry_prompt(task_title: str, incomplete_reason: str | None, conversation: str, earlier: str = "") -> str:
     feedback = f"\n\nWhen the user stopped it, they wrote:\n{material('feedback', incomplete_reason)}" if incomplete_reason else ""
-    return f"""{material("conversation", conversation)}
+    before = f"{material('earlier', earlier)}\n\n" if earlier else ""
+    keep = ("\n- what still holds of <earlier>, the notes that this attempt began with. They are about the attempts before it, "
+            "and the next agent doesn't get them any more: approaches that failed, causes that were ruled out, wishes of the user"
+            if earlier else "")
+    return f"""{before}{material("conversation", conversation)}
 
 This was an attempt at the task "{task_title}". Now another agent starts over.{feedback}
 
@@ -782,7 +786,7 @@ It needs to know:
 - which causes were found or ruled out, and which of them are only assumed
 - what the attempt left behind: what was changed, in which files and functions, and whether it is committed, uncommitted or undone
 - what the user decided, wanted or forbade in the course of the conversation
-- what is still open, and the most promising next step if the conversation suggests one
+- what is still open, and the most promising next step if the conversation suggests one{keep}
 
 {"The agent gets the text in <feedback> too, so don't repeat it. " if incomplete_reason else ""}Write bullet points, 5 to 10 in most cases, with enough detail that nothing has to be investigated twice. What goes beyond {SUMMARY_MAX_CHARS} characters is cut off."""
 
@@ -790,12 +794,14 @@ It needs to know:
 def _generate_retry_summary_background(agent_id: str, task_id: str,
                                        task_title: str, project_name: str,
                                        project_path: str,
-                                       incomplete_reason: str | None):
+                                       incomplete_reason: str | None,
+                                       earlier: str = ""):
     """Generate a concise retry summary via claude -p: what the agent tried,
-    user feedback, and why the task failed."""
+    user feedback, and why the task failed. *earlier* is what this agent was
+    told about the attempts before it, so that it reaches the next one too."""
     try:
         _generate_retry_summary_impl(agent_id, task_id, task_title,
-                                     project_name, project_path, incomplete_reason)
+                                     project_name, project_path, incomplete_reason, earlier)
     except Exception:
         logger.exception("Unexpected error in retry summary for task %s", task_id)
     finally:
@@ -805,7 +811,8 @@ def _generate_retry_summary_background(agent_id: str, task_id: str,
 def _generate_retry_summary_impl(agent_id: str, task_id: str,
                                  task_title: str, project_name: str,
                                  project_path: str,
-                                 incomplete_reason: str | None):
+                                 incomplete_reason: str | None,
+                                 earlier: str = ""):
     own_db = SessionLocal()
     try:
         context = _gather_agent_conversation_context(own_db, agent_id)
@@ -818,7 +825,7 @@ def _generate_retry_summary_impl(agent_id: str, task_id: str,
 
     try:
         summary = _clip_summary(_ask_claude(
-            "retry_summary", task_id, _retry_prompt(task_title, incomplete_reason, context), SUMMARY_MODEL, timeout=120))
+            "retry_summary", task_id, _retry_prompt(task_title, incomplete_reason, context, earlier), SUMMARY_MODEL, timeout=120))
     except ClaudeFailed as e:
         logger.warning("No retry summary for task %s: %s", task_id, e)
         return
