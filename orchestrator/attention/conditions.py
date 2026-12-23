@@ -43,6 +43,7 @@ import logging
 from datetime import datetime
 
 from attention.registry import SIGNALS
+from attention.triggers import _naive
 
 logger = logging.getLogger("orchestrator.attention")
 
@@ -138,11 +139,11 @@ def _coerce(raw, expected):
     both sides rather than letting a TypeError kill the tick.
     """
     if isinstance(raw, datetime):
-        raw = raw.replace(tzinfo=None)
+        raw = _naive(raw)
         if isinstance(expected, str):
             try:
                 exp = datetime.fromisoformat(expected.replace("Z", "+00:00"))
-                return raw, exp.replace(tzinfo=None)
+                return raw, _naive(exp)
             except ValueError:
                 return raw.isoformat(), expected
     if isinstance(expected, bool) and not isinstance(raw, bool):

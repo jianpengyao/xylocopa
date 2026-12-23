@@ -27,6 +27,7 @@ import subprocess
 from datetime import datetime, timedelta, timezone
 
 from attention.registry import ACTIONS, TRIGGERS, describe_registries
+from attention.triggers import _parse_dt
 
 logger = logging.getLogger("orchestrator.attention")
 
@@ -310,7 +311,7 @@ def validate_spec(spec: dict) -> dict:
 
     if trigger_type == "at":
         raw_at = trigger_config.get("at")
-        parsed = _parse_iso(raw_at)
+        parsed = _parse_dt(raw_at)
         if parsed is None:
             raise CompileError(f"could not read a time from {raw_at!r}")
         # A compiler that resolves "in an hour" into the past is the most
@@ -363,18 +364,6 @@ def preview_first_run(spec: dict) -> str | None:
     if first.tzinfo is not None:
         first = first.replace(tzinfo=None)
     return first.isoformat()
-
-
-def _parse_iso(raw) -> datetime | None:
-    if isinstance(raw, datetime):
-        return raw.replace(tzinfo=None) if raw.tzinfo else raw
-    if not isinstance(raw, str) or not raw.strip():
-        return None
-    try:
-        dt = datetime.fromisoformat(raw.strip().replace("Z", "+00:00"))
-    except ValueError:
-        return None
-    return dt.astimezone(timezone.utc).replace(tzinfo=None) if dt.tzinfo else dt
 
 
 async def compile_request(text: str, db) -> dict:
