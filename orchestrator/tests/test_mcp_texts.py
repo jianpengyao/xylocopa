@@ -30,6 +30,12 @@ def test_no_text_is_cut(where):
     assert 0 < len(TEXTS[where]) <= CUT
 
 
+@pytest.mark.parametrize("where", TEXTS)
+def test_plain_words(where):
+    text = TEXTS[where].replace(Probe.ENVELOPE_FOOTER, "")
+    assert "orchestrator" not in text.lower() and not re.search("[\u2013\u2014]", text)
+
+
 def test_the_tools_they_name_exist():
     words = {w for text in TEXTS.values()
              for w in re.findall(r"\b(?:project|task|session|agent|probe|webapp|dropbox|system)_[a-z_]+\b", text)}

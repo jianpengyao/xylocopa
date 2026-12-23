@@ -534,28 +534,28 @@ def _one_line(value, limit: int = MAX_TEXT_CHARS) -> str:
 
 def _card_lines(card: dict) -> list[str]:
     it = card["item"]
-    head = (f"- **{card['agent_name']}** — {card['project']} · agent `{card['agent_id']}`"
+    head = (f"- **{card['agent_name']}** · {card['project']} · agent `{card['agent_id']}`"
             f" · asked {str(card['asked_at'])[:16]}")
     if card["type"] == "ask_user_question":
         questions = it.get("questions") or []
         which = "question" if len(card["open"]) == len(questions) else "question that is still open"
-        lines = [head, f"  question card `{card['tool_use_id']}` — reply with agent_answer "
+        lines = [head, f"  question card `{card['tool_use_id']}`: reply with agent_answer "
                        f"(one option number per {which}), or in the Tidier web UI"]
         for qi, q in enumerate(questions):
             if qi not in card["open"]:
                 chosen, options = it["selected_indices"][str(qi)], q.get("options") or []
                 label = options[chosen].get("label") if chosen < len(options) else chosen
                 lines.append(f"  Q{qi + 1} [{q.get('header', '')}] {_one_line(q.get('question'))}"
-                             f" — already answered: {_one_line(label)}")
+                             f" (already answered: {_one_line(label)})")
                 continue
             multi = " (multi-select: answer in the web UI)" if q.get("multiSelect") else ""
             lines.append(f"  Q{qi + 1} [{q.get('header', '')}] {_one_line(q.get('question'))}{multi}")
             for oi, opt in enumerate(q.get("options") or []):
                 desc = _one_line(opt.get("description"))
-                lines.append(f"     {oi}. {_one_line(opt.get('label'))}" + (f" — {desc}" if desc else ""))
+                lines.append(f"     {oi}. {_one_line(opt.get('label'))}" + (f": {desc}" if desc else ""))
         return lines
     if card["type"] == "exit_plan_mode":
-        return [head, "  wants its plan approved — approve in the Tidier web UI"]
+        return [head, "  wants its plan approved. The user can do that in the Tidier web UI"]
     review = it.get("review") or {}
     asked = review.get("title") or ": ".join(filter(None, [it.get("tool_name") or "a tool", it.get("summary")]))
     asked = " ".join(asked.split())
@@ -585,7 +585,7 @@ def attention_summary(project: str = "") -> str:
     """
     db = base._get_db()
     if db is None:
-        return "Tidier database not found. Is the orchestrator running?"
+        return "Tidier database not found. Is Tidier running?"
 
     proj_sql, proj_args = ("", ())
     if project:
@@ -631,14 +631,14 @@ def attention_summary(project: str = "") -> str:
         ts = (r["last_message_at"] or r["created_at"] or "")[:16]
         preview = " ".join((r["last_message_preview"] or "").split())[:160]
         muted = " (muted)" if r["muted"] else ""
-        return (f"- **{r['name']}** — {r['project']} · id `{r['id']}` · {ts}{muted}\n"
+        return (f"- **{r['name']}** · {r['project']} · id `{r['id']}` · {ts}{muted}\n"
                 f"  {preview}")
 
     unread = [r for r in agents if r["status"] == "IDLE" and (r["unread_count"] or 0) > 0]
     running = [r for r in agents if r["status"] in ("EXECUTING", "STARTING")]
     idle = [r for r in agents if r["status"] == "IDLE" and not (r["unread_count"] or 0)]
 
-    out = ["# Tidier — needs attention" + (f" ({project})" if project else "")]
+    out = ["# Tidier: needs you" + (f" ({project})" if project else "")]
     out.append(f"\n## Waiting for your answer ({len(cards)})")
     for card in cards:
         out += _card_lines(card)
@@ -650,10 +650,10 @@ def attention_summary(project: str = "") -> str:
     out += [_agent_line(r) for r in running] or ["- none"]
     if errored:
         out.append(f"\n## Errored in the last 24h ({len(errored)})")
-        out += [f"- **{r['name']}** — {r['project']} · id `{r['id']}`" for r in errored]
+        out += [f"- **{r['name']}** · {r['project']} · id `{r['id']}`" for r in errored]
     out.append(f"\n## Tasks waiting on the user, last 7 days ({len(waiting)})")
     out += [
-        f"- [{r['status']}] {r['title'] or '(untitled)'} — {r['project_name']} · id `{r['id']}`"
+        f"- [{r['status']}] {r['title'] or '(untitled)'} · {r['project_name']} · id `{r['id']}`"
         + (f"\n  error: {_one_line(r['error_message'], 300)}" if r["error_message"] else "")
         for r in waiting
     ] or ["- none"]
@@ -683,7 +683,7 @@ def task_create(
         title: Short task title (required, max 300 chars).
         project: Project name (required).
         description: Task body, markdown (optional). Put the full request
-            here — the agent that eventually runs it sees only this task.
+            here: the agent that eventually runs it sees only this task.
         model: Claude model id, if the user names a model, e.g.
             claude-opus-5-6 or claude-sonnet-5-6. Empty = the project's default.
         effort: low | medium | high | xhigh | max | ultracode, if the user
@@ -704,12 +704,12 @@ def task_dispatch(task_id: str) -> str:
 
 
 def system_health() -> str:
-    """Lightweight liveness check for the Tidier orchestrator.
+    """Lightweight check whether Tidier runs.
 
     Asks the backend for a sign of life, verifies that the database file exists
     and is readable and the registry file is parseable, and reports total counts
-    for projects/tasks/agents. Use this before queuing work to confirm the
-    orchestrator is up.
+    for projects/tasks/agents. Use this before queuing work to confirm that
+    Tidier is up.
     """
     title, checks = base.system_health().split("\n", 1)
     down = _backend_down()
@@ -721,7 +721,7 @@ def _resolve_live_agent(identifier: str):
     Returns (row, error)."""
     ident = (identifier or "").strip()
     if len(ident) < 6:
-        return None, "Give the agent id (at least 6 characters) — see attention_summary or agent_list."
+        return None, "Give the agent id (at least 6 characters). See attention_summary or agent_list."
     db = base._get_db()
     if db is None:
         return None, "Tidier database not found."
@@ -783,7 +783,7 @@ def agent_send(agent_id: str, message: str) -> str:
         return str(e)
     if status >= 400:
         return f"Tidier did not accept the message ({status}): {data.get('detail', data)}"
-    when = ("queued — it is mid-turn, so it will read this when the turn ends"
+    when = ("queued: it is at work and will read this when its turn ends"
             if row["status"] == "EXECUTING" else "delivered")
     return (f"Message to **{row['name']}** ({row['project']}, `{row['id']}`) {when}. "
             f"Read the reply later with session_tail(\"{row['id']}\").")
@@ -816,7 +816,7 @@ def agent_answer(agent_id: str, tool_use_id: str, choices: list[int]) -> str:
     finally:
         db.close()
     if not cards:
-        return (f"No unanswered card `{tool_use_id}` on agent `{row['id']}` — it may "
+        return (f"No unanswered card `{tool_use_id}` on agent `{row['id']}`. It may "
                 "already be answered. Check attention_summary.")
     card = cards[0]
     if card["type"] != "ask_user_question":
@@ -834,7 +834,7 @@ def agent_answer(agent_id: str, tool_use_id: str, choices: list[int]) -> str:
         if q.get("multiSelect"):
             return f"Q{qi + 1} is multi-select; answer this card in the Tidier web UI."
         if not isinstance(sel, int) or not 0 <= sel < len(options):
-            return f"Q{qi + 1} has options 0–{len(options) - 1}; got {sel!r}."
+            return f"Q{qi + 1} has options 0 to {len(options) - 1}; got {sel!r}."
         picked.append(f"Q{qi + 1} → {options[sel].get('label', str(sel))}")
     if len(still_open) < len(questions):
         # The agent may have moved on since the first answer. The last one would
@@ -853,9 +853,9 @@ def agent_answer(agent_id: str, tool_use_id: str, choices: list[int]) -> str:
                 "selected_index": sel, "question_index": qi,
             })
         except BridgeError as e:
-            return str(e) + (f" (questions 1–{qi} were already answered)" if qi else "")
+            return str(e) + (f" (questions 1 to {qi} were already answered)" if qi else "")
         if status >= 400:
-            done = f" Questions 1–{qi} were answered." if qi else ""
+            done = f" Questions 1 to {qi} were answered." if qi else ""
             return f"Tidier refused the answer to Q{qi + 1} ({status}): {data.get('detail', data)}.{done}"
     return f"Answered **{row['name']}**: {'; '.join(picked)}."
 
@@ -905,11 +905,11 @@ def _instructions(tier: str) -> str:
                   "nothing runs until the user queues it in the Tidier web UI."),
         "dispatch": ("task_create / task_update put work in a project's INBOX; "
                      "task_dispatch queues a task and Tidier starts a Claude Code "
-                     "agent for it within seconds — dispatch only when the user asked "
+                     "agent for it within seconds. Dispatch only when the user asked "
                      "for the task to run."),
         "act": ("task_create / task_update put work in a project's INBOX; "
                 "task_dispatch queues a task and Tidier starts an agent for it "
-                "within seconds — dispatch only when the user asked for the task to run. "
+                "within seconds. Dispatch only when the user asked for the task to run. "
                 "agent_send relays the user's words to a running agent and "
                 "agent_answer picks options on an agent's question card. Agents run "
                 "with full permissions on the user's workstation: send or answer only "
@@ -1054,7 +1054,7 @@ def main(argv=None) -> int:
 
     _setup_logging()
     if not _stored_hash():
-        logger.warning("no token set — every request will be refused (run new-token)")
+        logger.warning("no token set, so every request will be refused (run new-token)")
     app = build_app(args.tier, args.public_host or None, args.port, args.allow_cidrs)
     logger.info("serving tier=%s tools=%s on 127.0.0.1:%d%s allow=%s",
                 args.tier, ",".join(tools_for_tier(args.tier)), args.port, MCP_PATH,
