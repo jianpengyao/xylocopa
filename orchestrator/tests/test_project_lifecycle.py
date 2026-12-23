@@ -1,14 +1,18 @@
 """Adding, renaming, scanning and deleting projects, with real folders and repositories."""
 
+import asyncio
 import errno
 import os
+import socket
 import subprocess
+import time
 
 import pytest
 from sqlalchemy.exc import OperationalError
 
 import session_cache
 from models import Agent, AgentStatus, Message, MessageRole, Project, Task, TaskStatus
+from tests.background import until
 from worker_manager import WorkerManager
 
 
@@ -233,3 +237,63 @@ async def test_registry_survives_a_failed_write(client, home, register, monkeypa
         await change(client)
     assert registry.read_text() == before
     assert os.listdir(home / "config") == ["registry.yaml"]
+
+
+# ---- Cloning ----
+
+@pytest.fixture()
+def silent_remote():
+    """The URL of a git server that accepts a connection and never answers."""
+    with socket.create_server(("127.0.0.1", 0)) as server:
+        yield f"git://127.0.0.1:{server.getsockname()[1]}/app"
+
+
+@pytest.fixture()
+async def longest_pause():
+    """How long the event loop has stood still at most, in seconds."""
+    longest = [0.0]
+
+    async def watch():
+        while True:
+            before = time.monotonic()
+            await asyncio.sleep(0.01)
+            longest[0] = max(longest[0], time.monotonic() - before)
+
+    watching = asyncio.create_task(watch())
+    yield lambda: longest[0]
+    watching.cancel()
+
+
+@pytest.mark.anyio
+async def test_unfinished_clone_is_no_project(client, home, db_session, silent_remote, longest_pause, monkeypatch):
+    run = subprocess.run
+    monkeypatch.setattr(subprocess, "run", lambda *args, **kw: run(*args, **{**kw, "timeout": 2}))
+    for _ in range(2):  # the second try must not take what is left of the first for the project
+        creating = asyncio.create_task(client.post("/api/projects", json={"name": "app", "git_url": silent_remote}))
+        await until(lambda: os.listdir(home / "projects"))
+        assert (await client.get("/api/projects")).json() == []
+        assert (await client.get("/api/projects/folders")).json() == []
+        r = await creating
+        assert r.status_code == 400, r.text
+        assert "timed out" in r.json()["detail"]
+        assert os.listdir(home / "projects") == []
+        assert db_session.query(Project).count() == 0
+    assert longest_pause() < 1.5
+
+
+@pytest.mark.anyio
+async def test_first_commit_of_a_large_folder_holds_nothing_up(client, home, longest_pause, monkeypatch):
+    run = subprocess.run
+
+    def slow_add(args, **kw):
+        if args[:2] == ["git", "add"]:
+            time.sleep(2)
+        return run(args, **kw)
+
+    monkeypatch.setattr(subprocess, "run", slow_add)
+    (home / "projects" / "data").mkdir()
+    (home / "projects" / "data" / "big.bin").write_text("x")
+    r = await client.post("/api/projects", json={"name": "data"})
+    assert r.status_code == 201, r.text
+    assert "big.bin" in git(home / "projects" / "data", "ls-files")
+    assert longest_pause() < 1.5

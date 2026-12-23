@@ -1627,6 +1627,12 @@ async def scan_projects(request: Request, db: Session = Depends(get_db)):
     return {"scanned": len(all_dirs), "added": added, "skipped_archived": skipped_archived}
 
 
+def _init_repository(path: str):
+    subprocess.run(["git", "init"], cwd=path, check=True, capture_output=True)
+    subprocess.run(["git", "add", "-A"], cwd=path, check=True, capture_output=True)
+    subprocess.run(["git", "commit", "--allow-empty", "-m", "Initial commit"], cwd=path, capture_output=True)
+
+
 @router.post("/api/projects", response_model=ProjectOut, status_code=201)
 async def create_project(body: ProjectCreate, request: Request, db: Session = Depends(get_db)):
     """Create or re-activate a project. Un-archives if previously archived."""
@@ -1665,7 +1671,7 @@ async def create_project(body: ProjectCreate, request: Request, db: Session = De
     if wm:
         if body.git_url:
             try:
-                wm.clone_project(body.name, body.git_url)
+                await asyncio.to_thread(wm.clone_project, body.name, body.git_url)
             except Exception as e:
                 # Clone failed — revert: re-archive if reactivated, else delete
                 if existing and existing.archived is False:
@@ -1683,10 +1689,7 @@ async def create_project(body: ProjectCreate, request: Request, db: Session = De
 
         # Auto-init git repo if not already one
         if os.path.isdir(proj.path) and not os.path.isdir(os.path.join(proj.path, ".git")):
-            import subprocess
-            subprocess.run(["git", "init"], cwd=proj.path, check=True, capture_output=True)
-            subprocess.run(["git", "add", "-A"], cwd=proj.path, check=True, capture_output=True)
-            subprocess.run(["git", "commit", "--allow-empty", "-m", "Initial commit"], cwd=proj.path, capture_output=True)
+            await asyncio.to_thread(_init_repository, proj.path)
             logger.info("Auto-initialized git repo for %s", body.name)
 
     # Migrate any old session directories that match this project
