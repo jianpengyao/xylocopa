@@ -527,42 +527,31 @@ def _grep_dedup_insights(new_section: str, existing_progress: str,
     from route_helpers import subprocess_clean_env
     # Run from /tmp to avoid loading project hooks (PreToolUse permission
     # hook returns {} for non-agent subprocesses, causing empty output).
-    result = subprocess.run(
-        [CLAUDE_BIN, "-p", "-", "--output-format", "text",
-         "--no-session-persistence", "--model", SUMMARY_MODEL],
-        input=dedup_prompt,
-        capture_output=True, text=True, timeout=120,
-        cwd="/tmp", env=subprocess_clean_env(),
-    )
+    try:
+        result = subprocess.run(
+            [CLAUDE_BIN, "-p", "-", "--output-format", "text",
+             "--no-session-persistence", "--model", SUMMARY_MODEL],
+            input=dedup_prompt,
+            capture_output=True, text=True, timeout=120,
+            cwd="/tmp", env=subprocess_clean_env(),
+        )
+    except (OSError, subprocess.TimeoutExpired) as e:
+        logger.warning("Dedup LLM call failed (%s), keeping all insights", e)
+        return new_section
     if result.returncode != 0:
         logger.warning("Dedup LLM call failed (rc=%d), keeping all insights", result.returncode)
         return new_section
 
     answer = result.stdout.strip().upper()
-    if "ALL" in answer:
+    keep = {int(number) - 1 for number in re.findall(r"\d+", answer)}
+    if "ALL" in answer or not (keep or "NONE" in answer):
         return new_section
-    if "NONE" in answer:
+
+    # What overlaps with nothing wasn't asked about: it is new
+    kept = [line for i, line in enumerate(insights) if i in keep or i not in overlap_map]
+    if not kept:
         return f"{heading}\n1. No new insights."
-
-    # Parse the kept indices from LLM response
-    keep_from_llm = set()
-    for tok in re.findall(r'\d+', answer):
-        keep_from_llm.add(int(tok) - 1)  # 1-indexed -> 0-indexed
-
-    # Keep: insights with no overlap (weren't checked) + LLM-approved ones
-    no_overlap = set(range(len(insights))) - set(overlap_map.keys())
-    all_keep = sorted(no_overlap | keep_from_llm)
-
-    if not all_keep:
-        return f"{heading}\n1. No new insights."
-
-    kept = [insights[i] for i in all_keep if i < len(insights)]
-    result_lines = [heading]
-    for i, line in enumerate(kept, 1):
-        renumbered = re.sub(r'^\d+\.', f'{i}.', line)
-        result_lines.append(renumbered)
-
-    return "\n".join(result_lines)
+    return "\n".join([heading, *(re.sub(r"^\d+\.", f"{i}.", line) for i, line in enumerate(kept, 1))])
 
 
 _NON_ENGLISH_RE = re.compile(r"[^\x00-\x7F]+")
