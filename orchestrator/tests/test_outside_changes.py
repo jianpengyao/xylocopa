@@ -7,7 +7,9 @@ import asyncio
 import hashlib
 import json
 import os
+import shutil
 import subprocess
+import time
 from types import SimpleNamespace
 from unittest.mock import AsyncMock, MagicMock
 
@@ -194,6 +196,73 @@ async def test_cleanup_goes_on_without_another_card(world):
     assert state(world) == [(True, [])]
     # now it is done
     assert (await ask(world, once_more, "deny"))[0]["allow"] is False
+
+
+@pytest.mark.anyio
+@pytest.mark.parametrize("made_again", [True, False])
+async def test_answer_ends_with_the_deletion(world, made_again):
+    """What is in there later is something else, also if the command itself made the folder again."""
+    a = world.path / "runs/a"
+    (a / "old").write_text("x")
+    delete = bash(f"rm -rf {a}" + (f" && mkdir {a}" if made_again else ""))
+    await ask(world, delete, "allow")
+    shutil.rmtree(a)
+    if made_again:
+        a.mkdir()
+        (a / "new").write_text("x")
+    await after_call(world, delete)
+    assert state(world) == [(True, [])]  # not "Still there"
+    a.mkdir(exist_ok=True)
+    for again in (bash(delete[1]["command"], None, call=2), bash(f"rm -rf {a}", "clean up")):
+        assert (await ask(world, again, "deny"))[0]["allow"] is False
+
+
+@pytest.mark.anyio
+async def test_cleanup_goes_on_piece_by_piece(world):
+    """A call that succeeds ends the answer for what it deletes, not for the rest."""
+    a, b = world.path / "runs/a", world.path / "runs/b"
+    first = bash(f"rm -rf {a} {b}")
+    await before_call(world, first)
+    await ask(world, first, "allow")
+    await after_call(world, first, "PostToolUseFailure")
+    assert await before_call(world, bash(f"rm -rf {b}")) == ALLOWED
+    b.rmdir()
+    await after_call(world, bash(f"rm -rf {b}"))
+    assert state(world) == [(True, [str(a)])]
+    b.mkdir()
+    assert (await ask(world, bash(f"rm -rf {b}", call=2), "deny"))[0]["allow"] is False
+    assert await before_call(world, bash(f"rm -rf {a}")) == ALLOWED
+    # it says that it is done, but a is still there: the user sees that, and answers again
+    await after_call(world, bash(f"rm -rf {a}"))
+    assert state(world)[0] == (True, [str(a)])
+    assert (await ask(world, bash(f"rm -rf {a}", call=2), "deny"))[0]["allow"] is False
+
+
+@pytest.mark.anyio
+async def test_a_deletion_ends_every_answer_for_it(world):
+    a, b = world.path / "runs/a", world.path / "runs/b"
+    both, one = bash(f"rm -rf {a} {b}"), bash(f"rm -rf {a}; make")
+    await before_call(world, both)
+    await ask(world, both, "allow")
+    await after_call(world, both, "PostToolUseFailure")
+    await ask(world, one, "allow")
+    await after_call(world, one)
+    assert (await ask(world, bash(f"rm -rf {a}"), "deny"))[0]["allow"] is False
+    assert await before_call(world, bash(f"rm -rf {b}")) == ALLOWED
+
+
+def test_what_was_there_before_is_left_over(world, monkeypatch):
+    """What was made later isn't. If the file system can't tell when, it counts as left over."""
+    a, now = world.path / "runs/a", time.time()
+    changes = [outside_changes._rules().Change("delete", str(a), "", "old")]
+    (a / "x").write_text("")
+    assert outside_changes.still_there(changes, now + 1) == [str(a)]  # partly deleted, with a new date
+    assert outside_changes.still_there(changes, now - 60) == []
+    run = subprocess.run
+    for output in ("0.000000000\n", "", "?\n"):
+        with monkeypatch.context() as patch:
+            patch.setattr(outside_changes.subprocess, "run", lambda *args, **more: run(["printf", output], **more))
+            assert outside_changes.still_there(changes, now - 60) == [str(a)]
 
 
 @pytest.mark.anyio

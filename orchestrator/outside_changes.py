@@ -81,26 +81,25 @@ class _Allowed:
     card: str      # its request_id
     command: str
     changes: list
-    until: float   # when it no longer covers other calls
+    since: float   # when the user answered. For a day it can cover other calls
+    ended: set = field(default_factory=set)  # deletes that need a new answer
 
     def covers(self, command: str, changes: list) -> bool:
         """Whether the user has agreed to all of this already: the same command, or
         one that only deletes some of the same paths. Not if it may hit something
         else this time, as `git reset --hard` or a path with a variable can."""
+        if time.time() >= self.since + _ALLOWED_SECONDS or _deletes(changes) & self.ended:
+            return False
         if (command, changes) == (self.command, self.changes):
             return all(change.kind == "delete" and "$?" not in change.path
                        for change in changes if change.kind != "run" or change.reason)
-        listed = {(change.host, change.path) for change in self.changes if change.kind == "delete"}
+        listed = _deletes(self.changes)
         return all(change.kind == "delete" and not _found_later(change) and (change.host, change.path) in listed
                    for change in changes)
 
     def result(self, done: bool) -> dict:
-        """After a call: what the card shows then. When nothing is left to delete,
-        the same command needs a new card."""
-        left = still_there(self.changes)
-        if done and not left:
-            self.until = 0
-        return {"done": done, "left": left}
+        """After a call: what the card shows then."""
+        return {"done": done, "left": still_there(self.changes, self.since)}
 
 
 @dataclass
@@ -139,14 +138,15 @@ class Record:
     def __init__(self):
         self.lock = asyncio.Lock()  # for add_edit and its card: one edit after the other
         self._allowed: dict[str, list[_Allowed]] = {}
-        self._calls: dict[tuple[str, str], _Allowed] = {}  # (agent, tool_use_id) -> what allows it, while it runs
+        # (agent, tool_use_id) -> what allows this call and what it changes, while it runs
+        self._calls: dict[tuple[str, str], tuple[_Allowed, list]] = {}
         self._checked: dict[str, set] = {}  # agent -> deletes it was told to check again
         self._edited: dict[str, dict[str, _EditedFolder]] = {}  # agent -> folder -> its edits
 
     def check_again(self, agent_id: str, changes: list) -> bool:
         """Whether the agent should go through this list once more before the user
         gets it: if it has several deletes and any of them is new."""
-        deletes = {(change.host, change.path) for change in changes if change.kind == "delete"}
+        deletes = _deletes(changes)
         checked = self._checked.setdefault(agent_id, set())
         new = len(deletes) > 1 and not deletes <= checked
         checked |= deletes
@@ -154,25 +154,31 @@ class Record:
 
     def allow(self, agent_id: str, tool_use_id: str, command: str, changes: list):
         """The user has allowed this call."""
-        allowed = _Allowed(tool_use_id, command, changes, time.time() + _ALLOWED_SECONDS)
+        allowed = _Allowed(tool_use_id, command, changes, time.time())
         self._allowed.setdefault(agent_id, []).append(allowed)
-        self._calls[agent_id, tool_use_id] = allowed
+        self._calls[agent_id, tool_use_id] = allowed, changes
 
     def allowed_before(self, agent_id: str, tool_use_id: str, command: str, changes: list) -> str | None:
         """The card on which the user has allowed all that this call does, if any."""
         for allowed in reversed(self._allowed.get(agent_id, [])):
-            if time.time() < allowed.until and allowed.covers(command, changes):
-                self._calls[agent_id, tool_use_id] = allowed
+            if allowed.covers(command, changes):
+                self._calls[agent_id, tool_use_id] = allowed, changes
                 return allowed.card
         return None
+
+    def end_answers(self, agent_id: str, changes: list):
+        """A call has succeeded: what it has deleted needs a new card, also if it is made
+        again. What it left out, or a call that failed, can still be done."""
+        for allowed in self._allowed.get(agent_id, []):
+            allowed.ended |= _deletes(changes)
 
     def take_back(self, agent_id: str):
         """The user has interrupted the agent, so it has to ask again."""
         self._allowed.pop(agent_id, None)
 
-    def end_call(self, agent_id: str, tool_use_id: str) -> _Allowed | None:
-        """What allowed this call, which is over now, if the user was asked."""
-        return self._calls.pop((agent_id, tool_use_id), None)
+    def end_call(self, agent_id: str, tool_use_id: str) -> tuple:
+        """What allowed this call, which is over now, if the user was asked, and what it changes."""
+        return self._calls.pop((agent_id, tool_use_id), (None, []))
 
     def add_edit(self, agent_id: str, tool_use_id: str, path: str, project_dir: str, response: dict) -> dict | None:
         """After an edit: what the card for its folder shows, if there is one."""
@@ -329,10 +335,30 @@ def second_look(shown: dict) -> str:
             "\nTake out what you aren't sure about. Then run the command again, changed or not, and the user gets it.")
 
 
-def still_there(changes: list) -> list:
-    """After a command: which of its deletes on this machine left something."""
+def _deletes(changes: list) -> set:
+    return {(change.host, change.path) for change in changes if change.kind == "delete"}
+
+
+def still_there(changes: list, since: float) -> list:
+    """After a command that the user allowed at `since`: which of its deletes on
+    this machine left something."""
     paths = [change.path for change in changes if change.kind == "delete" and not change.host]
-    return [_short(path) for path in paths if os.path.lexists(path) or glob.glob(path)][:_MAX_TARGETS]
+    return [_short(path) for path in paths
+            if _any_older([path] if os.path.lexists(path) else glob.glob(path), since)][:_MAX_TARGETS]
+
+
+def _any_older(paths: list, since: float) -> bool:
+    """Whether one of these was made before that time, or the file system can't
+    tell. `rm -rf x && mkdir x` left nothing, though there is an x."""
+    if not paths:
+        return False
+    try:
+        done = subprocess.run(["stat", "-c", "%.9W", "--", *paths], stdin=subprocess.DEVNULL, capture_output=True,
+                              text=True, timeout=5, env={**os.environ, "LC_ALL": "C"})
+        born = [float(line) for line in done.stdout.splitlines()]
+    except (OSError, ValueError, subprocess.TimeoutExpired):
+        return True
+    return not born or min(born) < since - 0.01  # their clock may be some milliseconds behind
 
 
 def _short(path: str) -> str:

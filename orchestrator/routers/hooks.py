@@ -1739,9 +1739,12 @@ async def hook_agent_outside_change(request: Request):
 async def _show_result(record: outside_changes.Record, agent_id: str, body: dict):
     """After a command the user allowed: write into its card what became of it. That
     isn't known if it goes on in the background, as it does after its timeout."""
-    allowed = record.end_call(agent_id, body.get("tool_use_id", ""))
+    allowed, changes = record.end_call(agent_id, body.get("tool_use_id", ""))
     if allowed and not (body.get("tool_response") or {}).get("backgroundTaskId"):
-        result = await asyncio.to_thread(allowed.result, body["hook_event_name"] == "PostToolUse")
+        done = body["hook_event_name"] == "PostToolUse"
+        if done:
+            record.end_answers(agent_id, changes)
+        result = await asyncio.to_thread(allowed.result, done)
         await _update_permission_card(agent_id, allowed.card, **result)
 
 
