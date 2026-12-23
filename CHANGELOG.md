@@ -18,8 +18,8 @@ Xylocopa is now called Tidier. It has its own folder, its own address and its ow
 
 - "Agents" is called "Chats" now, "Insights" are "Lessons", and you "Start" a task where you had to "Dispatch" it. The buttons for a new task say Start and Save. Many other texts are shorter and plainer.
 - The page is on port 8439. That's TIDY on a phone keypad. The two ports behind it are 8440 and 8441.
-- New projects are in `~/tidier-projects`. Settings in `.env` begin with `TIDIER_`, and the names of tmux sessions with `td-`.
-- `./tidier` has all commands: `start`, `stop`, `restart`, `status`, `logs`, `password`, `update`, `startup` and `move`.
+- New projects are in `~/tidier-projects`. The settings in `.env` that began with `XY_` or `XYLOCOPA_` begin with `TIDIER_` now, and the names of tmux sessions with `td-`.
+- There is one command now, `./tidier`, with `start`, `stop`, `restart`, `status`, `logs`, `password`, `update`, `startup` and `move`.
 
 ### Fixed
 
@@ -30,8 +30,8 @@ Many small things. These you may notice:
 - The cards with your week fit on a phone.
 - Notifications work on a new install.
 - "Tell me when this agent is finished" really tells you.
-- Before you delete a project, you see exactly what goes.
-- The app keeps answering during a backup, and it doesn't restore a broken one.
+- Before you delete a project, you see what goes.
+- The app keeps answering during a backup.
 - A web page that an agent shows you can't read passwords, keys or files outside its project.
 
 ## [0.21.0] - 2026-12-23
