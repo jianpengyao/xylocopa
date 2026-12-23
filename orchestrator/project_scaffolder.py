@@ -51,7 +51,7 @@ DEFAULT_UNIVERSAL = """\
 ## Git Conventions
 - Commit message format: `[scope] brief description` (e.g. `[frontend] fix image zoom gesture`)
 - Commit frequently — small atomic commits, not one giant commit at the end
-- Commit to master directly when appropriate
+- Commit to the main branch (main or master) directly when appropriate
 
 ## Concurrency Rules
 - Check which files other agents are currently modifying before editing shared files
@@ -71,16 +71,13 @@ DEFAULT_UNIVERSAL = """\
 DEFAULT_PROGRESS = """\
 # PROGRESS.md
 {{TEMPLATE_HEADER}}. Append only, never delete entries.
-> Updated when tasks complete — contains what worked, what failed, and why.
+> Xylocopa adds the lessons of finished work here — what worked, what failed, and why — and gives matching ones to later agents.
 
 ## {{PROJECT_NAME}} — Lessons Learned
 
-<!-- Entry format:
-### YYYY-MM-DD | Task: {title} | Status: success/abandoned
-- What: (one line summary)
-- Attempts: (what was tried)
-- Resolution: (what finally worked)
-- Lesson: (what future agents should know)
+<!-- Entry format (Xylocopa reads only entries like this):
+## YYYY-MM-DD — what it was about
+1. One lesson per line, clear without knowing the work it came from
 -->
 """
 
