@@ -5,6 +5,7 @@ import react from '@vitejs/plugin-react'
 import tailwindcss from '@tailwindcss/vite'
 import { VitePWA } from 'vite-plugin-pwa'
 import { runtimeCaching } from './sw-runtime-caching.js'
+import { backendPort } from './backend-port.js'
 import { proxyBypass, redactUrl } from './proxy-bypass.js'
 import scalablePx from './postcss-scalable-px.js'
 
@@ -21,6 +22,8 @@ const httpsConfig = fs.existsSync(path.join(certsDir, 'selfsigned.key'))
 // release immutably points at its own icons.
 const pkg = JSON.parse(fs.readFileSync(path.join(__dirname, 'package.json'), 'utf8'))
 const ICON_BASE = `https://cdn.jsdelivr.net/gh/jianpengyao/xylocopa@v${pkg.version}/frontend/public`
+
+const BACKEND = `127.0.0.1:${backendPort(path.resolve(__dirname, '../.env'))}`
 
 // https://vite.dev/config/
 export default defineConfig({
@@ -273,8 +276,8 @@ export default defineConfig({
       // (the backend's login limiter keys on it). Targets are the IPv4
       // literal: uvicorn trusts forwarded headers only from 127.0.0.1, and a
       // "localhost" that resolved to ::1 would silently drop them.
-      '/api': { target: 'http://127.0.0.1:8080', ws: true, bypass: proxyBypass },
-      '/ws': { target: 'ws://127.0.0.1:8080', ws: true, bypass: proxyBypass },
+      '/api': { target: `http://${BACKEND}`, ws: true, bypass: proxyBypass },
+      '/ws': { target: `ws://${BACKEND}`, ws: true, bypass: proxyBypass },
     },
   },
   preview: {
@@ -283,6 +286,7 @@ export default defineConfig({
     https: httpsConfig,
     host: '0.0.0.0',
     port: 3000,
+    strictPort: true,  // on another port no phone would find it, so rather fail and try again
     cors: false,  // same rationale as `server.cors` above
     proxy: {
       // ws:true — port-preview web apps (webapp_present) open WebSockets at
@@ -295,8 +299,8 @@ export default defineConfig({
       // (the backend's login limiter keys on it). Targets are the IPv4
       // literal: uvicorn trusts forwarded headers only from 127.0.0.1, and a
       // "localhost" that resolved to ::1 would silently drop them.
-      '/api': { target: 'http://127.0.0.1:8080', ws: true, bypass: proxyBypass },
-      '/ws': { target: 'ws://127.0.0.1:8080', ws: true, bypass: proxyBypass },
+      '/api': { target: `http://${BACKEND}`, ws: true, bypass: proxyBypass },
+      '/ws': { target: `ws://${BACKEND}`, ws: true, bypass: proxyBypass },
     },
   },
   optimizeDeps: {
