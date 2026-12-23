@@ -216,7 +216,7 @@ def _detect_tech_stack(project_path: str) -> str:
             indicators.append("Django")
         if "flask" in reqs:
             indicators.append("Flask")
-        if "ros" in reqs or "rospy" in reqs:
+        if re.search(r"^ros", reqs, re.MULTILINE):  # rospy, but not microsoft-kiota
             indicators.append("ROS")
 
     pyproject = os.path.join(project_path, "pyproject.toml")
@@ -375,38 +375,30 @@ def _extract_project_rules(claude_path: str) -> str:
     return content
 
 
-def _overflow_to_readme(project_path: str, project_name: str, overflow: str) -> None:
-    """Move overflow content from CLAUDE.md into README.md.
+def _overflow_to_readme(project_path: str, project_name: str, overflow: str) -> bool:
+    """Move overflow content from CLAUDE.md to the end of README.md, which is created if missing.
 
-    Creates README.md if missing. Appends under a clearly marked section.
+    Everything that is there stays as it is, also rules that were moved before.
+    Returns whether the content is in README.md now.
     """
     readme_path = os.path.join(project_path, "README.md")
     marker = "<!-- AUTO-GENERATED: Project details from CLAUDE.md scaffold -->"
-
-    if os.path.isfile(readme_path):
-        try:
-            with open(readme_path, "r", encoding="utf-8", errors="replace") as f:
-                existing = f.read()
-        except OSError:
-            existing = ""
-
-        # If marker already exists, replace that section
-        if marker in existing:
-            # Find the marker and replace everything after it until EOF or next marker
-            idx = existing.index(marker)
-            existing = existing[:idx].rstrip()
-
-        # Append overflow
-        content = existing.rstrip() + f"\n\n{marker}\n\n{overflow}\n"
+    existing = _read(readme_path)
+    if overflow in existing:
+        return True
+    if existing:
+        start = "\n" if existing.endswith("\n") else "\n\n"
     else:
-        content = f"# {project_name}\n\n{marker}\n\n{overflow}\n"
+        start = f"# {project_name}\n\n"
 
     try:
-        with open(readme_path, "w", encoding="utf-8") as f:
-            f.write(content)
+        with open(readme_path, "a", encoding="utf-8") as f:
+            f.write(f"{start}{marker}\n\n{overflow}\n")
         logger.info("Wrote overflow project docs to README.md for '%s'", project_name)
+        return True
     except OSError as e:
         logger.error("Failed to write README.md for '%s': %s", project_name, e)
+        return False
 
 
 def _ensure_working_logs_ignored(project_path: str) -> None:
@@ -476,14 +468,10 @@ def scaffold_project(project_name: str, project_path: str,
             if existing_claude:
                 project_rules = existing_claude.strip()
 
-        # If rules are long, overflow to README.md
-        rules_lines = project_rules.split("\n") if project_rules else []
-        if len(rules_lines) > MAX_PROJECT_RULES_LINES and project_rules:
-            _overflow_to_readme(project_path, project_name, project_rules)
+        # If rules are long, overflow to README.md. They stay here if that fails.
+        if (len(project_rules.split("\n")) > MAX_PROJECT_RULES_LINES
+                and _overflow_to_readme(project_path, project_name, project_rules)):
             project_rules = "See README.md for detailed project documentation."
-
-        # Build short project-specific section
-        rules_section = project_rules if project_rules else ""
 
         universal_section = _load_template("claude-md-universal.md", DEFAULT_UNIVERSAL).replace(
             "{{TEMPLATE_HEADER}}", TEMPLATE_HEADER
@@ -509,7 +497,7 @@ def scaffold_project(project_name: str, project_path: str,
 - Full reference: xylocopa repo `docs/agent-mcp-tools.md`.
 
 ## Project-Specific Rules
-{rules_section}
+{project_rules}
 """
 
         # Trim trailing whitespace
