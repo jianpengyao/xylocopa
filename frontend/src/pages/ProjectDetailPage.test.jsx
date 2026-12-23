@@ -44,6 +44,7 @@ beforeEach(() => {
 afterEach(() => { vi.useRealTimers(); vi.unstubAllGlobals(); vi.restoreAllMocks(); });
 
 // As in App.jsx, the lists are always there, and the agents page loads the agents for all.
+const ROCKET = "\u{1F680}";
 const theme = { theme: "dark", onToggleTheme: () => {} };
 const App = () => (
   <>
@@ -143,6 +144,29 @@ describe("the project itself", () => {
     expect(screen.getByText("Rename failed: Stop its agents first")).toBeInTheDocument();
     expect(where()).toBe("/projects/demo");
     expect(heading()).toHaveTextContent("demo");
+  });
+
+  it("shows a new icon once it is saved", async () => {
+    const icon = () => button("Change project icon").querySelector("[title]")?.title;
+    const choose = async () => {
+      await tap(button("Change project icon"));
+      await type([...document.querySelectorAll("input[placeholder='Search...']")].at(-1), "rocket"); // the lists have one, too
+      await tap(button(ROCKET));
+    };
+    setFolder("demo", { emoji: null });
+    server.routes["PATCH /api/projects/:name/settings"] = () => { throw new Refused(500, "disk is full"); };
+    await open();
+    const before = icon();
+    await choose();
+    expect(screen.getByText("disk is full")).toBeInTheDocument();
+    expect(icon()).toBe(before);
+
+    server.routes["PATCH /api/projects/:name/settings"] = ({ params, body }) => setFolder(params.name, body);
+    await choose();
+    expect(icon()).toBe(ROCKET);
+    await tap(button("Change project icon"));
+    await tap(button("Reset"));
+    expect(icon()).toBe(before);
   });
 
   it("shows at once that it is archived or active again", async () => {

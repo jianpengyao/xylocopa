@@ -758,25 +758,15 @@ export default function ProjectDetailPage({ theme, onToggleTheme }) {
     }
   }, [name, showToast]);
 
-  const handleEmojiSelect = useCallback(async (char) => {
-    setProject((prev) => prev ? { ...prev, emoji: char } : prev);
+  // `char` is null for the default icon.
+  const saveEmoji = useCallback(async (char) => {
     try {
       await updateProjectSettings(name, { emoji: char });
-      showToast(`Icon updated to ${char}`);
+      setProject((prev) => prev ? { ...prev, emoji: char } : prev);
+      showToast(char ? `Icon updated to ${char}` : "Icon reset to default");
       window.dispatchEvent(new CustomEvent("projects-data-changed"));
     } catch (err) {
       showToast(err.message || "Failed to save icon", "error");
-    }
-  }, [name, showToast]);
-
-  const handleEmojiClear = useCallback(async () => {
-    setProject((prev) => prev ? { ...prev, emoji: null } : prev);
-    try {
-      await updateProjectSettings(name, { emoji: null });
-      showToast("Icon reset to default");
-      window.dispatchEvent(new CustomEvent("projects-data-changed"));
-    } catch (err) {
-      showToast(err.message || "Failed to reset icon", "error");
     }
   }, [name, showToast]);
 
@@ -1699,8 +1689,8 @@ export default function ProjectDetailPage({ theme, onToggleTheme }) {
         <EmojiPicker
           current={project?.emoji || null}
           anchorRect={emojiAnchorRect}
-          onSelect={handleEmojiSelect}
-          onClear={handleEmojiClear}
+          onSelect={saveEmoji}
+          onClear={() => saveEmoji(null)}
           onClose={closeEmojiPicker}
         />
       )}
