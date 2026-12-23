@@ -389,7 +389,7 @@ def generate_worktree_name_local(prompt: str) -> str:
 def enrich_agent_briefs(rows, request, db: Session | None = None) -> list[AgentBrief]:
     """Convert Agent ORM rows to AgentBrief.
 
-    is_generating is derived from generating_msg_id via property.
+    is_generating is derived from the status via property.
     starred is set when the agent's session_id (or legacy agent.id) appears in
     starred_sessions — requires `db` to be passed.
     """

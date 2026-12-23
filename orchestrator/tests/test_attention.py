@@ -255,12 +255,12 @@ def test_became_fires_only_on_transition_into_the_target(db_session, agent):
     cond = {"signal": "agent.is_generating", "op": "became", "value": False,
             "agent_id": agent.id}
 
-    agent.generating_msg_id = "m1"          # mid-turn
+    agent.status = AgentStatus.EXECUTING    # mid-turn
     db_session.commit()
     assert evaluate(cond, db_session, memo) is False   # baseline
     assert evaluate(cond, db_session, memo) is False   # still generating
 
-    agent.generating_msg_id = None          # stop hook fires
+    agent.status = AgentStatus.IDLE         # stop hook fires
     db_session.commit()
     assert evaluate(cond, db_session, memo) is True    # the one fire
 
@@ -269,12 +269,12 @@ def test_became_fires_only_on_transition_into_the_target(db_session, agent):
     assert evaluate(cond, db_session, memo) is False
 
     # Next turn starts: leaving the target value must NOT fire.
-    agent.generating_msg_id = "m2"
+    agent.status = AgentStatus.EXECUTING
     db_session.commit()
     assert evaluate(cond, db_session, memo) is False
 
     # ...and completing that turn fires exactly once again.
-    agent.generating_msg_id = None
+    agent.status = AgentStatus.IDLE
     db_session.commit()
     assert evaluate(cond, db_session, memo) is True
 
@@ -295,7 +295,7 @@ def test_became_on_a_string_status(db_session, agent):
 
 def test_became_does_not_fire_on_first_sight_even_if_already_at_target(db_session, agent):
     """Creating a watch while the condition already holds must stay silent."""
-    agent.generating_msg_id = None          # already idle
+    agent.status = AgentStatus.IDLE         # already idle
     db_session.commit()
     memo = {}
     cond = {"signal": "agent.is_generating", "op": "became", "value": False,

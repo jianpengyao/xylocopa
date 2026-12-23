@@ -561,3 +561,27 @@ async def test_old_text_typed_meanwhile_does_not_land_at_the_end_of_the_chat(loo
     await loop.hook()
     assert loop.chat(MessageRole.USER) == ["do it", "and now?"]
     assert loop.chat()[:len(before)] == before
+
+
+# ---------------------------------------------------------------------------
+# Busy or not
+# ---------------------------------------------------------------------------
+
+@pytest.mark.anyio
+async def test_a_job_that_waits_for_the_end_of_the_turn_fires(loop):
+    from attention.conditions import evaluate
+    condition, memo = {"signal": "agent.is_generating", "op": "became", "value": False, "agent_id": loop.id}, {}
+
+    def fires():
+        db = loop.session()
+        try:
+            return evaluate(condition, db, memo)
+        finally:
+            db.close()
+    loop.start()
+    assert not fires()
+    loop.write(*END)
+    await loop.hook()
+    assert loop.agent().status == AgentStatus.IDLE
+    assert fires()
+    assert not fires()
