@@ -242,6 +242,20 @@ def _serve_file_with_range(full_path: str, media_type: str, request: Request):
                         headers=_raw_file_headers(media_type))
 
 
+def _is_outside_path(path: str) -> bool:
+    """True for "/tmp/claude-1000/x.png", also without its leading slash (the
+    URL has none): a folder of that name is really there on this machine."""
+    top, _, rest = path.lstrip("/").partition("/")
+    first, sep, _ = rest.partition("/")
+    if top not in ("tmp", "home", "mnt", "media", "var", "opt", "Users", "Volumes", "private") or not sep:
+        return False
+    try:
+        # listdir and not isdir: that would wait for a dead network mount
+        return first in os.listdir("/" + top)
+    except OSError:
+        return False
+
+
 def _resolve_project_file(project: str, path: str, db) -> str:
     """Resolve a project-relative path to an absolute filesystem path.
 
@@ -294,8 +308,10 @@ def _resolve_project_file(project: str, path: str, db) -> str:
                     full_path = candidate
                     found = True
                     break
-            # Fallback 3: search all registered project directories
-            if not found:
+            # Fallback 3: search all registered project directories. Not for a
+            # path outside all of them, like an agent's scratch folder: chats
+            # are full of those, and each took 20 ms.
+            if not found and not _is_outside_path(clean):
                 for other in db.query(Project).filter(Project.name != project).all():
                     other_base = os.path.realpath(other.path)
                     for root_candidate in [other_base]:

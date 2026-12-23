@@ -326,3 +326,71 @@ async def test_legacy_upload_routes_find_project_stored_files(client, db_engine,
 
     missing = await client.get("/api/uploads/does-not-exist.png")
     assert missing.status_code == 404
+
+
+@pytest.fixture
+def two_projects(db_session, tmp_path):
+    for name in ("one", "two"):
+        (tmp_path / name / "sub").mkdir(parents=True)
+        db_session.add(Project(name=name, display_name=name, path=str(tmp_path / name)))
+    db_session.commit()
+
+    def add(path):
+        file = tmp_path / path
+        file.parent.mkdir(parents=True, exist_ok=True)
+        file.write_bytes(b"x")
+        return str(file)
+    return add
+
+
+@pytest.fixture
+def listed(monkeypatch):
+    """The folders that were listed; /tmp has only the agents' scratch folder."""
+    from routers import files
+    real, seen = os.listdir, []
+
+    def listdir(path="."):
+        seen.append(str(path))
+        return ["claude-1000"] if path == "/tmp" else real(path)
+    monkeypatch.setattr(files.os, "listdir", listdir)
+    return seen
+
+
+def test_scratch_file_is_not_searched_in_every_project(two_projects, listed, db_session, tmp_path):
+    from routers import files
+    other = str(tmp_path / "two")
+    assert files._try_resolve("one", "tmp/claude-1000/s/a.png", db_session) is None
+    assert other not in listed
+    assert files._try_resolve("one", "plots/a.png", db_session) is None
+    assert other in listed
+
+
+@pytest.mark.parametrize("place, path", [
+    ("one/tmp/plots/a.png", "tmp/plots/a.png"),
+    ("one/sub/tmp/plots/a.png", "tmp/plots/a.png"),  # of an agent that works in sub/
+    ("two/tmp/plots/a.png", "tmp/plots/a.png"),
+    ("two/sub/lib/a.js", "lib/a.js"),
+    ("one/tmp/claude-1000/a.png", "tmp/claude-1000/a.png"),
+    ("one/sub/tmp/claude-1000/a.png", "tmp/claude-1000/a.png"),
+])
+def test_files_in_projects_are_found_as_before(two_projects, listed, db_session, place, path):
+    from routers import files
+    file = two_projects(place)
+    assert files._try_resolve("one", path, db_session) == os.path.realpath(file)
+
+
+@pytest.mark.parametrize("path, outside", [
+    ("tmp/claude-1000/s/a.png", True), ("/tmp/claude-1000/a.png", True), ("home/someone/a.png", True),
+    ("tmp/plots/a.png", False), ("tmp/claude-1000", False), ("tmp/a.png", False), ("a.png", False),
+    ("lib/claude-1000/a.js", False), ("mnt/disk/a.png", False), ("", False),
+])
+def test_is_outside_path(monkeypatch, path, outside):
+    from routers import files
+    here = {"/tmp": ["claude-1000"], "/home": ["someone"], "/lib": ["claude-1000"]}
+
+    def listdir(top):
+        if top not in here:
+            raise PermissionError(top)
+        return here[top]
+    monkeypatch.setattr(files.os, "listdir", listdir)
+    assert files._is_outside_path(path) is outside
