@@ -19,6 +19,5 @@ export const named = (name) => `${APP_SHORT}:${name}`;
 export const fillBrand = (text) => text
   .replaceAll("__APP_NAMES__", JSON.stringify(NAMES))
   .replaceAll("__APP_NAME__", APP_NAME)
-  .replaceAll("__APP_SLUG__", APP_SLUG)
   .replaceAll("__APP_SHORT__", APP_SHORT)
   .replaceAll("__APP_REPO__", APP_REPO);
