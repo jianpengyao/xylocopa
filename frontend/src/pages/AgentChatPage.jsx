@@ -4773,7 +4773,7 @@ function AgentChat({ id, embedded, onClose, onNavigateAgent }) {
                   const showUserFeedback = sel < total - 1 && sel === total - 2 && taskData?.retry_context;
                   return (
                     <div key={msg.id} data-msg-id={msg.id} data-msg-type="retry_marker" className="mx-auto w-[85%] mb-3 rounded-xl bg-orange-500/8 border border-orange-500/20 px-4 py-3">
-                      <div className="flex items-center gap-1.5 mb-2">
+                      <div className="flex items-center gap-1.5">
                         <span className="text-[10px] font-semibold text-orange-600 dark:text-orange-400 mr-1">Tries</span>
                         <div className="flex flex-wrap items-center gap-1.5">
                           {attempts.map((a, i) => (
@@ -4802,7 +4802,7 @@ function AgentChat({ id, embedded, onClose, onNavigateAgent }) {
                         )}
                       </div>
                       {taskData?.description && (
-                        <p className="text-xs text-dim whitespace-pre-wrap">{taskData.description.replace(/\[Attached file: [^\]]+\]/g, "").trim()}</p>
+                        <p className="mt-2 text-xs text-dim whitespace-pre-wrap">{taskData.description.replace(/\[Attached file: [^\]]+\]/g, "").trim()}</p>
                       )}
                       {showSummary && (
                         <details className="mt-2">
