@@ -14,7 +14,7 @@ const CODE = fs.readdirSync(SRC, { recursive: true })
 const names = (css) => [...css.matchAll(/--color-([a-z][a-z-]*):/g)].map((m) => m[1]);
 const known = names(CSS.match(/@theme reference \{[^}]*\}/)[0]);
 const ours = names(CSS.match(/^:root \{[\s\S]*?^\}/m)[0]).sort((a, b) => b.length - a.length);
-const PROPERTY = "bg|text|border(?:-[tblrxy])?|ring|divide|from|to|via|placeholder|fill|stroke|outline|decoration|caret";
+const PROPERTY = "bg|text|border(?:-[tblryx])?|ring|divide|from|to|via|placeholder|fill|stroke|outline|decoration|caret";
 const used = new Set([...CODE.matchAll(new RegExp(`(?<![\\w-])(?:${PROPERTY})-(${ours.join("|")})(?![\\w-])`, "g"))].map((m) => m[1]));
 
 describe("the colors of the palettes", () => {
