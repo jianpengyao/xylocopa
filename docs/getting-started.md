@@ -63,7 +63,7 @@ Tap the small **OK** at the top of Chats. The themes are a bit further down, and
 
 When there is one, that **OK** says **Update**. Tap it, see what's new, and tap **Update now**. It takes a few minutes. Your agents go on working.
 
-You can also switch on **Update by itself** there. Then it waits until you're away and your agents rest. If a new version doesn't work on your computer, the old one comes back.
+Or switch on **Automatic updates** there. New versions then install themselves while you're away and your agents rest. If one doesn't work on your computer, the old one comes back.
 
 ## Where did the week go?
 

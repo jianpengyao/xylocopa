@@ -7,7 +7,7 @@ Newest first. The same notes are on the [releases page](https://github.com/jianp
 ### New
 
 - Tidier tells you when there is a new version. The small **OK** at the top turns into **Update**. Tap it to see what's new, and to install it from your phone.
-- **Update by itself**, under Monitor & Settings, installs new versions while you're away and your agents rest. It's off until you switch it on.
+- **Automatic updates**, under Monitor & Settings: new versions install themselves while you're away and your agents rest. Off until you switch it on.
 - If a new version doesn't work on your computer, the old one comes back by itself, with your chats.
 - If you came from Xylocopa: `./tidier move projects` makes `~/xylocopa-projects` the folder `~/tidier-projects`. The old name stays as a link, and your agents go on.
 

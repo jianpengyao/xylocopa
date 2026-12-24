@@ -83,7 +83,7 @@ Run these in `~/tidier`, or where `pm2 describe tidier-backend` says it is.
 | to know why it doesn't work | [problems.md](problems.md), from the top |
 | to connect a phone or another device | `./tidier check`, then step 5 above |
 | to use it on the go, or the address has changed | Question 1 above, then a new certificate for that address: `rm certs/selfsigned.*`, step 3 without the first line, and step 5 on every phone. Password and settings stay |
-| the newest version | `./tidier update`, then `./tidier check`. Agents go on working. It takes a few minutes, and if the new version doesn't work here, the old one comes back. In the app, they can switch on **Update by itself** |
+| the newest version | `./tidier update`, then `./tidier check`. Agents go on working. It takes a few minutes, and if the new version doesn't work here, the old one comes back. In the app, they can switch on **Automatic updates** |
 | a new password | They run `./tidier password` in their own terminal |
 | to talk instead of type | They put their OpenAI key into `.env` as `OPENAI_API_KEY`, then `./tidier restart` |
 | to bring everything over from Xylocopa | `docs/move.md`. You may run `./tidier move check`. `move run` is for them, in their own terminal, because it stops the app that you may be running in. Later, `./tidier move projects check` and `run --yes` rename the folder with their projects. Ask them first, and show them which programs are running there |

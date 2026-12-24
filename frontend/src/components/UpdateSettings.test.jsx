@@ -36,24 +36,24 @@ afterEach(() => {
 describe("Updates", () => {
   it("says that this is the newest version, and looks again when asked", async () => {
     await show(NONE, { "POST /api/updates/look": ONE });
-    expect(text()).toContain("Tidier 1.0.1The newest version. Looked 2h ago.");
+    expect(text()).toContain("Tidier 1.0.1The newest version. Checked 2h ago.");
     expect(buttons("Update now")).toHaveLength(0);
     expect(buttons("OK")).toHaveLength(1);
-    await tap(button("Look now"));
-    expect(text()).toContain("Tidier 1.1.0 is thereYou have 1.0.1.");
-    expect(buttons("Look now")).toHaveLength(0);
+    await tap(button("Check now"));
+    expect(text()).toContain("Tidier 1.1.0 is outYou have 1.0.1.");
+    expect(buttons("Check now")).toHaveLength(0);
   });
 
   it("says why it couldn't look", async () => {
     await show({ ...NONE, error: "Could not resolve host" }, { "POST /api/updates/look": () => { throw new Refused(500, "broken"); } });
-    expect(text()).toContain("GitHub doesn't say if there is a new one: Could not resolve host");
-    await tap(button("Look now"));
-    expect(document.querySelector("[role=alert]").textContent).toBe("Couldn't look: broken");
+    expect(text()).toContain("Couldn't ask GitHub: Could not resolve host");
+    await tap(button("Check now"));
+    expect(document.querySelector("[role=alert]").textContent).toBe("Couldn't check: broken");
   });
 
   it("shows a new version in the header, and what is new in it", async () => {
     await show({ ...NONE, releases: [RELEASE, { ...RELEASE, version: "1.0.2", notes: "- A small repair." }] });
-    expect(button("Update").title).toBe("Tidier 1.1.0 is there");
+    expect(button("Update").title).toBe("Tidier 1.1.0 is out");
     expect(text()).not.toContain("Updates come by themselves.");
     await tap(button("What's new"));
     expect(text()).toContain("Updates come by themselves.");
@@ -64,7 +64,7 @@ describe("Updates", () => {
     await show(ONE, { "POST /api/updates/install": () => (server.routes["GET /api/updates"] = { ...ONE, run: working("") }) });
     await tap(button("Update now"));
     expect(server.asked("POST /api/updates/install")[0].body).toEqual({ version: "1.1.0" });
-    expect(text()).toContain("Updating to 1.1.0Asking GitHub… You can go on working.");
+    expect(text()).toContain("Updating to 1.1.0Asking GitHub… You can keep working.");
     expect(buttons("Update now")).toHaveLength(0);
     server.routes["GET /api/updates"] = { ...ONE, run: working("Building the page") };
     await settle(2000);
@@ -72,10 +72,10 @@ describe("Updates", () => {
 
     server.offline = true;
     await settle(4000);
-    expect(text()).toContain("Restarting. Tidier is back in a moment.");
+    expect(text()).toContain("Restarting. Tidier will be back in a moment.");
     expect(freshReload).not.toHaveBeenCalled();
     server.offline = false;
-    server.routes["GET /api/updates"] = { ...NONE, version: "1.1.0", run: working("Looking if all works") };
+    server.routes["GET /api/updates"] = { ...NONE, version: "1.1.0", run: working("Checking that everything works") };
     await settle(2000);
     expect(freshReload).toHaveBeenCalledTimes(1);
   });
@@ -85,7 +85,7 @@ describe("Updates", () => {
     server.offline = true;
     await settle(2000);
     await settle(3 * 60000);
-    expect(text()).toContain("Restarting. Tidier is back in a moment.");
+    expect(text()).toContain("Restarting. Tidier will be back in a moment.");
     await settle(60000);
     expect(text()).toContain("Tidier hasn't come back yet. On its computer, ./tidier check says why.");
     server.offline = false;
@@ -95,7 +95,7 @@ describe("Updates", () => {
 
   it("says that the version before is back", async () => {
     await show({ ...ONE, run: { state: "back", version: "1.1.0", before: "1.0.1", why: "The server didn't answer.", bad: ["1.1.0"] } });
-    expect(text()).toContain("It didn't work here, so 1.0.1 is back, with all you have. The server didn't answer. More is in logs/update.log.");
+    expect(text()).toContain("It didn't work here, so 1.0.1 is back, and nothing is lost. The server didn't answer. More is in logs/update.log.");
     expect(buttons("OK")).toHaveLength(1); // the header doesn't ask for it any more
     expect(buttons("Try again")).toHaveLength(1);
   });
@@ -111,7 +111,7 @@ describe("Updates", () => {
     expect(toggle().getAttribute("aria-checked")).toBe("false");
     await tap(toggle());
     expect(toggle().getAttribute("aria-checked")).toBe("true");
-    expect(text()).toContain("You have 1.0.1. It comes by itself at a quiet moment.");
+    expect(text()).toContain("You have 1.0.1. It installs itself at a quiet moment.");
     expect(buttons("OK")).toHaveLength(1); // nothing left to do for the user
     expect(buttons("Update now")).toHaveLength(1);
   });
@@ -136,7 +136,7 @@ describe("Updates", () => {
     await show({ ...NONE, looked_at: null, off: true });
     expect(toggle().disabled).toBe(true);
     expect(text()).toContain("Turned off by TIDIER_UPDATES in .env.");
-    expect(buttons("Look now")).toHaveLength(0);
+    expect(buttons("Check now")).toHaveLength(0);
   });
 
   it("offers another try when its state can't be loaded", async () => {

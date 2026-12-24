@@ -20,7 +20,7 @@ SETTINGS = {
     "ALLOWED_HOSTS", "BACKEND_URL", "DATA_DIR", "DIR", "HOOK_NONCE_MODE", "PERMISSION_TIMEOUT", "PORT", "PUBLIC_URL",
     "REMOTE_MCP_ALLOW_CIDRS", "REMOTE_MCP_NO_SECRETS", "REMOTE_MCP_PORT", "REMOTE_MCP_PUBLIC_HOST",
     "REMOTE_MCP_STATE_DIR", "REMOTE_MCP_TIER", "RSS_LEAK_PROBE_URL", "SAFETY_ALLOW_DIRS", "SAFETY_ASK_DIRS",
-    "TELEMETRY", "TELEMETRY_ENDPOINT", "WS_AUTH_RECHECK_S",
+    "TELEMETRY", "TELEMETRY_ENDPOINT", "UPDATES", "WS_AUTH_RECHECK_S",
 }
 FOLDERS = ("data", "backups", "certs", "logs")  # they move, and a link stays behind
 START_FILE = "ecosystem.config.cjs"  # without it nobody starts the old app by mistake

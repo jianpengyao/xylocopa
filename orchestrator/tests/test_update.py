@@ -355,7 +355,7 @@ def test_the_power_goes_off_in_the_middle(world):
     assert (world.here / "frontend" / "package.json").read_text() == '{"version": "1.1.0"}'
     world.update("mend")
     assert world.code == 0 and world.version() == "1.0.0" and world.messages() == [("hello",)]
-    assert world.report()["state"] == "back" and world.left_over() == ["lock"]
+    assert (world.report()["state"], world.report()["bad"]) == ("failed", []) and world.left_over() == ["lock"]  # not the fault of 1.1.0
     world.update("mend")  # nothing to do any more
     assert world.code == 0 and world.version() == "1.0.0"
 

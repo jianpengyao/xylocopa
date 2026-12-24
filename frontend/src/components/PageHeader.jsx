@@ -482,7 +482,7 @@ export default function PageHeader({ title, theme, onToggleTheme, actions, selec
     chipCls = "accent-tint-15 text-accent";
     dotColor = "bg-accent";
     chipLabel = "Update";
-    chipTitle = `${APP_NAME} ${newest.version} is there`;
+    chipTitle = `${APP_NAME} ${newest.version} is out`;
   } else {
     chipCls = "ok-tint-15 text-ok";
     dotColor = "bg-ok";

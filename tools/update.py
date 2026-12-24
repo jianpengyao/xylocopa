@@ -317,7 +317,7 @@ def prepare(release: dict) -> dict:
     swaps = [os.path.join("frontend", "dist")]
     python = os.path.join(ROOT, ".venv", "bin", "python")
     if new_python:
-        step("Getting the packages of the server")
+        step("Getting packages for the server")
         shutil.copytree(os.path.join(ROOT, ".venv"), os.path.join(NEXT, ".venv"), symlinks=True)
         call("./heal-venv.sh", cwd=NEXT)  # its programs have the folder in them
         python = os.path.join(NEXT, ".venv", "bin", "python")
@@ -326,7 +326,7 @@ def prepare(release: dict) -> dict:
         swaps.append(".venv")
     modules = os.path.join("frontend", "node_modules")
     if new_node:
-        step("Getting the packages of the page")
+        step("Getting packages for the page")
         # Without --no-save a newer npm rewrites the lock file.
         call("nice", "npm", "install", "--no-save", "--no-audit", "--no-fund", "--loglevel=error", cwd=os.path.join(NEXT, "frontend"))
         swaps.append(modules)
@@ -438,7 +438,7 @@ def switch(ready: dict) -> bool:
             move(os.path.join(NEXT, name), os.path.join(ROOT, name))
         os.utime(os.path.join(ROOT, PAGE))  # git has just written the code: run.sh would build the page again
         call("./run.sh", "restart")
-        step("Looking if all works")
+        step("Checking that everything works")
         missing = wait_for(worked or ["The server", "The page"], 60 + 3 * ready["took"], begin)
         why = missing and f"{missing} didn't answer."
     except (Stop, OSError, sqlite3.Error) as e:
@@ -448,15 +448,15 @@ def switch(ready: dict) -> bool:
         go_back(begin, why)
         return False
     os.remove(SWITCH)
+    clear()
     report(state="done", version=version, before=before, url=ready["url"], step="", why="",
            bad=[bad for bad in read(REPORT).get("bad", []) if bad != version])
-    clear()
     if why:
         say(f"{version} is installed, but {why[0].lower()}{why[1:]} It didn't before either. ./{NOW.slug} check says why.")
     return True
 
 
-def go_back(begin: dict, why: str):
+def go_back(begin: dict, why: str, its_fault: bool = True):
     """Can be repeated after a crash at any point: it looks at what is there."""
     say(f"{why} Going back to {begin['before']}.")
     step(f"Going back to {begin['before']}")
@@ -502,12 +502,13 @@ def go_back(begin: dict, why: str):
             data()
             start()
         missing = wait_for(["The server"], 60)
-    report(state="back", version=begin["version"], before=begin["before"], why=why, step="",
-           bad=sorted({*read(REPORT).get("bad", []), begin["version"]}))
-    if missing:  # .update stays as it is: the next start tries it again
+    if not missing:  # else .update stays as it is: the next start tries it again
+        os.remove(SWITCH)
+        clear()
+    bad = {*read(REPORT).get("bad", []), *([begin["version"]] if its_fault else [])}
+    report(state="back" if its_fault else "failed", version=begin["version"], before=begin["before"], why=why, step="", bad=sorted(bad))
+    if missing:
         raise Stop(f"{begin['before']} doesn't answer yet. {' '.join(troubles)} ./{NOW.slug} check says more.")
-    os.remove(SWITCH)
-    clear()
     say(f"All is as it was before, and {begin['before']} runs. logs/update.log has the rest.")
 
 
@@ -570,9 +571,9 @@ def update(command: str, by: str, version: str) -> int:
         ready = prepare(release)
     except (Stop, OSError, sqlite3.Error, ValueError, KeyboardInterrupt) as e:
         why = str(e) or "Broken off."
+        clear()
         if version:  # else it hasn't even begun
             report(state="failed", step="", why=why)
-        clear()
         raise Stop(f"{why}\n  Nothing was changed, and {here} goes on.") from None
     if command == "prepare":
         report(state="ready", step="")
@@ -608,7 +609,7 @@ def main(arguments: list) -> int:
             os.remove(LOG)
         log(f"\n######## {time.strftime('%Y-%m-%d %H:%M:%S')} {command}, by {by}")
         if begin := read(SWITCH):
-            go_back(begin, "The last update was broken off in the middle.")
+            go_back(begin, "The last update was broken off in the middle.", its_fault=False)
             return 0
         return 0 if command == "mend" else update(command, by, options["--to"])
     except AtWork as e:

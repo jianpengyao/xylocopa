@@ -22,23 +22,23 @@ function describe({ version, releases, run, auto, looked_at, error }, away, lost
   if (run?.state === "working") {
     const title = !run.version ? "Updating" : run.by === "itself" ? `Getting ${run.version} ready` : `Updating to ${run.version}`;
     if (lost) return { title, trouble: `${APP_NAME} hasn't come back yet. On its computer, ./${APP_SLUG} check says why.` };
-    if (away) return { title, atWork: true, text: `Restarting. ${APP_NAME} is back in a moment.` };
-    return { title, atWork: true, text: `${run.step || "Asking GitHub"}… You can go on working.` };
+    if (away) return { title, atWork: true, text: `Restarting. ${APP_NAME} will be back in a moment.` };
+    return { title, atWork: true, text: `${run.step || "Asking GitHub"}… You can keep working.` };
   }
   const newest = releases[0];
   if (!newest) {
-    const looked = looked_at ? `The newest version. Looked ${relativeTime(new Date(looked_at * 1000).toISOString())}.` : "";
-    return { title: `${APP_NAME} ${version}`, text: looked, trouble: error && `GitHub doesn't say if there is a new one: ${error}` };
+    const checked = looked_at ? `The newest version. Checked ${relativeTime(new Date(looked_at * 1000).toISOString())}.` : "";
+    return { title: `${APP_NAME} ${version}`, text: checked, trouble: error && `Couldn't ask GitHub: ${error}` };
   }
   let trouble = "";
   if (run?.version === newest.version && run.state === "failed") trouble = `It couldn't be installed. ${run.why}`;
   if (run?.bad?.includes(newest.version)) {
-    trouble = `It didn't work here, so ${version} is back, with all you have.`;
+    trouble = `It didn't work here, so ${version} is back, and nothing is lost.`;
     if (run.version === newest.version && run.why) trouble += ` ${run.why} More is in logs/update.log.`;
   }
   let text = `You have ${version}.`;
-  if (auto && !trouble) text += newest.big ? " This is a big step, so it waits for you." : " It comes by itself at a quiet moment.";
-  return { title: `${APP_NAME} ${newest.version} is there`, text, trouble };
+  if (auto && !trouble) text += newest.big ? " This is a big step, so it waits for you." : " It installs itself at a quiet moment.";
+  return { title: `${APP_NAME} ${newest.version} is out`, text, trouble };
 }
 
 export default function UpdateSettings() {
@@ -113,8 +113,8 @@ export default function UpdateSettings() {
               {open ? "Close" : "What's new"}
             </button>
           ) : (
-            <button type="button" onClick={() => run("look", "Couldn't look", lookForUpdates)} disabled={Boolean(busy)} className={smallButton}>
-              {busy === "look" ? "Looking…" : "Look now"}
+            <button type="button" onClick={() => run("look", "Couldn't check", lookForUpdates)} disabled={Boolean(busy)} className={smallButton}>
+              {busy === "look" ? "Checking…" : "Check now"}
             </button>
           ))}
         </div>
@@ -143,9 +143,9 @@ export default function UpdateSettings() {
 
         <div className="mt-4 pt-4 border-t border-divider flex items-start justify-between gap-4">
           <div className="min-w-0">
-            <h3 className="text-sm font-medium text-heading">Update by itself</h3>
+            <h3 className="text-sm font-medium text-heading">Automatic updates</h3>
             <p className="text-xs text-dim mt-1 leading-relaxed">
-              When you aren&apos;t using it and your agents rest. If a new version doesn&apos;t work here, the old one comes back.
+              New versions install themselves while you&apos;re away and your agents rest. If one doesn&apos;t work here, the old one comes back.
             </p>
             {status.off && (
               <p className="text-xs text-amber-600 dark:text-amber-400 mt-2">
@@ -157,7 +157,7 @@ export default function UpdateSettings() {
             type="button"
             role="switch"
             aria-checked={status.auto ? "true" : "false"}
-            aria-label="Update by itself"
+            aria-label="Automatic updates"
             disabled={status.off || Boolean(busy)}
             onClick={() => run("auto", "Couldn't change it", () => setUpdatesAuto(!status.auto))}
             className={`relative inline-flex h-6 w-11 shrink-0 items-center rounded-full transition-colors disabled:opacity-50 disabled:cursor-not-allowed ${
