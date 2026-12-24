@@ -93,6 +93,14 @@ describe("ProjectsPage", () => {
     expect(shown()).toHaveLength(3);
   });
 
+  it("keeps the projects while the server is away", async () => {
+    await open();
+    server.routes["GET /api/projects/folders"] = () => { throw new Refused(500, "disk error"); };
+    await settle(10000);
+    expect(screen.getByText("Couldn't load the projects: disk error")).toBeInTheDocument();
+    expect(shown()).toHaveLength(3);
+  });
+
   it("names the projects that a scan finds", async () => {
     server.routes["POST /api/projects/scan"] = () => { folders.push(folder("found")); return { added: ["found"], scanned: 4 }; };
     await open();

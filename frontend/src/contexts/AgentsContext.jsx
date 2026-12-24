@@ -1,4 +1,4 @@
-import { createContext, useContext, useMemo, useReducer, useCallback, useRef } from "react";
+import { createContext, useContext, useMemo, useReducer, useRef, useState } from "react";
 
 /**
  * Stage-2 PILOT — single source of truth for the agent list, read-only
@@ -29,11 +29,14 @@ import { createContext, useContext, useMemo, useReducer, useCallback, useRef } f
  *   - upsert(brief)        : single full row; reserved for Stage-2b's
  *                            AgentChatPage → store migration
  *   - remove(id)           : drop a row (delete flow)
+ *   - failed(message)      : a full fetch went wrong; the rows stay
  *
  * Read hooks:
  *   - useAgents(filter?)   : returns the filtered list, memoized on
  *                            `version` + filter identity
  *   - useAgent(id)         : returns one row from byId (or undefined)
+ *   - useAgentsSeeded()    : false until a full fetch worked; then
+ *   - useAgentsError()     : says why, once one has failed
  *
  * IMPORTANT: AgentsPage is currently the only writer. ProjectDetailPage
  * dispatches no mutations — it only reads. If a mutation path needs to
@@ -157,23 +160,26 @@ const AgentsActionsContext = createContext(null);
 
 export function AgentsProvider({ children }) {
   const [state, dispatch] = useReducer(reducer, initialState);
+  const [error, setError] = useState(null);
 
   // Stable actions object — referentially stable so consumers using it in
   // useEffect dep arrays don't re-fire on every state change.
   const actionsRef = useRef(null);
   if (!actionsRef.current) {
     actionsRef.current = {
-      seed: (list) => dispatch({ type: ACTION.SEED, list }),
-      setMany: (list, mode) => dispatch({ type: ACTION.SET_MANY, list, mode }),
+      seed: (list) => { setError(null); dispatch({ type: ACTION.SEED, list }); },
+      setMany: (list, mode) => { setError(null); dispatch({ type: ACTION.SET_MANY, list, mode }); },
       prepend: (brief) => dispatch({ type: ACTION.PREPEND, brief }),
       patchOne: (id, partial) => dispatch({ type: ACTION.PATCH_ONE, id, partial }),
       upsert: (brief) => dispatch({ type: ACTION.UPSERT, brief }),
       remove: (id) => dispatch({ type: ACTION.REMOVE, id }),
+      failed: setError,
     };
   }
+  const value = useMemo(() => ({ ...state, error }), [state, error]);
 
   return (
-    <AgentsStateContext.Provider value={state}>
+    <AgentsStateContext.Provider value={value}>
       <AgentsActionsContext.Provider value={actionsRef.current}>
         {children}
       </AgentsActionsContext.Provider>
@@ -190,6 +196,7 @@ const _fallbackActions = {
   patchOne: () => {},
   upsert: () => {},
   remove: () => {},
+  failed: () => {},
 };
 
 /**
@@ -226,6 +233,12 @@ export function useAgent(id) {
 export function useAgentsSeeded() {
   const ctx = useContext(AgentsStateContext) || _fallbackState;
   return ctx.seeded;
+}
+
+/** Why there is no list yet, if a fetch has failed. A later one that fails changes nothing. */
+export function useAgentsError() {
+  const ctx = useContext(AgentsStateContext) || _fallbackState;
+  return ctx.seeded ? null : ctx.error;
 }
 
 /** Get the dispatcher (stable identity). Use in writers — AgentsPage today. */

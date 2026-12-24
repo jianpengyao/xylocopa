@@ -76,6 +76,15 @@ describe("the list", () => {
     expect(screen.queryByText(/Couldn't load/)).toBeNull();
   });
 
+  it("comes by itself when the server is back", async () => {
+    server.routes["GET /api/agents"] = () => { throw new Refused(500, "database is locked"); };
+    await open();
+    server.routes["GET /api/agents"] = () => agents;
+    await settle(POLL_INTERVAL);
+    expect(names()).toHaveLength(3);
+    expect(screen.queryByText(/Couldn't load/)).toBeNull();
+  });
+
   it("keeps what it shows while the server is away", async () => {
     await open();
     vi.spyOn(console, "error").mockImplementation(() => {});

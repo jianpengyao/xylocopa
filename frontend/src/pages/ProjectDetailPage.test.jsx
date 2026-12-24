@@ -210,6 +210,41 @@ describe("the project itself", () => {
   });
 });
 
+describe("while the server fails", () => {
+  const locked = () => { throw new Refused(500, "Database is locked"); };
+
+  it("the chats aren't called missing, and come after Retry", async () => {
+    server.routes["GET /api/agents"] = locked;
+    await open();
+    const [message] = screen.getAllByText("Couldn't load the chats: Database is locked").filter(visible);
+    expect(message).toBeInTheDocument();
+    server.routes["GET /api/agents"] = () => agents;
+    await tap(visibleButtons("Retry")[0]);
+    expect(names()).toEqual(["Agent a1"]);
+    expect(message).not.toBeInTheDocument();
+  });
+
+  it("the bookmarks aren't called missing, and come after Retry", async () => {
+    server.routes["GET /api/projects/:name/bookmarks"] = locked;
+    await open();
+    expect(screen.getByText("Couldn't load the bookmarks: Database is locked")).toBeInTheDocument();
+    expect(screen.queryByText("No bookmarks yet")).toBeNull();
+    server.routes["GET /api/projects/:name/bookmarks"] = [];
+    await tap(visibleButtons("Retry")[0]);
+    expect(screen.getByText("No bookmarks yet")).toBeInTheDocument();
+  });
+
+  it("the page keeps the bookmarks that it has", async () => {
+    bookmarks = [{ message_id: "m1", agent_id: "a1", body: "the answer", kind: "message", created_at: "2026-01-01T10:00:00Z" }];
+    await open();
+    server.routes["GET /api/projects/:name/bookmarks"] = locked;
+    await server.push("project_update", { name: "demo" });
+    await settle();
+    expect(server.asked("GET /api/projects/demo/bookmarks").length).toBeGreaterThan(1);
+    expect(screen.getByText("the answer")).toBeInTheDocument();
+  });
+});
+
 describe("a bookmark that is taken away", () => {
   beforeEach(() => {
     bookmarks = [{ message_id: "m1", agent_id: "a1", agent_name: "Agent a1", content: "the answer", created_at: "2026-01-01T10:00:00Z", bookmarked_at: "2026-01-01T10:00:00Z" }];

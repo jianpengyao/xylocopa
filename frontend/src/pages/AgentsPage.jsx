@@ -4,6 +4,7 @@ import { useNavigate, useLocation } from "react-router-dom";
 import { fetchAgents, stopAgent, deleteAgent, scanAgents, wakeSyncAll, searchMessages, markAgentRead, fetchUnlinkedSessions, replayPendingUnlinked, adoptUnlinkedSession, convertAndAdoptUnlinkedSession, dropUnlinkedSession, unstarSession, clog } from "../lib/api";
 import { relativeTime } from "../lib/formatters";
 import { POLL_INTERVAL, SYNC_SETTLE_DELAY_GLOBAL } from "../lib/constants";
+import LoadError from "../components/LoadError";
 import PageHeader from "../components/PageHeader";
 import FilterTabs from "../components/FilterTabs";
 import AgentRow from "../components/AgentRow";
@@ -141,6 +142,7 @@ export default function AgentsPage({ theme, onToggleTheme, isActive = true }) {
       setError(null);
     } catch (err) {
       setError(err.message);
+      agentsActions.failed(err.message);
     } finally {
       setLoading(false);
     }
@@ -161,6 +163,7 @@ export default function AgentsPage({ theme, onToggleTheme, isActive = true }) {
       for (const { id } of before) if (!alive.has(id)) agentsActions.remove(id);
       cacheAgentBriefs(list);
       syncFromAgents(list);
+      setError(null);
     } catch (err) {
       // Silent — periodic poll, the next tick will retry.
       console.warn("[agents] poll failed:", err.message);
@@ -865,12 +868,7 @@ export default function AgentsPage({ theme, onToggleTheme, isActive = true }) {
       {/* Agent list */}
       <div className={`${selecting ? "pb-32" : "pb-24"} px-4 py-2 space-y-3`}>
         {error && (
-          <div className="danger-tint-10 border danger-edge-40 rounded-xl p-4">
-            <p className="text-danger text-sm">Couldn't load the chats: {error}</p>
-            <button type="button" onClick={load} className="mt-2 text-xs text-danger underline hover:opacity-80">
-              Retry
-            </button>
-          </div>
+          <LoadError what="the chats" error={error} onRetry={load} />
         )}
 
         {!loading && !error && filtered.length === 0 && (

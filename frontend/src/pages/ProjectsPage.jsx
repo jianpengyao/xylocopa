@@ -7,6 +7,7 @@ import { scanProjects, fetchClaudeMdPending, archiveProject, deleteProject, crea
 import { relativeTime } from "../lib/formatters";
 import ProjectRing from "../components/ProjectRing";
 import FluentEmoji from "../components/FluentEmoji";
+import LoadError from "../components/LoadError";
 import PageHeader from "../components/PageHeader";
 import useDraft from "../hooks/useDraft";
 import useLongPress from "../hooks/useLongPress";
@@ -567,12 +568,7 @@ function ProjectsPage({ theme, onToggleTheme, isActive = true }) {
       <div className="pb-24 p-4 max-w-2xl mx-auto w-full">
 
       {error && (
-        <div className="danger-tint-10 border danger-edge-40 rounded-xl p-4 mb-4">
-          <p className="text-danger text-sm">Couldn't load the projects: {error}</p>
-          <button type="button" onClick={load} className="mt-2 text-xs text-danger underline hover:opacity-80">
-            Retry
-          </button>
-        </div>
+        <LoadError what="the projects" error={error} onRetry={load} className="mb-4" />
       )}
 
       {!loading && !error && filtered.length === 0 && (
@@ -594,7 +590,7 @@ function ProjectsPage({ theme, onToggleTheme, isActive = true }) {
           customOrder is the global order, so dragging a visible card past
           another visible card just rearranges those two in customOrder
           while hidden (filtered-out) cards in between keep their position. */}
-      {!error && folders.length > 0 && (() => {
+      {folders.length > 0 && (() => {
         const dragEnabled = sortMode === "custom";
         return (
           <DndContext

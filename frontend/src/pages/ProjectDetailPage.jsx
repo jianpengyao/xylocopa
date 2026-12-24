@@ -27,7 +27,7 @@ import {
   unstarSession,
   clog,
 } from "../lib/api";
-import { useAgents, useAgentsSeeded } from "../contexts/AgentsContext";
+import { useAgents, useAgentsError, useAgentsSeeded } from "../contexts/AgentsContext";
 import { useFolders, useFoldersActions } from "../contexts/FoldersContext";
 import { useWsEvent } from "../hooks/useWebSocket";
 import BotIcon from "../components/BotIcon";
@@ -44,6 +44,7 @@ import ProjectFileModal from "../components/ProjectFileModal";
 import ProjectBrowserModal from "../components/ProjectBrowserModal";
 import ClaudeMdDiffModal from "../components/ClaudeMdDiffModal";
 import BookmarksSection from "../components/BookmarksSection";
+import LoadError from "../components/LoadError";
 import TaskGraphSection from "../components/TaskGraphSection";
 import AssetsSection from "../components/assets/AssetsSection";
 import usePageVisible from "../hooks/usePageVisible";
@@ -262,7 +263,9 @@ export default function ProjectDetailPage({ theme, onToggleTheme }) {
   }
   const agents = useAgents(agentFilterRef.current);
   const agentsSeeded = useAgentsSeeded();
+  const agentsError = useAgentsError();
   const [bookmarks, setBookmarks] = useState(initialCached?.bookmarks || []);
+  const [bookmarksError, setBookmarksError] = useState(null);
   // Cache hit → no spinner, just paint cached data and refetch silently.
   const [loading, setLoading] = useState(!initialCached);
   const [loadError, setLoadError] = useState(null);
@@ -556,18 +559,22 @@ export default function ProjectDetailPage({ theme, onToggleTheme }) {
   shownName.current = name;
   const loadData = useCallback(async () => {
     try {
+      let failed = null;
       const [stats, bookmarkList] = await Promise.all([
         fetchTaskCounts(name).catch(() => null),
-        fetchProjectBookmarks(name).catch(() => []),
+        fetchProjectBookmarks(name).catch((err) => { failed = err; return null; }),
       ]);
       if (shownName.current !== name) return; // another project was opened meanwhile
       if (stats) setProjectStats(stats);
-      const fresh = bookmarkList || [];
+      // What couldn't be loaded stays as it was.
+      const cached = projectDetailCache.get(name);
+      const fresh = bookmarkList || cached?.bookmarks || [];
       setBookmarks(fresh);
+      setBookmarksError(failed);
       setLoadError(null);
       projectDetailCache.set(name, {
-        project: projectDetailCache.get(name)?.project || null,
-        stats: stats || null,
+        project: cached?.project || null,
+        stats: stats || cached?.stats || null,
         bookmarks: fresh,
       });
     } catch (err) {
@@ -814,8 +821,8 @@ export default function ProjectDetailPage({ theme, onToggleTheme }) {
   useEffect(() => {
     if (!name) return;
     Promise.all([
-      fetchProjectFile(name, "CLAUDE.md").catch(() => ({ exists: false })),
-      fetchProjectFile(name, "PROGRESS.md").catch(() => ({ exists: false })),
+      fetchProjectFile(name, "CLAUDE.md").catch(() => ({ exists: null })),
+      fetchProjectFile(name, "PROGRESS.md").catch(() => ({ exists: null })),
     ]).then(([c, p]) => {
       setFileExists({ "CLAUDE.md": c.exists, "PROGRESS.md": p.exists });
     });
@@ -1019,12 +1026,7 @@ export default function ProjectDetailPage({ theme, onToggleTheme }) {
   if (!project && (loadError || foldersError)) {
     return (
       <div className="px-4 py-10">
-        <div className="danger-tint-10 border danger-edge-40 rounded-xl p-4">
-          <p className="text-danger text-sm">Couldn't load the project: {loadError || foldersError}</p>
-          <button type="button" onClick={() => { refetchFolders(); loadData(); }} className="mt-2 text-xs text-danger underline hover:opacity-80">
-            Retry
-          </button>
-        </div>
+        <LoadError what="the project" error={loadError || foldersError} onRetry={() => Promise.all([refetchFolders(), loadData()])} />
       </div>
     );
   }
@@ -1346,7 +1348,10 @@ export default function ProjectDetailPage({ theme, onToggleTheme }) {
       {/* Agent list (hidden on Graph / Assets tabs) */}
       {agentTab !== "graph" && !isAssetsTab && (
         <div>
-          {(loading || !agentsSeeded) && agents.length === 0 ? (
+          {agentsError && agents.length === 0 ? (
+            // AgentsPage loads them for both pages.
+            <LoadError what="the chats" error={agentsError} onRetry={() => window.dispatchEvent(new CustomEvent("agents-data-changed"))} />
+          ) : (loading || !agentsSeeded) && agents.length === 0 ? (
             // Header was seeded from briefCache; agent list still loading.
             // Leave the body empty rather than flashing ghost rows.
             <div className="min-h-[8rem]" />
@@ -1406,6 +1411,8 @@ export default function ProjectDetailPage({ theme, onToggleTheme }) {
       <BookmarksSection
         projectName={name}
         items={bookmarks}
+        error={bookmarksError}
+        onRetry={loadData}
         pendingDeletes={pendingBookmarkDeletes}
         onTogglePendingDelete={handleTogglePendingBookmarkDelete}
         onPatched={(messageId, updated) => {
