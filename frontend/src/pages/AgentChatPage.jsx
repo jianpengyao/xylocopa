@@ -789,6 +789,7 @@ function ProgressSuggestionsCard({ agentId, onApplied, onDiscarded }) {
           <div key={s.id} className="flex items-start gap-2 group">
             <input
               type="checkbox"
+              aria-label={edits[s.id] ?? s.content}
               checked={selected.has(s.id)}
               onChange={() => {
                 setSelected((prev) => {
@@ -805,6 +806,7 @@ function ProgressSuggestionsCard({ agentId, onApplied, onDiscarded }) {
                 <textarea
                   autoFocus
                   rows={3}
+                  aria-label="Lesson"
                   value={edits[s.id] ?? s.content}
                   onChange={(e) => setEdits((prev) => ({ ...prev, [s.id]: e.target.value }))}
                   onBlur={() => setEditingId(null)}
@@ -4365,6 +4367,7 @@ function AgentChat({ id, embedded, onClose, onNavigateAgent }) {
             {editingName ? (
               <input
                 ref={nameInputRef}
+                aria-label="Name of the chat"
                 value={nameDraft}
                 onChange={(e) => setNameDraft(e.target.value)}
                 onBlur={submitRename}

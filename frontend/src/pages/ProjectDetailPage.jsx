@@ -1069,6 +1069,7 @@ export default function ProjectDetailPage({ theme, onToggleTheme }) {
                 {editingName ? (
                   <input
                     ref={nameInputRef}
+                    aria-label="Name of the project"
                     value={nameDraft}
                     onChange={(e) => setNameDraft(e.target.value)}
                     onBlur={requestRename}
@@ -1163,7 +1164,7 @@ export default function ProjectDetailPage({ theme, onToggleTheme }) {
           </div>
         </div>
         <div className="max-w-2xl mx-auto mt-3">
-          <FilterTabs tabs={AGENT_TABS} active={agentTab} onChange={setAgentTab} counts={tabCounts} />
+          <FilterTabs tabs={AGENT_TABS} active={agentTab} onChange={setAgentTab} counts={agentsError && !agents.length ? undefined : tabCounts} />
         </div>
       </div>
 

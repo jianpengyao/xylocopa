@@ -3,6 +3,7 @@ import { useNavigate, useLocation } from "react-router-dom";
 import { createTaskV2, dispatchTask, uploadFile, generateWorktreeName } from "../lib/api";
 import { MODEL_OPTIONS, DEFAULT_MODEL, modelDisplayName } from "../lib/constants";
 import { DATE_SHORT } from "../lib/formatters";
+import LoadError from "../components/LoadError";
 import TagPicker from "../components/cards/TagPicker";
 import useProjects from "../hooks/useProjects";
 import SendLaterPicker from "../components/SendLaterPicker";
@@ -241,7 +242,7 @@ export default function NewTaskPage({ embedded = false, onClose, contextPath }) 
 
   const toast = useToast();
   const showToast = (message, type = "success") => type === "error" ? toast.error(message) : toast.success(message);
-  const { projects } = useProjects();
+  const { projects, error: projectsError, retry: retryProjects } = useProjects();
   const projectPicker = useMemo(() => [
     { value: "", label: "None" },
     ...projects.map(p => ({ value: p.name, label: p.display_name || p.name })),
@@ -592,6 +593,7 @@ export default function NewTaskPage({ embedded = false, onClose, contextPath }) 
               )}
               <div className="flex flex-wrap items-center gap-1.5 mt-3" key={projectFlash}>
                 <TagPicker options={projectPicker} value={project} onSelect={setProject} placement="top"
+                  extra={projectsError && <LoadError what="the projects" error={projectsError} onRetry={retryProjects} />}
                   className={`text-[11px] font-medium rounded-full px-2 py-0.5 cursor-pointer active:scale-90 transition-transform ${
                     project
                       ? "accent-tint-15 text-accent"

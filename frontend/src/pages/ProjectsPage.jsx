@@ -486,6 +486,7 @@ function ProjectsPage({ theme, onToggleTheme, isActive = true }) {
 
   const sortDropdown = (
     <select
+      aria-label="Sort by"
       value={sortMode}
       onChange={(e) => handleSortChange(e.target.value)}
       className="w-full h-[36px] pl-3.5 pr-5 text-sm font-medium leading-[36px] rounded-full bg-surface text-label border-none outline-none appearance-none text-center"
@@ -525,7 +526,7 @@ function ProjectsPage({ theme, onToggleTheme, isActive = true }) {
             <div className="flex gap-1.5 overflow-x-auto no-scrollbar min-w-0">
               {FILTER_TABS.map((tab) => {
                 const isActive = filter === tab.key;
-                const count = { ALL: folders.length, ACTIVE: activeCount, INACTIVE: inactiveCount }[tab.key];
+                const count = error && !folders.length ? null : { ALL: folders.length, ACTIVE: activeCount, INACTIVE: inactiveCount }[tab.key];
                 return (
                   <button
                     key={tab.key}

@@ -1,4 +1,4 @@
-import { useState, useEffect } from "react";
+import { useState, useEffect, useCallback } from "react";
 import { fetchProjects } from "../lib/api";
 
 /**
@@ -9,6 +9,8 @@ export default function useProjects(pollInterval = 0) {
   const [projects, setProjects] = useState([]);
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState(null);
+  const [attempt, setAttempt] = useState(0);
+  const retry = useCallback(() => setAttempt((n) => n + 1), []);
 
   useEffect(() => {
     let cancelled = false;
@@ -38,7 +40,7 @@ export default function useProjects(pollInterval = 0) {
       cancelled = true;
       if (interval) clearInterval(interval);
     };
-  }, [pollInterval]);
+  }, [pollInterval, attempt]);
 
-  return { projects, loading, error };
+  return { projects, loading, error, retry };
 }

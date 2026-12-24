@@ -246,6 +246,7 @@ export default function ClaudeMdDiffModal({ data, project, onClose, onApplied })
         <div className="flex-1 overflow-y-auto p-4">
           <textarea
             ref={reviewRef}
+            aria-label="CLAUDE.md"
             value={reviewText}
             onChange={(e) => setReviewText(e.target.value)}
             spellCheck={false}
@@ -379,6 +380,7 @@ export default function ClaudeMdDiffModal({ data, project, onClose, onApplied })
                       {canCheck ? (
                         <input
                           type="checkbox"
+                          aria-label={fl.editValue || fl.content || "Empty line"}
                           checked={fl.checked}
                           onChange={() => toggleLine(fl.key)}
                           className="w-3.5 h-3.5 rounded form-accent cursor-pointer"
@@ -394,6 +396,7 @@ export default function ClaudeMdDiffModal({ data, project, onClose, onApplied })
                       <input
                         ref={editRef}
                         type="text"
+                        aria-label="Line"
                         value={fl.editValue}
                         onChange={(e) => {
                           const v = e.target.value;

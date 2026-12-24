@@ -13,6 +13,7 @@ import {
   snoozeAttentionJob,
 } from "../../lib/api";
 import AttentionOrb from "../AttentionOrb";
+import LoadError from "../LoadError";
 import {
   DEFAULT_CHARACTER,
   PRESET_CHARACTERS,
@@ -108,6 +109,7 @@ export default function AttentionBubble({
   const [charPreview, setCharPreview] = useState(null);
   const [charError, setCharError] = useState(null);
   const [jobs, setJobs] = useState(null);         // null = not yet loaded
+  const [jobsError, setJobsError] = useState(null);
   const [confirmingId, setConfirmingId] = useState(null);
   const [layoutTick, setLayoutTick] = useState(0);
   // Keyboard state: open flag, px of layout viewport the keyboard covers
@@ -287,8 +289,9 @@ export default function AttentionBubble({
     try {
       const r = await fetchAttentionJobs();
       setJobs(r.jobs || []);
-    } catch {
-      setJobs([]);
+      setJobsError(null);
+    } catch (err) {
+      setJobsError(err); // the list that is there stays
     }
   }, []);
   useEffect(() => {
@@ -716,7 +719,9 @@ export default function AttentionBubble({
         </div>
       ) : view === "jobs" ? (
         <div className="flex-1 min-h-[120px] overflow-y-auto px-2.5 pb-2.5 pt-1 space-y-1.5 overscroll-contain">
-          {jobs === null ? (
+          {jobs === null && jobsError ? (
+            <LoadError what="what is planned" error={jobsError} onRetry={refreshJobs} />
+          ) : jobs === null ? (
             <p className="py-6 text-center text-[12px] text-dim animate-pulse">Loading…</p>
           ) : jobs.length === 0 ? (
             <p className="py-6 text-center text-[12px] text-dim">

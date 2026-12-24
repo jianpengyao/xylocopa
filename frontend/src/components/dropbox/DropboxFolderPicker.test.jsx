@@ -101,6 +101,25 @@ describe("DropboxFolderPicker", () => {
     expect(nmCb.disabled).toBe(true);
   });
 
+  it("says why the folders couldn't be loaded, not that there are none, and loads them after Retry", async () => {
+    fetchDropboxFolders.mockRejectedValueOnce(new Error("Permission denied"));
+    setup();
+    expect(await screen.findByText("Couldn't load the folders: Permission denied")).toBeInTheDocument();
+    expect(screen.queryByText(/of 0 selected/)).toBeNull();
+    expect(startDropboxDryRun).not.toHaveBeenCalled();
+    fireEvent.click(screen.getByText("Retry"));
+    expect(await screen.findByText("src")).toBeInTheDocument();
+    expect(screen.queryByText(/Couldn't load/)).toBeNull();
+  });
+
+  it("shows the folders also if their files couldn't be counted", async () => {
+    startDropboxDryRun.mockRejectedValueOnce(new Error("rclone is missing"));
+    setup();
+    expect(await screen.findByText("Couldn't count the files: rclone is missing")).toBeInTheDocument();
+    expect(screen.getByText("src")).toBeInTheDocument();
+    expect(screen.getByText("3 of 3 selected")).toBeInTheDocument();
+  });
+
   it("shows ignored badge on default_ignored rows", async () => {
     setup();
 

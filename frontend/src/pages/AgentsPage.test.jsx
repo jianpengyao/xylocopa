@@ -70,9 +70,11 @@ describe("the list", () => {
     await open();
     expect(screen.getByText("Couldn't load the chats: database is locked")).toBeInTheDocument();
     expect(screen.queryByText("No chats yet")).toBeNull();
+    expect(screen.getByText("All")).toHaveTextContent(/^All$/); // not "All 0"
     server.routes["GET /api/agents"] = () => agents;
     await tap(button("Retry"));
     expect(names()).toHaveLength(3);
+    expect(screen.getByText("All")).toHaveTextContent("All3");
     expect(screen.queryByText(/Couldn't load/)).toBeNull();
   });
 

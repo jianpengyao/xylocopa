@@ -264,6 +264,7 @@ function TaskDetail({ id }) {
                 <input
                   autoComplete="off"
                   type="text"
+                  aria-label="Title"
                   value={titleDraft.text ?? saved.title}
                   onChange={(e) => titleDraft.setText(e.target.value)}
                   className="w-full rounded-lg bg-input border border-edge px-3 py-2 text-heading text-sm focus:border-accent focus:outline-none"
@@ -272,6 +273,7 @@ function TaskDetail({ id }) {
               <div>
                 <label className="block text-xs font-medium text-label mb-1">Description</label>
                 <textarea
+                  aria-label="Description"
                   value={descDraft.text ?? saved.desc}
                   onChange={(e) => descDraft.setText(e.target.value)}
                   rows={4}

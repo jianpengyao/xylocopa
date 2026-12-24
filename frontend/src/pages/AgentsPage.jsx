@@ -638,7 +638,7 @@ export default function AgentsPage({ theme, onToggleTheme, isActive = true }) {
             tabs={FILTER_TABS}
             active={filter}
             onChange={setFilter}
-            counts={filterCounts}
+            counts={error && !agents.length ? undefined : filterCounts}
           />
         ) : (
           <div className="grid grid-cols-3 items-center px-4 pb-2">

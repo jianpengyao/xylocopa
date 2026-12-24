@@ -6,6 +6,7 @@ import { createPortal } from "react-dom";
 
 import { fetchSkills } from "../lib/api";
 import { APP_SHORT } from "../lib/brand";
+import { sayWhy } from "../lib/sayWhy";
 
 const LRU_KEY = `${APP_SHORT}.skillUsage`;
 const LRU_MAX = 20;
@@ -67,7 +68,7 @@ const SkillPickerPanel = forwardRef(function SkillPickerPanel(
         setSkills(Array.isArray(data?.skills) ? data.skills : []);
       })
       .catch((err) => {
-        if (!cancelled) setError(err?.message || "failed to load skills");
+        if (!cancelled) setError(sayWhy("Couldn't load the skills", err));
       });
     return () => { cancelled = true; };
   }, [project]);

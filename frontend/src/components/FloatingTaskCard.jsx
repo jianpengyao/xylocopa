@@ -131,6 +131,7 @@ export default function FloatingTaskCard({ taskId, onClose, onAction }) {
                 <input
                   autoComplete="off"
                   autoFocus
+                  aria-label="Title"
                   value={value("title")}
                   onChange={(e) => drafts.title.setText(e.target.value)}
                   onBlur={() => save("title")}

@@ -207,6 +207,7 @@ export default function ProjectFileModal({ project, filename, onClose }) {
         ) : editing ? (
           <textarea
             ref={textareaRef}
+            aria-label={filename}
             value={draft}
             onChange={(e) => setDraft(e.target.value)}
             spellCheck={false}
