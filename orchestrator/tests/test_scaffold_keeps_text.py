@@ -1,4 +1,4 @@
-"""When Xylocopa puts its header into CLAUDE.md and PROGRESS.md, what the user wrote stays whole."""
+"""When Tidier puts its header into CLAUDE.md and PROGRESS.md, what the user wrote stays whole."""
 
 import pytest
 

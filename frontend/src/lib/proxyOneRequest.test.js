@@ -73,7 +73,7 @@ async function sendHttp2(method, body) {
   return { status, seen: [...seen] }
 }
 
-const inner = 'POST /api/hooks/agent-session-start HTTP/1.1\r\nHost: localhost:8080\r\nContent-Length: 2\r\n\r\n{}'
+const inner = 'POST /api/hooks/agent-session-start HTTP/1.1\r\nHost: localhost:8440\r\nContent-Length: 2\r\n\r\n{}'
 const chunk = `${inner.length.toString(16)}\r\n${inner}\r\n0\r\n\r\n`
 const methods = ['GET', 'HEAD', 'DELETE', 'OPTIONS', 'POST', 'PUT', 'PATCH']
 

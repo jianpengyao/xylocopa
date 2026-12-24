@@ -23,7 +23,7 @@ async def test_nothing_is_linked_without_the_state(client, sync_dir, query):
     async with httpx.AsyncClient(transport=dropbox.transport()) as http:
         store = engine.get_token_store()
         engine._link_flow = LinkFlow(store, http=http)
-        engine._link_flow.start("abcdefghij1234", redirect_uri="https://localhost:3000/api/dropbox/callback")
+        engine._link_flow.start("abcdefghij1234", redirect_uri="https://localhost:8439/api/dropbox/callback")
 
         response = await client.get("/api/dropbox/callback?code=theirs" + query, follow_redirects=False)
 

@@ -32,7 +32,7 @@ def _other_types_only(path):
 
 
 def _ignored(path):
-    with open(os.path.join(path, ".xylocopa-syncignore"), "w") as f:
+    with open(os.path.join(path, ".tidier-syncignore"), "w") as f:
         f.write("*.mp4\n")
 
 

@@ -27,7 +27,7 @@ FFMPEGS = {os.path.realpath(folder): folder for folder in reversed(os.get_exec_p
 
 @pytest.fixture()
 def elsewhere():
-    """A server that isn't Xylocopa: its address, and what it was asked for."""
+    """A server that isn't Tidier: its address, and what it was asked for."""
     asked = []
 
     class Handler(BaseHTTPRequestHandler):

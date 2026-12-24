@@ -1,4 +1,4 @@
-"""Answers of a web app on a port come from Xylocopa's own address. What a browser
+"""Answers of a web app on a port come from Tidier's own address. What a browser
 would apply to that whole address must not get through."""
 
 import threading
@@ -12,10 +12,10 @@ from routers import preview
 from tests.test_preview import folder  # noqa: F401
 
 RULES = {
-    # The browser would report every request to Xylocopa, with its path, to that server.
+    # The browser would report every request to Tidier, with its path, to that server.
     "NEL": '{"report_to": "a", "max_age": 9999, "success_fraction": 1}',
     "Report-To": '{"group": "a", "max_age": 9999, "endpoints": [{"url": "https://localhost/r"}]}',
-    # ... or look for Xylocopa at another port.
+    # ... or look for Tidier at another port.
     "Alt-Svc": 'h2=":9"; ma=9999; persist=1',
 }
 
