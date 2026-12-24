@@ -283,3 +283,31 @@ describe("unread messages", () => {
     expect(writes(server)).toEqual(["PUT /api/agents/a1/read"]);
   });
 });
+
+describe("the lessons of a stopped agent", () => {
+  beforeEach(() => {
+    setAgent({ status: "STOPPED", has_pending_suggestions: true });
+    server.routes["GET /api/agents/a1/suggestions"] = [{ id: "l1", content: "Half the salt is enough" }];
+  });
+
+  it("are still there, and the page says why, if they couldn't be kept or discarded", async () => {
+    refuse("POST /api/agents/a1/apply-suggestions", "The disk is full.");
+    refuse("DELETE /api/agents/a1/suggestions", "The disk is full.");
+    await open();
+    await tap(button("Keep 1"));
+    expect(screen.getByText("Couldn't keep the lessons: The disk is full.")).toBeInTheDocument();
+    await tap(button("Discard all"));
+    expect(screen.getByText("Couldn't discard the lessons: The disk is full.")).toBeInTheDocument();
+    expect(screen.getByText("Half the salt is enough")).toBeInTheDocument();
+    expect(button("Keep 1")).toBeEnabled();
+  });
+
+  it("can't be written down again, and the page says why", async () => {
+    setAgent({ has_pending_suggestions: false, insight_status: "failed" });
+    refuse("POST /api/agents/a1/regenerate-insights", "Couldn't find the project's folder.");
+    await open();
+    await tap(button("Retry"));
+    expect(screen.getByText("Couldn't retry: Couldn't find the project's folder.")).toBeInTheDocument();
+    expect(button("Retry")).toBeEnabled();
+  });
+});

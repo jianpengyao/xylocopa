@@ -96,14 +96,17 @@ function formatBytes(bytes) {
 
 function StorageChart({ data, onRefresh }) {
   const [cleaning, setCleaning] = useState(false);
+  const [failed, setFailed] = useState("");
 
   const handleCleanLogs = useCallback(async () => {
     setCleaning(true);
+    setFailed("");
     try {
       await truncateLogs();
       if (onRefresh) await onRefresh();
     } catch (err) {
       console.error("Failed to truncate logs:", err);
+      setFailed("Couldn't empty the logs: " + err.message);
     } finally {
       setCleaning(false);
     }
@@ -187,6 +190,7 @@ function StorageChart({ data, onRefresh }) {
               </div>
             );
           })}
+          {failed && <p className="text-xs text-red-400">{failed}</p>}
         </div>
       </div>
     </section>
