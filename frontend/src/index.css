@@ -954,6 +954,7 @@ html.theme-cream:not(.eink) .bg-amber-500:not(.needs-you, .needs-you *) { backgr
 html:is(.theme-cream, .theme-pine):not(.eink) :is([class*="text-amber-300/"], [class*="text-amber-400/"]):not(.needs-you) { color: var(--color-amber-400); }
 html.theme-cream:not(.eink) :is([class*="text-red-300/"], [class*="text-red-400/"]) { color: var(--color-danger); }
 html.theme-cream:not(.eink) [class*="text-blue-300/"] { color: var(--color-blue-300); }
+html.theme-cream:not(.eink) :is(.bg-red-500\/20, .bg-red-600\/20):not(:hover) { background-color: rgb(var(--color-danger-rgb) / 0.1); }
 html.theme-pine:not(.eink) :is(.bg-amber-500, .bg-orange-500).text-white { color: var(--color-attn-ink); }
 /* a planned or waiting message is filled, too, and has white letters */
 html.theme-cream:not(.eink) .bg-amber-600\/80 { background-color: #7f6318; }
