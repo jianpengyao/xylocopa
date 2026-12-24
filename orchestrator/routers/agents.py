@@ -1675,7 +1675,7 @@ def _replay_session_start(db: Session, ev: dict, project_reals: list, pane_map: 
 
 @router.post("/api/unlinked-sessions/replay")
 async def replay_pending_unlinked(request: Request, db: Session = Depends(get_db)):
-    """Manual replay endpoint — Agents page refresh button calls this."""
+    """Manual replay endpoint — Chats page refresh button calls this."""
     return _do_replay_pending_unlinked(db)
 
 

@@ -18,7 +18,7 @@ NEW = str(uuid.uuid4())  # of this run: other runs of the tests see the same pro
 
 @pytest.fixture()
 async def terminal(client, db_session, tmp_path, launches, monkeypatch):
-    """The user starts Claude in a folder. Returns what the Agents page offers to adopt."""
+    """The user starts Claude in a folder. Returns what the Chats page offers to adopt."""
     monkeypatch.setattr("config.BACKUP_DIR", str(tmp_path / "backup"))
     monkeypatch.setattr("routers.agents._UNLINKED_DIR", None)
     for name in ("app", "app2"):

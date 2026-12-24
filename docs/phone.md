@@ -36,7 +36,7 @@ The key for this certificate stays on your computer. Whoever has that key could 
 
 On an iPhone, tap Share in Safari, then **Add to Home Screen**. On Android, tap the three dots in Chrome, then **Install app**.
 
-Open it from there and tap the bell at the top of Agents to get notifications. You get none for the chat you're looking at.
+Open it from there and tap the bell at the top of Chats to get notifications. You get none for the chat you're looking at.
 
 ## Another computer
 

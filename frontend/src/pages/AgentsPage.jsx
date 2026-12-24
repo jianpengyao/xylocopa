@@ -314,7 +314,7 @@ export default function AgentsPage({ theme, onToggleTheme, isActive = true }) {
   // CPU on pages the user isn't looking at. WS handles the
   // foreground-update path; this is just the safety net.
   // Fire one tick immediately on activate — without this, returning from
-  // background (or switching to the Agents tab) shows up to 5s of stale
+  // background (or switching to the Chats tab) shows up to 5s of stale
   // data before the first setInterval tick lands. The mount-time seed
   // doesn't cover this path because seededRef persists across activations.
   useEffect(() => {

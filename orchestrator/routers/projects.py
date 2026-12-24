@@ -1093,7 +1093,7 @@ async def _refresh_resume_hint(agent_id: str):
 
 def _agent_numbers(db: Session) -> dict[str, dict]:
     """The numbers of each project's agents, without subagents. The task_ numbers
-    count agents with a task, as the Agents page does. A project without agents is missing."""
+    count agents with a task, as the Chats page does. A project without agents is missing."""
     def count(condition):
         return func.count(case((condition, 1)))
 

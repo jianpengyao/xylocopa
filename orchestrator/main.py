@@ -406,7 +406,7 @@ async def lifespan(app: FastAPI):
         except Exception:
             logger.exception("Recording the programs of existing projects failed; launches will ask")
         # Auto-replay any SessionStart events the hook stashed while we were
-        # offline. Same logic the Agents page refresh button uses — surfaces
+        # offline. Same logic the Chats page refresh button uses — surfaces
         # unlinked entries on backend restart without requiring a manual click.
         try:
             from routers.agents import _do_replay_pending_unlinked

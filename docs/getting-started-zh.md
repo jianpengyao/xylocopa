@@ -59,7 +59,7 @@ agent 这就开工了，聊天在 **Chats** 里。不用一直盯着。
 <picture><source media="(prefers-color-scheme: dark)" srcset="pictures/guide-terminal-dark.webp"><img src="pictures/guide-terminal-light.webp" alt="手机上的终端。" width="392" align="top"></picture>
 </p>
 
-如果你自己在某个项目的文件夹里开了 Claude Code，它会出现在 Agents 最上面。点 **Add** 就收进来了。如果按钮是 **Move here**，就点它。终端里的会关掉，转到 App 里接着聊。
+如果你自己在某个项目的文件夹里开了 Claude Code，它会出现在 Chats 最上面。点 **Add** 就收进来了。如果按钮是 **Move here**，就点它。终端里的会关掉，转到 App 里接着聊。
 
 ## 动动嘴就行
 
@@ -71,7 +71,7 @@ agent 这就开工了，聊天在 **Chats** 里。不用一直盯着。
 
 ## 换个颜色
 
-点 Agents 上方那个小小的 **OK**，进去就是 Monitor & Settings，往下翻一点是主题。也可以自己配颜色，或者把字调大。
+点 Chats 上方那个小小的 **OK**，进去就是 Monitor & Settings，往下翻一点是主题。也可以自己配颜色，或者把字调大。
 
 <p align="center">
 <picture><source media="(prefers-color-scheme: dark)" srcset="pictures/guide-theme-picker-dark.webp"><img src="pictures/guide-theme-picker-light.webp" alt="主题列表，有浅色也有深色。" width="392" align="top"></picture>
@@ -94,7 +94,7 @@ Projects 页上的时钟会告诉你，每个项目的聊天你一共开了多�
 - 长按一张卡片，可以一次选好几个。
 - 双击一条消息，可以复制，也可以从那里另开一个聊天。
 - 聊天里，纸飞机旁边的时钟：晚点再发。
-- Agents 页的搜索连以前聊天里的话也找得到。
+- Chats 页的搜索连以前聊天里的话也找得到。
 - **Worktree**：agent 在自己的一份代码里改，前提是项目用了 git。
 - **Auto**：agent 不用每一步都问你。
 - Claude Code 里给 Bedrock、Vertex 或 LiteLLM 做的设置，在这里一样有效。
