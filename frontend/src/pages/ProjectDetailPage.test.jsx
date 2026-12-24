@@ -279,6 +279,14 @@ describe("the project itself", () => {
     expect(listed("data-agent-id")).toEqual(["b1"]);
   });
 
+  it.each([["demo", "to Trash, where"], ["My Demo", 'to Trash as "demo", where']])("says where %s will be found", async (shown, text) => {
+    setFolder("demo", { display_name: shown });
+    await open();
+    await tap(button("Delete"));
+    expect(document.body).toHaveTextContent(`Delete "${shown}"?`);
+    expect(document.body).toHaveTextContent(`The files go ${text} you can get them back.`);
+  });
+
   it("says why it could not be deleted", async () => {
     server.routes["DELETE /api/projects/:name"] = () => { throw new Refused(409, "1 agent is running"); };
     await open();

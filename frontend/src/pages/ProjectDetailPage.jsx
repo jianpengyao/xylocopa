@@ -1595,7 +1595,8 @@ export default function ProjectDetailPage({ theme, onToggleTheme }) {
           <div className="bg-surface rounded-2xl p-6 max-w-sm w-full space-y-4 shadow-card">
             <h3 className="text-lg font-bold text-heading">Delete "{project.display_name}"?</h3>
             <p className="text-sm text-label">
-              Its chats and tasks are gone for good. The files go to Trash, where you can get them back.
+              Its chats and tasks are gone for good. The files go to Trash
+              {project.display_name && project.display_name !== name ? ` as "${name}"` : ""}, where you can get them back.
             </p>
             <div className="flex gap-3">
               <button

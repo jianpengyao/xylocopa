@@ -11,6 +11,7 @@ Newest first. The same notes are on the [releases page](https://github.com/jianp
 ### Fixed
 
 - You can link your Dropbox with a tap again. Before, Dropbox refused it, and you had to copy a code.
+- The name you gave a project stays after a restart. Before, it could turn back into the name of the folder.
 - After you rename the folder of a project, its old chats still show their pictures, and tasks still find the files attached to them.
 
 ## [1.1.1] - 2026-12-24
