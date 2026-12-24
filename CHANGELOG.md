@@ -8,6 +8,7 @@ Newest first. The same notes are on the [releases page](https://github.com/jianp
 
 - A 4K video opens at once. Before, Tidier converted it first, which took more than a minute and 3 GB of memory. Now it converts only what your phone can't play, one video at a time and in 1080p.
 - The thumbnails of many large videos no longer fill the memory.
+- Chats keep up when other programs have taken all file watchers of your computer. Before, they could lag behind.
 
 ## [1.1.0] - 2026-12-24
 

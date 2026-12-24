@@ -26,6 +26,7 @@ don't re-validate.
 """
 
 import asyncio
+import errno
 import os
 import sys
 
@@ -293,6 +294,74 @@ class TestSharedFolder:
             await asyncio.gather(*waits, return_exceptions=True)
         assert self._left() == (0, 0, 0)
         assert threading.active_count() == before
+
+
+# ---------------------------------------------------------------------------
+# No file watcher left: other programs can have all that Linux gives a user.
+# ---------------------------------------------------------------------------
+
+class TestNoWatcherLeft:
+    _wait = staticmethod(TestSharedFolder._wait)
+    _left = staticmethod(TestSharedFolder._left)
+
+    @pytest.fixture
+    def none_left(self, monkeypatch):
+        import agent_dispatcher
+
+        class _Emitter:
+            def __init__(self, *args, **kwargs):
+                pass
+
+            def start(self):
+                raise OSError(errno.EMFILE, "inotify instance limit reached")
+
+        monkeypatch.setattr(agent_dispatcher, "_jsonl_no_watcher", False)
+        monkeypatch.setattr(agent_dispatcher._get_jsonl_observer(), "_emitter_class", _Emitter)
+
+    @pytest.mark.anyio
+    async def test_a_write_is_still_noticed(self, tmp_path, none_left):
+        _append(str(tmp_path / "a.jsonl"), b"old\n")
+        written, new, other = (self._wait(tmp_path, n, timeout=2.0) for n in ("a.jsonl", "b.jsonl", "c.jsonl"))
+        await asyncio.sleep(0.05)
+        _append(str(tmp_path / "a.jsonl"), b"x\n")
+        _append(str(tmp_path / "b.jsonl"), b"x\n")
+        assert await asyncio.wait_for(written, 1) is True
+        assert await asyncio.wait_for(new, 1) is True
+        assert not other.done()
+        assert await other is False
+        assert self._left() == (0, 0, 0)
+
+    @pytest.mark.anyio
+    async def test_a_hook_still_waits_for_its_marker(self, jsonl_env, none_left):
+        path, ad, agent_id = jsonl_env
+
+        async def _writer():
+            await asyncio.sleep(0.3)
+            _append(path, b'{"type":"assistant"}\n')
+            await asyncio.sleep(0.4)
+            _append(path, b'{"subtype":"stop_hook_summary"}\n')
+
+        writer = asyncio.ensure_future(_writer())
+        assert await _await_jsonl_flush(ad, agent_id, wait_for=MARKER, timeout=3.0) is True
+        assert writer.done()
+
+    @pytest.mark.anyio
+    async def test_said_once_and_over_when_there_is_one_again(self, tmp_path, none_left, monkeypatch, caplog):
+        import agent_dispatcher
+        for _ in range(3):
+            assert await self._wait(tmp_path, "a.jsonl", timeout=0.01) is False
+        assert sum("No file watcher left" in r.getMessage() for r in caplog.records) == 1
+
+        monkeypatch.undo()
+        wait = self._wait(tmp_path, "a.jsonl")
+        await asyncio.sleep(0.1)
+        if agent_dispatcher._jsonl_no_watcher:
+            wait.cancel()
+            pytest.skip("this system has no file watcher left")
+        assert self._left() == (1, 1, 1)
+        _append(str(tmp_path / "a.jsonl"), b"x\n")
+        assert await wait is True
+        assert self._left() == (0, 0, 0)
 
 
 # ---------------------------------------------------------------------------

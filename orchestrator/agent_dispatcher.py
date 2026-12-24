@@ -1422,6 +1422,8 @@ def _detect_plan_prompt(pane_text: str) -> str:
 
 _jsonl_observer = None
 _jsonl_waits: dict[str, set] = {}  # folder -> handlers of the waits in it
+_jsonl_no_watcher = False  # the last wait got no file watcher from the system
+JSONL_LOOK_INTERVAL = 0.2  # seconds between two looks at a file that can't be watched
 
 
 def _get_jsonl_observer():
@@ -1433,6 +1435,24 @@ def _get_jsonl_observer():
         _jsonl_observer.daemon = True
         _jsonl_observer.start()
     return _jsonl_observer
+
+
+async def _look_for_jsonl_flush(jsonl_path: str, timeout: float) -> bool:
+    """wait_for_jsonl_flush without a file watcher: looks again and again."""
+    def _state():
+        try:
+            st = os.stat(jsonl_path)
+        except OSError:
+            return None
+        return st.st_mtime_ns, st.st_size
+
+    before = _state()
+    deadline = _time.monotonic() + timeout
+    while (left := deadline - _time.monotonic()) > 0:
+        await asyncio.sleep(min(JSONL_LOOK_INTERVAL, left))
+        if _state() not in (None, before):
+            return True
+    return False
 
 
 async def wait_for_jsonl_flush(
@@ -1449,7 +1469,9 @@ async def wait_for_jsonl_flush(
 
     Returns True on observed modify event, False on timeout.
     """
+    global _jsonl_no_watcher
     from watchdog.events import FileSystemEventHandler
+    from watchdog.observers.api import ObservedWatch
 
     if not jsonl_path or not os.path.exists(os.path.dirname(jsonl_path)):
         return False
@@ -1471,7 +1493,20 @@ async def wait_for_jsonl_flush(
         if emitter.watch.path == folder and not emitter.should_keep_running():
             observer.unschedule(emitter.watch)
     handler = _Handler()
-    watch = observer.schedule(handler, folder, recursive=False)
+    try:
+        watch = observer.schedule(handler, folder, recursive=False)
+    except OSError as e:
+        # Linux gives each user only so many file watchers (often 128), and other
+        # programs can have them all. schedule() has kept the handler, though.
+        observer.remove_handler_for_watch(handler, ObservedWatch(folder, recursive=False))
+        if not _jsonl_no_watcher:
+            logger.warning(
+                "No file watcher left (%s). Looking at the chat files every %.1f s until there is one",
+                e, JSONL_LOOK_INTERVAL,
+            )
+        _jsonl_no_watcher = True
+        return await _look_for_jsonl_flush(jsonl_path, timeout)
+    _jsonl_no_watcher = False
     waits = _jsonl_waits.setdefault(folder, set())
     waits.add(handler)
     try:
