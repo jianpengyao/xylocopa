@@ -50,7 +50,8 @@ _SECRET_NAMES = (
     ".ssh", "id_rsa*", "id_ed25519*", "id_ecdsa*", "*.pem", "*.key", "*.p12", "*.pfx", ".gnupg",
     ".aws", ".kube", ".docker", ".netrc", ".npmrc", ".pypirc", ".pgpass",
     "credentials", "credentials.json", ".credentials", ".credentials.json",
-    "secrets.json", "secrets.yaml", "secrets.yml", "secrets.toml",
+    "secrets.json", "secrets.yaml", "secrets.yml", "secrets.toml", "client_secret*.json", "token.json",
+    "*.tfstate", "*.tfstate.backup", "*.tfvars", "*.tfvars.json", ".htpasswd", "*.kdbx", "*.jks", "*.keystore", "*.ppk", "*.p8",
 )
 # Babylon.js keeps the light of a 3D scene in files that end in .env, too.
 _BABYLON_ENV = b"\x86\x16\x87\x96\xf6\xd6\x96\x36"
@@ -192,6 +193,8 @@ def _may_hold_secrets(full_path: str, base_dir: str) -> bool:
     names = os.path.relpath(full_path, base_dir).lower().split(os.sep)
     if names[-1].endswith(".env") and _starts_with(full_path, _BABYLON_ENV):
         del names[-1]
+    if names[-2:] == [".claude", "settings.json"]:  # can set environment variables
+        return True
     return full_path.startswith(_OWN_DATA) or any(
         fnmatchcase(name, pattern) for name in names for pattern in _SECRET_NAMES)
 

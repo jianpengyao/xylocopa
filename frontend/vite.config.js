@@ -126,7 +126,11 @@ export default defineConfig({
               res.end(req.method === 'HEAD' ? undefined : REBUILDING_HTML)
               return
             }
-            res.writeHead(200, { 'Content-Type': 'text/html; charset=utf-8', 'Cache-Control': 'no-store' })
+            res.writeHead(200, {
+              'Content-Type': 'text/html; charset=utf-8', 'Cache-Control': 'no-store',
+              // No other site can put the app in a frame and lead somebody to tap in it.
+              'Content-Security-Policy': "frame-ancestors 'self'",
+            })
             res.end(req.method === 'HEAD' ? undefined : body)
           })
         }

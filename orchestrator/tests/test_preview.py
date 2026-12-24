@@ -21,6 +21,7 @@ PAGES = [
     "app/.assets/a.css", ".well-known/x", ".tmp/plot.html",
     ".claude/worktrees/w1/app/index.html", ".tidier/uploads/ab12_report.html",
     ".github/pages/index.html", ".gitbook/assets/plan.svg",
+    "app/settings.json", "app/tokens.json", "app/tokenizer.json", "app/terraform.json",
 ]
 SECRETS = [
     ".env", ".env.local", ".envrc", "sub/.env", "prod.env", ".ENV", ".env/bin/activate",
@@ -28,6 +29,9 @@ SECRETS = [
     ".ssh/config", "id_ed25519", "id_rsa.bak", "certs/server.key", "certs/Server.PEM", "a.p12",
     ".aws/credentials", ".netrc", ".npmrc", ".pypirc", ".mcp.json", ".claude/settings.local.json",
     ".streamlit/secrets.toml", "credentials.json", ".credentials.json", "secrets.yaml",
+    "terraform.tfstate", "infra/terraform.tfstate.backup", "prod.tfvars", "prod.auto.tfvars.json", ".htpasswd", "home.kdbx",
+    "client_secret_123.apps.googleusercontent.com.json", "token.json", "release.jks", "release.keystore", "server.ppk", "AuthKey_1.p8",
+    ".claude/settings.json", ".claude/worktrees/w1/.claude/settings.json",
 ]
 
 

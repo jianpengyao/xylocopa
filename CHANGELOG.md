@@ -40,6 +40,7 @@ Many small things. These you may notice:
 - The app keeps answering during a backup.
 - A web page that an agent shows you can't read passwords, keys or files outside its project.
 - Without a login, a device in your network can't hold up the app any more, and can't get past the page to what only this computer may ask for.
+- No other website can show the app in a frame and lead you to tap something in it.
 
 ## [0.21.2] - 2026-12-23
 
