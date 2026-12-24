@@ -73,14 +73,15 @@ def look() -> None:
         set_config(db, _SEEN, json.dumps(seen))
 
 
-def by_itself() -> bool:
+def by_itself() -> float:
+    """Since when it installs new versions by itself. 0: it doesn't."""
     with SessionLocal() as db:
-        return config.UPDATES and get_config(db, _AUTO) == "1"
+        return config.UPDATES and float(get_config(db, _AUTO) or 0)
 
 
 def set_by_itself(enabled: bool) -> None:
     with SessionLocal() as db:
-        set_config(db, _AUTO, "1" if enabled else "0")
+        set_config(db, _AUTO, str(time.time()) if enabled else "")
 
 
 def at_work() -> bool:
@@ -118,7 +119,7 @@ def status() -> dict:
                      if releases.number(r["version"]) > releases.number(RUNNING)],
         "looked_at": seen.get("at"),
         "error": seen.get("error", ""),
-        "auto": by_itself(),
+        "auto": bool(by_itself()),
         "off": not config.UPDATES,
         "run": last_run(),
     }
@@ -139,6 +140,11 @@ def start(command: str, by: str, version: str = "") -> None:
         time.sleep(0.05)
 
 
+def _within(span: float, at: float) -> bool:
+    """Less than so long ago. No if the clock was put back since then."""
+    return 0 <= time.time() - at < span
+
+
 def quiet(waited: float) -> bool:
     """A good moment to restart. Agents go on working meanwhile, so when they never rest, it
     doesn't wait for them forever. But one that starts still needs this server."""
@@ -149,7 +155,7 @@ def quiet(waited: float) -> bool:
     return AgentStatus.STARTING not in there and (AgentStatus.EXECUTING not in there or waited > PATIENCE)
 
 
-def next_step(now: float) -> tuple[str, str] | None:
+def next_step(since: float) -> tuple[str, str] | None:
     """What an update by itself does next: (command, version)."""
     run = last_run() or {}
     if run.get("state") == "working":
@@ -158,16 +164,16 @@ def next_step(now: float) -> tuple[str, str] | None:
         version = release["version"]
         if release["big"]:
             continue
-        if now - datetime.fromisoformat(release["date"]).timestamp() < DAY:
+        if time.time() - datetime.fromisoformat(release["date"]).timestamp() < DAY:
             continue  # a bad one is taken back by then
         if version in run.get("bad", []):
             continue  # it didn't start here
-        if (run.get("version"), run.get("state")) == (version, "failed") and now - run["at"] < DAY:
+        if (run.get("version"), run.get("state")) == (version, "failed") and _within(DAY, run["at"]):
             return None
         ready = _read(".update", "ready.json")
         if (releases.number(ready.get("version")) or ()) < releases.number(version):
             return "prepare", version
-        return ("run", version) if quiet(now - ready["at"]) else None
+        return ("run", version) if quiet(time.time() - max(since, ready["at"])) else None
     return None
 
 
@@ -181,10 +187,10 @@ def mend() -> None:
 def tick() -> None:
     if not config.UPDATES:
         return
-    seen, now = _seen(), time.time()
-    if now - seen.get("tried", 0) > (HOUR if seen.get("error") else DAY):
+    seen = _seen()
+    if not _within(HOUR if seen.get("error") else DAY, seen.get("tried", 0)):
         look()
-    if by_itself() and (step := next_step(now)):
+    if (since := by_itself()) and (step := next_step(since)):
         logger.info("Update by itself: %s %s", *step)
         start(step[0], "itself", step[1])
 

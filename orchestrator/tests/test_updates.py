@@ -113,13 +113,36 @@ def test_by_itself(here):
     (AgentStatus.EXECUTING, 3.1, True),  # they go on while the app restarts
     (AgentStatus.STARTING, 3.1, False),
 ])
-def test_it_waits_for_agents(here, db_session, sample_agent, status, days, goes):
+def test_it_waits_for_agents(here, db_session, sample_agent, status, days, goes, monkeypatch):
     updates.set_by_itself(True)
+    here.ready()
     sample_agent.status = status
     db_session.commit()
-    here.ready(days=days)
+    later = time.time() + days * DAY
+    monkeypatch.setattr(time, "time", lambda: later)
     updates.tick()
     assert here.started == ([("run", "itself", "1.1.0")] if goes else [])
+
+
+def test_it_waits_from_the_switch_on(here, db_session, sample_agent):
+    """Not from an update that was prepared weeks ago."""
+    here.ready(days=30)
+    sample_agent.status = AgentStatus.EXECUTING
+    db_session.commit()
+    updates.set_by_itself(True)
+    updates.tick()
+    assert here.started == []
+
+
+def test_the_clock_was_wrong(here, monkeypatch):
+    """Some computers start in another year. That must not be the last look for years."""
+    real, wrong = time.time(), time.time() + 1000 * DAY
+    monkeypatch.setattr(time, "time", lambda: wrong)
+    updates.tick()
+    monkeypatch.setattr(time, "time", lambda: real)
+    updates.tick()
+    updates.tick()
+    assert here.asked == 2
 
 
 @pytest.mark.parametrize("found, run, wanted", [

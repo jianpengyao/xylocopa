@@ -326,7 +326,7 @@ export default function MonitorPage({ theme, onToggleTheme }) {
     <div className="h-full flex flex-col">
       <PageHeader title="Monitor & Settings" hideMonitor theme={theme} onToggleTheme={onToggleTheme}>
         <div className="px-4 pb-2 flex items-center justify-between">
-          <span className="text-xs text-faint">Updates by itself</span>
+          <span className="text-xs text-faint">Refreshes by itself</span>
           <button
             type="button"
             onClick={handleRefresh}
