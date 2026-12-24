@@ -916,8 +916,8 @@ html { font-size: calc(var(--td-text-scale, 1) * 100%); }
   --color-violet-400: #bfa6ea;
   --color-violet-500: #b48fc4;
   --color-violet-600: #6a5384;   /* only filled, under white */
-  --color-purple-300: #b0bbb3;
-  --color-purple-400: #b0bbb3;
+  --color-purple-300: #bac4bd;
+  --color-purple-400: #bac4bd;
   --color-purple-500: #b0bbb3;
   --color-purple-900: #98cbb4;   /* a fifth of it, under a sub-agent */
 }
@@ -950,15 +950,17 @@ html.theme-pine:not(.eink) .text-red-500 { color: var(--color-red-400); }
 html.theme-cream:not(.eink) .icon-gold { color: #a77c10; }
 html.theme-cream:not(.eink) .star-on-photo { color: #ffd86b; }
 html.theme-cream:not(.eink) .bg-amber-500:not(.needs-you, .needs-you *) { background-color: #8f6a0c; }
-/* half-transparent small print would be too pale on cream */
-html.theme-cream:not(.eink) :is([class*="text-amber-300/"], [class*="text-amber-400/"]):not(.needs-you) { color: var(--color-amber-400); }
+/* half-transparent small print would be too pale */
+html:is(.theme-cream, .theme-pine):not(.eink) :is([class*="text-amber-300/"], [class*="text-amber-400/"]):not(.needs-you) { color: var(--color-amber-400); }
 html.theme-cream:not(.eink) :is([class*="text-red-300/"], [class*="text-red-400/"]) { color: var(--color-danger); }
 html.theme-cream:not(.eink) [class*="text-blue-300/"] { color: var(--color-blue-300); }
 html.theme-pine:not(.eink) :is(.bg-amber-500, .bg-orange-500).text-white { color: var(--color-attn-ink); }
 /* a planned or waiting message is filled, too, and has white letters */
 html.theme-cream:not(.eink) .bg-amber-600\/80 { background-color: #7f6318; }
 html.theme-cream:not(.eink) .bg-bubble-60 { background-color: rgb(var(--color-bubble-rgb) / 0.88); }
-html.theme-cream:not(.eink) :is(.bg-amber-600\/80 .bg-white\/20, .bg-gray-400 .bg-gray-500\/40) { background-color: rgba(0,0,0,0.15); }
+/* "web" and "cli" in a message of the user */
+html:is(.theme-cream, .theme-pine):not(.eink) :is(.bg-amber-600\/80 .bg-white\/20, .bg-gray-400 .bg-gray-500\/40) { background-color: rgba(0,0,0,0.15); }
+html.theme-pine:not(.eink) :is(.bg-bubble, .bg-bubble-60) .bg-white\/20 { background-color: rgba(255,255,255,0.1); }
 /* the ticks and links in the dark bubble of the user */
 html.theme-cream:not(.eink) :is(.bg-bubble, .bg-bubble-60) {
   --color-ok: #b8d36a;
