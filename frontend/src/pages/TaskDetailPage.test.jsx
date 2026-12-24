@@ -291,6 +291,13 @@ describe("FloatingTaskCard", () => {
     expect(field()).toHaveValue("my note");
   });
 
+  it("still shows a note that v0.21.0 kept only in the browser", async () => {
+    // There, a tap beside the card closed it without saving. The task has no note, so it was typed.
+    localStorage.setItem("draft:task-edit:T1:note", "my note");
+    await showCard();
+    expect(field()).toHaveValue("my note");
+  });
+
   it("asks before an unsaved note of an earlier visit replaces a newer one", async () => {
     updateTaskV2.mockRejectedValueOnce(new Error("Failed to fetch"));
     const card = await showCard();

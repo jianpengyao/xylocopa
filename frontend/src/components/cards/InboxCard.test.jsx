@@ -369,6 +369,12 @@ describe("InboxCard title", () => {
     expect(title().innerText).toBe("Login page");
   });
 
+  it("doesn't forget an unsaved title that was stored before an update of the app", async () => {
+    localStorage.setItem("draft:inbox-title:T1", "Login page"); // as v0.21.0 and v0.21.1 store it
+    await showList({ open: true });
+    expect([title().innerText, ...confirm.mock.calls.flat()].join()).toContain("Login page"); // shown, or asked about
+  });
+
   it("asks before an unsaved title of an earlier visit replaces a newer one", async () => {
     const first = await showList({ open: true });
     await typeTitle("Login page");
