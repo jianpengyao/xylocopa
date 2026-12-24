@@ -216,7 +216,8 @@ UNIT
             sleep 1
         done
         if [ -n "$TAKEN" ]; then
-            printf '%s\n' "$TAKEN" "Tidier did not start. Stop that program, or set another PORT or FRONTEND_PORT in .env." >&2
+            printf '%s\n' "$TAKEN" "Tidier did not start. Stop that program, or give Tidier another port in .env:" \
+                "PORT ($PORT) is only used inside this computer, FRONTEND_PORT ($FPORT) is part of the address on your phone." >&2
             exit 1
         fi
         pm2 start "$ECOSYSTEM"
@@ -254,7 +255,7 @@ UNIT
         if [ $RUNNING = 1 ]; then
             echo "Tidier is running. Open https://${ADDRESS:-localhost}:${FPORT} on your phone."
         else
-            echo "Tidier doesn't answer yet. ./tidier logs shows why."
+            echo "Tidier doesn't answer yet. ./tidier check says why."
         fi
         ;;
     *)

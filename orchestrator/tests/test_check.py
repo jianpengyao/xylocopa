@@ -42,7 +42,7 @@ class App:
         self.answers = {"/api/health": dict(HEALTH), "/api/auth/check": {"needs_setup": False, "auth_disabled": False}, "/": "<html>"}
         self.servers = [self.serve(), self.serve(tls)]
         self.ports = [server.server_port for server in self.servers]
-        for name in ("tidier", "brand.json", "tools/check.py", "orchestrator/brand.py", "orchestrator/env_file.py"):
+        for name in ("tidier", "brand.json", "tools/check.py", "tools/ports.sh", "orchestrator/brand.py", "orchestrator/env_file.py"):
             (self.root / name).parent.mkdir(parents=True, exist_ok=True)
             shutil.copy(ROOT / name, self.root / name)
         for name in ("certs/selfsigned.crt", "frontend/node_modules/x", "frontend/dist/index.html", ".venv/bin/python", "logs/backend-pm2-error.log"):
@@ -109,10 +109,15 @@ class App:
         lines = {line[2:].split(":")[0]: line for line in done.stdout.splitlines() if line[:2] in ("+ ", "! ", "x ", "- ")}
         return done.returncode, lines, done.stdout
 
-    def close(self):
-        for server in self.servers:
+    def silence(self):
+        """Nobody listens on the ports any more."""
+        while self.servers:
+            server = self.servers.pop()
             server.shutdown()
             server.server_close()
+
+    def close(self):
+        self.silence()
         shutil.rmtree(self.pm2)
 
 
@@ -171,22 +176,44 @@ def test_the_projects_are_gone(app):
     broken(app, "Settings", "the folder of your projects isn't there: ~/my work")
 
 
+def test_a_line_that_looks_like_the_place_for_ones_own_address(app):
+    app.env += "BACKEND_HOST=192.168.1.20\n"
+    broken(app, "Settings", "BACKEND_HOST in .env is 192.168.1.20", "Take that line out")
+
+
 @pytest.mark.parametrize("change, says", [
-    ({"status": "stopped"}, "the server is stopped"),
     ({"status": "errored"}, "the server keeps stopping"),
     ({"restart_time": 5}, "the server keeps stopping"),
     ({"pm_cwd": "/elsewhere/orchestrator"}, "the server runs from another folder: /elsewhere"),
 ])
 def test_the_server_does_not_run(app, change, says):
     app.apps[0]["pm2_env"].update(change)
-    (app.root / "logs" / "backend-pm2-error.log").write_text("old\n" * 5000 + "ImportError: no such thing\n")
+    log = "\n".join(f"2026-12-24 01:0{n}:00 [ERROR] orchestrator: Cannot listen on 127.0.0.1:{app.ports[0]}\nTraceback:\n"
+                    + '  File "somewhere.py", line 1, in error\n' * 150 + "SystemExit: 1\n" for n in range(4))
+    (app.root / "logs" / "backend-pm2-error.log").write_text(log)
     assert broken(app, "Running", says) == BEHIND_RUNNING
-    assert ("ImportError: no such thing" in app.look()[2]) == ("keeps" in says)
+    said = app.look()[2]  # the reason, once, and not the lines behind it
+    assert said.count("Cannot listen on") == ("keeps" in says) and "somewhere.py" not in said
 
 
 def test_nothing_runs(app):
     app.apps = []
-    assert broken(app, "Running", "Tidier isn't running", "./tidier start") == BEHIND_RUNNING
+    app.silence()
+    assert broken(app, "Running", "Tidier isn't running", "Run: ./tidier start") == BEHIND_RUNNING
+
+
+def test_only_the_server_is_stopped(app):
+    app.apps[0]["pm2_env"]["status"] = "stopped"
+    app.silence()
+    assert broken(app, "Running", "the server is stopped", "Run: ./tidier start") == BEHIND_RUNNING
+
+
+def test_another_program_has_the_port(app):
+    """./tidier start would refuse, and the check would only send you there again."""
+    app.apps[0]["pm2_env"]["status"] = "stopped"
+    broken(app, "Running", "the server is stopped, and another program has its port", f"Port {app.ports[0]} is in use by: ",
+           f"(process {os.getpid()})", "PORT is only used inside this computer")
+    assert f"Port {app.ports[1]}" not in app.look()[2]  # that is our own page
 
 
 @pytest.mark.parametrize("change, says", [
@@ -211,7 +238,7 @@ def test_no_password_yet(app):
 
 
 @pytest.mark.parametrize("address, end, says", [
-    ("203.0.113.9", "Jan  1 00:00:00 2200 GMT", "the certificate is for 203.0.113.9, but this computer is"),
+    ("203.0.113.9", "Jan  1 00:00:00 2200 GMT", "the certificate is for 203.0.113.9, but the address of this computer is"),
     ("100.64.0.9", "Jan  1 00:00:00 2200 GMT", "Is Tailscale on?"),
     ("127.0.0.2", "Jan  1 00:00:00 2020 GMT", "the certificate is over"),
 ])

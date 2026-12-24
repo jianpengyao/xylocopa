@@ -1,6 +1,7 @@
 """Tidier — FastAPI entry point."""
 
 import asyncio
+import errno
 import logging
 import os
 import re
@@ -236,11 +237,9 @@ async def lifespan(app: FastAPI):
         try:
             s.bind((BACKEND_HOST, port))
         except OSError as e:
-            logger.error(
-                "Cannot bind %s:%d (%s) — another instance may be running. "
-                "Exiting to avoid conflicts.",
-                BACKEND_HOST, port, e,
-            )
+            logger.error("Cannot listen on %s:%d: %s. %s", BACKEND_HOST, port, e.strerror,
+                         "This computer doesn't have that address. Take BACKEND_HOST out of .env" if e.errno == errno.EADDRNOTAVAIL
+                         else "Another program may be using it")
             import sys
             sys.exit(1)
 

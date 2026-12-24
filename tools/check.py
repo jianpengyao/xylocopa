@@ -80,16 +80,24 @@ def fetch(address, data=None):
         return text
 
 
-def end_of_log(name):
-    """The last lines of a log, to show below a message."""
+ERROR = re.compile(r"\S.*\b([A-Z]*ERROR|CRITICAL|FATAL|[A-Za-z]*(Error|Exception)|EADDR\w+)\b|\w*[Ee]rror\b")
+
+
+def last_errors(name):
+    """The last errors in a log, to show below a message. Between an error and the end
+    can be a hundred lines that only say where in the code it was."""
     path = os.path.join(ROOT, "logs", name)
     try:
         with open(path, "rb") as f:
-            f.seek(max(0, os.path.getsize(path) - 8000))
-            lines = [line.rstrip()[:200] for line in f.read().decode("utf-8", "replace").splitlines() if line.strip()]
+            f.seek(max(0, os.path.getsize(path) - 200_000))
+            lines = [line.rstrip() for line in f.read().decode("utf-8", "replace").splitlines() if line.strip()]
     except OSError:
         return ""
-    return f"\nThe end of {short(path)}:\n" + "\n".join(f"  {line}" for line in lines[-6:]) if lines else ""
+    found = {}  # what is said again at every try is shown once
+    for line in reversed([line for line in lines if ERROR.match(line)] or lines[-6:]):
+        found.setdefault(re.sub(r"^[\d:,. TZ-]+", "", line), line[:300])
+    shown = list(found.values())[:5][::-1]
+    return f"\nThe last errors in {short(path)}, the newest at the end:\n" + "\n".join(f"  {line}" for line in shown) if shown else ""
 
 
 def own(address):
@@ -148,6 +156,9 @@ def settings():
         why = done.stderr.strip().split("\n")[0] if done else "it doesn't end"
         raise Wrong(f"there is a line in .env that can't be read: {why}",
                     "A value with a space or another special character needs quotes around it: NAME='my value'")
+    host = setting("BACKEND_HOST")
+    if host not in ("", "127.0.0.1", "localhost", "0.0.0.0", "::"):
+        raise Wrong(f"BACKEND_HOST in .env is {host}, but the page looks for the server at 127.0.0.1", "Take that line out of .env. Then: ./tidier restart")
     projects = setting("HOST_PROJECTS_DIR", os.path.join(HOME, NOW.projects_folder))
     if not os.path.isdir(projects):
         raise Wrong(f"the folder of your projects isn't there: {short(projects)}",
@@ -157,12 +168,23 @@ def settings():
     return f"your projects are in {short(projects)}"
 
 
+def not_running(what, *ports):
+    """Nobody has started it, or it can't start because another program has its port."""
+    taken = call("bash", os.path.join(ROOT, "tools", "ports.sh"), *ports)
+    if taken and taken.stdout.strip():
+        return Wrong(f"{what}, and another program has its port", taken.stdout.strip() +
+                     "\nStop that program if nobody needs it, or give Tidier another port in .env: PORT is only used inside this computer,"
+                     "\nFRONTEND_PORT is part of the address on your phone. Then: ./tidier start")
+    return Wrong(what, "Run: ./tidier start")
+
+
 def running():
+    ports = {"backend": setting("PORT", PORTS["backend"]), "frontend": setting("FRONTEND_PORT", PORTS["page"])}
     with socket.socket(socket.AF_UNIX) as s:  # else pm2 would start itself to answer
         try:
             s.connect(os.path.join(PM2_HOME, "rpc.sock"))
         except OSError:
-            raise Wrong("Tidier isn't running", "Run: ./tidier start") from None
+            raise not_running("Tidier isn't running", *ports.values()) from None
     answer = call("pm2", "jlist")
     found = re.search(r"^\[(\{.*)?\]\s*$", answer.stdout, re.M) if answer else None
     if not found:
@@ -172,14 +194,14 @@ def running():
     for part, what in (("backend", "the server"), ("frontend", "the page")):
         app = apps.get(f"{NOW.slug}-{part}")
         if not app:
-            raise Wrong("Tidier isn't running", "Run: ./tidier start")
+            raise not_running("Tidier isn't running", ports[part])
         if os.path.dirname(app["pm_cwd"]) != ROOT:
             raise Wrong(f"{what} runs from another folder: {short(os.path.dirname(app['pm_cwd']))}", "Run ./tidier check there.")
         if app["status"] in ("stopped", "stopping"):
-            raise Wrong(f"{what} is stopped", "Run: ./tidier start")
+            raise not_running(f"{what} is stopped", ports[part])
         started = app.get("pm_uptime", 0) / 1000
         if app["status"] != "online" or (app.get("restart_time", 0) > 2 and time.time() - started < 60):
-            raise Wrong(f"{what} keeps stopping", "Find out why, then run ./tidier restart." + end_of_log(f"{part}-pm2-error.log"))
+            raise Wrong(f"{what} keeps stopping", "Find out why, then run ./tidier restart." + last_errors(f"{part}-pm2-error.log"))
         since = max(since, started)
     return "since " + time.strftime("%d %b, %H:%M", time.localtime(since))
 
@@ -188,15 +210,15 @@ def server():
     port = setting("PORT", PORTS["backend"])
     health = fetch(f"http://127.0.0.1:{port}/api/health")
     if health is None:
-        raise Wrong(f"no answer on port {port}", "Right after a start that's normal, for half a minute at most." + end_of_log("backend-pm2-error.log"))
+        raise Wrong(f"no answer on port {port}", "Right after a start that's normal, for half a minute at most." + last_errors("backend-pm2-error.log"))
     if not isinstance(health, dict) or health.get("service") != NOW.slug:
         raise Wrong(f"another program answers on port {port}", f"Which one: tools/ports.sh {port}. Stop it, or set another PORT in .env. Then: ./tidier restart")
     if health["db"] != "ok":
-        raise Wrong("it can't read its database, data/orchestrator.db", "Don't delete it, your tasks are in it." + end_of_log("backend-pm2-error.log"))
+        raise Wrong("it can't read its database, data/orchestrator.db", "Don't delete it, your tasks are in it." + last_errors("backend-pm2-error.log"))
     if health["claude_cli"] != "ok":
         raise Wrong("it can't start Claude Code", "Run ./tidier restart in a terminal where this works: claude --version")
     if health["dispatcher"] != "ok":
-        raise Wrong("the part that starts agents stands still", "Run ./tidier restart." + end_of_log("backend-pm2-error.log"))
+        raise Wrong("the part that starts agents stands still", "Run ./tidier restart." + last_errors("backend-pm2-error.log"))
     return f"answers on port {port}"
 
 
@@ -204,9 +226,9 @@ def page():
     port = setting("FRONTEND_PORT", PORTS["page"])
     shown, health = fetch(f"https://localhost:{port}/"), fetch(f"https://localhost:{port}/api/health")
     if not isinstance(shown, str) or "<html" not in shown:
-        raise Wrong(f"it doesn't open on port {port}", "Run ./tidier restart." + end_of_log("frontend-pm2-error.log"))
+        raise Wrong(f"it doesn't open on port {port}", "Run ./tidier restart." + last_errors("frontend-pm2-error.log"))
     if not isinstance(health, dict):
-        raise Wrong("it opens, but doesn't reach the server", "Run ./tidier restart." + end_of_log("frontend-pm2-error.log"))
+        raise Wrong("it opens, but doesn't reach the server", "Run ./tidier restart." + last_errors("frontend-pm2-error.log"))
     return f"https://localhost:{port}"
 
 
@@ -235,7 +257,7 @@ def network():
     here = [a for a in addresses if own(a)]
     if not here:
         tailscale = any(a.startswith("100.") for a in addresses)
-        raise Wrong(f"the certificate is for {', '.join(addresses) or 'no address'}, but this computer is {now or 'in no network'} now",
+        raise Wrong(f"the certificate is for {', '.join(addresses) or 'no address'}, but the address of this computer is {now or 'missing: it is in no network'}",
                     ("Is Tailscale on? Its addresses begin with 100.\n" if tailscale else "") + new)
     silent = [a for a in here if not isinstance(fetch(f"https://{a}:{port}/api/health"), dict)]
     if silent:
