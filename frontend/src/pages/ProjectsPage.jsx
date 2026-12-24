@@ -552,12 +552,14 @@ function ProjectsPage({ theme, onToggleTheme, isActive = true }) {
       {/* Scan result toast */}
       {scanResult && (
         <div className="fixed left-1/2 -translate-x-1/2 z-50 pointer-events-none safe-area-toast toast-pill toast-enter" style={{ maxWidth: '18.75rem', padding: '0.625rem 0.875rem', borderRadius: '0.875rem', background: 'rgba(255,255,255,0.95)', backdropFilter: 'blur(12px)', WebkitBackdropFilter: 'blur(12px)', boxShadow: '0 2px 16px rgba(0,0,0,0.12), 0 0 0 0.5px rgba(0,0,0,0.06)', fontSize: '0.8125rem', fontWeight: 500, color: '#1c1c1e' }}>
-          {scanResult.added.length > 0
-            ? `Added ${scanResult.added.length} project${scanResult.added.length !== 1 ? "s" : ""}: ${scanResult.added.join(", ")}`
-            : `No new projects in ${scanResult.scanned} folders`}
-          {scanResult.skipped_archived?.length > 0 &&
-            ` (${scanResult.skipped_archived.length} archived, left out)`}
-          {scanResult.refused && `. ${scanResult.refused}`}
+          <span>
+            {scanResult.added.length > 0
+              ? `Added ${scanResult.added.length} project${scanResult.added.length !== 1 ? "s" : ""}: ${scanResult.added.join(", ")}`
+              : `No new projects in ${scanResult.scanned} folders`}
+            {scanResult.skipped_archived?.length > 0 &&
+              ` (${scanResult.skipped_archived.length} archived, left out)`}
+            {scanResult.refused && `. ${scanResult.refused}`}
+          </span>
         </div>
       )}
 
