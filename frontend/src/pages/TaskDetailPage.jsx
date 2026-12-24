@@ -157,7 +157,7 @@ export default function TaskDetailPage({ theme, onToggleTheme }) {
       <div className="h-full flex flex-col items-center justify-center gap-3">
         <p className="text-red-400 text-sm">{error}</p>
         <button type="button" onClick={() => navigate("/tasks")} className="text-xs text-label underline">
-          Back to tasks
+          Back to Inbox
         </button>
       </div>
     );
@@ -192,7 +192,7 @@ export default function TaskDetailPage({ theme, onToggleTheme }) {
             <svg className="w-4 h-4" fill="none" stroke="currentColor" strokeWidth={2} viewBox="0 0 24 24">
               <path strokeLinecap="round" strokeLinejoin="round" d="M15 19l-7-7 7-7" />
             </svg>
-            Tasks
+            Inbox
           </button>
           <div className="ml-auto flex items-center gap-1.5">
             <span className={`w-2 h-2 rounded-full ${dotColor}`} />

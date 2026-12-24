@@ -574,7 +574,7 @@ export default function AgentsPage({ theme, onToggleTheme, isActive = true }) {
 
   const handleBulkDelete = async () => {
     if (deletableSelected.length === 0) return;
-    if (!confirm(`Permanently delete ${deletableSelected.length} chat${deletableSelected.length !== 1 ? "s" : ""} and all their messages? This cannot be undone.`)) return;
+    if (!confirm(`Permanently delete ${deletableSelected.length} chat${deletableSelected.length !== 1 ? "s and all their" : " and all its"} messages? This cannot be undone.`)) return;
     setBulkDeleting(true);
     let deleted = 0;
     let failed = 0;
