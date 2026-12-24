@@ -12,6 +12,7 @@ import ThemeSettings from "../components/ThemeSettings";
 import TextSizeSettings from "../components/TextSizeSettings";
 import SecuritySettings from "../components/SecuritySettings";
 import RemoteMcpSettings from "../components/RemoteMcpSettings";
+import UpdateSettings from "../components/UpdateSettings";
 import { APP_NAME, APP_SLUG, APP_ENV, APP_REPO } from "../lib/brand";
 import { sayWhy } from "../lib/sayWhy";
 
@@ -357,6 +358,9 @@ export default function MonitorPage({ theme, onToggleTheme }) {
             </div>
           )}
         </section>
+
+        {/* New versions: what there is, update now, by itself */}
+        <UpdateSettings />
 
         {/* System Resources */}
         {!sysStats && sysStatsError && <MissingSection title="Resources" error={sysStatsError} onRetry={refresh} />}

@@ -28,6 +28,9 @@ data/
 /.move/
 *.trial-*
 
+# A new version that ./tidier update prepares, and the one before while they change places
+/.update/
+
 # Backups (in Docker volume, not local)
 backups/
 

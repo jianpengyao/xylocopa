@@ -6,6 +6,7 @@ import {
   fetchStorageStats,
   fetchTokenUsage,
   fetchTaskCounts,
+  fetchUpdates as apiFetchUpdates,
 } from "../lib/api";
 import usePageVisible from "../hooks/usePageVisible";
 
@@ -26,6 +27,8 @@ export function MonitorProvider({ children }) {
   const [storageStats, setStorageStats] = useState(null);
   const [storageError, setStorageError] = useState(null);
   const [taskStats, setTaskStats] = useState(null);
+  const [updates, setUpdates] = useState(null);
+  const [updatesError, setUpdatesError] = useState(null);
   const [monitorActive, setMonitorActive] = useState(false);
 
   const fetchHealth = useCallback(async () => {
@@ -90,6 +93,16 @@ export function MonitorProvider({ children }) {
     }
   }, []);
 
+  const fetchUpdates = useCallback(async () => {
+    try {
+      setUpdates(await apiFetchUpdates());
+      setUpdatesError(null);
+    } catch (err) {
+      console.error("MonitorContext: failed to fetch updates:", err);
+      setUpdatesError(err);
+    }
+  }, []);
+
   const refreshAll = useCallback(async () => {
     await Promise.all([
       fetchHealth(), fetchAgents(),
@@ -145,12 +158,20 @@ export function MonitorProvider({ children }) {
     return () => { clearTimeout(initial); clearInterval(id); };
   }, [fetchUsage]);
 
+  // Is there a new version? The server looks once a day; UpdateSettings asks more often.
+  useEffect(() => {
+    const initial = setTimeout(fetchUpdates, 2000);
+    const id = setInterval(fetchUpdates, TOKEN_USAGE_INTERVAL);
+    return () => { clearTimeout(initial); clearInterval(id); };
+  }, [fetchUpdates]);
+
   const activate = useCallback(() => setMonitorActive(true), []);
   const deactivate = useCallback(() => setMonitorActive(false), []);
 
   return (
     <MonitorContext.Provider value={{
       health, healthError, agents, agentCounts, sysStats, sysStatsError, tokenUsage, storageStats, storageError, taskStats,
+      updates, updatesError, setUpdates, refreshUpdates: fetchUpdates,
       refresh: refreshAll, refreshTokenUsage: fetchUsage, activate, deactivate,
     }}>
       {children}

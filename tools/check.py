@@ -178,6 +178,13 @@ def not_running(what, *ports):
     return Wrong(what, "Run: ./tidier start")
 
 
+def pm2_apps():
+    """{name: what pm2 knows about it}. None if it doesn't answer."""
+    answer = call("pm2", "jlist")
+    found = re.search(r"^\[(\{.*)?\]\s*$", answer.stdout, re.M) if answer else None
+    return {app["name"]: app["pm2_env"] for app in json.loads(found[0])} if found else None
+
+
 def running():
     ports = {"backend": setting("PORT", PORTS["backend"]), "frontend": setting("FRONTEND_PORT", PORTS["page"])}
     with socket.socket(socket.AF_UNIX) as s:  # else pm2 would start itself to answer
@@ -185,11 +192,9 @@ def running():
             s.connect(os.path.join(PM2_HOME, "rpc.sock"))
         except OSError:
             raise not_running("Tidier isn't running", *ports.values()) from None
-    answer = call("pm2", "jlist")
-    found = re.search(r"^\[(\{.*)?\]\s*$", answer.stdout, re.M) if answer else None
-    if not found:
+    apps = pm2_apps()
+    if apps is None:
         raise Wrong("pm2, which keeps Tidier running, doesn't answer", "Look at what it says: pm2 list")
-    apps = {app["name"]: app["pm2_env"] for app in json.loads(found[0])}
     since = 0
     for part, what in (("backend", "the server"), ("frontend", "the page")):
         app = apps.get(f"{NOW.slug}-{part}")

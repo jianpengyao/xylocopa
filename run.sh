@@ -123,6 +123,15 @@ _no_half_move() {
     fi
 }
 
+# ── An update that was broken off ────────────────────────────────────
+# It goes back to the version before, and starts that.
+_no_half_update() {
+    [ -e "$SCRIPT_DIR/.update/switch.json" ] || return 0
+    local code=0
+    python3 -I "$SCRIPT_DIR/tools/update.py" mend || code=$?
+    [ $code = 3 ] || exit $code  # 3: an update is at work, and this is part of it
+}
+
 # ── Does pm2 start with this computer? ───────────────────────────────
 # Its unit names the pm2 of one Node.js. After a change with nvm that may be gone.
 _starts_by_itself() {
@@ -153,6 +162,7 @@ case "$CMD" in
         ;;
     startup)
         _no_half_move
+        _no_half_update
         "$SCRIPT_DIR/heal-venv.sh" || echo "heal-venv: continuing despite errors"
         # Only if it isn't running: pm2 would restart it
         curl -sf "http://localhost:${PORT}/api/health" >/dev/null 2>&1 || pm2 start "$ECOSYSTEM" 2>/dev/null || true
@@ -197,6 +207,7 @@ UNIT
         ;;
     restart|start)
         _no_half_move
+        _no_half_update
         echo "Starting Tidier..."
         # Self-heal venv shebangs/activate paths if the project dir was moved
         "$SCRIPT_DIR/heal-venv.sh" || echo "heal-venv: continuing despite errors"

@@ -124,6 +124,9 @@ VOICE_REFINE_MODEL = os.getenv("VOICE_REFINE_MODEL") or OPENAI_QUICK_MODEL
 WORKTREE_NAME_MODEL = os.getenv("TRIAGE_MODEL") or OPENAI_QUICK_MODEL
 TRANSCRIBE_MODEL = os.getenv("TRANSCRIBE_MODEL") or "gpt-transcribe"
 
+# Look for new versions on GitHub (updates.py)
+UPDATES = os.getenv("TIDIER_UPDATES", "1").strip().lower() not in ("0", "false", "no", "off")
+
 # Backup
 BACKUP_ENABLED = os.getenv("BACKUP_ENABLED", "0").strip().lower() in ("1", "true", "yes")
 BACKUP_INTERVAL_HOURS = int(os.getenv("BACKUP_INTERVAL_HOURS", "24"))

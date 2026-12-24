@@ -15,6 +15,7 @@ vi.mock("../components/ThemeSettings", () => ({ default: () => null }));
 vi.mock("../components/TextSizeSettings", () => ({ default: () => null }));
 vi.mock("../components/SecuritySettings", () => ({ default: () => null }));
 vi.mock("../components/RemoteMcpSettings", () => ({ default: () => null }));
+vi.mock("../components/UpdateSettings", () => ({ default: () => null }));
 
 it("names the dispatcher when it is what doesn't work", () => {
   monitor.health = { status: "ok", db: "ok", claude_cli: "ok", dispatcher: "ok" };

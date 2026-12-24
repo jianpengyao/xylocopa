@@ -34,6 +34,7 @@ from auth import (auth_disabled, auth_error_response, get_password_hash, is_loop
 import auth_store
 from registry import read_registry
 from request_guard import RequestGuardMiddleware
+import updates
 
 setup_logging()
 logger = logging.getLogger("orchestrator")
@@ -634,6 +635,8 @@ async def lifespan(app: FastAPI):
 
     daily_heartbeat_task = asyncio.create_task(_daily_heartbeat_loop())
 
+    updates_task = asyncio.create_task(updates.run_loop())
+
     # CC-session reconcile disabled — the live writer in sync_engine and
     # agent_dispatcher covers normal operation. The reconcile sweep scanned
     # 131K JSONL files every 30 minutes (700s each) for ~2 inserts per run,
@@ -645,7 +648,8 @@ async def lifespan(app: FastAPI):
     yield
 
     # Shutdown
-    for task in (agent_dispatch_task, backup_task, dropbox_task, session_cache_task, ws_prune_task, rss_watch_task, view_track_task, daily_heartbeat_task, cc_session_reconcile_task):
+    for task in (agent_dispatch_task, backup_task, dropbox_task, session_cache_task, ws_prune_task, rss_watch_task, view_track_task, daily_heartbeat_task, updates_task,
+                 cc_session_reconcile_task):
         if task:
             task.cancel()
             try:
@@ -885,6 +889,8 @@ async def auth_middleware(request: Request, call_next):
     revoked / idle); the frontend logs out only on those. The resolved
     credential lands on request.state.auth (auth_store.AuthResult, or None
     while no password is set)."""
+    if request.headers.get("x-user-activity") == "1":
+        updates.used()
     # Allow DISABLE_AUTH=1 for development/testing — everything below,
     # including the JSON-only and media rules, is inert then.
     if auth_disabled():
@@ -971,6 +977,7 @@ app.websocket("/ws/status")(websocket_endpoint)
 
 from routers.auth import router as auth_router, settings_router as auth_settings_router
 from routers.system import router as system_router
+from routers.updates import router as updates_router
 from routers.dropbox import router as dropbox_router
 from routers.projects import router as projects_router
 from routers.tasks import router as tasks_router
@@ -994,6 +1001,7 @@ from routers.remote_mcp import router as remote_mcp_router
 app.include_router(auth_router)
 app.include_router(auth_settings_router)
 app.include_router(system_router)
+app.include_router(updates_router)
 app.include_router(dropbox_router)
 app.include_router(projects_router)
 app.include_router(tasks_router)

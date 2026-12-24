@@ -3,6 +3,7 @@ import { useNavigate } from "react-router-dom";
 import useHealthStatus from "../hooks/useHealthStatus";
 import { useMonitor } from "../contexts/MonitorContext";
 import { restartServer, fetchHealth, fetchViewingStatsWeek } from "../lib/api";
+import freshReload from "../lib/freshReload";
 import { isSystemHealthy, rateColor } from "../lib/constants";
 import HeaderPopover from "./HeaderPopover";
 import LoadError from "./LoadError";
@@ -395,7 +396,7 @@ const MoonIcon = (
 export default function PageHeader({ title, theme, onToggleTheme, actions, selectAction, showTaskRing, showTimeRing, hideMonitor, children }) {
   const navigate = useNavigate();
   const health = useHealthStatus();
-  const { taskStats, sysStats } = useMonitor();
+  const { taskStats, sysStats, updates } = useMonitor();
   const [restarting, setRestarting] = useState(false);
   const [showStatsPopover, setShowStatsPopover] = useState(false);
   const [showTimePopover, setShowTimePopover] = useState(false);
@@ -442,6 +443,9 @@ export default function PageHeader({ title, theme, onToggleTheme, actions, selec
   }, []);
 
   const isHealthy = isSystemHealthy(health);
+  // A new version that nobody takes care of: not if it comes by itself, or didn't work here.
+  const newest = updates?.releases[0];
+  const hasNews = newest && (newest.big || !updates.auto) && !updates.run?.bad?.includes(newest.version);
   // Memory pressure — orchestrator + children RSS in MB. Steady state is
   // ~200MB; thresholds below trip the pill amber/red so the OOM cascade
   // we saw in early May (47GB before kernel kill) leaves a UI signal long
@@ -474,6 +478,11 @@ export default function PageHeader({ title, theme, onToggleTheme, actions, selec
     dotColor = "bg-amber-500";
     chipLabel = `Mem ${memLabel}`;
     chipTitle = `Uses ${memLabel} of memory. About 200 MB is normal.`;
+  } else if (hasNews) {
+    chipCls = "accent-tint-15 text-accent";
+    dotColor = "bg-accent";
+    chipLabel = "Update";
+    chipTitle = `${APP_NAME} ${newest.version} is there`;
   } else {
     chipCls = "ok-tint-15 text-ok";
     dotColor = "bg-ok";
@@ -599,22 +608,7 @@ export default function PageHeader({ title, theme, onToggleTheme, actions, selec
                   if (consecutiveOk >= 2 && h?.status === "ok") {
                     clearInterval(pollRef.current);
                     pollRef.current = null;
-                    // Wipe SW + Cache Storage before reload so the tab
-                    // picks up the freshly-built bundle. Plain reload()
-                    // would still be served by the old SW precache.
-                    try {
-                      if ("serviceWorker" in navigator) {
-                        const regs = await navigator.serviceWorker.getRegistrations();
-                        await Promise.all(regs.map((r) => r.unregister()));
-                      }
-                      if ("caches" in window) {
-                        const keys = await caches.keys();
-                        await Promise.all(keys.map((k) => caches.delete(k)));
-                      }
-                    } catch (e) {
-                      console.warn("SW/cache cleanup failed before reload:", e);
-                    }
-                    window.location.reload();
+                    freshReload();
                   }
                 } catch (err) {
                   if (controller.signal.aborted) return;

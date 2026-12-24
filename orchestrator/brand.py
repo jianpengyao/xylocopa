@@ -19,6 +19,7 @@ class Brand:
         self.slug = slug = data["slug"]
         self.env = data["env"]  # how its environment variables begin
         self.ports = data.get("ports", {})  # defaults: page, backend, remote
+        self.repo, self.branch = data.get("repo", ""), data.get("branch", "")  # on GitHub
         self.folder = f".{slug}"  # in the home folder, and in a project
         self.uploads = f".{slug}/uploads"
         self.projects_folder = f"{slug}-projects"

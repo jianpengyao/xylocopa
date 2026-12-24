@@ -36,6 +36,7 @@ const EMPTY = {
   "GET /api/system/stats": {},
   "GET /api/system/storage": {},
   "GET /api/system/token-usage": {},
+  "GET /api/updates": { version: "1.0.0", releases: [], looked_at: null, error: "", auto: false, off: false, run: null },
 };
 
 /**

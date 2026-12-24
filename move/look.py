@@ -19,7 +19,7 @@ import card_text  # of the app: the standard library is enough for it
 OLDEST = (0, 21, 0)  # the version whose data this one understands
 LIVE = ("STARTING", "IDLE", "EXECUTING")
 MARGIN = 500 * 1024 ** 2
-_COMMANDS = ("run.sh", "upgrade.sh", "setup.sh", "install.js", "cleanup_orphans.py", "reset_password.py")
+_COMMANDS = ("run.sh", "upgrade.sh", "update.py", "setup.sh", "install.js", "cleanup_orphans.py", "reset_password.py")
 
 
 # --- The old installation ---

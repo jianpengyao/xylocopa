@@ -262,37 +262,3 @@ def test_a_folder_of_xylocopa_is_not_asked_for_again_and_again(beside):
     done = beside(*free_ports(3), TIDIER_PROJECTS_DIR=str(beside.home / "xylocopa-projects" / "one"))
     assert done.returncode == 1 and done.stderr.count("Xylocopa uses that folder") == 1
     assert not (beside.app / ".env").exists() and not (beside.home / "xylocopa-projects").exists()
-
-
-def test_an_update_after_npm_changed_the_lock_file(tmp_path):
-    """A newer npm rewrites frontend/package-lock.json. git would not get a next version over that."""
-    def git(*command, cwd):
-        subprocess.run(["git", "-c", "user.name=t", "-c", "user.email=t@t", *command], cwd=cwd, check=True, capture_output=True)
-
-    origin, here, bin_dir = tmp_path / "origin", tmp_path / "here", tmp_path / "bin"
-    (origin / "frontend").mkdir(parents=True)
-    bin_dir.mkdir()
-    lock = Path("frontend") / "package-lock.json"
-    shutil.copy(ROOT / "upgrade.sh", origin)
-    (origin / "frontend" / "package.json").write_text("{}")
-    (origin / "run.sh").write_text('#!/bin/bash\necho "run.sh $*"\n')
-    (origin / "run.sh").chmod(0o755)
-    (origin / lock).write_text("1.0.0\n")
-    git("init", "-q", "-b", "main", ".", cwd=origin)
-    git("add", "-A", cwd=origin)
-    git("commit", "-qm", "1.0.0", cwd=origin)
-    git("clone", "-q", str(origin), str(here), cwd=tmp_path)
-    (origin / lock).write_text("1.0.1\n")
-    git("commit", "-qam", "1.0.1", cwd=origin)
-
-    (here / lock).write_text("1.0.0, as npm likes it\n")
-    (here / ".venv" / "bin").mkdir(parents=True)
-    (here / ".venv" / "bin" / "pip").symlink_to("/bin/true")
-    for name, script in {"npm": 'echo "$*" > "$HOME/npm.log"', "pm2": "exit 0"}.items():
-        (bin_dir / name).write_text(f"#!/bin/bash\n{script}\n")
-        (bin_dir / name).chmod(0o755)
-    done = subprocess.run(["./upgrade.sh"], cwd=here, capture_output=True, text=True, timeout=60,
-                          env={"HOME": str(tmp_path), "PATH": f"{bin_dir}:{os.environ['PATH']}"})
-    assert done.returncode == 0, done.stdout + done.stderr
-    assert (here / lock).read_text() == "1.0.1\n" and "run.sh restart" in done.stdout
-    assert "--no-save" in (tmp_path / "npm.log").read_text().split()

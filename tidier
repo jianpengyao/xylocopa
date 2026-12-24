@@ -33,7 +33,7 @@ case "$CMD" in
         exec "$ROOT/run.sh" reset-password "$@"
         ;;
     update)
-        exec "$ROOT/upgrade.sh"
+        exec "$ROOT/upgrade.sh" "$@"
         ;;
     move)
         exec python3 -I "$ROOT/move/cli.py" "$@"
@@ -49,7 +49,7 @@ Usage: ./tidier <command>
   check      Find out what doesn't work, and what to do. Changes nothing
   logs       Show what it writes (logs backend or logs frontend: only that part)
   password   Set a new password when you forgot yours
-  update     Get the newest version and restart
+  update     Get the newest version and restart (update check only looks)
   startup    Start Tidier when this computer starts
   move       Take over what you have in Xylocopa (move check only looks)
   kill       Take Tidier's processes out of pm2
