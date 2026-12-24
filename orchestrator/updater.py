@@ -52,6 +52,13 @@ def start(command: str, by: str, version: str = "") -> None:
         time.sleep(0.05)
 
 
+def arrived() -> None:
+    """This version has been up for a while. If an update has just brought it, the database now has what the
+    copy of before doesn't have, and tools/update.py keeps it, also if it was broken off right after the start."""
+    if os.path.exists(_path(".update", "switch.json")):
+        open(_path(".update", "before", "answered"), "a").close()
+
+
 def mend() -> None:
     """After a power cut in the middle of an update: back to the version before. Not if that was tried
     to its end and didn't work, because it would stop this server again and again."""

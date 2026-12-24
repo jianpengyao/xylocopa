@@ -24,13 +24,16 @@ LOCK = "frontend/package-lock.json"
 RUN_SH = r"""#!/bin/bash
 cd "$(dirname "$0")"
 echo "run.sh $1" >> "$HOME/calls"
+stop() { [ ! -e "$HOME/pid" ] || kill -9 "$(cat "$HOME/pid")" 2>/dev/null; rm -f "$HOME/pid"; }
 case "$1" in
-    kill) [ ! -e "$HOME/pid" ] || kill -9 "$(cat "$HOME/pid")"; rm -f "$HOME/pid" ;;
+    kill) stop ;;
     restart)
         [ ! -e "$HOME/cut-the-power" ] || { rm "$HOME/cut-the-power"; kill -9 $PPID; exit 1; }
+        stop
         env > "$HOME/run-env"
         DB_PATH="$PWD/data/orchestrator.db" "$PYTHON" orchestrator/server.py > "$HOME/server.log" 2>&1 &
-        echo $! > "$HOME/pid"; sleep 0.4 ;;
+        echo $! > "$HOME/pid"; sleep 0.4
+        [ ! -e "$HOME/kill-the-update" ] || { rm "$HOME/kill-the-update"; kill -9 $PPID; } ;;
     build-frontend-if-stale)
         [ ! -e frontend/broken ] || { echo "The build failed."; exit 1; }
         mkdir -p frontend/dist && cp frontend/src/page.html frontend/dist/index.html ;;
@@ -42,6 +45,8 @@ updater.mend()
 import http.server, json, os, sqlite3, threading
 import database, main
 
+if os.path.exists(os.path.expanduser("~/broken")):
+    raise SystemExit("something is wrong with this computer")
 database.init_db()
 if main.WRITES:
     db = sqlite3.connect(os.environ["DB_PATH"])
@@ -54,6 +59,9 @@ class Answer(http.server.BaseHTTPRequestHandler):
         global looks
         page = self.path == "/"
         looks += not page
+        if not page and os.path.exists(os.path.expanduser("~/slow")):
+            os.remove(os.path.expanduser("~/slow"))
+            return self.send_error(503)
         if not page and main.ANSWERS is not None and looks > main.ANSWERS:
             return self.send_error(500)
         said = open("frontend/dist/index.html").read() if page else json.dumps(
@@ -64,6 +72,7 @@ class Answer(http.server.BaseHTTPRequestHandler):
 ports = [int(line.split("=")[1]) for line in open(".env") if "PORT=" in line]
 page = http.server.ThreadingHTTPServer(("127.0.0.1", ports[1]), Answer)
 threading.Thread(target=page.serve_forever, daemon=True).start()
+threading.Timer(0.2, updater.arrived).start()
 http.server.ThreadingHTTPServer(("127.0.0.1", ports[0]), Answer).serve_forever()
 """
 MAIN = 'ANSWERS, WRITES, DISPATCHER = None, "", "ok"\n'
@@ -94,8 +103,9 @@ class World:
             (self.origin / name).parent.mkdir(exist_ok=True)
             shutil.copy(ROOT / name, self.origin / name)
         update = (ROOT / "tools" / "update.py").read_text()
-        assert update.count("STEADY, PAUSE = 10, 2") == 1
-        self.origin_files({"tools/update.py": update.replace("STEADY, PAUSE = 10, 2", "STEADY, PAUSE = 3, 0.05").replace("60 + 3 *", "2 + 0 *"),
+        quick = update.replace("STEADY, PAUSE, PATIENCE = 10, 2, 60", "STEADY, PAUSE, PATIENCE = 3, 0.05, 2")
+        assert quick != update
+        self.origin_files({"tools/update.py": quick,
                            "run.sh": RUN_SH, "orchestrator/server.py": SERVER, "orchestrator/main.py": MAIN, "orchestrator/database.py": DATABASE,
                            "orchestrator/requirements.txt": "", "frontend/src/notes.txt": "notes"})
         (self.origin / "run.sh").chmod(0o755)
@@ -286,6 +296,17 @@ def test_after_a_git_pull_by_hand(world):
     assert world.report()["state"] == "done" and world.left_over() == ["lock"]
 
 
+def test_prepared_again_by_itself(world):
+    """That takes a while, and by then somebody may use the app. The server asks again when it's quiet."""
+    world.release("1.1.0")
+    world.update("prepare", "--by", "itself")
+    (world.here / "frontend" / "src" / "notes.txt").write_text("changed since then")
+    world.update("run", "--by", "itself", "--to", "1.1.0")
+    assert world.code == 0 and world.version() == "1.0.0" and world.report()["state"] == "ready"
+    world.update("run", "--by", "itself", "--to", "1.1.0")
+    assert world.version() == "1.1.0" and world.report()["state"] == "done"
+
+
 def test_prepared_from_another_state(world):
     world.release("1.1.0")
     world.update("prepare")
@@ -349,6 +370,44 @@ def test_what_shows_before_the_switch(world, files, why):
     assert world.left_over() == ["lock"]
 
 
+def test_only_the_update_ends(world):
+    """Somebody kills it while the new version starts. That one runs on for days, and then comes a restart."""
+    world.release("1.1.0", {"orchestrator/database.py": MIGRATES})
+    (world.home / "kill-the-update").touch()
+    world.update()
+    assert world.code == -signal.SIGKILL and world.version() == "1.1.0" and "switch.json" in world.left_over()
+    with sqlite3.connect(world.here / "data" / "orchestrator.db") as db:
+        db.execute("INSERT INTO messages (text) VALUES ('three days of work')")
+    world.update("mend")
+    assert world.code == 0 and world.version() == "1.0.0" and world.left_over() == ["lock"]
+    assert world.messages() == [("hello", None), ("three days of work", None)]
+
+
+def test_nothing_can_be_written_down(world):
+    """The app comes back all the same. A disk can be full."""
+    for name in ("data/update.json.tmp", "logs/update.log"):
+        (world.here / name).mkdir()
+    world.release("1.1.0", {"orchestrator/server.py": "raise SystemExit('broken')"})
+    said = world.update()
+    assert world.code == 1 and "All is as it was before, and 1.0.0 runs" in said and world.version() == "1.0.0", said
+
+
+def test_the_disk_got_full_since_it_was_prepared(world, monkeypatch):
+    world.release("1.1.0")
+    world.update("prepare")
+    update = world.here / "tools" / "update.py"
+    update.write_text(update.read_text().replace("shutil.disk_usage(ROOT).free", "1e6"))
+    monkeypatch.setattr(world, "calls", lambda: (world.home / "calls").read_text().splitlines()[1:])  # after the preparation
+    ready = json.loads((world.here / ".update" / "ready.json").read_text())
+    state = subprocess.run([sys.executable, "-I", "-c", f"import sys; sys.path.insert(0, {str(world.here / 'tools')!r}); import update; print(update.fingerprint())"],
+                           env=world.env, capture_output=True, text=True, check=True).stdout.strip()
+    (world.here / ".update" / "ready.json").write_text(json.dumps({**ready, "state": state}))
+    pid = world.pid()
+    said = world.update()
+    assert world.code == 1 and "The disk is too full" in said and "Nothing was changed" in said, said
+    assert world.calls() == [] and world.pid() == pid and world.version() == "1.0.0"
+
+
 def test_the_power_goes_off_in_the_middle(world):
     """The next start goes back: run.sh asks for it before all else, and so does the server."""
     world.release("1.1.0", {"orchestrator/database.py": MIGRATES})
@@ -404,7 +463,7 @@ def test_the_power_goes_off_while_the_database_is_copied(world):
     (before / "orchestrator.db.part").write_text("half of")
     head = world.git("rev-parse", "HEAD", cwd=world.here)
     (world.here / ".update" / "switch.json").write_text(json.dumps(
-        {"version": "1.1.0", "before": "1.0.0", "from": head, "to": head, "swaps": ["frontend/dist"], "took": 1, "answered": False}))
+        {"version": "1.1.0", "before": "1.0.0", "from": head, "to": head, "swaps": ["frontend/dist"], "took": 1}))
     world.update("mend")
     assert world.code == 0 and world.version() == "1.0.0" and world.messages() == [("hello",)]
 
@@ -453,15 +512,30 @@ def test_nothing_big_stays_after_a_crash(world):
     world.release("1.1.0", {"orchestrator/main.py": "import os, signal; os.kill(os.getppid(), signal.SIGKILL)"})
     world.update("prepare")
     assert world.code == -signal.SIGKILL and list((world.here / ".update").rglob("db_path"))
+    shutil.rmtree(world.here / ".update" / "next")  # as if git itself had been stopped while it made this folder
+    (world.here / ".git" / "worktrees" / "next" / "locked").write_text("initializing")
     world.release("1.2.0", {"orchestrator/main.py": MAIN})
     world.update()
     assert world.version() == "1.2.0" and world.left_over() == ["lock"]
 
 
+@pytest.mark.parametrize("before", ["stopped", "slow"])
+def test_what_worked_before(world, before):
+    """It has to know that, or a broken version would stay. If the app is stopped, it starts it to see."""
+    world.release("1.1.0", {"orchestrator/main.py": 'ANSWERS, WRITES, DISPATCHER = 0, "", "ok"\n'})
+    if before == "stopped":
+        world.run_sh("kill")
+    else:
+        (world.home / "slow").touch()  # one look goes wrong
+    said = world.update()
+    assert world.code == 1 and "All is as it was before, and 1.0.0 runs" in said and world.version() == "1.0.0", said
+
+
 def test_it_did_not_work_before_either(world):
     """Then the newer version is the better one: it may be what repairs it."""
-    world.run_sh("kill")
-    world.release("1.1.0", {"orchestrator/server.py": "raise SystemExit('still broken')"})
+    (world.home / "broken").touch()
+    world.run_sh("restart")
+    world.release("1.1.0")
     said = world.update()
     assert world.code == 0 and "1.1.0 is installed, but the server didn't answer. It didn't before either." in said, said
     assert (world.here / "frontend" / "dist" / "index.html").read_text() == "<html>1.1.0" and world.report()["state"] == "done"
@@ -533,8 +607,8 @@ def test_one_at_a_time(world):
         (world.here / folder).mkdir()
         with open(world.here / folder / "lock", "w") as held:
             fcntl.flock(held, fcntl.LOCK_EX)
-            assert f"{what} is at work already" in world.update() and world.code == 3
-            assert world.update("mend") == "" and world.code == 3  # run.sh goes on then
+            for command in ((), ("mend",)):
+                assert f"{what} is at work already" in world.update(*command) and world.code == 3
     assert world.version() == "1.0.0"
 
 
@@ -585,12 +659,24 @@ def test_run_sh_goes_back_first(tmp_path):
     (app / ".update" / "switch.json").write_text("{}")
     (tmp_path / "pm2").write_text("#!/bin/sh\nexit 0\n")
     (tmp_path / "pm2").chmod(0o755)
-    for code, goes_on in ((0, False), (1, False), (3, True)):  # 3: an update is at work and has called run.sh itself
-        (app / "tools" / "update.py").write_text(f"import sys; print('update.py', *sys.argv[1:]); sys.exit({code})")
-        done = subprocess.run([str(app / "run.sh"), "restart"], capture_output=True, text=True, timeout=60,
+    (tmp_path / "python3").write_text("#!/bin/sh\necho 'python3 of this computer is too old' >&2; exit 1\n")
+    (tmp_path / "python3").chmod(0o755)
+    (app / ".venv" / "bin").mkdir(parents=True)
+    (app / ".venv" / "bin" / "python").symlink_to(sys.executable)
+
+    def restart(*more):
+        return subprocess.run([str(app / "run.sh"), "restart", *more], capture_output=True, text=True, timeout=60,
                               env={"HOME": str(tmp_path), "PATH": f"{tmp_path}:{os.environ['PATH']}"})
-        assert done.stdout.startswith("update.py mend") and ("Starting Tidier" in done.stdout) == goes_on
-        assert goes_on or done.returncode == code
+    for code in (0, 1, 3):
+        (app / "tools" / "update.py").write_text(f"import sys; print('update.py', *sys.argv[1:]); sys.exit({code})")
+        done = restart()
+        assert (done.returncode, done.stdout, done.stderr) == (code, "update.py mend\n", "")
+    assert restart("update").stdout.startswith("Starting Tidier")  # the update itself calls it
+    (app / ".venv").rename(app / ".update" / "before")  # it stopped just when they changed places
+    (app / ".update" / "before").rename(app / ".update" / "x")
+    (app / ".update" / "before").mkdir()
+    (app / ".update" / "x").rename(app / ".update" / "before" / ".venv")
+    assert restart().stdout == "update.py mend\n"
 
 
 def test_what_it_needs():

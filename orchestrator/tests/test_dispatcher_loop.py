@@ -93,6 +93,14 @@ async def test_health_tells_that_the_dispatcher_does_not_tick(client, dispatcher
     async def good_tick(db):
         dispatcher.stop()
 
+    async def broken_from_the_start(db):
+        dispatcher.stop()
+        raise FULL
+
+    dispatcher._tick = broken_from_the_start
+    await dispatcher.run()
+    assert (await health())[0] == "starting"  # an update waits for "ok"
+
     dispatcher._tick = good_tick
     await dispatcher.run()
     assert (await health())[0] == "ok"

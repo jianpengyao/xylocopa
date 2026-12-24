@@ -391,6 +391,8 @@ async def health(request: Request):
     if ad and not ad.is_ticking():
         result.dispatcher = "error"
         result.status = "degraded"
+    elif ad and not ad.has_ticked:  # tools/update.py waits for a good one
+        result.dispatcher = "starting"
 
     return result
 

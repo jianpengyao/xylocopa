@@ -124,12 +124,16 @@ _no_half_move() {
 }
 
 # ── An update that was broken off ────────────────────────────────────
-# It goes back to the version before, and starts that.
+# It goes back to the version before, and starts that. An update that is at work calls
+# this script, too: "./run.sh restart update".
 _no_half_update() {
-    [ -e "$SCRIPT_DIR/.update/switch.json" ] || return 0
-    local code=0
-    python3 -I "$SCRIPT_DIR/tools/update.py" mend || code=$?
-    [ $code = 3 ] || exit $code  # 3: an update is at work, and this is part of it
+    [ -e "$SCRIPT_DIR/.update/switch.json" ] && [ "$BY" != update ] || return 0
+    local python
+    # The app has a python that is new enough. The python3 of this computer may not be.
+    for python in "$SCRIPT_DIR/.venv/bin/python" "$SCRIPT_DIR/.update/before/.venv/bin/python" python3; do
+        "$python" -c 'import sys; sys.exit(sys.version_info < (3, 9))' 2>/dev/null && break
+    done
+    exec "$python" -I "$SCRIPT_DIR/tools/update.py" mend
 }
 
 # ── Does pm2 start with this computer? ───────────────────────────────
@@ -143,6 +147,7 @@ _starts_by_itself() {
 
 # ── Command dispatch ──────────────────────────────────────────────────
 CMD="${1:-restart}"
+BY="${2:-}"
 
 case "$CMD" in
     stop)

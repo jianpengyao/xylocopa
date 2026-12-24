@@ -1551,6 +1551,7 @@ class AgentDispatcher:
         self._launch_session_futures: dict[str, asyncio.Future[str]] = {}
 
         self._last_good_tick = _time.monotonic()
+        self.has_ticked = False  # not a single good one yet
         self._started_at = _utcnow().replace(tzinfo=None)  # as the database gives it
         self._attention_pass: asyncio.Task | None = None
 
@@ -1862,6 +1863,7 @@ class AgentDispatcher:
                     db.close()
                 failed_ticks = 0
                 self._last_good_tick = _time.monotonic()
+                self.has_ticked = True
             except Exception:
                 failed_ticks += 1
                 logger.exception(

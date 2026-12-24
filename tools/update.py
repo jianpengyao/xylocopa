@@ -7,7 +7,8 @@ all of it goes back to the version before, the database too.
 
   .update/next         the new version, a worktree of this git repository
   .update/ready.json   it is complete, and what it was made from
-  .update/before       what the new version replaces, until that one has shown that it works
+  .update/before       what the new version replaces, until that one has shown that it works.
+                       With the file "answered" in it the database isn't put back any more
   .update/switch.json  there while they change places. After a crash the next start goes back,
                        and the update.py that reads it then can be the new version's
   data/update.json     how it went. The page shows it (orchestrator/updates.py)
@@ -53,12 +54,13 @@ NEXT, TRIAL, BEFORE = (os.path.join(UPDATE, name) for name in ("next", "trial", 
 READY, SWITCH = os.path.join(UPDATE, "ready.json"), os.path.join(UPDATE, "switch.json")
 REPORT = os.path.join(ROOT, "data", "update.json")
 LOG = os.path.join(ROOT, "logs", "update.log")
+ANSWERED = os.path.join(BEFORE, "answered")  # the new server makes it, too: orchestrator/updater.py
 DATABASE = os.path.realpath(os.path.join(ROOT, "data", "orchestrator.db"))
 PAGE = os.path.join("frontend", "dist", "index.html")
 LOCK_FILE = os.path.join("frontend", "package-lock.json")  # npm's
 
 AT_WORK = 3  # exit code: an update is at work already
-STEADY, PAUSE = 10, 2  # so many looks in a row have to be good, so many seconds apart
+STEADY, PAUSE, PATIENCE = 10, 2, 60  # so many looks in a row have to be good, so many seconds apart, and how long it waits for that
 
 # Without the keys in .env: npm and pip run programs of strangers, and run.sh reads .env itself.
 _KEYS = {name for name in re.findall(r"^\s*(?:export\s+)?(\w+)\s*=", text_of(os.path.join(ROOT, ".env")), re.M)
@@ -83,7 +85,7 @@ doing = ""  # the step it is at
 
 def log(text: str):
     if text := text.rstrip():
-        with open(LOG, "a", encoding="utf-8", errors="replace") as f:
+        with contextlib.suppress(OSError), open(LOG, "a", encoding="utf-8", errors="replace") as f:  # the disk may be full
             f.write(text + "\n")
 
 
@@ -120,7 +122,8 @@ def write(path: str, data: dict):
 
 
 def report(**facts):
-    write(REPORT, {**read(REPORT), "at": time.time(), **facts})
+    with contextlib.suppress(OSError):
+        write(REPORT, {**read(REPORT), "at": time.time(), **facts})
 
 
 def keep():
@@ -310,7 +313,7 @@ def prepare(release: dict) -> dict:
     step(f"Getting {release['version']}")
     by_hand = pulled(release["version"])
     commit = git("rev-parse", "HEAD").strip() if by_hand else get(release)
-    git("worktree", "add", "--quiet", "--detach", NEXT, commit)
+    git("worktree", "add", "-f", "-f", "--quiet", "--detach", NEXT, commit)  # also over one that was broken off
     for changed, path in own_changes():
         if not belongs_to_the_app(changed, path):
             continue
@@ -381,7 +384,7 @@ def rehearse(python: str) -> float:
 def what_works() -> list:
     """The parts of the app that answer right now."""
     found = []
-    health = fetch(f"http://127.0.0.1:{setting('PORT', PORTS['backend'])}/api/health")
+    health = fetch(f"http://127.0.0.1:{setting('PORT', PORTS['backend'])}/api/health", patience=30)  # it waits for claude
     if isinstance(health, dict) and health.get("service") == NOW.slug and health.get("db") == "ok":
         found.append("The server")
         found += [name for part, name in (("dispatcher", "The part that starts agents"), ("claude_cli", "Claude Code"))
@@ -401,14 +404,14 @@ def keeps_stopping() -> bool:
     return any(app.get("restart_time", 0) > 2 for name, app in (pm2_apps() or {}).items() if name.startswith(f"{NOW.slug}-"))
 
 
-def wait_for(wanted: list, patience: float, begin: dict | None = None) -> str:
+def wait_for(wanted: list, patience: float, new: bool = False) -> str:
     """Until all of it has worked for a while. Returns what doesn't, "" if all is well."""
     end, good = time.monotonic() + patience, 0
     while True:
         works = what_works()
-        if begin and "The server" in works and not begin["answered"]:
-            begin["answered"] = True  # from now on it has written what the version before doesn't know
-            write(SWITCH, begin)
+        if new and "The server" in works:  # from now on it has written what the version before doesn't know
+            with contextlib.suppress(OSError):
+                open(ANSWERED, "a").close()
         missing = next((name for name in wanted if name not in works), "")
         good = 0 if missing else good + 1
         if good == STEADY:
@@ -418,20 +421,33 @@ def wait_for(wanted: list, patience: float, begin: dict | None = None) -> str:
         time.sleep(PAUSE)
 
 
+def what_worked() -> list:
+    """What the new version has to do as well. If the app is stopped, it gets started first:
+    else nobody could say later if the new version is the worse one."""
+    for _ in range(3):  # one look can come at a bad moment
+        if {"The server", "The page"} <= set(found := what_works()):
+            return found
+        time.sleep(PAUSE)
+    step(f"Starting {releases.installed()}, to see what works")
+    with contextlib.suppress(Stop):
+        call("./run.sh", "restart", "update")
+    wait_for(["The server", "The page"], PATIENCE)
+    return what_works()
+
+
 def move(source: str, target: str):
     os.makedirs(os.path.dirname(target), exist_ok=True)
     os.rename(source, target)
 
 
-def switch(ready: dict) -> bool:
+def switch(ready: dict, worked: list) -> bool:
     """The new version takes the place of the old one, which comes back if that doesn't work."""
     version, before = ready["version"], releases.installed()
-    worked = what_works()
     log(f"What works before: {', '.join(worked) or 'nothing'}")
     shutil.rmtree(BEFORE, ignore_errors=True)
     os.makedirs(BEFORE)
     begin = {"version": version, "before": before, "from": git("rev-parse", "HEAD").strip(), "to": ready["commit"],
-             "swaps": ready["swaps"], "took": ready["took"], "answered": False}
+             "swaps": ready["swaps"], "took": ready["took"]}
     write(SWITCH, begin)
     told_to_end = []
     for name in (signal.SIGINT, signal.SIGHUP, signal.SIGTERM):
@@ -450,9 +466,9 @@ def switch(ready: dict) -> bool:
             move(os.path.join(NEXT, name), os.path.join(ROOT, name))
         os.utime(os.path.join(ROOT, PAGE))  # git has just written the code: run.sh would build the page again
         started = True
-        call("./run.sh", "restart")
+        call("./run.sh", "restart", "update")
         step("Checking that everything works")
-        missing = wait_for(worked or ["The server", "The page"], 60 + 3 * begin["took"], begin)
+        missing = wait_for(worked or ["The server", "The page"], PATIENCE + 3 * begin["took"], new=True)
         why = missing and f"{missing} didn't answer."
     except (Stop, OSError, sqlite3.Error) as e:
         why = str(e)
@@ -508,11 +524,11 @@ def go_back(begin: dict, why: str, its_fault: bool):
     def data():
         # Once the new version has answered, the database may have messages and agents that the
         # copy doesn't have. A version only adds to it what it needs, so the one before can read it.
-        if not begin["answered"]:
+        if not os.path.exists(ANSWERED):
             put_back(copy)
 
     def start():
-        call("./run.sh", "restart")
+        call("./run.sh", "restart", "update")
 
     # One after the other, whatever happens: the app has to come back.
     for part in (lambda: call("./run.sh", "kill"), folders, code, data, start):
@@ -521,11 +537,11 @@ def go_back(begin: dict, why: str, its_fault: bool):
         except (Stop, OSError) as e:
             troubles.append(str(e))
             log(f"!! {e}")
-    patience = 60 + 3 * begin["took"]
+    patience = PATIENCE + 3 * begin["took"]
     missing = wait_for(["The server"], patience)
-    if missing and begin["answered"] and os.path.exists(copy):
-        begin["answered"] = False
+    if missing and os.path.exists(ANSWERED) and os.path.exists(copy):
         with contextlib.suppress(Stop, OSError):
+            os.remove(ANSWERED)
             call("./run.sh", "kill")
             data()
             start()
@@ -600,17 +616,20 @@ def update(command: str, by: str, version: str) -> int:
             say(f"{NOW.name} {here} is the newest version.")
             return 0
         report(state="working", version=release["version"], before=here, url=release["url"], by=by, step="", why="")
+        prepared = read(READY)
         ready = prepare(release)
+        if command == "prepare" or (by == "itself" and ready != prepared):  # that took a while. By now somebody may use the app
+            report(state="ready", step="")
+            return 0
+        make_room(False, False)
+        worked = what_worked()
     except (Stop, OSError, sqlite3.Error, ValueError, KeyboardInterrupt) as e:
         why = str(e) or "Broken off."
         clear()
         if version:  # else it hasn't even begun
             report(state="failed", step="", why=why)
         raise Stop(f"{why}\n  Nothing was changed, and {here} goes on.") from None
-    if command == "prepare":
-        report(state="ready", step="")
-        return 0
-    if not switch(ready):
+    if not switch(ready, worked):
         return 1
     say(f"{NOW.name} {release['version']} is here. What's new: {release['url']}")
     return 0
@@ -647,8 +666,7 @@ def main(arguments: list) -> int:
             return 0
         return 0 if command == "mend" else update(command, by, options["--to"])
     except AtWork as e:
-        if command != "mend":  # run.sh asks for that, also when an update runs it
-            print(f"  {e}", file=sys.stderr)
+        print(f"  {e}", file=sys.stderr)
         return AT_WORK
     except Stop as e:
         log(str(e))

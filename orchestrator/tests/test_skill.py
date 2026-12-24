@@ -44,7 +44,7 @@ def test_the_answers_the_setup_takes():
 
 def test_the_logs_and_the_ports():
     logs = set(re.findall(r"logs/([\w-]+\.log)", TEXT))
-    written = (ROOT / "ecosystem.config.cjs").read_text() + (ROOT / "orchestrator" / "main.py").read_text()
+    written = "".join((ROOT / name).read_text() for name in ("ecosystem.config.cjs", "orchestrator/main.py", "tools/update.py"))
     assert logs and not [log for log in logs if log not in written]
     # the page, and the first one that none of our own programs wants
     assert set(re.findall(r"\b84\d\d\b", TEXT)) == {str(brand.PORTS["page"]), str(max(brand.PORTS.values()) + 1)}

@@ -63,14 +63,14 @@ def text_of(path):
         return ""
 
 
-def fetch(address, data=None):
+def fetch(address, data=None, patience=10):
     """An answer of the app: its JSON, or its text. None without one."""
     trusting = ssl.create_default_context()
     trusting.check_hostname, trusting.verify_mode = False, ssl.CERT_NONE
     # Without the proxy of the shell: these are addresses of this computer.
     opener = urllib.request.build_opener(urllib.request.ProxyHandler({}), urllib.request.HTTPSHandler(context=trusting))
     try:
-        with opener.open(urllib.request.Request(address, data=data), timeout=10) as answer:
+        with opener.open(urllib.request.Request(address, data=data), timeout=patience) as answer:
             text = answer.read().decode("utf-8", "replace")
     except (OSError, ValueError):
         return None
@@ -222,7 +222,7 @@ def server():
         raise Wrong("it can't read its database, data/orchestrator.db", "Don't delete it, your tasks are in it." + last_errors("backend-pm2-error.log"))
     if health["claude_cli"] != "ok":
         raise Wrong("it can't start Claude Code", "Run ./tidier restart in a terminal where this works: claude --version")
-    if health["dispatcher"] != "ok":
+    if health["dispatcher"] == "error":
         raise Wrong("the part that starts agents stands still", "Run ./tidier restart." + last_errors("backend-pm2-error.log"))
     return f"answers on port {port}"
 

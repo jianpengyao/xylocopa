@@ -197,6 +197,27 @@ def test_after_a_crash_in_the_middle(here):
     assert here.started == [("mend", "itself")]
 
 
+@pytest.mark.anyio
+async def test_there_is_something_to_lose_now(here, monkeypatch):
+    """Once it has been up for a moment, tools/update.py must not put back the database of before the update."""
+    import asyncio
+    pauses = []
+
+    async def sleep(seconds):
+        pauses.append((seconds, (here.root / ".update" / "before" / "answered").exists()))
+        if len(pauses) == 4:
+            raise asyncio.CancelledError
+    monkeypatch.setattr(asyncio, "sleep", sleep)
+    (here.root / ".update" / "before").mkdir()
+    here.says(".update/switch.json", version="1.1.0")
+    with pytest.raises(asyncio.CancelledError):
+        await updates.run_loop()
+    assert pauses == [(5, False), (updates.MINUTE, True), (10 * updates.MINUTE, True), (10 * updates.MINUTE, True)] and here.asked == 1
+    shutil.rmtree(here.root / ".update")
+    updater.arrived()  # as on most days
+    assert not (here.root / ".update").exists()
+
+
 def test_going_back_comes_first():
     """Else a version that can't be imported, say because a package is missing, could not go back."""
     import ast

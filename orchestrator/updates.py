@@ -6,6 +6,7 @@ server has to stop for it, and writes into data/update.json how it goes. updater
 """
 
 import asyncio
+import itertools
 import json
 import logging
 import time
@@ -146,10 +147,10 @@ def tick() -> None:
 
 
 async def run_loop() -> None:
-    await asyncio.sleep(MINUTE)  # the start has enough to do
-    while True:
+    # The start has enough to do before the first look.
+    for pause, job in itertools.chain([(5, updater.arrived), (MINUTE, tick)], itertools.repeat((10 * MINUTE, tick))):
+        await asyncio.sleep(pause)
         try:
-            await asyncio.to_thread(tick)
+            await asyncio.to_thread(job)
         except Exception:
             logger.exception("Looking for a new version failed")
-        await asyncio.sleep(10 * MINUTE)
