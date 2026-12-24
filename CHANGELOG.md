@@ -13,7 +13,7 @@ Xylocopa is now called Tidier. It has its own folder, its own address and its ow
 - A new logo and new colors, light and dark. Orange is only for what needs you. The other themes are still there.
 - `./tidier move` takes over what you have in Xylocopa. `check` only looks, `run` does it, and `back` undoes it.
 - One command for the rest, too: `./tidier` with `start`, `stop`, `restart`, `status`, `logs`, `password`, `update` and `startup`.
-- [A short guide](docs/getting-started.md), also [in Chinese](docs/getting-started-zh.md), and a page about [what an agent may do](docs/safety.md).
+- [A short guide](docs/getting-started.md), and a page about [what an agent may do](docs/safety.md).
 
 ### Changed
 

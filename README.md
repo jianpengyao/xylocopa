@@ -37,4 +37,4 @@ Choose a password when it asks. For the rest, Enter is fine. Then open https://l
 - Tidier used to be called Xylocopa. If you have that, [here is how to move](docs/move.md).
 - It isn't made by Anthropic.
 
-[Docs](docs/getting-started.md) · [中文](docs/getting-started-zh.md) · [What's new](https://github.com/jianpengyao/tidier/releases) · [Apache 2.0](LICENSE)
+[Docs](docs/getting-started.md) · [What's new](https://github.com/jianpengyao/tidier/releases) · [Apache 2.0](LICENSE)

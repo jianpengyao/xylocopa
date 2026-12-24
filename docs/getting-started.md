@@ -1,6 +1,6 @@
 # Your first agent
 
-Not installed yet? [Do that first](../README.md#install). [中文](getting-started-zh.md)
+Not installed yet? [Do that first](../README.md#install).
 
 ## Give an agent something to do
 
