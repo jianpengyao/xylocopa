@@ -177,7 +177,7 @@ def migrate_session_dirs(project_path: str) -> bool:
 
     # The name only narrows the choice; e.g. "google_map_fusion" -> "-google-map-fusion"
     suffix = re.sub(r"[^a-zA-Z0-9]", "-", "/" + project_basename)
-    candidates = []
+    candidates = set()
     for entry in os.listdir(projects_root):
         folder = os.path.join(projects_root, entry)
         if not re.sub(r"[^a-zA-Z0-9]", "-", entry).endswith(suffix) or not os.path.isdir(folder):
@@ -186,13 +186,15 @@ def migrate_session_dirs(project_path: str) -> bool:
         if old_path and os.path.basename(old_path) == project_basename and (
             not os.path.isdir(old_path) or os.path.realpath(old_path) == os.path.realpath(project_path)
         ):
-            candidates.append(entry)
+            # The former name of a folder is a link beside it (./tidier move projects).
+            beside, name = os.path.split(os.path.realpath(folder))
+            candidates.add(name if beside == os.path.realpath(projects_root) else entry)
     if len(candidates) != 1:
         if candidates:
-            logger.warning("Several old session dirs for %s, none taken: %s", project_path, candidates)
+            logger.warning("Several old session dirs for %s, none taken: %s", project_path, sorted(candidates))
         return False
 
-    entry = candidates[0]
+    entry = candidates.pop()
     try:
         os.rename(os.path.join(projects_root, entry), target_dir)
     except OSError:

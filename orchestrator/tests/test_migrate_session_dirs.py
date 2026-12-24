@@ -72,6 +72,30 @@ def test_two_old_folders_none_is_taken(home):
     assert all(f.is_dir() for f in folders)
 
 
+@pytest.mark.parametrize("cwds", [["former"], ["former", "work"]])
+def test_a_folder_and_the_link_with_its_former_name_are_one(home, cwds):
+    """./tidier move projects gives the folder of the projects a new name and leaves links."""
+    folder = chats_of(home, home / "work" / "paper", home / cwds[0] / "paper")
+    former = session_cache.encode_project_path(str(home / "former" / "paper"))
+    folder.with_name(former).symlink_to(folder)
+    if "work" in cwds:  # a chat since then
+        (folder / "s2.jsonl").write_text(json.dumps({"cwd": str(home / "work" / "paper")}) + "\n")
+    new = project(home, "paper")
+    assert session_cache.migrate_session_dirs(str(new)) is True
+    taken = folder.with_name(session_cache.encode_project_path(str(new)))
+    assert (taken / "s1.jsonl").exists() and not taken.is_symlink() and not folder.exists()
+
+
+def test_a_folder_kept_elsewhere_stays_there(home):
+    folder = chats_of(home, home / "work" / "paper")
+    folder.rename(home / "chats of paper")
+    folder.symlink_to(home / "chats of paper")
+    new = project(home, "paper")
+    assert session_cache.migrate_session_dirs(str(new)) is True
+    taken = folder.with_name(session_cache.encode_project_path(str(new)))
+    assert taken.is_symlink() and (taken / "s1.jsonl").exists() and not folder.is_symlink()
+
+
 def test_path_after_a_cd_does_not_decide(home):
     chats_of(home, home / "work" / "paper", home / "work" / "paper" / "src", home / "work" / "paper")
     assert session_cache.migrate_session_dirs(str(project(home, "paper"))) is True

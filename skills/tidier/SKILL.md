@@ -86,6 +86,6 @@ Run these in `~/tidier`, or where `pm2 describe tidier-backend` says it is.
 | the newest version | `./tidier update`, then `./tidier check`. Agents go on working |
 | a new password | They run `./tidier password` in their own terminal |
 | to talk instead of type | They put their OpenAI key into `.env` as `OPENAI_API_KEY`, then `./tidier restart` |
-| to bring everything over from Xylocopa | `docs/move.md`. You may run `./tidier move check`. `move run` is for them, in their own terminal, because it stops the app that you may be running in |
+| to bring everything over from Xylocopa | `docs/move.md`. You may run `./tidier move check`. `move run` is for them, in their own terminal, because it stops the app that you may be running in. Later, `./tidier move projects check` and `run --yes` rename the folder with their projects. Ask them first, and show them which programs are running there |
 | to talk to Tidier with Claude Duet | `docs/remote-mcp.md` |
 | to get rid of it | `docs/uninstall.md`. Say what will be gone, and wait for a yes |

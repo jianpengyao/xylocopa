@@ -4,6 +4,10 @@ Newest first. The same notes are on the [releases page](https://github.com/jianp
 
 ## [Unreleased]
 
+### New
+
+- If you came from Xylocopa: `./tidier move projects` makes `~/xylocopa-projects` the folder `~/tidier-projects`. The old name stays as a link, and your agents go on.
+
 ## [1.0.1] - 2026-12-24
 
 Claude Code can install Tidier and look after it, and `./tidier check` says what doesn't work. If you have 1.0.0 and `./tidier update` stops with "Your local changes", run `git checkout -- frontend/package-lock.json` once and update again.

@@ -7,7 +7,7 @@ Stop the app with `./tidier stop`. Then copy these folders:
 - `~/tidier`: your tasks and settings, and the backups if you [turned them on](safety.md#it-is-not-a-wall)
 - `~/.tidier`: files you attached in a chat without a project
 - `~/.claude/projects`: your chats
-- `~/tidier-projects`: your projects. If you [came from Xylocopa](move.md), they are still in `~/xylocopa-projects`.
+- `~/tidier-projects`: your projects. If you [came from Xylocopa](move.md), they may still be in `~/xylocopa-projects`.
 
 ## Remove it
 

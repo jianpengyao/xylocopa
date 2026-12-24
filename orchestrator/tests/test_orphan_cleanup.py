@@ -73,6 +73,17 @@ def test_session_of_a_deleted_agent_goes_with_its_subagents(world):
         assert (world / session / "subagents" / "agent-a1.jsonl").exists()
 
 
+def test_the_former_name_of_a_folder_is_no_second_one(world):
+    """./tidier move projects leaves links with the former names."""
+    write(world, "gone", owner="agent-deleted")
+    (world.parent / "-former-demo").symlink_to(world)
+    (world.parent / "-empty").mkdir()
+    (world.parent / "-former-empty").symlink_to(world.parent / "-empty")
+    scan = orphan_cleanup.scan_orphans()
+    assert len(scan["orphan_sessions"]) == 3
+    assert [os.path.basename(folder) for folder in scan["empty_dirs"]] == ["-empty"]
+
+
 def test_a_session_nobody_claims_is_the_users_own(world):
     write(world, "from-a-terminal", owner=None)
     assert found(world) == []

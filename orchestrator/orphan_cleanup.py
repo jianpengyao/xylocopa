@@ -56,6 +56,8 @@ def _scan_sessions(projects_dir: str, agent_ids: set[str], live_sessions: set[st
     for transcript in glob.glob(os.path.join(glob.escape(projects_dir), "*", "*.jsonl")):
         base = transcript.removesuffix(".jsonl")
         folder, session_id = os.path.split(base)
+        if os.path.islink(folder):  # its former name (./tidier move projects)
+            continue
         owner = find_owner_for_top_session(session_id, folder)
         if session_id in live_sessions or owner in agent_ids:
             live += 1
@@ -124,7 +126,7 @@ def scan_orphans() -> dict:
     if os.path.isdir(projects_dir):
         for entry in os.listdir(projects_dir):
             d = os.path.join(projects_dir, entry)
-            if os.path.isdir(d) and not os.listdir(d) and (
+            if os.path.isdir(d) and not os.path.islink(d) and not os.listdir(d) and (
                     alone or entry.partition("--claude-worktrees-")[0] in own_folders):
                 empty_dirs.append(d)
 

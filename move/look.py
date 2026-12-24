@@ -16,7 +16,6 @@ from convert import FOLDERS, NOW, OLD
 
 import card_text  # of the app: the standard library is enough for it
 
-PORTS = {"page": 3000, "backend": 8080, "remote": 8092}  # defaults of the old version
 OLDEST = (0, 21, 0)  # the version whose data this one understands
 LIVE = ("STARTING", "IDLE", "EXECUTING")
 MARGIN = 500 * 1024 ** 2
@@ -80,7 +79,7 @@ def find_old(home) -> dict | None:
     return describe(root, home) if root else None
 
 
-def describe(root, home) -> dict:
+def describe(root, home, app=OLD) -> dict:
     root, home = os.path.realpath(root), os.fspath(home)
     values = env_values(read(os.path.join(root, ".env")) or "")
 
@@ -88,18 +87,18 @@ def describe(root, home) -> dict:
         value = values.get(name, "")
         return int(value) if value.isdigit() else default
 
-    projects = values.get("HOST_PROJECTS_DIR") or os.path.join(home, OLD.projects_folder)
+    projects = values.get("HOST_PROJECTS_DIR") or os.path.join(home, app.projects_folder)
     if projects.startswith("~/"):
         projects = os.path.join(home, projects[2:])
     package = _json(os.path.join(root, "package.json"))
     return {
-        "name": OLD.name, "slug": OLD.slug, "root": root,
+        "name": app.name, "slug": app.slug, "root": root,
         "version": str(package.get("version") or "") if isinstance(package, dict) else "",
-        "user": os.path.join(home, OLD.folder),
+        "user": os.path.join(home, app.folder),
         "db": os.path.join(root, "data", "orchestrator.db"),
         "projects": projects,
-        "ports": {"page": port("FRONTEND_PORT", PORTS["page"]), "backend": port("PORT", PORTS["backend"]),
-                  "remote": port(f"{OLD.env[-1]}_REMOTE_MCP_PORT", PORTS["remote"])},
+        "ports": {"page": port("FRONTEND_PORT", app.ports["page"]), "backend": port("PORT", app.ports["backend"]),
+                  "remote": port(f"{app.env[-1]}_REMOTE_MCP_PORT", app.ports["remote"])},
     }
 
 
@@ -300,7 +299,7 @@ def _folders(ctx, old, new, facts, blockers):
             blockers.append(f"{path} is on another disk than {target}. The move only works on one disk.")
         else:
             facts.append(f"{path} moves ({_big(_size(path))}, on the same disk). A link stays in its place.")
-    facts.append(f"The projects stay in {old['projects']}. That folder keeps its name.")
+    facts.append(f"The projects stay in {old['projects']}. ./{NOW.slug} move projects gives that folder the new name, later.")
 
     free, needed = shutil.disk_usage(new).free, 0
     for end in ("", "-wal"):

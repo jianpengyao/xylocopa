@@ -1,4 +1,4 @@
-"""./tidier move check | run | back | remove-old
+"""./tidier move check | run | back | projects | remove-old
 
 Takes over the data of the app under its former name, Xylocopa, and can go back.
 Only the standard library, and nothing of Tidier's Python packages: this has to
@@ -28,6 +28,7 @@ USAGE = f"""Usage: ./tidier move <command>
   run         Moves your data from {OLD.name} to {NOW.name}, and starts {NOW.name} with it.
               Your agents go on working. {OLD.name} stays installed, stopped.
   back        Undoes that and starts {OLD.name} again. What you did meanwhile stays.
+  projects    Later: gives the folder with your projects the new name, too.
   remove-old  Later, when all is well: puts the old folder into the trash.
 
   --yes       Don't ask before run and back
@@ -77,11 +78,15 @@ def check(ctx) -> int:
     if state:
         return refuse(half_done(state))
     report = look.report(ctx)
-    blockers = report["blockers"] + steps.obstacles(ctx)
-    for fact in report["facts"]:
+    return show(report["facts"], report["blockers"] + steps.obstacles(ctx), steps.STEPS, "./tidier move run")
+
+
+def show(facts: list, blockers: list, the_steps: list, command: str) -> int:
+    """What a command would do. Changes nothing."""
+    for fact in facts:
         print(fact)
-    print("\nWhat ./tidier move run would do:")
-    for number, step in enumerate(steps.STEPS, 1):
+    print(f"\nWhat {command} would do:")
+    for number, step in enumerate(the_steps, 1):
         print(f"  {number:2}. {step.text}")
     if blockers:
         print("\nWhat stands in the way:")
@@ -156,6 +161,8 @@ def back(ctx, options) -> int:
     if not steps.old_is_there(ctx):
         return refuse(f"There is no way back without {ctx.old}, and that folder is gone. "
                       "If it is still in the trash, put it back where it was first. Nothing was changed.")
+    if journal.Journal(ctx.new, "projects.json").load():
+        return refuse("The folder with your projects has its new name. Undo that first: ./tidier move projects back")
     if state == journal.MOVED:
         if agents := ctx.trial_agents():
             return refuse(f"Agents that {NOW.name} started are still running, and {OLD.name} doesn't know them: "
@@ -185,6 +192,9 @@ COMMANDS = {"run": run, "back": back, "remove-old": remove_old}
 
 def main(words: list, home: str | None = None, root: str = ROOT) -> int:
     words, folder = list(words), None
+    if words[:1] == ["projects"]:
+        import projects
+        return projects.main(words[1:], home or os.path.expanduser("~"), root)
     if "--from" in words[:-1]:
         at = words.index("--from")
         folder = words[at + 1]
@@ -209,10 +219,14 @@ def main(words: list, home: str | None = None, root: str = ROOT) -> int:
         return check(ctx)
     if inside_agent(ctx.env):
         return refuse("This was started inside an agent. Open a terminal of your own and start it there.")
+    return carry_out(COMMANDS[command], ctx, options, half_done)
+
+
+def carry_out(command, ctx, options, half_done) -> int:
     # A terminal that closes must not leave a move half done.
     signal.signal(signal.SIGHUP, signal.SIG_IGN)
     try:
-        return COMMANDS[command](ctx, options)
+        return command(ctx, options)
     except journal.Busy as e:
         return refuse(str(e))
     except KeyboardInterrupt:

@@ -23,7 +23,7 @@ What you made in Tidier while you tried it doesn't come along. The chats and tas
 
 Run this in a terminal of your own, not through an agent. It asks before it begins. Then it makes a copy of the database, stops Xylocopa, and gives its chats, tasks, settings and backups to Tidier. Agents that are working go on. Only those with **Auto** off have to be done first. If Tidier doesn't come up, everything goes back by itself.
 
-Your projects stay in the folder they are in. The address and the password are the old ones, and you stay signed in. If the icon on your Home Screen is still the old one, remove it and add it again.
+Your projects stay in the folder they are in, [for now](#rename-the-folder-with-your-projects). The address and the password are the old ones, and you stay signed in. If the icon on your Home Screen is still the old one, remove it and add it again.
 
 ## Go back
 
@@ -35,6 +35,17 @@ Xylocopa starts again, with what you did in between. Stop the agents you started
 
 This works until an update changes the way Tidier keeps its data. Then it tells you so and changes nothing.
 
+## Rename the folder with your projects
+
+Your projects are still in `~/xylocopa-projects`. When nothing important is running there, make it `~/tidier-projects`:
+
+```bash
+./tidier move projects check
+./tidier move projects run
+```
+
+`check` only looks, and shows you the programs that are running in that folder. `run` stops Tidier for a few seconds. Your agents go on, and the old name stays as a link, so your scripts and old chats still find their files. `./tidier move projects back` undoes it.
+
 ## Remove the old one
 
 Take your time, a week or two. Don't delete the old folder by hand, because the way back needs it.
@@ -45,4 +56,4 @@ Take your time, a week or two. Don't delete the old folder by hand, because the 
 
 It tells you if anything still needs the old folder. If not, you type its name to confirm, and it goes to the trash. After that you can't go back.
 
-Two things keep their old name: the folder with your projects, and `~/.xylocopa`. Leave both. Old chats find their pictures there.
+Leave `~/.xylocopa` and `~/xylocopa-projects` where they are. Old chats find their pictures there.

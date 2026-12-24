@@ -1,6 +1,7 @@
 """What `./tidier move` has done so far, on disk, so that it can go on or go back.
 
 <Tidier>/.move/journal.json   the move that is under way or done
+<Tidier>/.move/projects.json  the same for the projects folder and its new name
 <Tidier>/.move/<time>/        its log, the snapshot of the database, saved files
 
 After a crash each step looks at the real state (Step.done), not at what the
@@ -41,9 +42,9 @@ def sync_folder(path: str):
 
 
 class Journal:
-    def __init__(self, new: str):
+    def __init__(self, new: str, name: str = "journal.json"):
         self.base = os.path.join(new, ".move")
-        self.path = os.path.join(self.base, "journal.json")
+        self.path = os.path.join(self.base, name)
         self.data: dict = {}
         self._lock = None
 
