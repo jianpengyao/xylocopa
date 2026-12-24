@@ -131,6 +131,23 @@ def test_written_project_hooks_carry_the_header(tmp_path, monkeypatch):
     assert "TIDIER_HOOK_NONCE" in hook["allowedEnvVars"]
 
 
+def test_written_project_hooks_name_the_pane(tmp_path, monkeypatch):
+    """After /clear the session id is not known yet, so only the pane tells whose hook it is."""
+    template = json.loads(agents_router._DEFAULT_AGENT_HOOKS_JSON)
+    template["Stop"].append({"hooks": [{"type": "http", "url": "https://example.com/done"}]})
+    monkeypatch.setattr(agents_router, "load_template", lambda name, default: json.dumps(template))
+    agents_router._write_agent_hooks_config(str(tmp_path))
+    written = json.loads((tmp_path / ".claude" / "settings.local.json").read_text())
+    ours, others = [], []
+    for hook in _http_hooks(written["hooks"]):
+        (others if "example.com" in hook["url"] else ours).append(hook)
+    assert len(ours) > 10
+    for hook in ours:
+        assert hook["headers"]["X-Tmux-Pane"] == "$TMUX_PANE" and "TMUX_PANE" in hook["allowedEnvVars"]
+    # A hook of the user's own stays as it is, or the app asks for each project again.
+    assert others and all("TMUX_PANE" not in json.dumps(hook) for hook in others)
+
+
 # ---- launch hand-off ----
 
 class _Recorder:
@@ -435,7 +452,7 @@ async def test_route_log_only_under_disable_auth(hook_env, monkeypatch, caplog):
 
 @pytest.mark.anyio
 async def test_route_enforce_on_session_id_resolution(hook_env):
-    """HTTP hooks send no X-Tmux-Pane; they resolve by session_id (cli_sync)."""
+    """Outside tmux there is no X-Tmux-Pane; hooks resolve by session_id (cli_sync)."""
     db = hook_env()
     try:
         agent = db.get(Agent, AGENT_ID)

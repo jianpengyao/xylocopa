@@ -270,8 +270,9 @@ def _agent_hooks() -> dict:
     # Not in the template of an older installation: Claude Code sends it instead
     # of Stop when the API refuses.
     hooks.setdefault("StopFailure", copy.deepcopy(hooks.get("Stop", [])))
-    # Every http hook also sends the per-agent nonce (hook_auth.py).
-    return hook_auth.inject_header(hooks)
+    # Every http hook also sends the per-agent nonce (hook_auth.py), and ours the
+    # pane: after /clear only that tells whose hook it is (_resolve_agent_for_hook).
+    return hook_auth.inject_header(hook_auth.inject_header(hooks), "X-Tmux-Pane", "TMUX_PANE", base_url)
 
 
 def _write_agent_hooks_config(project_path: str, approve_mcp_servers: bool = False):
@@ -392,8 +393,10 @@ def _preflight_claude_project(project_path: str):
     - .claude/settings.local.json — agent hooks + MCP approval
     """
     # --- 1. ~/.claude.json (global state + per-project trust) ---
+    folder = os.path.realpath(project_path)  # Claude Code looks it up without links
+
     def skip_dialogs(state: dict):
-        project = state.setdefault("projects", {}).setdefault(project_path, {})
+        project = state.setdefault("projects", {}).setdefault(folder, {})
         before = state.get("hasCompletedOnboarding"), dict(project)
         state["hasCompletedOnboarding"] = True  # dialog 1
         for flag in (  # dialogs 3-5, 8
@@ -895,7 +898,8 @@ async def _launch_tmux_background(
         #
         # Also handles the project trust dialog ("Is this a project you
         # trust?") which can appear despite pre-acceptance if ~/.claude.json
-        # was regenerated.  If detected, we press Enter to accept it.
+        # was regenerated.  If detected, we accept it: Enter takes the marked
+        # answer, and at first that can be "No".
         tui_ready = False
         trust_dialog_handled = False
         for _ in range(_TUI_STARTUP_TIMEOUT * 5):
@@ -917,10 +921,13 @@ async def _launch_tmux_background(
 
             # Check for the project trust dialog and auto-accept it
             if not trust_dialog_handled and "trust this folder" in pane_text.lower():
+                no_is_marked = "❯ No" in pane_text
                 subprocess.run(
-                    ["tmux", "send-keys", "-t", pane_id, "Enter"],
+                    ["tmux", "send-keys", "-t", pane_id, "Down" if no_is_marked else "Enter"],
                     capture_output=True, text=True, timeout=_TMUX_CMD_TIMEOUT,
                 )
+                if no_is_marked:
+                    continue
                 trust_dialog_handled = True
                 logger.info(
                     "Auto-accepted project trust dialog in pane %s for agent %s",
@@ -1566,6 +1573,36 @@ async def convert_and_adopt_unlinked_session(
 PENDING_UNLINKED_DIR = f"/tmp/{brand.NOW.prefix}pending-unlinked"
 
 
+def _take_over_signals(db: Session):
+    """The next sessions of agents that the app noted under its former name and did
+    not act on before its data was moved here. After /clear that can take minutes.
+
+    While no app ran, its hook noted `claude -p` that an agent runs, too."""
+    from agent_dispatcher import _resolve_session_jsonl
+    from route_helpers import session_signal_path
+
+    for b in brand.OWN[1:]:
+        for agent, folder in db.query(Agent, Project.path).join(Project, Project.name == Agent.project).filter(
+                Agent.status.notin_([AgentStatus.STOPPED, AgentStatus.ERROR])).all():
+            note = os.path.join(tempfile.gettempdir(), f"{b.prefix}{agent.id}.newsession")
+            if not os.path.exists(note):
+                continue
+            with open(note) as f:
+                sid = f.read().strip()
+            noted = os.path.getmtime(note)
+            _safe_unlink(note)
+            if not agent.session_id or sid in ("", agent.session_id):
+                continue
+            now, then = (_resolve_session_jsonl(s, folder, agent.worktree) for s in (agent.session_id, sid))
+            if not os.path.exists(then) or os.path.exists(now) and os.path.getmtime(now) > noted + 60:
+                continue  # never written, or the agent went on where it is
+            with open(then, encoding="utf-8", errors="replace") as f:  # it may be growing
+                kinds = re.findall(r'"entrypoint": ?"([\w-]+)"', f.read())
+            if kinds[-1:] != ["sdk-cli"]:
+                with open(session_signal_path(agent.id), "w") as f:
+                    f.write(sid)
+
+
 def _do_replay_pending_unlinked(db: Session) -> dict:
     """Replay SessionStart events the hook stashed when backend was offline.
 
@@ -1583,7 +1620,11 @@ def _do_replay_pending_unlinked(db: Session) -> dict:
     from routers.projects import active_projects
 
     counts = {"replayed": 0, "rotated": 0, "rejected": 0, "skipped": 0}
-    if not os.path.isdir(PENDING_UNLINKED_DIR):
+    _take_over_signals(db)
+    parent = os.path.dirname(PENDING_UNLINKED_DIR)
+    folders = [PENDING_UNLINKED_DIR, *(os.path.join(parent, f"{b.prefix}pending-unlinked") for b in brand.OWN[1:])]
+    stashed = [path for folder in folders for path in glob.glob(os.path.join(glob.escape(folder), "*.json"))]
+    if not stashed:
         return {"ok": True, **counts}
 
     project_reals = [(p, os.path.realpath(p.path)) for p in active_projects(db)]
@@ -1591,10 +1632,7 @@ def _do_replay_pending_unlinked(db: Session) -> dict:
     # pane is dead or whose session_id has rotated past the stashed value.
     pane_map = _build_tmux_claude_map()
 
-    for fname in os.listdir(PENDING_UNLINKED_DIR):
-        if not fname.endswith(".json"):
-            continue
-        fpath = os.path.join(PENDING_UNLINKED_DIR, fname)
+    for fpath in stashed:
         try:
             with open(fpath) as f:
                 ev = json.load(f)
@@ -1643,6 +1681,8 @@ def _replay_session_start(db: Session, ev: dict, project_reals: list, pane_map: 
             Agent.status.notin_([AgentStatus.STOPPED, AgentStatus.ERROR]),
         ).first()
         if owner:
+            if owner.session_id and ev.get("source") == "startup":
+                return "skipped"  # `claude -p` that the agent runs, as in the live hook
             try:
                 with open(session_signal_path(owner.id), "w") as sf:
                     sf.write(sid)

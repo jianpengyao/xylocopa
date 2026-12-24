@@ -26,6 +26,7 @@ import own_env
 import project_programs
 import project_scaffolder
 import route_helpers
+import session_cache
 import telemetry
 from models import Agent, AgentStatus, Project
 from routers import agents, projects, terminal
@@ -229,7 +230,7 @@ def test_templates_that_the_user_changed(tmp_path, monkeypatch, folder):
     for _ in range(2):
         http, own = agents._agent_hooks()["Stop"][0]["hooks"]
         assert http["headers"]["X-Agent-Id"] == "$TIDIER_AGENT_ID"
-        assert http["allowedEnvVars"] == ["TIDIER_AGENT_ID", "TIDIER_HOOK_NONCE"]
+        assert http["allowedEnvVars"] == ["TIDIER_AGENT_ID", "TIDIER_HOOK_NONCE", "TMUX_PANE"]
         assert own["command"] == "notify-send XY_ done"
         text = project_scaffolder.load_template("claude-md-universal.md", "default")
         assert text == "- Logs: `${TIDIER_AGENT_ID}.log`, before `$TIDIER_AGENT_ID`\n"
@@ -316,6 +317,52 @@ def test_after_a_move_its_agents_are_ours(db_session, moved):
     assert route_helpers.tmux_session_candidates(AGENT) == ["td-aaaa1111", "xy-aaaa1111"]
     assert route_helpers.tmux_session_to_agent_prefix("xy-aaaa1111") == "aaaa1111"
     assert AgentDispatcher._runs_in_its_pane(db_session, agent, pane("xy-aaaa1111"))
+
+
+@pytest.mark.parametrize("what", ["/clear", "claude -p", "nothing new", "long ago", "not written", "not moved"])
+def test_sessions_that_xylocopa_noted_and_did_not_follow(request, db_session, tmp_path, monkeypatch, what):
+    """It follows /clear only after some idle minutes. The note must not stay either:
+    after a way back it would lead Xylocopa to an old session."""
+    if what != "not moved":
+        request.getfixturevalue("moved")
+    monkeypatch.setattr(tempfile, "tempdir", str(tmp_path))
+    monkeypatch.setattr("routers.agents.PENDING_UNLINKED_DIR", str(tmp_path / "td-pending-unlinked"))
+    monkeypatch.setattr("session_cache.CLAUDE_HOME", str(tmp_path / "claude"))
+    folder = Path(session_cache.session_source_dir(str(tmp_path / "app")))
+    folder.mkdir(parents=True)
+    db_session.add(Project(name="app", display_name="App", path=str(tmp_path / "app")))
+    db_session.flush()
+    db_session.add(Agent(id=AGENT, project="app", name="a", status=AgentStatus.IDLE, session_id="before"))
+    db_session.commit()
+    entry = {"type": "user", "entrypoint": "sdk-cli" if what == "claude -p" else "cli"}
+    for session in ("before", "next"):
+        if (what, session) != ("not written", "next"):
+            # The last letter is not complete: Claude Code is writing.
+            (folder / f"{session}.jsonl").write_bytes(json.dumps(entry, separators=(",", ":")).encode() + b"\n\xe2")
+    note = tmp_path / f"xy-{AGENT}.newsession"
+    note.write_text("before\n" if what == "nothing new" else "next\n")
+    if what == "long ago":
+        os.utime(note, (time.time() - 600,) * 2)
+
+    agents._do_replay_pending_unlinked(db_session)
+    assert route_helpers.announced_session(AGENT) == ("next" if what == "/clear" else "")
+    assert note.exists() == (what == "not moved")
+
+
+@pytest.mark.parametrize("after_a_move", [False, True])
+def test_sessions_that_began_while_neither_app_ran(request, db_session, tmp_path, monkeypatch, after_a_move):
+    if after_a_move:
+        request.getfixturevalue("moved")
+    monkeypatch.setattr("routers.agents.PENDING_UNLINKED_DIR", str(tmp_path / "td-pending-unlinked"))
+    seen = []
+    monkeypatch.setattr(agents, "_replay_session_start", lambda db, event, *a: seen.append(event["session_id"]) or "skipped")
+    monkeypatch.setattr("agent_dispatcher._build_tmux_claude_map", dict)
+    for name in ("td", "xy"):
+        (tmp_path / f"{name}-pending-unlinked").mkdir()
+        (tmp_path / f"{name}-pending-unlinked" / "pane-7.json").write_text(json.dumps({"session_id": name, "cwd": "/srv"}))
+    agents._do_replay_pending_unlinked(db_session)
+    assert seen == (["td", "xy"] if after_a_move else ["td"])
+    assert (tmp_path / "xy-pending-unlinked" / "pane-7.json").exists() == (not after_a_move)
 
 
 @pytest.mark.parametrize("after_a_move", [False, True])

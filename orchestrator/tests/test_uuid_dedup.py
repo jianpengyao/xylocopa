@@ -656,6 +656,15 @@ class TestSessionOwnerSidecar:
         result = _read_session_owner(str(tmp_path), sid)
         assert result == {"agent_id": "agent-legacy"}
 
+    @pytest.mark.parametrize("legacy_id", ["94e259365783", "123456789012", "a1b2c3d4e5f6"])
+    def test_legacy_files_next_to_a_new_one(self, tmp_path, legacy_id):
+        """Some of the bare ids read as a number."""
+        (tmp_path / "old.owner").write_text(legacy_id)
+        _write_session_owner(str(tmp_path), "s1", "agent-new")
+        _write_session_owner(str(tmp_path), "s2", "agent-new")
+        assert sorted(p.name for p in tmp_path.iterdir()) == ["old.owner", "s2.owner"]
+        assert _read_session_owner(str(tmp_path), "old") == {"agent_id": legacy_id}
+
     def test_is_wrapped_prompt_new_format(self):
         """New prompts start with 'You are working in project:'."""
         content = "You are working in project: test\nProject path: /tmp\n\nHello"

@@ -49,11 +49,12 @@ HTTP_CODE=$(printf 'X-Hook-Nonce: %s\n' "${TIDIER_HOOK_NONCE:-}" | curl -sf -o /
 
 # Orchestrator offline — persist event for later pickup
 
-if [ -n "$AGENT_ID" ]; then
+if [ -n "$AGENT_ID" ] && [ "$SESSION_SOURCE" != "startup" ]; then
   # Managed agent: signal file for session rotation detection
   echo "$SESSION_ID" > "/tmp/td-${AGENT_ID}.newsession" 2>/dev/null
 else
-  # Unmanaged session: stash full event so backend can replay on refresh
+  # Unmanaged session, or `claude -p` that an agent runs (it has the agent's
+  # variables): stash full event so backend can replay on refresh
   mkdir -p "/tmp/td-pending-unlinked" 2>/dev/null
   export TMUX_SESSION_NAME=$(tmux display-message -t "${TMUX_PANE:-}" -p '#{session_name}' 2>/dev/null)
   # Outside tmux there is no pane that tells the sessions apart
