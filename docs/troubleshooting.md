@@ -40,6 +40,9 @@ You probably have a proxy in front of the app, and it changes the `Host` header.
 **"403 Hook nonce mismatch".**
 Every agent has a secret number that proves its messages are its own, and this one has the wrong number. Stop the agent and resume it. If that doesn't help, set `TIDIER_HOOK_NONCE_MODE=log` in `.env` and restart. Take the line out again when your agents work.
 
+**An update went wrong.**
+The old version comes back, with your chats. `logs/update.log` says why. If the app stays away, run `./tidier start`.
+
 **My own tmux session.**
 Don't let its name begin with `td-`. The app thinks those are its own.
 

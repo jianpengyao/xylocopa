@@ -92,6 +92,7 @@ In `orchestrator/`:
 | `notify.py`, `push.py` | Notifications |
 | `attention/` | Reminders, and other jobs that wait for a time or an event |
 | `asset_index.py` | The Assets page |
+| `updates.py`, `releases.py` | Look for new versions, and choose the moment. `tools/update.py` installs them |
 | `project_scaffolder.py` | Writes a project's `CLAUDE.md` and `PROGRESS.md` |
 | `mcp_server.py` | [The tools for agents](agent-mcp-tools.md), a process of its own per session |
 | `mcp_remote.py` | [The connector for Claude Duet](remote-mcp.md), off by default |
@@ -123,6 +124,12 @@ In `frontend/src/`: `pages/`, `components/`, `contexts/` for what several pages 
 - If a hook takes too long, Claude Code runs the command. So the safety hook has to give up before that, with a no.
 - Don't rely on Claude Code's own "ask". With `--dangerously-skip-permissions` it's ignored below `.claude`.
 - Don't write into a project through a link that leads out of it. `link_out_of_project` checks that.
+
+**Updates**
+
+- `tools/update.py` installs the next version, so it's the old one that does the work. Try a change to it with two versions, one after the other.
+- When a new version doesn't start, the one before goes on, maybe with the changed database. So a migration may add something, or take away what the version before didn't use any more. Nothing else.
+- The new version loads once with a copy of the database before it takes over. Nothing may start when `main.py` is imported, only in `lifespan`.
 
 **Database**
 

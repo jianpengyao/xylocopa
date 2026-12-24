@@ -59,6 +59,12 @@ This needs an OpenAI key, and your recordings go to OpenAI. Put the key into `~/
 
 Tap the small **OK** at the top of Chats. The themes are a bit further down, and so is the size of the text.
 
+## Get a new version
+
+When there is one, that **OK** says **Update**. Tap it, see what's new, and tap **Update now**. It takes a few minutes. Your agents go on working.
+
+You can also switch on **Update by itself** there. Then it waits until you're away and your agents rest. If a new version doesn't work on your computer, the old one comes back.
+
 ## Where did the week go?
 
 The clock on the Projects page shows how long you had the chats of each project open. The ring at the top of a project shows how many of its tasks worked out this week. A second try counts against it.

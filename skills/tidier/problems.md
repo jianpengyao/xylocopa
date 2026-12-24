@@ -2,7 +2,7 @@
 
 ## How to find it
 
-1. **Did it work before?** Then ask what has changed since: a setting, an update, another program, the network. This shows the settings without the keys in them, and `~/tidier/.env.example` explains each one:
+1. **Did it work before?** Then ask what has changed since: a setting, another program, the network, a new version (`tail ~/tidier/logs/update.log`, it can come by itself). This shows the settings without the keys in them, and `~/tidier/.env.example` explains each one:
 
    ```bash
    sed -E '/^(#|$)/d; s/((KEY|SECRET|TOKEN)[A-Z_]*=).+/\1.../' ~/tidier/.env
@@ -63,6 +63,10 @@ The setup takes `python3.12` by itself if `~/.local/bin` is in the `PATH`. If it
 **"You're not signed in to Claude Code."** The setup only looks for one file. `claude auth status` knows better. If it says no as well, the user runs `claude` in a terminal and signs in. Tidier needs no restart after that.
 
 **`./tidier update` stops with "Your local changes … `frontend/package-lock.json`".** In 1.0.0 a newer npm changed that file. `git checkout -- frontend/package-lock.json`, then again.
+
+**`./tidier update` says "Going back to …".** The new version didn't work here, and the old one runs again. `logs/update.log` has the reason, a few lines above that. If it's something on this computer, repair it and update again. If it's Tidier's own fault, wait for the next version, and see point 7 above.
+
+**`./tidier update` says "You have changed …".** Look at that change with `git diff`, and ask the user what it was for. If they still need it: `git stash`, update, `git stash pop`.
 
 ## The check is fine, but the phone can't connect
 

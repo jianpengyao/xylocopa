@@ -65,6 +65,7 @@ Your chats and files stay where they are. What goes out:
 - a question to Anthropic about how much of your plan is used
 - notifications, by way of Apple, Google or your browser's maker
 - a request for the app's icons, and the ping below
+- a question to GitHub once a day, if there is a new version. `TIDIER_UPDATES=0` in `.env` stops that
 - with an OpenAI key, recordings and pieces of your text, for example to write a title
 
 Claude Duet and Dropbox get something only if you turn them on.
