@@ -1,6 +1,8 @@
 # When something is wrong
 
-Run the commands on this page on your computer, in `~/tidier`. `./tidier restart` restarts the app.
+Run the commands on this page on your computer, in `~/tidier`. `./tidier check` finds most of what can be wrong and says what to do. `./tidier restart` restarts the app.
+
+Or let Claude Code find out: `claude plugin install tidier --marketplace jianpengyao/tidier`, then `claude "Tidier doesn't work"`.
 
 **My phone can't connect.**
 Is the computer on and awake? At home, are both on the same Wi-Fi? Outside, is Tailscale on? If the computer has a new address, it needs [a new certificate](phone.md#1-pick-an-address).
@@ -44,4 +46,4 @@ Don't let its name begin with `td-`. The app thinks those are its own.
 **I still see xylocopa somewhere.**
 That was the name before Tidier. Old chats keep the paths they were written with, and those still open. If you still have the old app, [move over](move.md).
 
-Still stuck? Look at the end of `logs/orchestrator.log` and `logs/backend-pm2.log`, and [tell me what happened](https://github.com/jianpengyao/tidier/issues/new/choose).
+Still stuck? Look at the end of `logs/backend-pm2-error.log`, and [tell me what happened](https://github.com/jianpengyao/tidier/issues/new/choose).

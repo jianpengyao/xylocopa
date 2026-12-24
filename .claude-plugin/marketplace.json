@@ -1,0 +1,14 @@
+{
+  "name": "tidier",
+  "description": "Tidier shows all your Claude Code sessions in one tidy app on your phone",
+  "owner": { "name": "jianpengyao", "url": "https://github.com/jianpengyao" },
+  "plugins": [
+    {
+      "name": "tidier",
+      "source": "./skills/tidier",
+      "description": "Installs Tidier and looks after it: connects your phone, updates it, and finds out what's wrong",
+      "homepage": "https://github.com/jianpengyao/tidier",
+      "license": "Apache-2.0"
+    }
+  ]
+}

@@ -18,7 +18,7 @@ rm certs/selfsigned.*
 ./setup.sh
 ```
 
-Your settings and your password stay as they are. A phone that knew the old certificate goes through step 2 again.
+Your settings and your password stay as they are. On a phone that knew the old certificate, take that one off first, then go through step 2 again.
 
 ## 2. Open it
 

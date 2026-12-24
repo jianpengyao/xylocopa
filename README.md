@@ -17,7 +17,16 @@ All your Claude Code sessions, in one tidy app on your phone.
 
 ## Install
 
-You need a Mac or Linux with git, Node.js 22.12+, Python 3.11+, tmux, OpenSSL and Claude Code. Run `claude` once and log in. A Pro or Max plan is enough.
+You need a Mac or Linux with Claude Code. Run `claude` once and log in. A Pro or Max plan is enough.
+
+**Let Claude Code do it.** It gets what is missing, sets everything up and helps you with your phone:
+
+```bash
+claude plugin install tidier --marketplace jianpengyao/tidier
+claude "Install Tidier"
+```
+
+**Or do it yourself.** For that you need git, Node.js 22.12+, Python 3.11+, tmux and OpenSSL:
 
 ```bash
 git clone https://github.com/jianpengyao/tidier.git ~/tidier

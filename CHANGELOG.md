@@ -4,6 +4,22 @@ Newest first. The same notes are on the [releases page](https://github.com/jianp
 
 ## [Unreleased]
 
+### New
+
+- Claude Code can install Tidier for you, and look after it later. Run `claude plugin install tidier --marketplace jianpengyao/tidier`, then `claude "Install Tidier"`.
+- `./tidier check` goes from the programs to your phone and says what doesn't work, and what to do.
+
+### Changed
+
+- What agents make for you opens in Tidier. They publish an artifact on claude.ai only when you ask for one.
+- Without a keyboard, the setup takes your address and the folder of your projects from `TIDIER_ADDRESS` and `TIDIER_PROJECTS_DIR`, and doesn't touch the certificates of your system.
+
+### Fixed
+
+- `./tidier update` stopped with "Your local changes" when a newer npm had changed `frontend/package-lock.json`. If you installed 1.0.0 and see that, run `git checkout -- frontend/package-lock.json` once.
+- Tidier didn't start if the folder of your projects had a space in its name.
+- `./tidier startup` said that all is well when the Node.js it was made with was gone.
+
 ## [1.0.0] - 2026-12-24
 
 Xylocopa is now called Tidier. It has its own folder, its own address and its own data, so both can run on one computer. `./upgrade.sh` in Xylocopa doesn't bring you here. Install Tidier beside it, look around, and [move over](docs/move.md) when you like it.
