@@ -11,8 +11,13 @@ import time
 from pathlib import Path
 
 import pytest
+from dotenv import dotenv_values
 
 import brand
+
+sys.path.append(os.path.join(brand.ROOT, "move"))
+
+import look  # noqa: E402
 
 ROOT = Path(brand.ROOT)
 BRAND = json.loads((ROOT / "brand.json").read_text())
@@ -187,9 +192,10 @@ def test_move_is_handed_on_with_its_words(box):
     assert (done.returncode, done.stdout) == (7, "['run', '--from', 'a folder'] 1\n")
 
 
-def test_the_installer_beside_xylocopa(box):
-    """Nobody at the terminal, the page's port in use: another port, own folders, and two lines about Xylocopa."""
-    for name, script in {"python3": "exit 0", "openssl": "exit 0", "claude": "echo 2.1", "sudo": "exit 1", "npm": "exit 0",
+@pytest.fixture
+def beside(box):
+    """Runs install.js in a home folder that also has Xylocopa. What it needs of the system is there."""
+    for name, script in {"python3": "exit 0", "openssl": 'echo "$*" >> "$HOME/openssl.log"', "claude": "echo 2.1", "sudo": "exit 1", "npm": "exit 0",
                          "systemctl": "exit 1", "loginctl": "exit 1", "hostname": "echo 10.0.0.5"}.items():
         stub = box.home.parent / "bin" / name
         stub.write_text(f"#!/bin/bash\n{script}\n")
@@ -202,20 +208,91 @@ def test_the_installer_beside_xylocopa(box):
     pip = box.app / ".venv" / "bin" / "pip"
     pip.parent.mkdir(parents=True)
     pip.symlink_to("/bin/true")
-    backend, remote = free_ports(2)
-    with socket.create_server(("127.0.0.1", 0)) as taken:
-        page = taken.getsockname()[1]
+
+    def install(page, backend, remote, **answers):
         (box.app / "brand.json").write_text(json.dumps(
             {**BRAND, "ports": {"page": page, "backend": backend, "remote": remote}}, indent=2))
         # The page is newer than brand.json, else it would be built again.
         os.utime(box.app / "frontend" / "dist" / "index.html", (time.time() + 60,) * 2)
-        done = box("node", "install.js")
+        return box("node", "install.js", **answers)
+    install.home, install.app, install.xylocopa = box.home, box.app, xylocopa
+    return install
+
+
+def settings_of(app):
+    """.env as each of its readers takes it apart: bash, pm2's file, the server and ./tidier move."""
+    shown = subprocess.run(["bash", "-c", "set -a; . ./.env; env -0"], cwd=app, capture_output=True, text=True, env={}, check=True)
+    settings = dict(line.split("=", 1) for line in shown.stdout.split("\0") if line)
+    text = (app / ".env").read_text()
+    for others in (dotenv_values(app / ".env"), look.env_values(text)):
+        assert {name: settings[name] for name in others} == others
+    pm2 = subprocess.run(["node", "-p", "JSON.stringify(require('./ecosystem.config.cjs').apps[0].env)"],
+                         cwd=app, capture_output=True, text=True, check=True)
+    assert json.loads(pm2.stdout)["PROJECTS_DIR"] == settings["HOST_PROJECTS_DIR"]
+    return settings
+
+
+def test_the_installer_beside_xylocopa(beside):
+    """Nobody at the terminal, the page's port in use: another port, own folders, and two lines about Xylocopa."""
+    backend, remote = free_ports(2)
+    with socket.create_server(("127.0.0.1", 0)) as taken:
+        page = taken.getsockname()[1]
+        done = beside(page, backend, remote)
     assert done.returncode == 0, done.stdout + done.stderr
-    settings = dict(line.split("=", 1) for line in (box.app / ".env").read_text().splitlines()
-                    if "=" in line and line[0] != "#")
+    settings = settings_of(beside.app)
     assert settings["PORT"] == str(backend) and int(settings["FRONTEND_PORT"]) not in (page, backend, remote)
     assert settings["CORS_ORIGINS"] == f"https://localhost:{settings['FRONTEND_PORT']}"
-    assert settings["HOST_PROJECTS_DIR"] == str(box.home / "tidier-projects")
+    assert settings["HOST_PROJECTS_DIR"] == str(beside.home / "tidier-projects")
     assert f"Port {page} is in use by: " in done.stdout and "Both can run beside each other" in done.stdout
     assert f"Open \x1b[1mhttps://10.0.0.5:{settings['FRONTEND_PORT']}" in done.stdout
-    assert sorted(p.name for p in xylocopa.rglob("*")) == ["main.py", "orchestrator"]
+    assert sorted(p.name for p in beside.xylocopa.rglob("*")) == ["main.py", "orchestrator"]
+
+
+def test_the_two_answers_that_the_skill_gives(beside):
+    """skills/tidier/SKILL.md: the folder and the address come from the environment, and nobody is at the terminal."""
+    done = beside(*free_ports(3), TIDIER_PROJECTS_DIR="~/my work", TIDIER_ADDRESS="100.64.0.7")
+    assert done.returncode == 0, done.stdout + done.stderr
+    settings = settings_of(beside.app)
+    assert settings["HOST_PROJECTS_DIR"] == str(beside.home / "my work") and (beside.home / "my work").is_dir()
+    assert "IP:127.0.0.1,IP:100.64.0.7" in (beside.home / "openssl.log").read_text()
+    assert f"Open \x1b[1mhttps://100.64.0.7:{settings['FRONTEND_PORT']}" in done.stdout
+
+
+def test_a_folder_of_xylocopa_is_not_asked_for_again_and_again(beside):
+    done = beside(*free_ports(3), TIDIER_PROJECTS_DIR=str(beside.home / "xylocopa-projects" / "one"))
+    assert done.returncode == 1 and done.stderr.count("Xylocopa uses that folder") == 1
+    assert not (beside.app / ".env").exists() and not (beside.home / "xylocopa-projects").exists()
+
+
+def test_an_update_after_npm_changed_the_lock_file(tmp_path):
+    """A newer npm rewrites frontend/package-lock.json. git would not get a next version over that."""
+    def git(*command, cwd):
+        subprocess.run(["git", "-c", "user.name=t", "-c", "user.email=t@t", *command], cwd=cwd, check=True, capture_output=True)
+
+    origin, here, bin_dir = tmp_path / "origin", tmp_path / "here", tmp_path / "bin"
+    (origin / "frontend").mkdir(parents=True)
+    bin_dir.mkdir()
+    lock = Path("frontend") / "package-lock.json"
+    shutil.copy(ROOT / "upgrade.sh", origin)
+    (origin / "frontend" / "package.json").write_text("{}")
+    (origin / "run.sh").write_text('#!/bin/bash\necho "run.sh $*"\n')
+    (origin / "run.sh").chmod(0o755)
+    (origin / lock).write_text("1.0.0\n")
+    git("init", "-q", "-b", "main", ".", cwd=origin)
+    git("add", "-A", cwd=origin)
+    git("commit", "-qm", "1.0.0", cwd=origin)
+    git("clone", "-q", str(origin), str(here), cwd=tmp_path)
+    (origin / lock).write_text("1.0.1\n")
+    git("commit", "-qam", "1.0.1", cwd=origin)
+
+    (here / lock).write_text("1.0.0, as npm likes it\n")
+    (here / ".venv" / "bin").mkdir(parents=True)
+    (here / ".venv" / "bin" / "pip").symlink_to("/bin/true")
+    for name, script in {"npm": 'echo "$*" > "$HOME/npm.log"', "pm2": "exit 0"}.items():
+        (bin_dir / name).write_text(f"#!/bin/bash\n{script}\n")
+        (bin_dir / name).chmod(0o755)
+    done = subprocess.run(["./upgrade.sh"], cwd=here, capture_output=True, text=True, timeout=60,
+                          env={"HOME": str(tmp_path), "PATH": f"{bin_dir}:{os.environ['PATH']}"})
+    assert done.returncode == 0, done.stdout + done.stderr
+    assert (here / lock).read_text() == "1.0.1\n" and "run.sh restart" in done.stdout
+    assert "--no-save" in (tmp_path / "npm.log").read_text().split()

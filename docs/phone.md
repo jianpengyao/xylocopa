@@ -8,7 +8,7 @@
 
 **Only at home.** The setup looks up the address of your computer in your Wi-Fi and asks if it's right. Press Enter. To see it again, run `ipconfig getifaddr en0` on a Mac, or `hostname -I` on Linux and take the first one.
 
-**On the train, too.** Install [Tailscale](https://tailscale.com/download) on your computer and your phone, best before the setup, and log in with the same account. It connects your own devices, and nothing is open to the internet. Run `tailscale ip -4` on the computer. The address begins with 100. Type it in when the setup asks for "This computer's address in your network", and use it at home, too. If the setup shows the Wi-Fi address at the end, don't mind it.
+**On the train, too.** Install [Tailscale](https://tailscale.com/download) on your computer and your phone, best before the setup, and log in with the same account. It connects your own devices, and nothing is open to the internet. Run `tailscale ip -4` on the computer. The address begins with 100. Type it in when the setup asks for "This computer's address in your network", and use it at home, too.
 
 The certificate fits one address and lasts a year. For another address, or when the year is over, make a new one:
 

@@ -23,6 +23,8 @@ fi
 
 # ── Pull latest code ────────────────────────────────────────────────
 info "Getting the newest version…"
+# npm may have rewritten it, and then git would refuse. Nobody changes it by hand.
+git checkout -q -- frontend/package-lock.json
 git pull --ff-only || { warn "Couldn't update. The lines above say why."; exit 1; }
 
 # ── Update Python dependencies ──────────────────────────────────────
@@ -36,7 +38,7 @@ fi
 # ── Update frontend dependencies ────────────────────────────────────
 if [ -f "$SCRIPT_DIR/frontend/package.json" ]; then
     info "Packages of the app…"
-    (cd "$SCRIPT_DIR/frontend" && npm install --silent)
+    (cd "$SCRIPT_DIR/frontend" && npm install --no-save --silent)
 fi
 
 # ── Restart services ────────────────────────────────────────────────

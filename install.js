@@ -6,6 +6,9 @@
  *   npx create-tidier             gets the code, then installs
  *   node install.js               inside a clone
  *   curl ... | bash (setup.sh)    gets the code, then runs this script
+ *
+ * TIDIER_PROJECTS_DIR and TIDIER_ADDRESS answer the two questions that matter.
+ * Without a keyboard (</dev/null) every other one gets its default.
  */
 
 const { execSync, spawnSync } = require('child_process');
@@ -297,6 +300,9 @@ function setting(root, name, fallback) {
   } catch { return fallback; }
 }
 
+// As a value in .env, which bash reads, too: a folder like "My Projects" needs quotes.
+const quoted = (value) => /^[\w@%+=:,./-]*$/.test(value) ? value : value.includes("'") ? `"${value}"` : `'${value}'`;
+
 // The first address of this computer in the local network.
 function lanAddress() {
   if (PLATFORM === 'linux') {
@@ -449,7 +455,8 @@ async function main() {
   step(5, 'The app');
 
   info('Installing its packages…');
-  run('npm install', { cwd: path.join(ROOT, 'frontend') });
+  // Without --no-save a newer npm rewrites the lock file, and then git can't get the next version.
+  run('npm install --no-save', { cwd: path.join(ROOT, 'frontend') });
   info('Packages installed');
 
   // ─────────────────────────────────────────────────────────────────
@@ -466,15 +473,17 @@ async function main() {
     let envContent = fs.readFileSync(envExample, 'utf8');
 
     // Projects directory
-    const defaultProjectsDir = path.join(os.homedir(), `${brand.slug}-projects`);
+    const defaultProjectsDir = process.env.TIDIER_PROJECTS_DIR || path.join(os.homedir(), `${brand.slug}-projects`);
     let projectsDir;
     for (;;) {
       projectsDir = path.resolve((await ask('Where do you keep your projects?', defaultProjectsDir)).replace(/^~(?=\/|$)/, os.homedir()));
       const theirs = formerRoot && setting(formerRoot, 'HOST_PROJECTS_DIR', path.join(os.homedir(), `${former.slug}-projects`));
       if (!theirs || !`${projectsDir}/`.startsWith(`${path.resolve(theirs)}/`)) break;
-      warn(`${former.name} uses that folder. Pick another one, or take its projects over later with ./tidier move.`);
+      const taken = `${former.name} uses that folder. Pick another one, or take its projects over later with ./tidier move.`;
+      if (nobody) fail(taken);
+      warn(taken);
     }
-    envContent = envContent.replace(/^HOST_PROJECTS_DIR=.*$/m, () => `HOST_PROJECTS_DIR=${projectsDir}`);
+    envContent = envContent.replace(/^HOST_PROJECTS_DIR=.*$/m, () => `HOST_PROJECTS_DIR=${quoted(projectsDir)}`);
     fs.mkdirSync(projectsDir, { recursive: true });
     info(`Projects: ${projectsDir}`);
 
@@ -503,11 +512,12 @@ async function main() {
   step(7, 'Certificate');
 
   const certsDir = path.join(ROOT, 'certs');
+  let address = process.env.TIDIER_ADDRESS || lanAddress();
   if (fs.existsSync(path.join(certsDir, 'selfsigned.crt'))) {
     info('There is one already');
   } else {
     console.log(`  ${DIM}Your phone needs a secure connection. I'm making a certificate for it.${R}`);
-    const certIp = await ask("This computer's address in your network", lanAddress());
+    address = await ask("This computer's address in your network", address);
     fs.mkdirSync(certsDir, { recursive: true });
 
     run(
@@ -515,13 +525,13 @@ async function main() {
       `-keyout "${path.join(certsDir, 'selfsigned.key')}" ` +
       `-out "${path.join(certsDir, 'selfsigned.crt')}" ` +
       `-subj "/CN=${brand.slug}" ` +
-      `-addext "subjectAltName=DNS:${brand.slug},DNS:localhost,IP:127.0.0.1,IP:${certIp}"`,
+      `-addext "subjectAltName=DNS:${brand.slug},DNS:localhost,IP:127.0.0.1,IP:${address}"`,
       { quiet: true }
     );
     info('Certificate made');
 
     // Trust certificate
-    if (await confirm('Trust the certificate on this computer? (asks for your sudo password)')) {
+    if (!nobody && await confirm('Trust the certificate on this computer? (asks for your sudo password)')) {
       const cert = path.join(certsDir, 'selfsigned.crt');
       const trusted = PLATFORM === 'darwin'
         ? run(`sudo security add-trusted-cert -d -r trustRoot -k /Library/Keychains/System.keychain "${cert}"`, { allowFail: true }) !== null
@@ -566,7 +576,7 @@ async function main() {
   // ─────────────────────────────────────────────────────────────────
   const port = setting(ROOT, 'PORT', brand.ports.backend);
   const fport = setting(ROOT, 'FRONTEND_PORT', brand.ports.page);
-  const page = `https://${lanAddress()}:${fport}`;
+  const page = `https://${address}:${fport}`;
 
   step(9, 'Start');
   const startNow = await confirm('Start Tidier now?');
