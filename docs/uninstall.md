@@ -2,22 +2,18 @@
 
 ## Keep a copy
 
-Four folders have everything:
+Stop the app with `./tidier stop`. Then copy these folders:
 
 - `~/tidier`: your tasks and settings, and the backups if you [turned them on](safety.md#it-is-not-a-wall)
 - `~/.tidier`: files you attached in a chat without a project
 - `~/.claude/projects`: your chats
-- `~/tidier-projects`: your projects, with the files you attached in `.tidier/uploads`
-
-If you [came from Xylocopa](move.md), your projects are still in `~/xylocopa-projects`.
-
-Stop the app with `./tidier stop` before you copy the first one.
+- `~/tidier-projects`: your projects. If you [came from Xylocopa](move.md), they are still in `~/xylocopa-projects`.
 
 ## Remove it
 
-Your projects and chats stay where they are. The list of tasks, the settings, the backups and the files in `~/.tidier` go for good. Copy the first two folders if you might want them back.
-
 Stop your agents in the app first. They run in tmux and would go on without it.
+
+The commands below delete your tasks, the settings and the backups for good. Your projects and chats stay where they are.
 
 ```bash
 ~/tidier/tidier kill

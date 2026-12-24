@@ -1,24 +1,24 @@
 # What an agent may do
 
-New tasks start with **Auto** on, so the agent works without asking you. In the terminal Claude Code calls that "bypass permissions". Turn Auto off for a task and you get a card before each step, except when the agent only reads or searches. If Tidier restarts meanwhile, the agent waits for it.
+New tasks start with **Auto** on, so the agent works without asking you. In the terminal Claude Code calls that "bypass permissions". Turn Auto off for a task and you get a card before each step, except when the agent only reads or searches.
 
-Even with Auto on, some things need your OK.
-
-<p align="center">
-<picture><source media="(prefers-color-scheme: dark)" srcset="pictures/guide-approval-dark.webp"><img src="pictures/guide-approval-light.webp" alt="An agent wants to delete 61 blurry pictures. Below: Allow and Deny." width="323" align="top"></picture>
-</p>
-
-You get this card before an agent
+Even with Auto on, you get a card before an agent
 
 - deletes something outside its project that it didn't make itself (temporary folders don't count)
 - deletes more than 10 GB of its project in one go
 - throws away changes that aren't committed, or drops a database table
 
+<p align="center">
+<picture><source media="(prefers-color-scheme: dark)" srcset="pictures/guide-approval-dark.webp"><img src="pictures/guide-approval-light.webp" alt="An agent wants to delete 61 blurry pictures. Below: Allow and Deny." width="323" align="top"></picture>
+</p>
+
 No answer within two hours means no. A forced push never runs.
 
 ## It is not a wall
 
-This catches accidents. It doesn't look inside scripts, and it misses things like `ls | xargs rm`. Inside its project an agent can delete smaller things without a card. It can read what you can read, use the network, and push code. Turn Auto off when it matters, and keep backups. For a daily copy of your tasks and chats, put `BACKUP_ENABLED=1` into `~/tidier/.env` and run `./tidier restart` there. The copies are in `~/tidier/backups`. Your projects aren't in them.
+This catches accidents. It doesn't look inside scripts, and it misses things like `ls | xargs rm`. Inside its project an agent can delete smaller things without a card. It can read what you can read, use the network, and push code. Turn Auto off when it matters, and keep backups.
+
+For a daily copy of your tasks and chats, put `BACKUP_ENABLED=1` into `~/tidier/.env` and run `./tidier restart` there. The copies are in `~/tidier/backups`. Your projects aren't in them.
 
 ## Who can get in
 

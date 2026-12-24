@@ -1,6 +1,6 @@
 # If you find a security hole
 
-Please don't open a public issue. [Tell me privately](https://github.com/jianpengyao/xylocopa/security/advisories/new) how to repeat it and which version you have (`git describe --tags`). You'll get an answer within a week.
+Please don't open a public issue. [Tell me privately](https://github.com/jianpengyao/tidier/security/advisories/new) how to repeat it and which version you have (`git describe --tags`). You'll get an answer within a week.
 
 Only the latest release gets fixes.
 

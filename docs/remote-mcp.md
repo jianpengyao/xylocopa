@@ -24,14 +24,14 @@ Each level includes the ones before it.
 - **Start tasks**: start an agent on a task
 - **Talk to agents**: write to your agents and answer their questions
 
-Claude itself can't delete or stop anything. But with the last two levels it gives orders to agents, and they can. Claude should ask you before it writes to one. To make sure, set those tools to **Needs approval** in the connector's settings.
+Claude itself can't delete or stop anything. But with the last two levels it gives orders to agents, and they can. To be asked before it writes to one, set those tools to **Needs approval** in the connector's settings.
 
-If an agent wants to delete something, Claude can read the card to you. Only you can say yes, and only in the app.
+If an agent wants to delete something, only you can say yes, and only in the app.
 
 ## Before you turn it on
 
 - **The address is public.** If you already share something else at the same address with `tailscale serve`, the whole internet can see that, too.
-- **Keep the token to yourself.** Whoever has it can use this from their own Claude account and read your chats. If it got out, tap **New token**. The old one stops working at once.
+- **Keep the token to yourself.** Whoever has it can read your chats. If it got out, tap **New token**. The old one stops working at once.
 - **At work, use a personal account.** On Team and Enterprise only an owner can add the connector, and then everyone in the organization can use it with your token.
 
 The free plan allows one custom connector.
@@ -56,7 +56,7 @@ TIDIER_REMOTE_MCP_ALLOW_CIDRS=160.79.104.0/21,153.61.208.0/20,<new range>
 
 ## Turn it off
 
-Tap **Turn off** on the same page. The token stays for the next time. If you want to get rid of everything, run this in `~/tidier`, too, and remove the connector in Claude:
+Tap **Turn off** on the same page. The token stays for the next time. To get rid of everything, remove the connector in Claude and run this in `~/tidier`:
 
 ```bash
 .venv/bin/python orchestrator/mcp_remote.py revoke   # throws the token away
@@ -91,5 +91,3 @@ Then open [Connectors](https://claude.ai/customize/connectors) in Claude, choose
 If there's no API key to choose, take **No sign-in** and add the request header `Authorization` with `Bearer`, a space and the token.
 
 Another tunnel works, too. It has to forward to port 8441 and nothing else, and it has to pass on the caller's address as `X-Forwarded-For`. Without that, anyone can knock, and only the token protects you.
-
-The code is in `orchestrator/mcp_remote.py`. The tools of each level are in `TOOL_TABLE` there.

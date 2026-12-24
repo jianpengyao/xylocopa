@@ -1,8 +1,8 @@
 # What agents can do in the app
 
-Your agents can use the app, too. Ask one to put three ideas into your Inbox, to start a task in another project, or to look up what was said in an old chat. You don't have to set anything up.
+Your agents can use the app, too. Ask one to put three ideas into your Inbox, to start a task in another project, or to look up what was said in an old chat. There is nothing to set up.
 
-None of these tools can delete or stop anything. An agent still has a terminal, though, and [other rules](safety.md) apply there.
+None of these tools can delete, stop or restart anything. That's on purpose. An agent still has a terminal, though, and [other rules](safety.md) apply there.
 
 ## All tools
 
@@ -49,12 +49,9 @@ A server is stopped together with the agent that showed it last. So every agent 
 - `dropbox_get`: when it last sent files, and what went wrong
 - `dropbox_count`: how much a project would send. It sends nothing.
 
-`list_sessions`, `read_session`, `create_task`, `update_task`, `dispatch_task` and `list_tasks` are old names that still work.
-
 ## Good to know
 
 - An agent only knows the tools that were there when it started.
 - Pictures and videos have to be in the project's folder. The app can't show files from `/tmp`. In a git worktree, give the whole path.
-- Stopping, archiving and restarting only work in the app. That's on purpose.
 
-The code is in `orchestrator/mcp_server.py`. To test it, run `../.venv/bin/python test_mcp_tools.py` in `orchestrator/`.
+The code is in `orchestrator/mcp_server.py`.
