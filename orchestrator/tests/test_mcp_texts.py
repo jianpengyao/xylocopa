@@ -57,6 +57,13 @@ def test_the_mark_of_a_deletion_is_the_one_of_the_hook():
     assert "`# ask user: " in mcp_server.server.instructions
 
 
+def test_results_are_shown_in_the_app():
+    """The artifact tools of Claude Code ask an agent to publish by itself. Here that is for the user to say."""
+    said = mcp_server.server.instructions
+    assert "belongs in this app, not in a claude.ai artifact" in said and "only when the user asks for one" in said
+    assert "some still call it xylo." in said  # "show it in the xylo web app"
+
+
 def _version(model):
     family, *numbers = model.removeprefix("claude-").split("-")
     return family, tuple(int(n) for n in numbers if len(n) < 8)

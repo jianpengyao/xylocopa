@@ -133,7 +133,8 @@ server = FastMCP(
     # without a word (tests/test_mcp_texts.py).
     instructions=(
         "Tidier runs Claude Code agents on this machine and shows each as a "
-        "chat in a web app that the user often opens on a phone. If "
+        "chat in a web app that the user often opens on a phone. It was called "
+        f"{brand.PREVIOUS[0].name} before, and some still call it {brand.PREVIOUS[0].slug[:4]}. If "
         "$TIDIER_AGENT_ID is set, you are one of them, and it is your id. These "
         "tools read what Tidier knows and add to it. Look for one when the "
         "user speaks of tasks or the inbox, of Tidier's projects, or of what "
@@ -175,6 +176,11 @@ server = FastMCP(
         "looked up in the project's main folder.\n\n"
 
         "## Interactive web apps (webapp_present / webapp_list)\n"
+        "What you make for the user to look at belongs in this app, not in a "
+        "claude.ai artifact, even if the artifact tools tell you to publish. "
+        "The user looks at your work here, and it stays on this computer. "
+        "Publish an artifact only when the user asks for one, or for a link "
+        "that other people can open.\n"
         "webapp_present puts a card into this chat that opens a page "
         "fullscreen, with mouse and touch. Naming the file in your answer makes "
         "no card. Prefer it to pictures and videos when the result is "
