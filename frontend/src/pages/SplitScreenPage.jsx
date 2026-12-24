@@ -422,6 +422,7 @@ export default function SplitScreenPage() {
         <DraggableFab
           storageKey={named("fab-pos-split-v4")}
           defaultPosition={exitBtnDefault}
+          ariaLabel="Exit split screen"
           onClick={handleExit}
           onLongPress={handleForceExit}
           className="w-8 h-8 flex items-center justify-center rounded-full bg-surface shadow-lg border border-edge text-dim hover:text-heading transition-colors"

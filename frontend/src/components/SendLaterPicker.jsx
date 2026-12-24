@@ -278,21 +278,20 @@ export default function SendLaterPicker({ onSelect, onClose, onClear, title = "R
 
         {/* Day cells */}
         <div className="grid grid-cols-7">
-          {calendarDays.map((day, i) => (
+          {calendarDays.map((day, i) => !day ? <span key={i} /> : (
             <button
               key={i}
               type="button"
-              disabled={!day || isPast(day)}
+              disabled={isPast(day)}
               onClick={() => handleDayClick(day)}
               className={`h-8 text-xs rounded-full flex items-center justify-center transition-colors ${
-                !day ? ""
-                  : isPast(day) ? "text-faint/60 cursor-not-allowed"
+                isPast(day) ? "text-faint/60 cursor-not-allowed"
                   : isSelected(day) ? "bg-accent text-accent-ink font-semibold"
                   : isToday(day) ? "accent-tint-15 text-accent font-semibold hover:accent-tint-25"
                   : "text-body hover:bg-input"
               }`}
             >
-              {day || ""}
+              {day}
             </button>
           ))}
         </div>

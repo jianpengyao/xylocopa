@@ -385,6 +385,7 @@ export default function DropboxMonitorCard() {
                 <div className="flex items-center justify-between">
                   <span className="text-xs text-label">Fallback check</span>
                   <select
+                    aria-label="Fallback check"
                     value={config?.interval_minutes ?? 0}
                     onChange={(e) => handleUpdateConfig({ interval_minutes: parseInt(e.target.value) })}
                     className="text-xs bg-input text-heading rounded-lg px-2 py-1 border border-divider"
@@ -400,6 +401,7 @@ export default function DropboxMonitorCard() {
                 <div className="flex items-center justify-between">
                   <span className="text-xs text-label">Concurrency</span>
                   <select
+                    aria-label="Concurrency"
                     value={config?.concurrency ?? 4}
                     onChange={(e) => handleUpdateConfig({ concurrency: parseInt(e.target.value) })}
                     className="text-xs bg-input text-heading rounded-lg px-2 py-1 border border-divider"
@@ -414,6 +416,7 @@ export default function DropboxMonitorCard() {
                 <div className="flex items-center justify-between">
                   <span className="text-xs text-label">Max file size</span>
                   <select
+                    aria-label="Max file size"
                     value={config?.max_file_mb ?? 2048}
                     onChange={(e) => handleUpdateConfig({ max_file_mb: parseInt(e.target.value) })}
                     className="text-xs bg-input text-heading rounded-lg px-2 py-1 border border-divider"
@@ -428,6 +431,7 @@ export default function DropboxMonitorCard() {
                 <div className="flex items-center justify-between">
                   <span className="text-xs text-label">Bandwidth</span>
                   <select
+                    aria-label="Bandwidth"
                     value={config?.bandwidth_kbps ?? 0}
                     onChange={(e) => handleUpdateConfig({ bandwidth_kbps: parseInt(e.target.value) })}
                     className="text-xs bg-input text-heading rounded-lg px-2 py-1 border border-divider"

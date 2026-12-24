@@ -636,6 +636,7 @@ export default function GitPage({ theme, onToggleTheme, isActive = true }) {
                     {cleanupMode ? (
                       <input
                         type="checkbox"
+                        aria-label={branch.name}
                         checked={isSelected}
                         disabled={isCurrent}
                         onChange={() => !isCurrent && toggleCleanupItem(branch.name)}

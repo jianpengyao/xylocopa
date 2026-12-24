@@ -183,6 +183,7 @@ function CertRegenSection() {
           <p className="text-xs text-dim mt-0.5">The address you open this app with.</p>
           <input
             type="text"
+            aria-label="Address"
             value={ip}
             onChange={(e) => setIp(e.target.value)}
             className="mt-2 w-full font-mono text-xs bg-page/50 border border-divider/50 rounded-md px-2 py-1.5 text-heading"

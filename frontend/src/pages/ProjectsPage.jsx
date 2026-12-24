@@ -486,6 +486,7 @@ function ProjectsPage({ theme, onToggleTheme, isActive = true }) {
 
   const sortDropdown = (
     <select
+      aria-label="Sort by"
       value={sortMode}
       onChange={(e) => handleSortChange(e.target.value)}
       className="w-full h-[36px] pl-3.5 pr-5 text-sm font-medium leading-[36px] rounded-full bg-surface text-label border-none outline-none appearance-none text-center"

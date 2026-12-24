@@ -141,6 +141,7 @@ export default function DropboxLinkModal({ open, appKey, linkMode, returnTo, onC
             <input
               type="text"
               readOnly
+              aria-label="Redirect URI"
               value={computedRedirectUri}
               data-testid="redirect-uri"
               className="flex-1 min-w-0 px-2 py-1 text-xs rounded bg-input text-body border border-divider font-mono truncate"
