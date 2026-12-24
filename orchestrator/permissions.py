@@ -39,6 +39,14 @@ class PermissionRequest:
     outside: bool = False       # asked by the safety hook (outside_changes.py)
 
 
+@dataclass
+class Question:
+    """What the user is asked about a call, for all hooks that wait for the answer."""
+    answer: asyncio.Task    # ("allow" or "deny", reason)
+    nobody: asyncio.Event   # none of them waits any more
+    hooks: int = 0
+
+
 class PermissionManager:
     """Manages pending tool-permission requests and per-agent session rules."""
 
@@ -46,6 +54,7 @@ class PermissionManager:
         self._pending: dict[str, PermissionRequest] = {}     # request_id → request
         self._always_allow: dict[str, set[str]] = {}         # agent_id → {"Bash", "Edit", ...}
         self._allowed_calls: dict[str, dict[str, str]] = {}  # agent_id → {tool_use_id: tool}, not ended yet
+        self.questions: dict[tuple, Question] = {}           # (agent_id, tool_use_id) → what two hooks wait for
         self.outside = Record()                              # what agents do outside their own work
 
     # ------------------------------------------------------------------
@@ -71,6 +80,7 @@ class PermissionManager:
 
     def end_call(self, agent_id: str, tool_use_id: str):
         self._allowed_calls.get(agent_id, {}).pop(tool_use_id, None)
+        self.questions.pop((agent_id, tool_use_id), None)
 
     def call_allowed(self, agent_id: str, tool_name: str) -> bool:
         """A PermissionRequest names only the tool, not the call."""
@@ -80,6 +90,7 @@ class PermissionManager:
         """Remove all rules and deny pending requests for a stopped agent."""
         self._always_allow.pop(agent_id, None)
         self._allowed_calls.pop(agent_id, None)
+        self.questions = {call: question for call, question in self.questions.items() if call[0] != agent_id}
         self.outside.clear_agent(agent_id)
         # Deny any pending requests (agent is stopping)
         to_remove = [rid for rid, req in self._pending.items() if req.agent_id == agent_id]

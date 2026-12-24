@@ -60,6 +60,8 @@ There are three ways, and none knows of the others. If something shows up late, 
 
 One more, `SessionStart`, is in `~/.claude/settings.json` and starts `hooks/tidier-session-start.sh`. It runs for every Claude Code on the computer. That's how the app finds sessions you started yourself.
 
+An agent with Auto off gets one on its command line (`claude_command`): `hooks/pretooluse-safety.py --approve` asks before each step, like the hook in the table, and both share one card. The one in the table gets no answer while the server restarts, and Claude Code would take that as a yes. The script asks again until the server is back.
+
 ## Safety
 
 What it does for the user is in [safety.md](safety.md). The rules are at the top of these three files, the finer points in the comments further down:

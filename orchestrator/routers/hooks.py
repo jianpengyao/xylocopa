@@ -4,6 +4,7 @@ import asyncio
 import json
 import logging
 import os
+import secrets
 import subprocess
 import tempfile
 import time
@@ -1463,10 +1464,12 @@ async def _decide_permission(request: Request, body: dict) -> dict:
     # One card is enough: the safety hook also asks, and decides (hook_agent_outside_change).
     if await asyncio.to_thread(outside_changes.hook_asks, tool_name, tool_input, body.get("cwd") or ""):
         return allowed
-    decision, reason = await _ask_permission(
-        request, pm, agent_id, agent_name, agent_project, tool_name, tool_input)
+    call_id = body.get("tool_use_id", "")
+    call = agent_id, call_id or secrets.token_hex(8)  # without an id nothing tells two calls apart
+    decision, reason = await _ask_once(request, pm, call, lambda nobody: _ask_permission(
+        request, pm, agent_id, agent_name, agent_project, tool_name, tool_input, "-".join(call), nobody))
     if decision == "allow":
-        pm.begin_call(agent_id, body.get("tool_use_id", ""), tool_name)
+        pm.begin_call(agent_id, call_id, tool_name)
         return allowed
     return {"hookSpecificOutput": {
         "hookEventName": "PreToolUse",  # without it Claude Code ignores the reply and runs the call
@@ -1475,8 +1478,29 @@ async def _decide_permission(request: Request, body: dict) -> dict:
     }}
 
 
+async def _ask_once(request: Request, pm, call: tuple, ask) -> tuple:
+    """Two hooks ask about each call of an agent that isn't on Auto, because only one of
+    them outlasts a restart (route_helpers.claude_command). They share one card and its
+    answer. The card closes when neither waits any more."""
+    from permissions import Question
+    question = pm.questions.get(call)
+    if not question:
+        nobody = asyncio.Event()
+        question = pm.questions[call] = Question(asyncio.ensure_future(ask(nobody)), nobody)
+    question.hooks += 1
+    gone = asyncio.ensure_future(request.receive())  # after the body comes "http.disconnect"
+    await asyncio.wait({question.answer, gone}, return_when=asyncio.FIRST_COMPLETED)
+    gone.cancel()
+    question.hooks -= 1
+    if not question.hooks and not question.answer.done():
+        question.nobody.set()
+        pm.questions.pop(call, None)
+    return await question.answer
+
+
 async def _ask_permission(request: Request, pm, agent_id: str, agent_name: str, agent_project: str,
-                          tool_name: str, tool_input: dict) -> tuple:
+                          tool_name: str, tool_input: dict, request_id: str = "",
+                          nobody: asyncio.Event | None = None) -> tuple:
     """Ask the user about a call: ("allow" or "deny", reason)."""
     # Check session "always allow" rules
     if pm.check_always_allow(agent_id, tool_name):
@@ -1484,7 +1508,7 @@ async def _ask_permission(request: Request, pm, agent_id: str, agent_name: str, 
 
     from websocket import _tool_input_summary
     summary = _tool_input_summary(tool_name, tool_input) if tool_input else ""
-    req = pm.create_request(agent_id, tool_name, tool_input, summary)
+    req = pm.create_request(agent_id, tool_name, tool_input, summary, request_id=request_id)
     return await _ask_with_card(request, pm, req, agent_name, agent_project, {
         "tool_input": tool_input,
         "questions": [{
@@ -1496,7 +1520,7 @@ async def _ask_permission(request: Request, pm, agent_id: str, agent_name: str, 
                 {"label": "Deny", "description": "Don't run it", "color": "red"},
             ],
         }],
-    })
+    }, nobody)
 
 
 async def _await_call_entry(ad, agent_id: str, tool_use_id: str):
@@ -1550,10 +1574,12 @@ def _add_card(db: Session, agent_id: str, item: dict) -> str:
     return message_id
 
 
-async def _ask_with_card(request: Request, pm, req, agent_name: str, agent_project: str, card: dict) -> tuple:
+async def _ask_with_card(request: Request, pm, req, agent_name: str, agent_project: str, card: dict,
+                         nobody: asyncio.Event | None = None) -> tuple:
     """Show a pending request as a card in the agent's chat, notify the user and
     wait for the answer: ("allow" or "deny", reason). It also ends when the hook
-    that asked is gone, because the call was interrupted or the agent ended."""
+    that asked is gone (or `nobody` waits), because the call was interrupted or the
+    agent ended."""
     from database import SessionLocal
     agent_id, tool_name, summary = req.agent_id, req.tool_name, req.summary
 
@@ -1609,7 +1635,7 @@ async def _ask_with_card(request: Request, pm, req, agent_name: str, agent_proje
     # Block until user responds, with configurable timeout (default 2h)
     _perm_timeout = int(os.getenv("TIDIER_PERMISSION_TIMEOUT") or "7200")
     answered = asyncio.ensure_future(req.event.wait())
-    gone = asyncio.ensure_future(request.receive())  # after the body comes "http.disconnect"
+    gone = asyncio.ensure_future(nobody.wait() if nobody else request.receive())  # after the body: "http.disconnect"
     try:
         await asyncio.wait({answered, gone}, timeout=_perm_timeout, return_when=asyncio.FIRST_COMPLETED)
     finally:

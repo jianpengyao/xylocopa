@@ -36,6 +36,8 @@ call is blocked unless the answer says "allow", also when Tidier can't be
 reached. Claude Code's own "ask" isn't used: --dangerously-skip-permissions
 ignores it for everything below a .claude folder, such as ~/.claude/skills.
 
+With `--approve` it does something else: see approve().
+
 Commands inside script files and other languages aren't read. An `rm` without -r
 runs if its files come from a pipe or their path begins with something unknown.
 """
@@ -93,7 +95,7 @@ variable, everything counts that it could stand for. {HOW_TO_ASK}"""
 # Has to end before the timeout of the hook entry (routers/agents.py), a day:
 # Claude Code runs the call when a hook times out.
 WAIT_SECONDS = 86_400 - 600
-RECONNECTS = 60  # one a second, while Tidier restarts
+RECONNECTS = 300  # one a second, each time that Tidier restarts and maybe builds its page
 LOOK_SECONDS = 60     # for a look at files, also on another machine
 CLOCK_MARGIN = 600    # between the clocks of this machine, another one and its file server
 
@@ -992,17 +994,13 @@ def problem_with(tool_name: str, tool_input: dict, cwd: str, asked: list | None 
     return None
 
 
-def ask_user(data: dict, changes: list) -> str:
-    """Wait for the user's answer. Returns why the call must not run, or "" if it may."""
-    if sys.argv[1:2] != ["--ask"]:
-        return "the user has to agree to this, but this session has older hooks and can't ask. " \
-               "Ask the user to restart Tidier, and this session if that doesn't help."
+def tell_tidier(data: dict) -> dict:
+    """Its reply, which comes once the user has answered. Asks again after a restart."""
     import http.client
     import socket
     from urllib.parse import urlsplit
 
-    changes = [change if change.pattern else change[:-1] for change in changes]
-    url, body = urlsplit(sys.argv[2]), json.dumps({**data, "changes": changes})
+    url, body = urlsplit(sys.argv[2]), json.dumps(data)
     headers = {
         "Content-Type": "application/json",
         "X-Agent-Id": os.environ.get("TIDIER_AGENT_ID") or "",
@@ -1010,38 +1008,78 @@ def ask_user(data: dict, changes: list) -> str:
         "X-Hook-Nonce": os.environ.get("TIDIER_HOOK_NONCE") or "",
     }
     end = time.monotonic() + WAIT_SECONDS
-    for _ in range(RECONNECTS):
-        connection = http.client.HTTPConnection(url.hostname, url.port, timeout=max(0.1, end - time.monotonic()))
+    failed = 0
+    while failed < RECONNECTS:
+        start = time.monotonic()
+        connection = http.client.HTTPConnection(url.hostname, url.port, timeout=max(0.1, end - start))
         try:
             connection.request("POST", url.path, body, headers)
             response = connection.getresponse()
             answer = response.read()
         except socket.timeout:
-            return "the user hasn't answered. Nothing was changed."
+            raise Blocked("the user hasn't answered. Nothing was changed.")
         except (OSError, http.client.HTTPException):
+            failed = 1 if time.monotonic() > start + 5 else failed + 1  # until now it was there
             time.sleep(1)
             continue
         if response.status != 200:
-            return f"Tidier couldn't ask the user (HTTP {response.status}). Nothing was changed."
-        answer = json.loads(answer)
-        return "" if answer["allow"] is True else answer["reason"]
-    return ("the user has to agree to this in Tidier, which can't be reached. Nothing was changed. "
-            "Try again later, or ask the user to do it.")
+            raise Blocked(f"Tidier couldn't ask the user (HTTP {response.status}). Nothing was changed.")
+        return json.loads(answer)
+    raise Blocked("the user has to agree to this in Tidier, which can't be reached. Nothing was changed. "
+                  "Try again later, or ask the user to do it.")
+
+
+def ask_user(data: dict, changes: list) -> str:
+    """Wait for the user's answer. Returns why the call must not run, or "" if it may."""
+    if sys.argv[1:2] != ["--ask"]:
+        return "the user has to agree to this, but this session has older hooks and can't ask. " \
+               "Ask the user to restart Tidier, and this session if that doesn't help."
+    changes = [change if change.pattern else change[:-1] for change in changes]
+    answer = tell_tidier({**data, "changes": changes})
+    return "" if answer["allow"] is True else answer["reason"]
+
+
+def approve() -> str:
+    """`--approve <url> <tool>...`: the card before each step of an agent that isn't on
+    Auto, except for these tools (route_helpers.claude_command). The http hook asks for
+    it, too, and both get the answer of one card. But Claude Code takes a hook that gets
+    no answer for "no objection", so while Tidier restarts only this one holds the call."""
+    data = json.load(sys.stdin)
+    if data["tool_name"] in sys.argv[3:]:
+        return ""
+    said = tell_tidier(data).get("hookSpecificOutput") or {}
+    if said.get("permissionDecision") not in ("allow", "deny"):
+        return "Tidier doesn't know this session, so it couldn't ask the user. Nothing was changed."
+    # Claude Code drops a reply with anything that it doesn't expect, and then the call runs.
+    print(json.dumps({"hookSpecificOutput": {
+        "hookEventName": "PreToolUse", "permissionDecision": said["permissionDecision"],
+        "permissionDecisionReason": str(said.get("permissionDecisionReason") or "")}}))
+    return ""
+
+
+def _answer(question, *arguments) -> str:
+    """Why the call must not run. An uncaught exception would let it run."""
+    try:
+        return question(*arguments)
+    except Blocked as blocked:
+        return str(blocked)
+    except Exception as e:
+        return f"couldn't ask the user: {e!r}. Nothing was changed."
 
 
 def main() -> int:
-    try:
-        data = json.load(sys.stdin)
-    except ValueError:
-        return 0
-    asked = []
-    problem = problem_with(data.get("tool_name") or "", data.get("tool_input") or {}, data.get("cwd") or "", asked,
-                           transcript=data.get("transcript_path") or "")
-    if asked and not problem:
+    if sys.argv[1:2] == ["--approve"]:
+        problem = _answer(approve)
+    else:
         try:
-            problem = ask_user(data, asked)
-        except Exception as e:  # an uncaught one would let the call run
-            problem = f"couldn't ask the user: {e!r}. Nothing was changed."
+            data = json.load(sys.stdin)
+        except ValueError:
+            return 0
+        asked = []
+        problem = problem_with(data.get("tool_name") or "", data.get("tool_input") or {}, data.get("cwd") or "", asked,
+                               transcript=data.get("transcript_path") or "")
+        if asked and not problem:
+            problem = _answer(ask_user, data, asked)
     if problem:
         print(f"BLOCKED: {problem}", file=sys.stderr)
         return 2

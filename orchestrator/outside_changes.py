@@ -29,7 +29,7 @@ from dataclasses import dataclass, field
 import card_text
 from config import PORT
 
-_HOOK = os.path.join(os.path.dirname(os.path.abspath(__file__)), "hooks", "pretooluse-safety.py")
+HOOK = os.path.join(os.path.dirname(os.path.abspath(__file__)), "hooks", "pretooluse-safety.py")
 EDITS = ("Edit", "Write", "MultiEdit")
 
 # Tells the hook that it may ask, and where. Its entry needs a long timeout.
@@ -54,7 +54,7 @@ _SHELL_PATTERN = re.compile(r"\{[^{}/]*\.\.[^{}/]*\}|\[\^|\[:")
 
 @functools.lru_cache(maxsize=None)
 def _rules():
-    spec = importlib.util.spec_from_file_location("pretooluse_safety", _HOOK)
+    spec = importlib.util.spec_from_file_location("pretooluse_safety", HOOK)
     module = importlib.util.module_from_spec(spec)
     spec.loader.exec_module(module)
     return module

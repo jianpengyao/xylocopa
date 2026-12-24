@@ -6,7 +6,9 @@ import json
 
 import pytest
 
+import main
 from models import AgentStatus, Message
+from permissions import PermissionManager
 from tests.background import until
 from tests.claude_session import calls, claude, says, turn_end, user  # noqa: F401
 
@@ -149,6 +151,123 @@ async def test_the_user_decides_about_a_call(claude, given, allowed, answer, ind
     assert again.done() is not asks_again
     claude.permissions.clear_agent(claude.id)
     await again
+
+
+@pytest.fixture()
+def ended(monkeypatch):
+    """The hooks that Claude Code has ended, by the pane that they name."""
+    ended = set()
+
+    async def receive(request):
+        await until(lambda: request.headers.get("x-tmux-pane") in ended)
+        return {"type": "http.disconnect"}
+    monkeypatch.setattr("starlette.requests.Request.receive", property(lambda self: lambda: receive(self)))
+    return ended
+
+
+async def second_hook(claude, **call):  # noqa: F811
+    """`hooks/pretooluse-safety.py --approve` asks about the same call: (decision, reason)."""
+    answer = await claude.client.post("/api/hooks/agent-permission", headers={"X-Tmux-Pane": "%78"}, json={
+        "hook_event_name": "PreToolUse", "session_id": claude.session, "cwd": str(claude.cwd), **BASH, **call})
+    said = answer.json()["hookSpecificOutput"]
+    return said["permissionDecision"], said.get("permissionDecisionReason")
+
+
+async def ask_twice(claude, monkeypatch, **call):  # noqa: F811
+    """What an agent that isn't on Auto does before a step (route_helpers.claude_command)."""
+    monkeypatch.setattr("routers.hooks._resolve_agent_for_hook", lambda request, body: claude.id)
+    first = await ask(claude, **call)
+    second = asyncio.ensure_future(second_hook(claude, **call))
+    [question] = claude.permissions.questions.values()
+    await until(lambda: question.hooks == 2)
+    return first, second
+
+
+@pytest.mark.anyio
+@pytest.mark.parametrize("given, answer, decided", [
+    ({"decision": "allow"}, "Allow", ("allow", None)),
+    ({"decision": "allow_always", "tool_name": "Bash"}, "Always allow", ("allow", None)),
+    ({"decision": "deny", "reason": "Not today"}, "Deny", ("deny", "Not today")),
+])
+async def test_two_hooks_ask_with_one_card(claude, monkeypatch, given, answer, decided):  # noqa: F811
+    first, second = await ask_twice(claude, monkeypatch)
+    [pending] = claude.permissions.get_pending(claude.id)
+    assert await respond(claude, pending["request_id"], **given) == 200
+    assert (decision(await first), await second) == (decided[0], decided)
+    assert await second_hook(claude) == decided  # one that starts later than the answer comes
+    assert [card["answer"] for card in cards(claude)] == [answer]
+    assert claude.pushes == ["Needs your OK: make install"]
+
+    await claude.hook("PostToolUse", **BASH)
+    assert claude.permissions.questions == {}
+
+
+@pytest.mark.anyio
+async def test_two_hooks_and_no_answer(claude, monkeypatch):  # noqa: F811
+    told = []
+    monkeypatch.setattr("notify.notify", lambda *args, **more: told.append(args[-1]))
+    monkeypatch.setenv("TIDIER_PERMISSION_TIMEOUT", "1")
+    first, second = await ask_twice(claude, monkeypatch)
+    assert await second == ("deny", "Permission request timed out")
+    assert decision(await first) == "deny"
+    assert [card["answer"] for card in cards(claude)] == ["Timed out"]
+    assert told == ["No answer from you, so Bash did not run"]
+
+
+@pytest.mark.anyio
+async def test_the_card_is_open_as_long_as_one_hook_waits(claude, monkeypatch, ended):  # noqa: F811
+    first, second = await ask_twice(claude, monkeypatch)
+    [question], [pending] = claude.permissions.questions.values(), claude.permissions.get_pending(claude.id)
+    ended.add("%77")
+    await until(lambda: question.hooks == 1)
+    assert [card["answer"] for card in cards(claude)] == [None]
+    ended.add("%78")
+    assert (await second)[0] == decision(await first) == "deny"
+    assert cards(claude)[0]["answer"].startswith("The user doesn't want to proceed")
+    assert claude.permissions.questions == {}
+    assert await respond(claude, pending["request_id"], decision="allow") == 404
+
+
+@pytest.mark.anyio
+async def test_the_card_goes_on_after_a_restart(claude, monkeypatch):  # noqa: F811
+    """Only the second hook asks again. There was no other that could."""
+    before = await ask_twice(claude, monkeypatch)
+    [lost] = claude.permissions.questions.values()
+    main.app.state.permission_manager = claude.permissions = PermissionManager()
+    again = asyncio.ensure_future(second_hook(claude))
+    await until(lambda: claude.permissions.get_pending(claude.id))
+    [card], [pending] = cards(claude), claude.permissions.get_pending(claude.id)
+    assert (card["answer"], card["request_id"]) == (None, pending["request_id"])
+    assert await respond(claude, card["request_id"], decision="allow") == 200
+    assert await again == ("allow", None)
+    assert [card["answer"] for card in cards(claude)] == ["Allow"]
+    for task in (*before, lost.answer):
+        task.cancel()
+
+
+@pytest.mark.anyio
+@pytest.mark.parametrize("ids", [("b1", "b2"), ("", "")])
+async def test_an_answer_counts_for_one_call(claude, ids):  # noqa: F811
+    """A Claude Code that gives no ids: nothing says that both hooks ask about the same call."""
+    first = await ask(claude, tool_use_id=ids[0])
+    second = asyncio.ensure_future(second_hook(claude, tool_use_id=ids[1]))
+    await until(lambda: len(claude.permissions.get_pending(claude.id)) == 2)
+    for pending in claude.permissions.get_pending(claude.id):
+        assert await respond(claude, pending["request_id"], decision="allow") == 200
+        if not second.done():
+            await until(lambda: first.done() or second.done())
+            assert not (first.done() and second.done())
+    assert (decision(await first), (await second)[0]) == ("allow", "allow")
+
+
+@pytest.mark.anyio
+async def test_an_agent_that_ends_leaves_no_question(claude, monkeypatch):  # noqa: F811
+    first, second = await ask_twice(claude, monkeypatch)
+    await claude.hook("SessionEnd", reason="other")
+    assert await second == ("deny", "Agent stopped")
+    assert decision(await first) == "deny"
+    assert (claude.permissions.get_pending(), claude.permissions.questions) == ([], {})
+    assert cards(claude)[0]["answer"].startswith("The user doesn't want to proceed")
 
 
 @pytest.mark.anyio

@@ -1,6 +1,7 @@
 """Shared helpers and constants used across multiple routers."""
 
 import asyncio
+import json
 import logging
 import os
 import shlex
@@ -19,7 +20,7 @@ import env_file
 import hook_auth
 import own_env
 from agent_dispatcher import ACTIVE_STATUSES
-from config import CLAUDE_BIN
+from config import CLAUDE_BIN, PORT
 from models import Agent, Project, StarredSession, Task
 from schemas import AgentBrief
 
@@ -258,6 +259,18 @@ def _model_for_cli(model: str) -> str:
     return _MODEL_TO_ALIAS.get(model, model)
 
 
+def _approval_settings() -> str:
+    """For an agent that isn't on Auto: one more hook that asks before each step. The
+    http hook of the project gets no answer while Tidier restarts, and then the step
+    would run. After an error of this one it would, too, except for exit code 2."""
+    from outside_changes import HOOK
+    from permissions import SAFE_TOOLS
+    command = shlex.join([HOOK, "--approve", f"http://localhost:{PORT}/api/hooks/agent-permission",
+                          "AskUserQuestion", *sorted(SAFE_TOOLS)]) + " || exit 2"
+    hook = {"type": "command", "command": command, "timeout": 86400}
+    return json.dumps({"hooks": {"PreToolUse": [{"hooks": [hook]}]}})
+
+
 def claude_command(
     *, model: str | None, effort: str | None = None, worktree: str | None = None,
     skip_permissions: bool = True, session_id: str | None = None, resume: str | None = None,
@@ -271,6 +284,8 @@ def claude_command(
     words += ["--output-format", "stream-json", "--verbose"]
     if skip_permissions:
         words.append("--dangerously-skip-permissions")
+    else:
+        words += ["--settings", _approval_settings()]
     if model:
         words += ["--model", _model_for_cli(model)]
     if effort:

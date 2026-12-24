@@ -7,6 +7,7 @@ No command in these tables is ever executed: the hook only reads them.
 import http.client
 import importlib.util
 import io
+import itertools
 import json
 import os
 import subprocess
@@ -975,7 +976,8 @@ def tidier(listed, monkeypatch, capsys):
     a number: it does so after that many seconds."""
     received = []
 
-    def run(*answers, arguments=None, call=("Bash", {"command": "# ask user: old\nrm -rf ~/runs/a"})):
+    def run(*answers, arguments=None, call=("Bash", {"command": "# ask user: old\nrm -rf ~/runs/a"}), stdin=None):
+        """`arguments`: with "URL" for its address."""
         answers = list(answers)
 
         class Handler(BaseHTTPRequestHandler):
@@ -995,12 +997,14 @@ def tidier(listed, monkeypatch, capsys):
         with HTTPServer(("127.0.0.1", 0), Handler) as server:
             threading.Thread(target=server.serve_forever, args=(0.01,), daemon=True).start()
             url = f"http://localhost:{server.server_port}/api/hooks/agent-outside-change"
-            monkeypatch.setattr(sys, "argv", ["hook", *(["--ask", url] if arguments is None else arguments)])
+            arguments = ["--ask", "URL"] if arguments is None else arguments
+            monkeypatch.setattr(sys, "argv", ["hook", *(url if a == "URL" else a for a in arguments)])
             payload = json.dumps({"tool_name": call[0], "tool_input": call[1], "cwd": ROOT, "tool_use_id": "t1"})
-            monkeypatch.setattr(sys, "stdin", io.StringIO(payload))
+            monkeypatch.setattr(sys, "stdin", io.StringIO(payload if stdin is None else stdin))
             code = hook.main()
             server.shutdown()
-        return code, capsys.readouterr().err
+        run.printed, stderr = capsys.readouterr()
+        return code, stderr
 
     monkeypatch.setattr(hook, "RECONNECTS", 2)
     monkeypatch.setattr(hook.time, "sleep", lambda seconds: None)
@@ -1070,6 +1074,85 @@ def test_the_user_is_not_asked_about_a_blocked_call(tidier):
     code, stderr = tidier(call=("Bash", {"command": "# ask user: old\nrm -rf ~/runs/a ~"}))
     assert code == 2 and "this project is inside it" in stderr
     assert tidier.received == []
+
+
+# ---- the card before each step, --approve ----
+
+def decided(decision, **more):
+    """The reply of Tidier, which is also what Claude Code takes."""
+    return 200, json.dumps({"hookSpecificOutput": {
+        "hookEventName": "PreToolUse", "permissionDecision": decision, "permissionDecisionReason": "", **more}})
+
+
+@pytest.fixture
+def approve(tidier):
+    def run(*answers, call=("Edit", {"file_path": "/x"}), **more):
+        return tidier(*answers, arguments=["--approve", "URL", "AskUserQuestion", "Read"], call=call, **more)
+    run.received = tidier.received
+    run.printed = lambda: tidier.printed
+    return run
+
+
+def test_a_step_runs_once_the_user_allows_it(approve, monkeypatch):
+    monkeypatch.setenv("TMUX_PANE", "%7")
+    allowed = decided("allow")
+    assert approve(None, allowed) == (0, "")  # Tidier restarts meanwhile
+    assert json.loads(approve.printed()) == json.loads(allowed[1])  # more than "no objection"
+    assert len(approve.received) == 2
+    _path, headers, body = approve.received[-1]
+    assert headers["X-Tmux-Pane"] == "%7"
+    assert body == {"tool_name": "Edit", "tool_input": {"file_path": "/x"}, "cwd": ROOT, "tool_use_id": "t1"}
+
+
+def test_the_agent_reads_why_the_user_said_no(approve):
+    denied = decided("deny", permissionDecisionReason="Not today")
+    assert approve(denied) == (0, "")
+    assert json.loads(approve.printed()) == json.loads(denied[1])
+
+
+@pytest.mark.parametrize("reason", [None, ["Not today"]])
+def test_claude_code_understands_every_no(approve, reason):
+    """It drops a reply with a field of the wrong type and runs the call."""
+    assert approve(decided("deny", permissionDecisionReason=reason)) == (0, "")
+    said = json.loads(approve.printed())["hookSpecificOutput"]
+    assert said["permissionDecision"] == "deny" and isinstance(said["permissionDecisionReason"], str)
+
+
+@pytest.mark.parametrize("answers, reason", [
+    ([decided("ask")], "couldn't ask"),
+    ([(200, "{}")], "doesn't know this session"),
+    ([(200, "[]")], "couldn't ask"),
+    ([(200, "")], "couldn't ask"),
+    ([(500, "Internal Server Error")], "HTTP 500"),
+    ([None] * hook.RECONNECTS, "can't be reached"),
+])
+def test_a_step_does_not_run_without_an_allow(approve, monkeypatch, answers, reason):
+    monkeypatch.setattr(hook, "RECONNECTS", len(answers))
+    code, stderr = approve(*answers)
+    assert code == 2 and stderr.startswith("BLOCKED: ") and reason in stderr
+    assert approve.printed() == ""
+
+
+@pytest.mark.parametrize("stdin", ["", "[]", "{}"])
+def test_a_step_that_cannot_be_read_does_not_run(approve, stdin):
+    code, stderr = approve(stdin=stdin)
+    assert code == 2 and "couldn't ask" in stderr
+
+
+def test_steps_without_a_card(approve):
+    for tool in ("Read", "AskUserQuestion"):  # the http hook alone takes care of the question
+        assert approve(call=(tool, {})) == (0, "")
+    assert approve.received == [] and approve.printed() == ""
+
+
+def test_a_restart_with_a_build_of_the_page_is_not_too_long():
+    assert 180 < hook.RECONNECTS < 600
+
+
+def test_each_restart_gets_that_long(approve, monkeypatch):
+    """The user can take hours to answer, and Tidier restarts more than once meanwhile."""
+    monkeypatch.setattr(hook.time, "monotonic", itertools.count(0, 10).__next__)  # each connection held for 10 s
+    assert approve(*[None] * 5, decided("allow")) == (0, "")
 
 
 # ---- the contract with Claude Code ----
