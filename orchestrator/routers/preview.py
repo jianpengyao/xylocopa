@@ -283,6 +283,7 @@ _STRIP_RESP = _HOP_BY_HOP | {
     "content-length", "content-encoding", "content-security-policy",
     "access-control-allow-origin", "cache-control", "x-frame-options",
     "set-cookie", "clear-site-data", "strict-transport-security",
+    "alt-svc", "nel", "report-to",
 }
 
 

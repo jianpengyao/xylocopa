@@ -1,7 +1,15 @@
 import { useEffect, useState } from "react";
 import useDraft from "./useDraft";
+import { safeSetItem } from "../lib/safeStorage";
 
 const REMEMBER = 20;
+
+/** A draft of an earlier version that is the bare text, not JSON. */
+function adoptPlainText(storageKey) {
+  const stored = localStorage.getItem(storageKey);
+  if (stored === null) return;
+  try { JSON.parse(stored); } catch { safeSetItem(storageKey, JSON.stringify(stored)); }
+}
 
 /**
  * What the user typed over a text of the server, until the server has it.
@@ -10,13 +18,15 @@ const REMEMBER = 20;
  * or another device wrote since.
  *
  * saved: the server's text as the page has it, null while it is still loading.
+ * plainText: earlier versions stored this draft as bare text, not as JSON.
  *
  * Returns
  *   text:     what was typed, or null: show `saved`
  *   outdated: somebody else changed the server's text after this one was typed:
  *             settle() before saving
  */
-export default function useEditDraft(key, saved) {
+export default function useEditDraft(key, saved, { plainText = false } = {}) {
+  useState(() => { if (key && plainText) adoptPlainText(`draft:${key}`); }); // once, before it is read
   // An inbox draft of v0.21.0 is only the text: nobody knows what it was typed over.
   const [draft, setDraft, removeDraft] = useDraft(key, null);
   const text = typeof draft === "string" ? draft : draft?.text ?? null;

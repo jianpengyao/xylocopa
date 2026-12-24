@@ -240,10 +240,24 @@ describe("the update of CLAUDE.md", () => {
     expect(button(/See changes/)).toBeEnabled();
   });
 
+  const PROPOSAL = {
+    status: "complete", data: { current: "old", proposed: "new", hunks: [{ id: 0, header: "@@ -1 +1 @@", lines: [{ type: "removed", content: "old" }, { type: "added", content: "new" }] }], message: null, is_new: false },
+  };
+
+  it("doesn't lose the edited text on the way back to the list of changes", async () => {
+    server.routes["GET /api/projects/:name/refresh-claudemd/status"] = PROPOSAL;
+    confirm.mockReturnValue(false);
+    await open();
+    await tap(button(/See changes/));
+    await tap(button(/Apply selected/));
+    await type(screen.getByRole("textbox", { name: "" }), "my own words");
+    await tap(button("Back to the changes")); // may ask, or keep the text for the next time
+    if (buttons(/Apply selected/).length) await tap(button(/Apply selected/));
+    expect(screen.getByRole("textbox", { name: "" })).toHaveValue("my own words");
+  });
+
   it("keeps the edited text open if it can't be applied", async () => {
-    server.routes["GET /api/projects/:name/refresh-claudemd/status"] = {
-      status: "complete", data: { current: "old", proposed: "new", hunks: [{ id: 0, header: "@@ -1 +1 @@", lines: [{ type: "removed", content: "old" }, { type: "added", content: "new" }] }], message: null, is_new: false },
-    };
+    server.routes["GET /api/projects/:name/refresh-claudemd/status"] = PROPOSAL;
     server.routes["POST /api/projects/:name/apply-claudemd"] = () => { throw new Refused(409, "CLAUDE.md has changed"); };
     await open();
     await tap(button(/See changes/));

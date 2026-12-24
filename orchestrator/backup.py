@@ -155,6 +155,7 @@ def _do_backup():
 
     # 2. All PROGRESS.md files from projects (keyed by DB project name, not folder)
     from database import SessionLocal
+    from project_scaffolder import link_out_of_project
     from routers.projects import active_projects
     db = SessionLocal()
     try:
@@ -166,7 +167,7 @@ def _do_backup():
         os.makedirs(progress_dir, exist_ok=True)
         for proj in projects:
             pm = os.path.join(proj.path, "PROGRESS.md")
-            if os.path.isfile(pm):
+            if os.path.isfile(pm) and not link_out_of_project(proj.path, "PROGRESS.md"):
                 try:
                     shutil.copy2(pm, os.path.join(progress_dir, f"{proj.name}_PROGRESS.md"))
                 except OSError as e:  # one file, for example of root, must not cost the whole backup
@@ -376,6 +377,8 @@ def import_backup(zip_path: str):
                     rel = rel[len(prefix):]
                 if not rel:
                     continue
+                if rel.startswith("/"):  # absolute, now that the prefix is gone
+                    raise ValueError(f"Unsafe path in zip: {info.filename}")
 
                 dest = os.path.join(backup_path, rel)
                 os.makedirs(os.path.dirname(dest), exist_ok=True)

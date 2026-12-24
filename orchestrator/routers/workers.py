@@ -10,7 +10,7 @@ router = APIRouter(tags=["workers"])
 
 
 @router.get("/api/projects/{project_name}/worktrees")
-async def list_project_worktrees(project_name: str, db: Session = Depends(get_db)):
+def list_project_worktrees(project_name: str, db: Session = Depends(get_db)):
     """List git worktrees for a specific project."""
     proj = db.get(Project, project_name)
     if not proj:

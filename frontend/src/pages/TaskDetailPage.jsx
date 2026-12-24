@@ -15,8 +15,12 @@ import { forwardState } from "../lib/nav";
 import { taskDetailCache, taskBriefCache } from "../lib/detailCache";
 import TaskDetailSkeleton from "../components/skeletons/TaskDetailSkeleton";
 
-export default function TaskDetailPage({ theme, onToggleTheme }) {
+export default function TaskDetailPage(props) {
   const { id } = useParams();
+  return <TaskDetail key={id} id={id} {...props} />;
+}
+
+function TaskDetail({ id }) {
   const navigate = useNavigate();
   const location = useLocation();
   // Seed from full-detail cache first, fall back to brief cache so a
@@ -116,6 +120,7 @@ export default function TaskDetailPage({ theme, onToggleTheme }) {
     }
   };
 
+  /** Returns whether it worked. */
   const handleSaveEdit = async () => {
     const [title, desc, project, notifyAt] = drafts.map((d) => d.settle());
     const updates = {};
@@ -123,8 +128,13 @@ export default function TaskDetailPage({ theme, onToggleTheme }) {
     if (desc !== null) updates.description = desc;
     if (project) updates.project_name = project;
     if (notifyAt !== null) updates.notify_at = notifyAt ? new Date(notifyAt).toISOString() : null;
-    if (Object.keys(updates).length > 0 && !(await doAction(updateTaskV2, id, updates))) return;
+    if (Object.keys(updates).length > 0 && !(await doAction(updateTaskV2, id, updates))) return false;
     leaveEdit();
+    return true;
+  };
+
+  const start = async () => {
+    if (!editMode || await handleSaveEdit()) await doAction(dispatchTask, id);
   };
 
   const leaveEdit = () => {
@@ -656,7 +666,7 @@ export default function TaskDetailPage({ theme, onToggleTheme }) {
           <>
             <button
               type="button"
-              onClick={() => doAction(dispatchTask, id)}
+              onClick={start}
               disabled={actionLoading || !task.project_name}
               title={!task.project_name ? "Pick a project first" : "Start"}
               className="whitespace-nowrap px-4 py-2 rounded-lg bg-accent text-accent-ink text-sm font-medium hover:opacity-90 disabled:opacity-50 transition-colors"
@@ -679,7 +689,7 @@ export default function TaskDetailPage({ theme, onToggleTheme }) {
           <>
             <button
               type="button"
-              onClick={() => doAction(dispatchTask, id)}
+              onClick={start}
               disabled={actionLoading || !task.project_name}
               className="whitespace-nowrap px-4 py-2 rounded-lg bg-accent text-accent-ink text-sm font-medium hover:opacity-90 disabled:opacity-50 transition-colors"
             >
@@ -745,7 +755,7 @@ export default function TaskDetailPage({ theme, onToggleTheme }) {
           <>
             <button
               type="button"
-              onClick={() => doAction(dispatchTask, id)}
+              onClick={start}
               disabled={actionLoading || !task.project_name}
               className="whitespace-nowrap px-4 py-2 rounded-lg bg-accent text-accent-ink text-sm font-medium hover:opacity-90 disabled:opacity-50 transition-colors"
             >

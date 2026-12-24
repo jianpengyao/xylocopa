@@ -140,6 +140,19 @@ describe("a question of the agent", () => {
     expect(option("Left")).toBeEnabled();
   });
 
+  it("can still be answered if only that of the next question arrived, also with the same options", async () => {
+    const options = [{ label: "Yes" }, { label: "No" }];
+    ask({
+      questions: [{ question: "Run the tests?", options }, { question: "Push after?", options }],
+      selected_indices: { 1: 0 }, answer: '"Push after?"="Yes"',
+    });
+    await open();
+    await tap(buttons(/^No/)[0]);
+    expect(server.asked("POST /api/agents/a1/answer").map((r) => r.body)).toEqual([
+      { tool_use_id: "t1", type: "ask_user_question", selected_index: 1, question_index: 0 },
+    ]);
+  });
+
   it.each([
     ["the answers of the server", { selected_indices: { 0: 1, 1: 0 } }],
     ["the text of the answer", { answer: 'User answered: "Which way?"="Right", "How fast?"="Slow"' }],
@@ -242,6 +255,18 @@ describe("the head of the chat", () => {
     await tap(button("Unstar"));
     expect(screen.getByText("Couldn't change the star: no")).toBeInTheDocument();
     expect(button("Unstar")).toBeInTheDocument();
+  });
+
+  it("keeps a new name in its field if it couldn't be saved", async () => {
+    refuse("PUT /api/agents/a1", "database is locked");
+    await open();
+    await act(async () => fireEvent.doubleClick(screen.getByTitle("Double-tap to rename")));
+    const field = () => document.querySelector("input[maxlength='200']");
+    await type(field(), "Parser for the invoices");
+    await act(async () => fireEvent.keyDown(field(), { key: "Enter" }));
+    await settle();
+    expect(screen.getByText("Couldn't rename: database is locked")).toBeInTheDocument();
+    expect(field()).toHaveValue("Parser for the invoices");
   });
 
   it("opens the terminal of this agent", async () => {

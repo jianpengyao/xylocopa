@@ -1,4 +1,4 @@
-import { beforeEach, describe, expect, it, vi } from "vitest";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { useEffect } from "react";
 import { act, fireEvent, render, screen } from "@testing-library/react";
 import { MemoryRouter, Route, Routes, useNavigate } from "react-router-dom";
@@ -273,7 +273,7 @@ describe("a chat that opens in the place of another one", () => {
     expect(composer()).toHaveValue("delete the old checkpoints");
   });
 
-  it("drops what was spoken into the stop dialog of the other chat", async () => {
+  it("keeps the note of the stop dialog for its own chat, without what is still being recorded", async () => {
     server.agents[A] = agent(A, { task_id: "t1" });
     await open(A);
     api.transcribeVoice.mockResolvedValue({ text: "take the other road" });
@@ -288,10 +288,14 @@ describe("a chat that opens in the place of another one", () => {
     await press(screen.getByTitle("Stop recording"));
     expect(screen.getByPlaceholderText(/What should it do differently/)).toHaveValue("take the other road");
     await press(screen.getAllByTitle("Start voice input").at(-1));
+    server.agents[B] = agent(B, { task_id: "t2" });
     await switchTo(B);
-    await switchTo(A);
     expect(await note()).toHaveValue("");
+    await switchTo(A);
+    expect(await note()).toHaveValue("take the other road");
     expect(composer()).toHaveValue("");
+    await press(screen.getByText("Cancel"));
+    expect(await note()).toHaveValue("");
   });
 });
 
@@ -353,7 +357,7 @@ describe("an undelivered message", () => {
     await press(screen.getByTitle("Send later"));
     await press(screen.getByText("Tomorrow"));
     expect(api.sendMessage).toHaveBeenCalledWith(A, "tomorrow, please\n[Attached file: /uploads/plan.txt]",
-      { scheduled_at: expect.any(String) });
+      { id: expect.any(String), scheduled_at: expect.any(String) });
     expect(composer()).toHaveValue("");
     if (chat === "left") await goTo("/agents");
     request.reject(new Error("Failed to fetch"));
@@ -361,6 +365,25 @@ describe("an undelivered message", () => {
     if (chat === "left") await switchTo(A);
     expect(composer()).toHaveValue("tomorrow, please");
     expect(screen.getByText("plan.txt")).toBeInTheDocument();
+  });
+});
+
+describe("a message for later", () => {
+  it("is still there if the app was closed before the server answered", async () => {
+    const view = await open(A);
+    type("tomorrow, please");
+    api.sendMessage.mockImplementationOnce(() => new Promise(() => {}));
+    await press(screen.getByTitle("Send later"));
+    await press(screen.getByText("Tomorrow"));
+    view.unmount();
+
+    vi.resetModules(); // a new page load
+    const { default: Page } = await import("./AgentChatPage");
+    const { ToastProvider: Toasts } = await import("../contexts/ToastContext");
+    render(<MemoryRouter><Toasts><Page agentId={A} theme="dark" onToggleTheme={() => {}} /></Toasts></MemoryRouter>);
+    await settle();
+    const shown = [composer().value, ...screen.queryAllByText("tomorrow, please").map((element) => element.textContent)];
+    expect(shown).toContain("tomorrow, please"); // in the input field, or as an undelivered message
   });
 });
 
@@ -402,6 +425,14 @@ describe("the edit of a queued message", () => {
     await press(screen.getByTitle("Delete"));
     expect(api.deleteMessage).toHaveBeenCalledWith(A, "q1");
     expect(composer()).toHaveValue("");
+  });
+
+  it("is not lost if the chat is left before it is saved", async () => {
+    await edit(EDITED);
+    await switchTo(B);
+    expect(composer()).toHaveValue("");
+    await switchTo(A);
+    expect(composer().value).toContain(EDITED); // still as an edit, or as a draft
   });
 
   it("stays open if it could not be saved", async () => {
@@ -466,5 +497,64 @@ describe("the stop dialog", () => {
     await stop();
     expect(api.stopAgent).toHaveBeenLastCalledWith(A, expect.objectContaining({ incompleteReason: "use the small model" }));
     expect(screen.queryByText("Stop this agent?")).toBeNull();
+  });
+
+  describe("whose note isn't complete yet", () => {
+    // The dialog may wait, ask or take no tap; but no part of the note may be missing.
+    const note = () => screen.queryByPlaceholderText(/What should it do differently/);
+    const stop = async () => { if (note()) await press(screen.getAllByText("Stop").at(-1)); };
+    const sentNotes = () => api.stopAgent.mock.calls.map(([, { incompleteReason }]) => incompleteReason);
+    const attachToNote = async (name) => {
+      const picker = [...document.querySelectorAll("input[type=file]")].at(-1);
+      await act(async () => fireEvent.change(picker, { target: { files: [new File(["x"], name, { type: "text/plain" })] } }));
+      await settle();
+    };
+    beforeEach(async () => {
+      vi.stubGlobal("confirm", () => false);
+      server.agents[A] = agent(A, { task_id: "t1" });
+      api.fetchTaskV2.mockResolvedValue({ id: "t1", title: "T", status: "EXECUTING" });
+      api.refineVoiceText.mockImplementation(async (text) => ({ text }));
+      await open(A);
+      await press(screen.getByText("Stop"));
+      await press(screen.getByText("Redo"));
+      fireEvent.change(note(), { target: { value: "look at this" } });
+    });
+    afterEach(() => vi.unstubAllGlobals());
+
+    it("doesn't leave out a file that is still uploading", async () => {
+      const upload = reply();
+      api.uploadFile.mockImplementationOnce(() => upload.promise);
+      await attachToNote("plan.txt");
+      await stop();
+      upload.resolve({ path: "/uploads/plan.txt" });
+      await settle();
+      await stop();
+      expect(sentNotes()).toEqual(["look at this\n[Attached file: /uploads/plan.txt]"]);
+    });
+
+    it("says so if a file didn't arrive", async () => {
+      api.uploadFile.mockRejectedValueOnce(new Error("File too large"));
+      await attachToNote("plan.txt");
+      expect(document.body).toHaveTextContent("File too large");
+    });
+
+    it("doesn't leave out what is still being transcribed", async () => {
+      const transcript = reply();
+      api.transcribeVoice.mockImplementationOnce(() => transcript.promise);
+      await press(screen.getAllByTitle("Start voice input").at(-1));
+      await press(screen.getByTitle("Stop recording"));
+      await stop();
+      transcript.resolve({ text: "and take the other road" });
+      await settle();
+      await stop();
+      expect(sentNotes()).toEqual(["look at this and take the other road"]);
+    });
+
+    it("says so if it couldn't be transcribed, because the next tap sends the recording again", async () => {
+      api.transcribeVoice.mockRejectedValueOnce(new Error("Failed to fetch"));
+      await press(screen.getAllByTitle("Start voice input").at(-1));
+      await press(screen.getByTitle("Stop recording"));
+      expect(document.body).toHaveTextContent("Couldn't turn that into text");
+    });
   });
 });

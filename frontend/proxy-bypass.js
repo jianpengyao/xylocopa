@@ -63,8 +63,13 @@ export function setForwardedHeaders(req) {
 
 // The `bypass` of every proxy entry (Vite calls it as (req, res, opts)):
 // forwarded headers, then the refusals.
-export function proxyBypass(req) {
+export function proxyBypass(req, res) {
   setForwardedHeaders(req)
+  // Node keeps only the first 1000 headers, but reads the body by all of them.
+  if (req.rawHeaders?.length >= 2000) return false
+  // Every request is the last one on its connection to the backend, which ignores
+  // what follows. (A WebSocket handshake has no res and needs its own header.)
+  if (res) req.headers.connection = 'close'
   // The proxy turns a chunked DELETE, GET or OPTIONS into one without a body, but
   // still sends the body. The backend would take it for the next request, which
   // could be one to /api/hooks. Browsers don't send chunked bodies over HTTP/1.1.

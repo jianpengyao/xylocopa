@@ -295,7 +295,7 @@ async def dropbox_callback(request: Request):
             })
 
         try:
-            await flow.complete(code, state=state)
+            await flow.complete(code, state=state or "")  # None would skip the check
         except (LinkStateError, LinkError) as exc:
             return _redirect_with_params(return_to, {
                 "dropbox": "error",

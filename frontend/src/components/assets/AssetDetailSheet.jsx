@@ -71,8 +71,10 @@ export default function AssetDetailSheet({ asset, onClose, onOpen, onMark, onOpe
   // Re-seed the note draft when switching to another asset, or when the note
   // changes elsewhere while the user hasn't touched the field.
   const lastSeenNote = useRef(asset?.note || "");
+  const sentNote = useRef(null);
   useEffect(() => {
     const incoming = asset?.note || "";
+    if (incoming === sentNote.current) return; // our own, and it may still fail
     // Capture before advancing the ref — the updater runs lazily.
     const prevSeen = lastSeenNote.current;
     lastSeenNote.current = incoming;
@@ -140,12 +142,12 @@ export default function AssetDetailSheet({ asset, onClose, onOpen, onMark, onOpe
 
   const saveNote = async () => {
     if (!noteDirty || savingNote) return;
+    const note = noteDraft.trim();
+    sentNote.current = note;
     setSavingNote(true);
-    try {
-      await onMark?.([asset.path], { note: noteDraft.trim() });
-    } finally {
-      setSavingNote(false);
-    }
+    if (await onMark?.([asset.path], { note })) lastSeenNote.current = note;
+    sentNote.current = null;
+    setSavingNote(false);
   };
 
   return createPortal(

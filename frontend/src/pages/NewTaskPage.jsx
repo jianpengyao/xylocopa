@@ -48,7 +48,7 @@ export default function NewTaskPage({ embedded = false, onClose, contextPath }) 
   const navigate = useNavigate();
   const location = useLocation();
   const hasBackground = !!onClose || !!location.state?.backgroundLocation;
-  useState(restoreUnsent); // once, before the drafts are read
+  const [restored] = useState(restoreUnsent); // once, before the drafts are read
   // useTmux removed — all tasks use tmux now
   const [description, setDescription, clearDesc] = useDraft("new-task:description", "");
   const [project, setProject, clearProject] = useDraft("new-task:project", "");
@@ -175,7 +175,7 @@ export default function NewTaskPage({ embedded = false, onClose, contextPath }) 
   // user's current context.
   useEffect(() => {
     const bgPath = contextPath || location.state?.backgroundLocation?.pathname;
-    if (!bgPath) return;
+    if (!bgPath || restored) return;
     const m = bgPath.match(/^\/projects\/([^/]+)/);
     if (m) {
       try { setProject(decodeURIComponent(m[1])); } catch { setProject(m[1]); }
@@ -320,6 +320,8 @@ export default function NewTaskPage({ embedded = false, onClose, contextPath }) 
   const handleFileSelect = (e) => { const files = Array.from(e.target.files || []); e.target.value = ""; if (files.length > 0) addFiles(files); };
 
   const anyUploading = attachments.some((a) => a.uploading);
+  // What was said isn't in the text yet; it would be left for the next task.
+  const dictating = voice.recording || voice.voiceLoading || voice.refining;
 
   const buildDescriptionText = (baseText, atts) => {
     let msg = baseText;
@@ -333,6 +335,7 @@ export default function NewTaskPage({ embedded = false, onClose, contextPath }) 
   const dismiss = async () => {
     if (dismissClosingRef.current || submittingRef.current) return;
     if (anyUploading && !confirm("A file is still uploading. Go on without it?")) return;
+    if (hasContent && dictating && !confirm("What you said is not in the text yet. Go on without it?")) return;
     dismissClosingRef.current = true;
     if (hasContent) {
       try {
@@ -382,7 +385,7 @@ export default function NewTaskPage({ embedded = false, onClose, contextPath }) 
   const quickSave = async () => {
     if (submittingRef.current) return;
     const hasText = description.trim() || attachments.some((a) => a.uploadedPath);
-    if (!hasText || attachments.some((a) => a.uploading)) return;
+    if (!hasText || anyUploading || dictating) return;
     submittingRef.current = true;
     setSubmitting(true);
     try {
@@ -426,7 +429,7 @@ export default function NewTaskPage({ embedded = false, onClose, contextPath }) 
       return;
     }
     const hasText = description.trim() || attachments.some((a) => a.uploadedPath);
-    if (!hasText || attachments.some((a) => a.uploading)) return;
+    if (!hasText || anyUploading || dictating) return;
     submittingRef.current = true;
     setSubmitting(true);
 
@@ -466,7 +469,7 @@ export default function NewTaskPage({ embedded = false, onClose, contextPath }) 
       let left = "Your text is back when you tap + again.";
       try {
         const task = await keepUntilSent(
-          { description, attachments: uploaded.map(draftAttachmentForCache) },
+          { description, project, attachments: uploaded.map(draftAttachmentForCache) },
           () => createTaskV2(payload),
         );
         left = "The task is in your Inbox.";
@@ -488,7 +491,7 @@ export default function NewTaskPage({ embedded = false, onClose, contextPath }) 
   };
 
   const hasContent = description.trim() || attachments.some((a) => a.uploadedPath);
-  const canSubmit = hasContent && !submitting && !anyUploading;
+  const canSubmit = hasContent && !submitting && !anyUploading && !dictating;
 
   return (
     <div

@@ -29,11 +29,15 @@ Many small things. These you may notice:
 - When you redo a task for the second time, the next agent also knows what you said and what was learned in the first round. Before, it only heard about the last one.
 - Messages that wait for an agent survive a restart of the computer. If a new task doesn't reach the server, its text and files stay in the box.
 - The cards with your week fit on a phone.
+- Starting a task or stopping an agent waits for words that are still being turned into text, and for files that are still on their way. A note in the Stop dialog is still there when you come back to the chat.
+- When one task opens in place of another, the page never starts the wrong one.
+- If something can't be saved, you are told why, and what you typed stays.
 - Notifications work on a new install.
 - "Tell me when this agent is finished" really tells you.
 - Before you delete a project, you see what goes.
 - The app keeps answering during a backup.
 - A web page that an agent shows you can't read passwords, keys or files outside its project.
+- Without a login, a device in your network can't hold up the app any more, and can't get past the page to what only this computer may ask for.
 
 ## [0.21.0] - 2026-12-23
 

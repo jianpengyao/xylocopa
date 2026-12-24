@@ -52,21 +52,32 @@ export function dropUndelivered(agentId, messages) {
 
 const newId = () => Array.from(crypto.getRandomValues(new Uint8Array(6)), (b) => b.toString(16).padStart(2, "0")).join("");
 
+export const newMessage = (content, more) => ({ id: newId(), content, created_at: new Date(serverNow()).toISOString(), ...more });
+
+/** Keeps a message until `send()` has ended. If the page ends before that, the chat shows it as undelivered. */
+export async function deliverOrThrow(agentId, message, send) {
+  list(agentId); // read first, so that the new one doesn't count as left behind
+  store(agentId, [...stored(agentId), message]);
+  try {
+    return await send();
+  } finally {
+    store(agentId, stored(agentId).filter((other) => other.id !== message.id));
+  }
+}
+
 /**
  * Runs `send(id)` for a new message, or for an undelivered one of this chat.
  * False if it failed; then the chat shows it as undelivered.
  */
 export async function deliver(agentId, content, send, undelivered = null) {
-  const message = undelivered ?? { id: newId(), content, created_at: new Date(serverNow()).toISOString() };
+  const message = undelivered ?? newMessage(content);
   if (undelivered) dropUndelivered(agentId, [undelivered]);
-  list(agentId); // read first, so that the new one doesn't count as left behind
-  store(agentId, [...stored(agentId), message]);
   try {
-    await send(message.id);
+    await deliverOrThrow(agentId, message, () => send(message.id));
   } catch {
+    store(agentId, [...stored(agentId), message]);
     show(agentId, [...list(agentId), message]);
     return false;
   }
-  store(agentId, stored(agentId).filter((other) => other.id !== message.id));
   return true;
 }

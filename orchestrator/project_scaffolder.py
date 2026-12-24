@@ -7,6 +7,7 @@ Design: CLAUDE.md stays under 50 lines — a one-screen rule sheet.
 Detailed project docs overflow to README.md automatically.
 """
 
+import codecs
 import json
 import logging
 import os
@@ -150,6 +151,14 @@ def link_out_of_project(project_path: str, *names: str) -> str | None:
     return None
 
 
+def _is_readable(path: str) -> bool:
+    try:
+        with open(path, "rb") as f:
+            return f.read(1) is not None
+    except OSError:
+        return False
+
+
 def _may_write(project_path: str, name: str) -> bool:
     """Whether the scaffolder may write this file. Not if it is somebody else's
     behind a link: outside the project, or the README.md itself."""
@@ -158,6 +167,8 @@ def _may_write(project_path: str, name: str) -> bool:
         reason = "a link out of the project"
     elif name != "README.md" and os.path.exists(path) and os.path.exists(readme) and os.path.samefile(path, readme):
         reason = "a link to README.md"
+    elif os.path.isfile(path) and not _is_readable(path):
+        reason = "there, but can't be read"
     else:
         return True
     logger.warning("%s in %s is %s, not written", name, project_path, reason)
@@ -166,14 +177,23 @@ def _may_write(project_path: str, name: str) -> bool:
 
 def _read(filepath: str) -> str:
     """The text of a project file. Nothing if it is missing or can't be read;
-    what isn't UTF-8 becomes a replacement character."""
+    bytes that aren't UTF-8 stay as they are (surrogateescape, also in _open)."""
     if not os.path.isfile(filepath):  # it may be a link to /dev/zero
         return ""
     try:
-        with open(filepath, "r", encoding="utf-8", errors="replace") as f:
-            return f.read()
+        with open(filepath, "rb") as f:
+            data = f.read()
     except OSError:
         return ""
+    if data[:2] in (codecs.BOM_UTF16_LE, codecs.BOM_UTF16_BE):  # from PowerShell
+        text = data.decode("utf-16", "replace")
+    else:
+        text = data.decode("utf-8", "surrogateescape")
+    return text.replace("\r\n", "\n")
+
+
+def _open(filepath: str, mode: str):
+    return open(filepath, mode, encoding="utf-8", errors="surrogateescape")
 
 
 def _read_package_json(project_path: str) -> dict[str, dict]:
@@ -418,7 +438,7 @@ def _overflow_to_readme(project_path: str, project_name: str, overflow: str) -> 
         start = f"# {project_name}\n\n"
 
     try:
-        with open(readme_path, "a", encoding="utf-8") as f:
+        with _open(readme_path, "a") as f:
             f.write(f"{start}{marker}\n\n{overflow}\n")
         logger.info("Wrote overflow project docs to README.md for '%s'", project_name)
         return True
@@ -533,7 +553,7 @@ def scaffold_project(project_name: str, project_path: str,
             )
 
         try:
-            with open(claude_path, "w", encoding="utf-8") as f:
+            with _open(claude_path, "w") as f:
                 f.write(claude_content)
             result["claude_md"] = True
             logger.info("Created CLAUDE.md for project '%s' (%d lines)", project_name, line_count)
@@ -567,7 +587,7 @@ def scaffold_project(project_name: str, project_path: str,
         ) + existing_entries
 
         try:
-            with open(progress_path, "w", encoding="utf-8") as f:
+            with _open(progress_path, "w") as f:
                 f.write(progress_content)
             result["progress_md"] = True
             logger.info("Created PROGRESS.md for project '%s'", project_name)

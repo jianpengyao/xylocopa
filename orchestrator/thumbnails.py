@@ -10,6 +10,9 @@ from contextlib import contextmanager
 logger = logging.getLogger(__name__)
 
 VIDEO_EXTS = {".mp4", ".webm", ".mov"}
+# Before each "-i": ffmpeg goes by the content, and some formats name other files
+# or addresses to open.
+ONLY_VIDEOS = ["-protocol_whitelist", "file", "-format_whitelist", "mov,matroska"]
 
 # Match file paths ending in video extensions — same patterns as formatters.jsx
 _VIDEO_EXT_LIST = "|".join(ext.lstrip(".") for ext in VIDEO_EXTS)
@@ -79,7 +82,7 @@ def generate_thumbnail(video_path: str) -> bool:
                 [
                     "ffmpeg", "-y",
                     "-ss", "0.5",
-                    "-i", video_path,
+                    *ONLY_VIDEOS, "-i", video_path,
                     "-vframes", "1",
                     "-vf", "scale=320:-1",
                     "-q:v", "5",

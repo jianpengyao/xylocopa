@@ -984,6 +984,23 @@ async def _has_files(client: DropboxClient, name: str) -> bool:
     return any(entry.get(".tag") == "file" for entry in answer["entries"])
 
 
+def _diff(path, known, entries, unseen):
+    """diff_entries, but what only the rules leave out is still here and keeps its copy,
+    also what is behind a link."""
+    changed, deleted, unchanged = diff_entries(known, entries, unseen)
+
+    def still_here(rel):
+        full = os.path.join(path, rel)
+        if os.path.lexists(full):
+            return not os.path.isdir(full) or os.path.islink(full)
+        while rel := rel.rpartition("/")[0]:
+            if os.path.islink(os.path.join(path, rel)):
+                return True
+        return False
+
+    return changed, [rel for rel in deleted if not still_here(rel)], unchanged
+
+
 async def sync_project(project: dict, run_progress: RunProgress) -> None:
     """Sync a single project to Dropbox."""
     name = project["name"]
@@ -1049,7 +1066,7 @@ async def sync_project(project: dict, run_progress: RunProgress) -> None:
 
     # Diff against known state
     known = await asyncio.to_thread(state.get_project_files, name)
-    changed, deleted, unchanged = diff_entries(known, entries, skipped.unseen)
+    changed, deleted, unchanged = await asyncio.to_thread(_diff, path, known, entries, skipped.unseen)
 
     # Update run counters
     await asyncio.to_thread(
@@ -1656,7 +1673,7 @@ async def run_scheduled_check(only: set[str] | None = None) -> list[str]:
         )
 
         known = await asyncio.to_thread(state.get_project_files, name)
-        changed, deleted, _ = diff_entries(known, entries, skipped.unseen)
+        changed, deleted, _ = await asyncio.to_thread(_diff, path, known, entries, skipped.unseen)
 
         pending = await asyncio.to_thread(state.pending_all, name)
 
