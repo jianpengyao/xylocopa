@@ -50,7 +50,7 @@ export default function JobRow({ job, onSnooze, onToggle, onDelete, onRunNow }) 
         failed
           ? "border-red-500/30 bg-red-500/5"
           : paused || done
-            ? "border-divider bg-surface opacity-60"
+            ? "border-divider bg-surface opacity-85"
             : "attn-edge-25 attn-tint-6"
       }`}
     >

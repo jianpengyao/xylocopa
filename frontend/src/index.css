@@ -958,6 +958,7 @@ html.theme-pine:not(.eink) :is(.bg-amber-500, .bg-orange-500).text-white { color
 /* a planned or waiting message is filled, too, and has white letters */
 html.theme-cream:not(.eink) .bg-amber-600\/80 { background-color: #7f6318; }
 html.theme-cream:not(.eink) .bg-bubble-60 { background-color: rgb(var(--color-bubble-rgb) / 0.88); }
+html.theme-cream:not(.eink) :is(.bg-amber-600\/80 .bg-white\/20, .bg-gray-400 .bg-gray-500\/40) { background-color: rgba(0,0,0,0.15); }
 /* the ticks and links in the dark bubble of the user */
 html.theme-cream:not(.eink) :is(.bg-bubble, .bg-bubble-60) {
   --color-ok: #b8d36a;

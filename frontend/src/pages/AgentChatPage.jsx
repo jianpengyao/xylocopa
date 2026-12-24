@@ -181,7 +181,7 @@ function SystemBubble({ message }) {
           )}
         </div>
         {expanded && (
-          <div className="mt-2 pt-2 border-t border-divider text-xs text-dim whitespace-pre-wrap break-words max-h-60 overflow-y-auto">
+          <div className="mt-2 pt-2 border-t border-divider text-xs text-label whitespace-pre-wrap break-words max-h-60 overflow-y-auto">
             {message.content}
           </div>
         )}
@@ -467,7 +467,7 @@ function QuestionBubble({ item, agentId, onAnswered }) {
                       <div>
                         <span className="font-medium">{opt.label}</span>
                         {opt.description && (
-                          <p className={`text-xs mt-0.5 ${dimmed ? "text-faint" : "text-dim"}`}>{opt.description}</p>
+                          <p className={`text-xs mt-0.5 ${isChosen ? "text-label" : dimmed ? "text-faint" : "text-dim"}`}>{opt.description}</p>
                         )}
                       </div>
                     </div>
@@ -629,7 +629,7 @@ function PermissionPromptBubble({ item, agentId, onAnswered }) {
                 </span>
                 <div>
                   <span className="font-medium">{label}</span>
-                  {desc && <p className={`text-xs mt-0.5 ${dimmed ? "text-faint" : "text-dim"}`}>{desc}</p>}
+                  {desc && <p className={`text-xs mt-0.5 ${isChosen ? "text-label" : dimmed ? "text-faint" : "text-dim"}`}>{desc}</p>}
                 </div>
               </div>
             </button>
@@ -1097,7 +1097,7 @@ function PlanBubble({ item, agentId, onAnswered }) {
                 </span>
                 <div>
                   <span className="font-medium">{opt.label}</span>
-                  <p className={`text-xs mt-0.5 ${dimmed ? "text-faint" : "text-dim"}`}>{opt.description}</p>
+                  <p className={`text-xs mt-0.5 ${isChosen ? "text-label" : dimmed ? "text-faint" : "text-dim"}`}>{opt.description}</p>
                 </div>
               </div>
             </button>
@@ -1467,7 +1467,7 @@ function ChatBubbleImpl({ message, project, onCancelMessage, onUpdateMessage, on
                   : isPreQueued
                     ? "bg-bubble-60 text-bubble-ink-80 rounded-br-md"
                     : isUndeliveredTimedOut
-                      ? "danger-tint-20 text-body rounded-br-md"
+                      ? "danger-tint-15 text-body rounded-br-md"
                       : "bg-bubble text-bubble-ink rounded-br-md"
               : "bg-surface shadow-card text-body rounded-bl-md"
           } ${canModify ? "select-none" : ""} ${isBeingEdited ? "ring-2 ring-white/70" : ""} overflow-hidden`}
@@ -1493,7 +1493,7 @@ function ChatBubbleImpl({ message, project, onCancelMessage, onUpdateMessage, on
           )}
           <div className={`text-xs mt-1 flex items-center gap-1.5 ${
             isUser
-              ? isCancelled ? "text-gray-100" : isScheduled ? "text-amber-200" : isUndeliveredTimedOut ? "text-dim" : "text-bubble-dim"
+              ? isCancelled ? "text-gray-100" : isScheduled ? "text-amber-200" : isUndeliveredTimedOut ? "text-label" : "text-bubble-dim"
               : "text-dim"
           }`}>
             {isScheduled ? (
