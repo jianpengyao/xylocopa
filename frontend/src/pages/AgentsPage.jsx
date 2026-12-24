@@ -601,7 +601,7 @@ export default function AgentsPage({ theme, onToggleTheme, isActive = true }) {
   return (
     <div className="h-full flex flex-col">
       <PageHeader
-        title="Agents"
+        title="Chats"
         theme={theme}
         onToggleTheme={onToggleTheme}
         actions={!selecting ? (

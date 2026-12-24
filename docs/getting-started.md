@@ -10,7 +10,7 @@ Tap the plus and write what you want done, the way you would tell a friend. Tap 
 <picture><source media="(prefers-color-scheme: dark)" srcset="pictures/guide-new-idea-dark.webp"><img src="pictures/guide-new-idea-light.webp" alt="The sheet behind the plus. It says: Make a web page with a clock on it. The project is random-things, and a ring marks the paper plane." width="392" align="top"></picture>
 </p>
 
-The agent starts, and its chat is under **Agents**. You don't have to watch.
+The agent starts, and its chat is under **Chats**. You don't have to watch.
 
 For a project of your own, hold the plus, give it a name and paste its GitHub address. Folders that are already in `~/tidier-projects` show up when you tap the round arrow on the Projects page.
 
@@ -94,7 +94,7 @@ If you'd rather ask than look, [connect Claude Duet](remote-mcp.md).
 - Hold a card to pick several at once.
 - Double-tap a message to copy it, or to start a second chat from there.
 - In a chat, the clock next to the paper plane sends a message later.
-- The search on the Agents page finds words in old chats, too.
+- The search on the Chats page finds words in old chats, too.
 - **Worktree** gives the agent its own copy of the code, if the project uses git.
 - **Auto** means it doesn't ask before each step.
 - Claude Code's own settings for Bedrock, Vertex or LiteLLM apply here, too.

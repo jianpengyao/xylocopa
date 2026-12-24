@@ -10,7 +10,7 @@
 <picture><source media="(prefers-color-scheme: dark)" srcset="pictures/guide-new-idea-dark.webp"><img src="pictures/guide-new-idea-light.webp" alt="点加号后弹出的面板。上面写着：做一个带时钟的网页。项目选的是 random-things，纸飞机上画了个圈。" width="392" align="top"></picture>
 </p>
 
-agent 这就开工了，聊天在 **Agents** 里。不用一直盯着。
+agent 这就开工了，聊天在 **Chats** 里。不用一直盯着。
 
 想加自己的项目，长按加号，起个名字，贴上 GitHub 地址。已经放在 `~/tidier-projects` 里的文件夹，到 Projects 页点一下圆箭头就会出现。
 

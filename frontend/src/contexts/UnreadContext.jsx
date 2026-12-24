@@ -7,7 +7,7 @@ const UnreadContext = createContext(null);
 /**
  * Single source of truth for per-agent unread counts across the app.
  *
- * Consumers (BottomNav "Agents" badge, AttentionButton FAB) read from
+ * Consumers (BottomNav "Chats" badge, AttentionButton FAB) read from
  * this provider so they update in the same React render when any
  * agent's unread_count changes via WebSocket — no more 5s HTTP polls,
  * no more divergence between the FAB total and the nav dot.

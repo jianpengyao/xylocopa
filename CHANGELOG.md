@@ -16,7 +16,7 @@ Xylocopa is now called Tidier. It has its own folder, its own address and its ow
 
 ### Changed
 
-- "Insights" are called "Lessons" now, and you "Start" a task where you had to "Dispatch" it. The buttons for a new task say Start and Save. Many other texts are shorter and plainer.
+- The tab "Agents" is called "Chats" now. "Insights" are called "Lessons", and you "Start" a task where you had to "Dispatch" it. The buttons for a new task say Start and Save. Many other texts are shorter and plainer.
 - The page is on port 8439. That's TIDY on a phone keypad. The two ports behind it are 8440 and 8441.
 - New projects are in `~/tidier-projects`. The settings in `.env` that began with `XY_` or `XYLOCOPA_` begin with `TIDIER_` now, and the names of tmux sessions with `td-`.
 - There is one command now, `./tidier`, with `start`, `stop`, `restart`, `status`, `logs`, `password`, `update`, `startup` and `move`.

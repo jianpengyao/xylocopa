@@ -4226,7 +4226,7 @@ function AgentChat({ id, embedded, onClose, onNavigateAgent }) {
       <div className="flex flex-col items-center justify-center py-20 text-faint">
         <p>Chat not found</p>
         <button type="button" onClick={() => { if (onClose) onClose(); else navigate("/agents"); }} className="mt-2 text-sm text-accent underline">
-          Back to Agents
+          Back to Chats
         </button>
       </div>
     );

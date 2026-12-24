@@ -254,7 +254,7 @@ describe("the head of the chat", () => {
     server.routes["GET /api/agents/a1"] = () => { throw new Refused(404, "Agent not found"); };
     await open();
     expect(screen.getByText("Chat not found")).toBeInTheDocument();
-    await tap(button("Back to Agents"));
+    await tap(button("Back to Chats"));
     expect(where()).toBe("/agents");
   });
 });

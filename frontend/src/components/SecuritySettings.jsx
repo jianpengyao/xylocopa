@@ -39,12 +39,12 @@ const NOTIFICATION_CHIPS = {
   muted: {
     label: "Notifications muted",
     cls: "bg-amber-500/15 text-amber-600 dark:text-amber-400",
-    title: "Agent replies, finished tasks and questions are muted on this device. Unmute with the bell on its Agents page.",
+    title: "Agent replies, finished tasks and questions are muted on this device. Unmute with the bell on its Chats page.",
   },
   off: {
     label: "Notifications off",
     cls: "bg-elevated text-dim",
-    title: "This device has no push subscription. Turn it on with the bell on its Agents page.",
+    title: "This device has no push subscription. Turn it on with the bell on its Chats page.",
   },
 };
 
