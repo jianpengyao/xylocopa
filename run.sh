@@ -123,6 +123,15 @@ _no_half_move() {
     fi
 }
 
+# ── Does pm2 start with this computer? ───────────────────────────────
+# Its unit names the pm2 of one Node.js. After a change with nvm that may be gone.
+_starts_by_itself() {
+    local unit
+    unit=$(systemctl show "pm2-$(id -un)" -p UnitFileState -p Environment -p ExecStart 2>/dev/null) || return 1
+    grep -qx 'UnitFileState=enabled' <<<"$unit" && grep -qF "PM2_HOME=${PM2_HOME:-$HOME/.pm2}" <<<"$unit" \
+        && [ -e "$(sed -n 's/^ExecStart={ path=\([^ ]*\).*/\1/p' <<<"$unit")" ]
+}
+
 # ── Command dispatch ──────────────────────────────────────────────────
 CMD="${1:-restart}"
 
@@ -148,7 +157,7 @@ case "$CMD" in
         # Only if it isn't running: pm2 would restart it
         curl -sf "http://localhost:${PORT}/api/health" >/dev/null 2>&1 || pm2 start "$ECOSYSTEM" 2>/dev/null || true
         _save_list
-        if systemctl is-enabled "pm2-$(id -un)" >/dev/null 2>&1; then
+        if _starts_by_itself; then
             echo "pm2 already starts with this computer, and Tidier with it."
         else
             pm2 startup || true

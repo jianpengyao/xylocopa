@@ -26,6 +26,9 @@ case "$CMD" in
             *)          exec "$ROOT/run.sh" logs ;;
         esac
         ;;
+    check)
+        exec python3 -I "$ROOT/tools/check.py"
+        ;;
     password)
         exec "$ROOT/run.sh" reset-password "$@"
         ;;
@@ -43,6 +46,7 @@ Usage: ./tidier <command>
   stop       Stop it. Your agents go on working
   restart    Restart it
   status     Is it running?
+  check      Find out what doesn't work, and what to do. Changes nothing
   logs       Show what it writes (logs backend or logs frontend: only that part)
   password   Set a new password when you forgot yours
   update     Get the newest version and restart
