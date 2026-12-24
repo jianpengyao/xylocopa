@@ -252,11 +252,12 @@ async def test_an_answer_counts_for_one_call(claude, ids):  # noqa: F811
     first = await ask(claude, tool_use_id=ids[0])
     second = asyncio.ensure_future(second_hook(claude, tool_use_id=ids[1]))
     await until(lambda: len(claude.permissions.get_pending(claude.id)) == 2)
-    for pending in claude.permissions.get_pending(claude.id):
-        assert await respond(claude, pending["request_id"], decision="allow") == 200
-        if not second.done():
-            await until(lambda: first.done() or second.done())
-            assert not (first.done() and second.done())
+    one, other = claude.permissions.get_pending(claude.id)
+    assert await respond(claude, one["request_id"], decision="allow") == 200
+    await until(lambda: first.done() or second.done())
+    await asyncio.sleep(0.05)
+    assert not (first.done() and second.done())
+    assert await respond(claude, other["request_id"], decision="allow") == 200
     assert (decision(await first), (await second)[0]) == ("allow", "allow")
 
 
