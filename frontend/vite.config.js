@@ -279,7 +279,9 @@ export default defineConfig({
       allow: ['..'],
     },
     https: httpsConfig,
-    host: '0.0.0.0',
+    // The development server runs code for whoever reaches it. For a test on a phone:
+    // `npm run dev -- --host`, in a network that you trust.
+    host: 'localhost',
     port: APP_PORTS.page,
     // Vite's built-in CORS middleware answers /api OPTIONS preflights itself
     // (and its default origin allowlist rejects the "null" origin sandboxed
