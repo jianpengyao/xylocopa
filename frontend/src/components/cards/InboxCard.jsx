@@ -96,9 +96,9 @@ export default memo(function InboxCard({ task, selecting, selected, onToggle, on
   // contentEditable title/description. On mobile that focuses the field and
   // pops the soft keyboard, even though the user only meant to expand. This
   // ref is armed when handleClick triggers a collapsed→expanded transition,
-  // and the title/desc editors' onMouseDown/onClick consume the trailing
-  // event (preventDefault + skip placeCaretAtPoint) so editing requires a
-  // second deliberate tap.
+  // and the title/desc editors ignore the trailing events: the mousedown
+  // (preventDefault) and then the click (no caret), which also disarms it. So
+  // editing requires a second deliberate tap.
   const justExpandedRef = useRef(false);
   const justExpandedTimerRef = useRef(null);
   const armExpandFocusGuard = useCallback(() => {
@@ -108,11 +108,9 @@ export default memo(function InboxCard({ task, selecting, selected, onToggle, on
       justExpandedRef.current = false;
     }, 700);
   }, []);
-  const consumeExpandFocusGuard = useCallback(() => {
-    if (!justExpandedRef.current) return false;
+  const disarmExpandFocusGuard = useCallback(() => {
     justExpandedRef.current = false;
     clearTimeout(justExpandedTimerRef.current);
-    return true;
   }, []);
   useEffect(() => () => clearTimeout(justExpandedTimerRef.current), []);
 
@@ -298,7 +296,7 @@ export default memo(function InboxCard({ task, selecting, selected, onToggle, on
     e.stopPropagation();
     if (justExpandedRef.current) {
       // Trailing click after tap-to-expand — consume without focusing.
-      consumeExpandFocusGuard();
+      disarmExpandFocusGuard();
       return;
     }
     // Preserve native text selection: drag, dblclick word, triple-click line.
@@ -321,7 +319,7 @@ export default memo(function InboxCard({ task, selecting, selected, onToggle, on
   const handleDescMouseDown = (e) => {
     // Block native focus from the trailing synthesized mousedown that
     // follows tap-to-expand.
-    if (consumeExpandFocusGuard()) e.preventDefault();
+    if (justExpandedRef.current) e.preventDefault();
   };
 
   // --- voice recording ---
@@ -514,14 +512,14 @@ export default memo(function InboxCard({ task, selecting, selected, onToggle, on
                     onMouseDown={(e) => {
                       // Block native focus from the trailing synthesized
                       // mousedown that follows tap-to-expand.
-                      if (consumeExpandFocusGuard()) e.preventDefault();
+                      if (justExpandedRef.current) e.preventDefault();
                     }}
                     onClick={(e) => {
                       e.stopPropagation();
                       if (justExpandedRef.current) {
                         // Trailing click after tap-to-expand — consume it
                         // without placing the caret (which would re-focus).
-                        consumeExpandFocusGuard();
+                        disarmExpandFocusGuard();
                         return;
                       }
                       // Preserve native text selection: drag, dblclick word,

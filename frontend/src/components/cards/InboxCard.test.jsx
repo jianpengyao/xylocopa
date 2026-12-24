@@ -79,6 +79,22 @@ const attach = (...names) => act(async () => {
   fireEvent.change(document.querySelector("input[type=file]"), { target: { files: names.map((n) => new File(["x"], n)) } });
 });
 
+describe("InboxCard on a touch screen", () => {
+  // The browser still sends the mousedown and the click of the tap that opened the
+  // card, and they hit the title or the text that is there now.
+  it.each([["title", 0], ["text", 1]])("needs a second tap before its %s is edited", async (_, index) => {
+    await showList();
+    const card = screen.getByText("Login");
+    await act(async () => { fireEvent.pointerDown(card); fireEvent.pointerUp(card); });
+    const field = document.querySelectorAll("[contenteditable]")[index];
+    const tap = () => act(async () => { fireEvent.mouseDown(field); fireEvent.click(field); });
+    await tap();
+    expect(field).toHaveAttribute("contenteditable", "false");
+    await tap();
+    expect(field).toHaveAttribute("contenteditable", "true");
+  });
+});
+
 describe("InboxCard description: a draft doesn't replace something newer", () => {
   it("doesn't write a saved text with a blank line again", async () => {
     const first = await showList({ open: true });
