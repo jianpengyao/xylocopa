@@ -1,5 +1,6 @@
 import { useSyncExternalStore } from "react";
 import { safeSetItem } from "./safeStorage";
+import { serverNow } from "./serverTime";
 
 // Messages that the server has not confirmed, per chat. Each one is stored
 // before its request and removed when that succeeds. So it is still there when
@@ -56,7 +57,7 @@ const newId = () => Array.from(crypto.getRandomValues(new Uint8Array(6)), (b) =>
  * False if it failed; then the chat shows it as undelivered.
  */
 export async function deliver(agentId, content, send, undelivered = null) {
-  const message = undelivered ?? { id: newId(), content, created_at: new Date().toISOString() };
+  const message = undelivered ?? { id: newId(), content, created_at: new Date(serverNow()).toISOString() };
   if (undelivered) dropUndelivered(agentId, [undelivered]);
   list(agentId); // read first, so that the new one doesn't count as left behind
   store(agentId, [...stored(agentId), message]);

@@ -55,6 +55,14 @@ describe("undelivered messages", () => {
     expect(localStorage.length).toBe(0);
   });
 
+  it("have the time of the server, like the messages around them", async () => {
+    const { calibrate } = await import("./serverTime.js");
+    calibrate(new Date(Date.now() - 60_000).toISOString()); // the clock of this device is a minute ahead
+    await undelivered.deliver("a", "one", offline);
+    const [message] = renderHook(() => undelivered.useUndelivered("a")).result.current;
+    expect(Date.now() - new Date(message.created_at)).toBeGreaterThan(59_000);
+  });
+
   it("are shown also if the storage is full", async () => {
     const full = vi.spyOn(Storage.prototype, "setItem").mockImplementation(() => {
       throw new DOMException("full", "QuotaExceededError");
