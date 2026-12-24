@@ -7,6 +7,7 @@ import {
   resumeDropboxSync,
   unlinkDropbox,
 } from "../../lib/api";
+import { useProjectName } from "../../contexts/FoldersContext";
 import { useWsEvent } from "../../hooks/useWebSocket";
 import usePageVisible from "../../hooks/usePageVisible";
 import { formatBytes, formatRelative } from "./format";
@@ -15,6 +16,7 @@ import { MissingSection } from "../LoadError";
 import DropboxLinkModal from "./DropboxLinkModal";
 
 export default function DropboxMonitorCard() {
+  const projectName = useProjectName();
   const [status, setStatus] = useState(null);
   const [error, setError] = useState(null); // of a button, or from Dropbox after the link
   const [loadError, setLoadError] = useState(null);
@@ -209,7 +211,7 @@ export default function DropboxMonitorCard() {
           <div className="flex items-center gap-2">
             <span className="inline-block w-2.5 h-2.5 rounded-full bg-accent animate-pulse shrink-0" />
             <span className="text-xs text-heading min-w-0 truncate">
-              Syncing {currentRun.project ? currentRun.project : ""}
+              Syncing {projectName(currentRun.project) || ""}
               {" "}<span className="font-mono">{currentRun.files_done}/{currentRun.files_total}</span> files
             </span>
           </div>
@@ -548,7 +550,7 @@ export default function DropboxMonitorCard() {
                     {recentErrors.map((err, i) => (
                       <div key={i} className="text-[10px] py-0.5">
                         <span className="font-mono text-faint">{err.at ? formatRelative(err.at) : ""}</span>
-                        {err.project && <span className="text-label"> {err.project}</span>}
+                        {err.project && <span className="text-label"> {projectName(err.project)}</span>}
                         {err.path && <span className="text-faint"> {err.path}</span>}
                         {" "}<span className="text-danger">{err.message}</span>
                       </div>

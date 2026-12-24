@@ -1,6 +1,7 @@
 import { useState, useEffect, useRef, useCallback } from "react";
 import { useNavigate } from "react-router-dom";
 import useHealthStatus from "../hooks/useHealthStatus";
+import { useProjectName } from "../contexts/FoldersContext";
 import { useMonitor } from "../contexts/MonitorContext";
 import { restartServer, fetchHealth, fetchViewingStatsWeek } from "../lib/api";
 import freshReload from "../lib/freshReload";
@@ -356,6 +357,7 @@ function WeekView({ week, mode, onModeChange }) {
 }
 
 function ProjectList({ projects, totalSecs }) {
+  const projectName = useProjectName();
   const accent = "var(--chart-line)";
   return (
     <div className="space-y-2">
@@ -367,7 +369,7 @@ function ProjectList({ projects, totalSecs }) {
             <div className="flex items-center justify-between text-xs mb-1">
               <div className="flex items-center gap-2 min-w-0">
                 <span className="inline-block w-2 h-2 rounded-full shrink-0" style={{ backgroundColor: accent, opacity: op }} />
-                <span className="text-body truncate">{p.project}</span>
+                <span className="text-body truncate">{projectName(p.project)}</span>
               </div>
               <span className="text-heading font-medium tabular-nums shrink-0 ml-2">{formatDuration(p.seconds)}</span>
             </div>

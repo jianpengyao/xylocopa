@@ -10,6 +10,7 @@ import SendLaterPicker from "../components/SendLaterPicker";
 import ImageLightbox from "../components/ImageLightbox";
 import useDraft from "../hooks/useDraft";
 import useVoiceRecorder from "../hooks/useVoiceRecorder";
+import { useProjectName } from "../contexts/FoldersContext";
 import { useToast } from "../contexts/ToastContext";
 import { attachmentUrl } from "../lib/urls";
 import { draftAttachmentForCache, restoreDraftAttachment } from "../lib/draftAttachments";
@@ -241,6 +242,7 @@ export default function NewTaskPage({ embedded = false, onClose, contextPath }) 
   const clearAllDrafts = () => { clearDesc(); };
 
   const toast = useToast();
+  const projectName = useProjectName();
   const showToast = (message, type = "success") => type === "error" ? toast.error(message) : toast.success(message);
   const { projects, error: projectsError, retry: retryProjects } = useProjects();
   const projectPicker = useMemo(() => [
@@ -599,7 +601,7 @@ export default function NewTaskPage({ embedded = false, onClose, contextPath }) 
                       ? "accent-tint-15 text-accent"
                       : `bg-elevated text-faint ${projectFlash ? "bookmark-flash" : ""}`
                   }`}>
-                  {project || "Pick a project"}
+                  {projectName(project) || "Pick a project"}
                 </TagPicker>
                 <TagPicker options={WT_PICKER} value={!!worktree} placement="top"
                   keepOpenOnSelect={(v) => v === true}

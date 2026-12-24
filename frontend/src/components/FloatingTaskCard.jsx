@@ -7,6 +7,7 @@ import { uploadUrl } from "../lib/urls";
 import ImageLightbox from "./ImageLightbox";
 import LoadError from "./LoadError";
 import useEditDraft from "../hooks/useEditDraft";
+import { useProjectName } from "../contexts/FoldersContext";
 import { useToast } from "../contexts/ToastContext";
 import { forwardState } from "../lib/nav";
 import { sayWhy } from "../lib/sayWhy";
@@ -56,6 +57,7 @@ export default function FloatingTaskCard({ taskId, onClose, onAction }) {
   const draftsRef = useRef(drafts);
   draftsRef.current = drafts;
   const toast = useToast();
+  const projectName = useProjectName();
   const cardRef = useRef(null);
   const parsed = useMemo(() => splitAttachments(task?.description), [task?.description]);
 
@@ -170,7 +172,7 @@ export default function FloatingTaskCard({ taskId, onClose, onAction }) {
               {/* Project */}
               {task.project_name && (
                 <span className="text-[10px] font-medium px-1.5 py-px rounded-full accent-tint-15 text-accent">
-                  {task.project_name}
+                  {projectName(task.project_name)}
                 </span>
               )}
               {/* Worktree */}

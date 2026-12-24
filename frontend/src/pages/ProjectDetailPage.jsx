@@ -436,6 +436,7 @@ export default function ProjectDetailPage({ theme, onToggleTheme }) {
   const [editingName, setEditingName] = useState(false);
   const [nameDraft, setNameDraft] = useState("");
   const [showRenameConfirm, setShowRenameConfirm] = useState(false);
+  const [renameFolder, setRenameFolder] = useState(false);
   const [renaming, setRenaming] = useState(false);
   const nameInputRef = useRef(null);
 
@@ -473,23 +474,26 @@ export default function ProjectDetailPage({ theme, onToggleTheme }) {
       return;
     }
     setEditingName(false);
+    setRenameFolder(false);
     setShowRenameConfirm(true);
   };
 
-  const deriveSlug = (text) =>
-    text.trim().toLowerCase().replace(/[^a-z0-9._-]/g, "-").replace(/-{2,}/g, "-").replace(/^-+|-+$/g, "");
+  // "" if the name has no letter or number that a folder can have
+  const slug = nameDraft.trim().toLowerCase().replace(/[^a-z0-9._-]/g, "-").replace(/-{2,}/g, "-").replace(/^[-._]+|-+$/g, "");
 
   const confirmRename = async () => {
-    const slug = deriveSlug(nameDraft);
-    if (!slug) {
-      showToast("Pick another name: letters, numbers, dots, - and _", "error");
-      setShowRenameConfirm(false);
-      return;
-    }
+    const newName = nameDraft.trim();
     setRenaming(true);
     try {
-      const displayName = nameDraft.trim() !== slug ? nameDraft.trim() : undefined;
-      await renameProjectApi(name, slug, displayName);
+      if (!renameFolder) {
+        await updateProjectSettings(name, { display_name: newName });
+        setProject((prev) => prev ? { ...prev, display_name: newName } : prev);
+        window.dispatchEvent(new CustomEvent("projects-data-changed"));
+        showToast("Renamed");
+        setShowRenameConfirm(false);
+        return;
+      }
+      await renameProjectApi(name, slug, newName);
 
       // Invalidate every in-memory cache that's keyed by project name OR
       // contains agents whose `project` field has just gone stale. The
@@ -1546,12 +1550,24 @@ export default function ProjectDetailPage({ theme, onToggleTheme }) {
           <div className="bg-surface rounded-2xl p-6 max-w-sm w-full space-y-4 shadow-card">
             <h3 className="text-lg font-bold text-heading">Rename project?</h3>
             <p className="text-sm text-label">
-              This will rename <span className="font-semibold text-heading">"{name}"</span> to{" "}
-              <span className="font-semibold text-heading">"{deriveSlug(nameDraft)}"</span>.
+              This will rename <span className="font-semibold text-heading">"{project.display_name || name}"</span> to{" "}
+              <span className="font-semibold text-heading">"{nameDraft.trim()}"</span>
+              {renameFolder ? (
+                <>, and its folder on your computer to <span className="font-semibold text-heading">"{slug}"</span>.
+                  Chats and tasks stay. Stop the project's agents first.</>
+              ) : ". Nothing else changes, and running agents go on."}
             </p>
-            <p className="text-xs text-dim">
-              The folder on your computer gets the new name, too. Chats and tasks stay.
-            </p>
+            {slug && slug !== name && (
+              <label className="flex items-center gap-2 cursor-pointer select-none">
+                <input
+                  type="checkbox"
+                  checked={renameFolder}
+                  onChange={(e) => setRenameFolder(e.target.checked)}
+                  className="w-4 h-4 rounded border-divider bg-input form-accent"
+                />
+                <span className="text-sm text-body">Rename the folder, too</span>
+              </label>
+            )}
             <div className="flex gap-3">
               <button
                 type="button"

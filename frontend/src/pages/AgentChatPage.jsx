@@ -95,6 +95,7 @@ import useVoiceRecorder from "../hooks/useVoiceRecorder";
 import useWebSocket, { useWsEvent, isAgentMuted, setAgentMuted, clearAgentNotified, registerViewing, unregisterViewing, touchAgentInteraction } from "../hooks/useWebSocket";
 import useHealthStatus from "../hooks/useHealthStatus";
 import useContextUsage from "../hooks/useContextUsage";
+import { useProjectName } from "../contexts/FoldersContext";
 import { useMonitor } from "../contexts/MonitorContext";
 import usePageVisible from "../hooks/usePageVisible";
 import { useToast } from "../contexts/ToastContext";
@@ -2638,6 +2639,7 @@ function AgentChat({ id, embedded, onClose, onNavigateAgent }) {
   // Why the chat isn't here yet, until a load works.
   const [loadError, setLoadError] = useState(null);
   const toastCtx = useToast();
+  const projectName = useProjectName();
   // Only one chat-bubble action menu open at a time across the whole list.
   const [openMenuMsgId, setOpenMenuMsgId] = useState(null);
   // Set of message ids that already have a bookmark on the server. Refreshed
@@ -4495,9 +4497,9 @@ function AgentChat({ id, embedded, onClose, onNavigateAgent }) {
                 <span
                   className="shrink-0 text-[10px] font-medium px-1.5 py-0.5 rounded-full accent-tint-15 text-accent max-w-[140px] truncate cursor-pointer hover:accent-tint-25 transition-colors"
                   onClick={() => navigate(`/projects/${encodeURIComponent(agent.project)}`)}
-                  title={agent.project}
+                  title={projectName(agent.project)}
                 >
-                  {agent.project}
+                  {projectName(agent.project)}
                 </span>
               )}
               {agent.worktree && <WorktreePill name={agent.worktree} padY="py-0.5" />}

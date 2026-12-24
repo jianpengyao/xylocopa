@@ -7,6 +7,7 @@ import useVoiceRecorder from "../../hooks/useVoiceRecorder";
 import useEditDraft from "../../hooks/useEditDraft";
 import useLongPress from "../../hooks/useLongPress";
 import useProjects from "../../hooks/useProjects";
+import { useProjectName } from "../../contexts/FoldersContext";
 import { useToast } from "../../contexts/ToastContext";
 import CardShell, { cardPadding, isCollapseZone } from "./CardShell";
 import TagPicker from "./TagPicker";
@@ -74,10 +75,11 @@ export default memo(function InboxCard({ task, selecting, selected, onToggle, on
   const projColor = "accent-tint-15 text-accent";
   const isExpanded = expanded && !selecting;
   const { projects, error: projectsError, retry: retryProjects } = useProjects();
+  const projectName = useProjectName();
   const toast = useToast();
   const projectPicker = useMemo(() => [
     { value: "", label: "None" },
-    ...projects.map(p => ({ value: p.name, label: p.name })),
+    ...projects.map(p => ({ value: p.name, label: p.display_name || p.name })),
   ], [projects]);
 
   const savedDesc = task.description || "";
@@ -603,7 +605,7 @@ export default memo(function InboxCard({ task, selecting, selected, onToggle, on
                     </span>
                   )}
                   <span className={`text-[10px] font-medium rounded-full px-1.5 py-px ${projColor}`}>
-                    {task.project_name || "Pick a project"}
+                    {projectName(task.project_name) || "Pick a project"}
                   </span>
                   {task.use_worktree !== false && (
                     <WorktreePill name={task.worktree_name} />
@@ -717,7 +719,7 @@ export default memo(function InboxCard({ task, selecting, selected, onToggle, on
                   <TagPicker options={projectPicker} value={task.project_name || ""} onSelect={(v) => change("project_name", v)}
                     extra={projectsError && <LoadError what="the projects" error={projectsError} onRetry={retryProjects} />}
                     className={`text-[11px] font-medium rounded-full px-2 py-0.5 cursor-pointer active:scale-90 transition-transform ${projColor}`}>
-                    {task.project_name || "Pick a project"}
+                    {projectName(task.project_name) || "Pick a project"}
                   </TagPicker>
                   <TagPicker options={WT_PICKER} value={task.use_worktree !== false} onSelect={(v) => change("use_worktree", v)}
                     keepOpenOnSelect={(v) => v === true}

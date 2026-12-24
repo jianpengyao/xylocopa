@@ -34,6 +34,7 @@ beforeEach(() => {
       folders = folders.filter((f) => f.name !== params.name);
       agents = agents.filter((a) => a.project !== params.name);
     },
+    "PATCH /api/projects/:name/settings": ({ params, body }) => setFolder(params.name, body),
     "PUT /api/projects/:name/rename": ({ params, body }) => {
       setFolder(params.name, { name: body.new_name, display_name: body.display_name || body.new_name });
       agents = agents.map((a) => (a.project === params.name ? { ...a, project: body.new_name } : a));
@@ -171,10 +172,35 @@ describe("the project itself", () => {
     await act(async () => fireEvent.keyDown(document.querySelector("input[maxlength='100']"), { key: "Enter" }));
   };
 
-  it("is renamed after a question, and stays open under its new name", async () => {
+  const withFolder = () => tap(screen.getByLabelText("Rename the folder, too"));
+
+  it("is renamed after a question, and nothing else changes", async () => {
+    await open();
+    await rename("My Demo");
+    expect(writes(server)).toEqual([]);
+    await tap(button("Rename"));
+    expect(writes(server)).toEqual(["PATCH /api/projects/demo/settings"]);
+    expect(server.asked("PATCH /api/projects/demo/settings")[0].body).toEqual({ display_name: "My Demo" });
+    expect(where()).toBe("/projects/demo");
+    expect(heading()).toHaveTextContent("My Demo");
+    expect(names()).toEqual(["Agent a1"]);
+    const inOtherLists = [...document.querySelectorAll("[data-agent-id=a1] [title]")].map((el) => el.textContent);
+    expect(inOtherLists).toContain("My Demo");
+  });
+
+  it("can have a name that no folder can have", async () => {
+    await open();
+    await rename("我的项目");
+    expect(screen.queryByLabelText("Rename the folder, too")).toBeNull();
+    await tap(button("Rename"));
+    expect(heading()).toHaveTextContent("我的项目");
+  });
+
+  it("takes its folder along if asked to, and stays open under its new name", async () => {
     localStorage.setItem("projects-custom-order", JSON.stringify(["other", "demo"]));
     await open();
     await rename("My Demo");
+    await withFolder();
     expect(writes(server)).toEqual([]);
     await tap(button("Rename"));
     expect(server.asked("PUT /api/projects/demo/rename")[0].body).toEqual({ new_name: "my-demo", display_name: "My Demo" });
@@ -184,10 +210,14 @@ describe("the project itself", () => {
     expect(JSON.parse(localStorage.getItem("projects-custom-order"))).toEqual(["other", "my-demo"]);
   });
 
-  it("keeps its name if the server refuses, and says why", async () => {
-    server.routes["PUT /api/projects/:name/rename"] = () => { throw new Refused(409, "Stop its agents first"); };
+  it.each([
+    ["PATCH /api/projects/:name/settings", async () => {}],
+    ["PUT /api/projects/:name/rename", withFolder],
+  ])("keeps its name if the server refuses, and says why: %s", async (route, choose) => {
+    server.routes[route] = () => { throw new Refused(409, "Stop its agents first"); };
     await open();
     await rename("New");
+    await choose();
     await tap(button("Rename"));
     expect(screen.getByText("Couldn't rename: Stop its agents first")).toBeInTheDocument();
     expect(where()).toBe("/projects/demo");

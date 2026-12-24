@@ -10,6 +10,7 @@ import ProjectSelector from "../components/ProjectSelector";
 import SendLaterPicker from "../components/SendLaterPicker";
 import usePageVisible from "../hooks/usePageVisible";
 import useWebSocket, { useWsEvent, registerViewingTasks, unregisterViewingTasks } from "../hooks/useWebSocket";
+import { useProjectName } from "../contexts/FoldersContext";
 import { useToast } from "../contexts/ToastContext";
 import useEditDraft from "../hooks/useEditDraft";
 import { forwardState } from "../lib/nav";
@@ -94,6 +95,7 @@ function TaskDetail({ id }) {
   }, [id]);
 
   const toast = useToast();
+  const projectName = useProjectName();
   /** Returns whether it worked. */
   const doAction = async (fn, ...args) => {
     setActionLoading(true);
@@ -218,7 +220,7 @@ function TaskDetail({ id }) {
         <div className="flex flex-wrap items-center gap-1.5 mt-1.5">
           {task.project_name && (
             <span className={`text-[10px] font-medium rounded-full px-2 py-0.5 ${projColor}`}>
-              {task.project_name}
+              {projectName(task.project_name)}
             </span>
           )}
           {task.model && (
@@ -598,7 +600,7 @@ function TaskDetail({ id }) {
               {task.project_name && (
                 <div className="flex items-center justify-between">
                   <span className="text-xs text-label">Project</span>
-                  <span className="text-[11px] text-dim">{task.project_name}</span>
+                  <span className="text-[11px] text-dim">{projectName(task.project_name)}</span>
                 </div>
               )}
               {/* Model */}

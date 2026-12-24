@@ -4,6 +4,7 @@ import { Hourglass } from "lucide-react";
 import { relativeTime } from "../lib/formatters";
 import { modelDisplayName } from "../lib/constants";
 import useLongPress from "../hooks/useLongPress";
+import { useProjectName } from "../contexts/FoldersContext";
 import WorktreePill from "./WorktreePill";
 import { prefetchChatData } from "../lib/chatPrefetch";
 
@@ -38,6 +39,7 @@ const AgentRow = memo(function AgentRow({
   onTogglePendingStar,
 }) {
   const navigate = useNavigate();
+  const projectName = useProjectName();
 
   const handleStarClick = (e) => {
     e.stopPropagation();
@@ -177,8 +179,8 @@ const AgentRow = memo(function AgentRow({
                 data-no-longpress
                 className="text-[10px] font-medium px-1.5 py-px rounded-full accent-tint-15 text-accent truncate cursor-pointer hover:accent-tint-25 transition-colors"
                 onClick={(e) => { e.stopPropagation(); navigate(`/projects/${encodeURIComponent(agent.project)}`); }}
-                title={agent.project}
-              >{agent.project}</span>
+                title={projectName(agent.project)}
+              >{projectName(agent.project)}</span>
             )}
             {agent.worktree && <WorktreePill name={agent.worktree} />}
             {agent.skip_permissions && (

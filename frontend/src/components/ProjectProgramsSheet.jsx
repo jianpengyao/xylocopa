@@ -3,6 +3,7 @@ import { createPortal } from "react-dom";
 import { ShieldAlert } from "lucide-react";
 import { allowProjectPrograms } from "../lib/api";
 import { answerPrograms, subscribeProjectPrograms } from "../lib/projectPrograms";
+import { useProjectName } from "../contexts/FoldersContext";
 
 const cancel = () => answerPrograms(false);
 
@@ -15,6 +16,7 @@ export function ProjectProgramsHost() {
 }
 
 function ProjectProgramsSheet({ project, programs }) {
+  const projectName = useProjectName();
   const [saving, setSaving] = useState(false);
   const [error, setError] = useState("");
 
@@ -43,14 +45,14 @@ function ProjectProgramsSheet({ project, programs }) {
       <div
         role="dialog"
         aria-modal="true"
-        aria-label={`Allow programs from ${project}`}
+        aria-label={`Allow programs from ${projectName(project)}`}
         className="relative w-full sm:max-w-md max-h-[85vh] flex flex-col bg-page rounded-t-[20px] sm:rounded-2xl shadow-2xl"
         style={{ paddingBottom: "env(safe-area-inset-bottom, 0px)" }}
       >
         <div className="shrink-0 flex items-start gap-3 px-5 pt-4 pb-3">
           <ShieldAlert className="shrink-0 w-6 h-6 text-accent" />
           <div className="min-w-0">
-            <h3 className="text-base font-semibold text-heading break-words">Allow programs from {project}?</h3>
+            <h3 className="text-base font-semibold text-heading break-words">Allow programs from {projectName(project)}?</h3>
             <p className="text-sm text-dim mt-1">
               Files in this project start these on your computer whenever an agent starts,
               without asking. Allow them only if you trust where the project comes from.

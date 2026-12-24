@@ -19,6 +19,7 @@ import { forwardState } from "../lib/nav";
 import { cacheAgentBriefs, agentBriefCache } from "../lib/detailCache";
 import { createFreshFetch } from "../lib/freshFetch";
 import { useAgents, useAgentsActions } from "../contexts/AgentsContext";
+import { useProjectName } from "../contexts/FoldersContext";
 
 // xterm.js is a large chunk; load it only when the terminal opens.
 const TerminalOverlay = lazy(() => import("../components/TerminalOverlay"));
@@ -53,6 +54,7 @@ export default function AgentsPage({ theme, onToggleTheme, isActive = true }) {
   const [selected, setSelected] = useState(new Set());
   const [bulkStopping, setBulkStopping] = useState(false);
   const toast = useToast();
+  const projectName = useProjectName();
 
   // Deferred-unstar state. Tapping the inline star on a row only toggles
   // a pending entry — the API call (and the WS round-trip that would move
@@ -192,7 +194,7 @@ export default function AgentsPage({ theme, onToggleTheme, isActive = true }) {
       await adoptUnlinkedSession(fileKey, {
         project: session.project_name,
       });
-      showToast(`Added. Loading ${session.project_name}`);
+      showToast(`Added. Loading ${projectName(session.project_name)}`);
       setUnlinked((prev) => prev.filter((s) => s !== session));
       load(); // Refresh agent list
       window.dispatchEvent(new CustomEvent("agents-data-changed"));
@@ -201,7 +203,7 @@ export default function AgentsPage({ theme, onToggleTheme, isActive = true }) {
     } finally {
       setAdoptingId(null);
     }
-  }, [showToast, load]);
+  }, [showToast, load, projectName]);
 
   const handleDrop = useCallback(async (session) => {
     const fileKey = (session.file || "").replace(/\.json$/, "");
@@ -228,7 +230,7 @@ export default function AgentsPage({ theme, onToggleTheme, isActive = true }) {
       await convertAndAdoptUnlinkedSession(fileKey, {
         project: session.project_name,
       });
-      showToast(`Moved. Loading ${session.project_name}`);
+      showToast(`Moved. Loading ${projectName(session.project_name)}`);
       setUnlinked((prev) => prev.filter((s) => s !== session));
       load();
       window.dispatchEvent(new CustomEvent("agents-data-changed"));
@@ -237,7 +239,7 @@ export default function AgentsPage({ theme, onToggleTheme, isActive = true }) {
     } finally {
       setAdoptingId(null);
     }
-  }, [showToast, load]);
+  }, [showToast, load, projectName]);
 
   // Cross-pane sync: data refresh + star toggle
   useEffect(() => {
@@ -427,6 +429,7 @@ export default function AgentsPage({ theme, onToggleTheme, isActive = true }) {
             a.id?.toLowerCase().includes(q) ||
             a.name?.toLowerCase().includes(q) ||
             a.project?.toLowerCase().includes(q) ||
+            projectName(a.project)?.toLowerCase().includes(q) ||
             a.last_message_preview?.toLowerCase().includes(q)
           );
         })
@@ -437,7 +440,7 @@ export default function AgentsPage({ theme, onToggleTheme, isActive = true }) {
       return new Date(tb) - new Date(ta);
     });
     return list;
-  }, [statusFiltered, search]);
+  }, [statusFiltered, search, projectName]);
 
   // Split filtered into active vs deferred. Only group deferred separately
   // on Active — that tab is the "what's live" view where snoozed agents
@@ -722,7 +725,7 @@ export default function AgentsPage({ theme, onToggleTheme, isActive = true }) {
                     className="w-full text-left px-3 py-2 bg-elevated hover:bg-hover transition-colors"
                   >
                     <span className="text-xs font-semibold text-heading">{group.agent_name}</span>
-                    <span className="text-[10px] text-dim ml-2">{group.project}</span>
+                    <span className="text-[10px] text-dim ml-2">{projectName(group.project)}</span>
                     <span className="text-[10px] text-faint ml-1">({group.items.length})</span>
                   </button>
                   {group.items.slice(0, 3).map((r) => (
@@ -791,11 +794,11 @@ export default function AgentsPage({ theme, onToggleTheme, isActive = true }) {
                       <div className="min-w-0 flex-1">
                         <div className="flex items-center gap-2">
                           <span className="text-sm font-medium text-heading truncate">
-                            {s.tmux_session || s.project_name || "unknown"}
+                            {s.tmux_session || projectName(s.project_name) || "unknown"}
                           </span>
                           {s.project_name && (
                             <span className="text-[10px] font-medium px-1.5 py-px rounded-full accent-tint-15 text-accent truncate">
-                              {s.project_name}
+                              {projectName(s.project_name)}
                             </span>
                           )}
                         </div>
@@ -832,7 +835,7 @@ export default function AgentsPage({ theme, onToggleTheme, isActive = true }) {
                       <div className="min-w-0 flex-1">
                         <div className="flex items-center gap-2">
                           <span className="text-sm font-medium text-heading truncate">
-                            {s.project_name || "unknown"}
+                            {projectName(s.project_name) || "unknown"}
                           </span>
                           <span className="text-[10px] font-medium px-1.5 py-px rounded-full bg-amber-500/15 text-amber-500 dark:text-amber-400 shrink-0">
                             not in tmux
