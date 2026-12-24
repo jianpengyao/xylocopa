@@ -48,7 +48,7 @@ export default function FloatingTaskCard({ taskId, onClose, onAction }) {
   const drafts = {
     title: useEditDraft(taskId ? `task-edit:${taskId}:title` : null, task && (task.title || "")),
     description: useEditDraft(taskId ? `task-edit:${taskId}:desc` : null, task && (task.description || "")),
-    note: useEditDraft(taskId ? `task-edit:${taskId}:note` : null, task && (task.note || "")),
+    note: useEditDraft(taskId ? `task-edit:${taskId}:note` : null, task && (task.note || ""), { plainText: true }),
   };
   const draftsRef = useRef(drafts);
   draftsRef.current = drafts;
