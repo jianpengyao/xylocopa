@@ -88,9 +88,11 @@ describe("ProjectsPage", () => {
     server.routes["GET /api/projects/folders"] = () => { throw new Refused(500, "disk error"); };
     await open();
     expect(screen.getByText("Couldn't load the projects: disk error")).toBeInTheDocument();
+    expect(screen.getByText("All")).toHaveTextContent(/^All$/); // not "All 0"
     server.routes["GET /api/projects/folders"] = () => folders;
     await tap(button("Retry"));
     expect(shown()).toHaveLength(3);
+    expect(screen.getByText("All")).toHaveTextContent("All3");
   });
 
   it("keeps the projects while the server is away", async () => {

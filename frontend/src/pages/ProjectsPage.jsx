@@ -525,7 +525,7 @@ function ProjectsPage({ theme, onToggleTheme, isActive = true }) {
             <div className="flex gap-1.5 overflow-x-auto no-scrollbar min-w-0">
               {FILTER_TABS.map((tab) => {
                 const isActive = filter === tab.key;
-                const count = { ALL: folders.length, ACTIVE: activeCount, INACTIVE: inactiveCount }[tab.key];
+                const count = error && !folders.length ? null : { ALL: folders.length, ACTIVE: activeCount, INACTIVE: inactiveCount }[tab.key];
                 return (
                   <button
                     key={tab.key}

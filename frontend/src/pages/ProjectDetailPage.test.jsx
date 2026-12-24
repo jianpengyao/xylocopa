@@ -267,10 +267,13 @@ describe("while the server fails", () => {
     await open();
     const [message] = screen.getAllByText("Couldn't load the chats: Database is locked").filter(visible);
     expect(message).toBeInTheDocument();
+    const [all] = screen.getAllByText("All").filter(visible);
+    expect(all).toHaveTextContent(/^All$/); // not "All 0"
     server.routes["GET /api/agents"] = () => agents;
     await tap(visibleButtons("Retry")[0]);
     expect(names()).toEqual(["Agent a1"]);
     expect(message).not.toBeInTheDocument();
+    expect(all).toHaveTextContent("All2");
   });
 
   it("the bookmarks aren't called missing, and come after Retry", async () => {
