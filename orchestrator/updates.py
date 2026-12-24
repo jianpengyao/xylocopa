@@ -178,8 +178,9 @@ def next_step(since: float) -> tuple[str, str] | None:
 
 
 def mend() -> None:
-    """After a crash in the middle of an update, if this server came up all the same."""
-    if os.path.exists(_path(".update", "switch.json")) and not at_work():
+    """After a crash in the middle of an update, if this server came up all the same. Not if
+    going back was tried to its end and didn't work: it would stop this server again and again."""
+    if os.path.exists(_path(".update", "switch.json")) and not at_work() and _read("data", "update.json").get("state") == "working":
         logger.warning("The last update was broken off in the middle. Going back to the version before.")
         start("mend", "itself")
 

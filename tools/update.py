@@ -8,7 +8,8 @@ all of it goes back to the version before, the database too.
   .update/next         the new version, a worktree of this git repository
   .update/ready.json   it is complete, and what it was made from
   .update/before       what the new version replaces, until that one has shown that it works
-  .update/switch.json  there while they change places. After a crash the next start goes back
+  .update/switch.json  there while they change places. After a crash the next start goes back,
+                       and the update.py that reads it then can be the new version's
   data/update.json     how it went. The page shows it (orchestrator/updates.py)
   logs/update.log      all that the commands said
 
@@ -32,7 +33,6 @@ import signal  # noqa: E402
 import socket  # noqa: E402
 import sqlite3  # noqa: E402
 import subprocess  # noqa: E402
-import tempfile  # noqa: E402
 import time  # noqa: E402
 
 ROOT = os.path.dirname(os.path.dirname(os.path.realpath(__file__)))
@@ -49,11 +49,11 @@ USAGE = f"""Usage: ./{NOW.slug} update [check]
   update check  Only says if there is one"""
 
 UPDATE = os.path.join(ROOT, ".update")
-NEXT, BEFORE = os.path.join(UPDATE, "next"), os.path.join(UPDATE, "before")
+NEXT, TRIAL, BEFORE = (os.path.join(UPDATE, name) for name in ("next", "trial", "before"))
 READY, SWITCH = os.path.join(UPDATE, "ready.json"), os.path.join(UPDATE, "switch.json")
 REPORT = os.path.join(ROOT, "data", "update.json")
 LOG = os.path.join(ROOT, "logs", "update.log")
-DATABASE = os.path.join(ROOT, "data", "orchestrator.db")
+DATABASE = os.path.realpath(os.path.join(ROOT, "data", "orchestrator.db"))
 PAGE = os.path.join("frontend", "dist", "index.html")
 LOCK_FILE = os.path.join("frontend", "package-lock.json")  # npm's
 
@@ -121,6 +121,12 @@ def write(path: str, data: dict):
 
 def report(**facts):
     write(REPORT, {**read(REPORT), "at": time.time(), **facts})
+
+
+def keep():
+    """All that was written so far is still there if the power goes off now."""
+    with contextlib.suppress(OSError):
+        subprocess.run(["sync", "-f", ROOT], stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
 
 
 # ── Commands ─────────────────────────────────────────────────────────
@@ -267,21 +273,23 @@ def make_room(python: bool, node: bool):
 
 
 def copy_database(path: str):
-    """As it is at one moment, also while the app writes into it."""
-    source, copy = (sqlite3.connect(name, timeout=30) for name in (f"file:{DATABASE}", path))
+    """As it is at one moment, also while the app writes into it. Under this name it is always complete."""
+    part = f"{path}.part"
+    source, copy = sqlite3.connect(DATABASE, timeout=30), sqlite3.connect(part)
     try:
-        os.chmod(path, 0o600)
+        os.chmod(part, 0o600)
         source.backup(copy)
     finally:
         copy.close()
         source.close()
+    os.rename(part, path)
 
 
 def clear():
     """Nothing is prepared any more."""
     with contextlib.suppress(FileNotFoundError):
         os.remove(READY)
-    for folder in (NEXT, BEFORE):
+    for folder in (NEXT, TRIAL, BEFORE):
         shutil.rmtree(folder, ignore_errors=True)
     with contextlib.suppress(Stop):
         git("worktree", "prune")
@@ -339,6 +347,7 @@ def prepare(release: dict) -> dict:
         raise Stop("Building the page didn't work: there is none.")
     took = rehearse(python)
     ready = {"version": release["version"], "url": release["url"], "commit": commit, "state": state, "swaps": swaps, "took": took, "at": time.time()}
+    keep()
     write(READY, ready)
     return ready
 
@@ -349,21 +358,22 @@ def rehearse(python: str) -> float:
     long it took."""
     step("Trying it with a copy of your data")
     settings = os.path.join(NEXT, ".env")
-    with tempfile.TemporaryDirectory(dir=UPDATE) as trial:
-        places = {name: os.path.join(trial, name.lower()) for name in own_env.PLACES if name.endswith(("DIR", "PATH"))}
+    places = {name: os.path.join(TRIAL, name.lower()) for name in own_env.PLACES if name.endswith(("DIR", "PATH"))}
+    os.makedirs(TRIAL)
+    try:
         if os.path.exists(DATABASE):
             copy_database(places["DB_PATH"])
-        try:
-            if os.path.exists(os.path.join(ROOT, ".env")):
-                shutil.copy(os.path.join(ROOT, ".env"), settings)  # a copy: some settings get written
-                os.chmod(settings, 0o600)
-            start = time.monotonic()
-            call("nice", python, "-c", "import main, database; database.init_db()", cwd=os.path.join(NEXT, "orchestrator"),
-                 PYTHONDONTWRITEBYTECODE="1", **places)
-            return time.monotonic() - start
-        finally:
-            with contextlib.suppress(FileNotFoundError):
-                os.remove(settings)
+        if os.path.exists(os.path.join(ROOT, ".env")):
+            shutil.copy(os.path.join(ROOT, ".env"), settings)  # a copy: some settings get written
+            os.chmod(settings, 0o600)
+        start = time.monotonic()
+        call("nice", python, "-c", "import main, database; database.init_db()", cwd=os.path.join(NEXT, "orchestrator"),
+             PYTHONDONTWRITEBYTECODE="1", **places)
+        return time.monotonic() - start
+    finally:
+        shutil.rmtree(TRIAL, ignore_errors=True)
+        with contextlib.suppress(FileNotFoundError):
+            os.remove(settings)
 
 
 # ── The switch ───────────────────────────────────────────────────────
@@ -421,11 +431,12 @@ def switch(ready: dict) -> bool:
     shutil.rmtree(BEFORE, ignore_errors=True)
     os.makedirs(BEFORE)
     begin = {"version": version, "before": before, "from": git("rev-parse", "HEAD").strip(), "to": ready["commit"],
-             "swaps": ready["swaps"], "answered": False}
+             "swaps": ready["swaps"], "took": ready["took"], "answered": False}
     write(SWITCH, begin)
+    told_to_end = []
     for name in (signal.SIGINT, signal.SIGHUP, signal.SIGTERM):
-        signal.signal(name, lambda *_: None)  # half a minute, and stopping in the middle helps nobody
-    missing = ""
+        signal.signal(name, lambda number, _: told_to_end.append(number))  # half a minute, and stopping in the middle helps nobody
+    started, missing = False, ""
     try:
         step(f"Restarting as {version}")
         call("./run.sh", "kill")
@@ -438,16 +449,18 @@ def switch(ready: dict) -> bool:
                 move(os.path.join(ROOT, name), os.path.join(BEFORE, name))
             move(os.path.join(NEXT, name), os.path.join(ROOT, name))
         os.utime(os.path.join(ROOT, PAGE))  # git has just written the code: run.sh would build the page again
+        started = True
         call("./run.sh", "restart")
         step("Checking that everything works")
-        missing = wait_for(worked or ["The server", "The page"], 60 + 3 * ready["took"], begin)
+        missing = wait_for(worked or ["The server", "The page"], 60 + 3 * begin["took"], begin)
         why = missing and f"{missing} didn't answer."
     except (Stop, OSError, sqlite3.Error) as e:
         why = str(e)
     if why and (worked or not missing):  # else it didn't work before either, and the newer one is the better one
         log(last_errors("backend-pm2-error.log") + last_errors("frontend-pm2-error.log"))
-        go_back(begin, why)
+        go_back(begin, why, its_fault=started and signal.SIGTERM not in told_to_end)  # that is how a computer shuts down
         return False
+    keep()
     os.remove(SWITCH)
     clear()
     report(state="done", version=version, before=before, url=ready["url"], step="", why="",
@@ -457,7 +470,7 @@ def switch(ready: dict) -> bool:
     return True
 
 
-def go_back(begin: dict, why: str, its_fault: bool = True):
+def go_back(begin: dict, why: str, its_fault: bool):
     """Can be repeated after a crash at any point: it looks at what is there."""
     say(f"{why} Going back to {begin['before']}.")
     step(f"Going back to {begin['before']}")
@@ -473,9 +486,22 @@ def go_back(begin: dict, why: str, its_fault: bool = True):
                 os.rename(old, os.path.join(ROOT, name))
 
     def code():
-        with contextlib.suppress(FileNotFoundError):  # of a git that was killed. Nobody else works here now
-            os.remove(os.path.join(ROOT, ".git", "index.lock"))
-        git("reset", "--quiet", "--keep", begin["from"])
+        # File by file, because git may have been stopped halfway. git reset --keep would take
+        # that for changes of the user. Theirs are in other files: get() has looked.
+        for name in ("index", "HEAD", "ORIG_HEAD", f"refs/heads/{NOW.branch}"):
+            with contextlib.suppress(FileNotFoundError):  # of a git that was killed. Nobody else works here now
+                os.remove(os.path.join(ROOT, git("rev-parse", "--git-path", f"{name}.lock").rstrip("\n")))
+        git("update-ref", "HEAD", begin["from"])
+        new, others = (git("diff", "--name-only", "-z", "--no-renames", f"--diff-filter={kind}", begin["from"], begin["to"]).split("\0")[:-1]
+                       for kind in "Aa")
+        if new:
+            git("rm", "--quiet", "--cached", "--force", "--ignore-unmatch", "--", *new)
+        for path in new:
+            with contextlib.suppress(OSError):
+                os.remove(os.path.join(ROOT, path))
+                os.removedirs(os.path.dirname(os.path.join(ROOT, path)))  # those that are empty now
+        if others:
+            git("checkout", "--quiet", begin["from"], "--", *others)
         if os.path.exists(os.path.join(ROOT, PAGE)):
             os.utime(os.path.join(ROOT, PAGE))
 
@@ -495,15 +521,17 @@ def go_back(begin: dict, why: str, its_fault: bool = True):
         except (Stop, OSError) as e:
             troubles.append(str(e))
             log(f"!! {e}")
-    missing = wait_for(["The server"], 60)
+    patience = 60 + 3 * begin["took"]
+    missing = wait_for(["The server"], patience)
     if missing and begin["answered"] and os.path.exists(copy):
         begin["answered"] = False
         with contextlib.suppress(Stop, OSError):
             call("./run.sh", "kill")
             data()
             start()
-        missing = wait_for(["The server"], 60)
-    if not missing:  # else .update stays as it is: the next start tries it again
+        missing = wait_for(["The server"], patience)
+    if not (missing and troubles):  # else .update stays as it is: the next ./tidier start tries it again
+        keep()
         os.remove(SWITCH)
         clear()
     bad = {*read(REPORT).get("bad", []), *([begin["version"]] if its_fault else [])}
@@ -520,7 +548,10 @@ def put_back(copy: str):
                 os.remove(DATABASE + end)
         shutil.copyfile(copy, DATABASE + ".back")  # data/ may be on another disk
         os.chmod(DATABASE + ".back", os.stat(DATABASE).st_mode if os.path.exists(DATABASE) else 0o600)
+        with open(DATABASE + ".back", "rb+") as f:
+            os.fsync(f.fileno())
         os.replace(DATABASE + ".back", DATABASE)
+        os.remove(copy)  # only once: the version before writes into it again from now on
 
 
 # ── The command ──────────────────────────────────────────────────────

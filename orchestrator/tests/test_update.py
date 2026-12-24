@@ -361,6 +361,88 @@ def test_the_power_goes_off_in_the_middle(world):
     assert world.code == 0 and world.version() == "1.0.0"
 
 
+def test_the_power_goes_off_while_git_works(world):
+    """Some files are the new ones already, some are empty because the disk had no time for them, and git's
+    own lists are still the old ones."""
+    world.release("1.1.0", {"orchestrator/server.py": SERVER + "# new", "frontend/src/more/new.txt": "new"})
+    (world.here / "frontend" / "src" / "notes.txt").write_text("my notes")
+    (world.home / "cut-the-power").touch()
+    world.update()
+    assert world.code == -signal.SIGKILL
+    begin = json.loads((world.here / ".update" / "switch.json").read_text())
+    world.git("update-ref", "HEAD", begin["from"], cwd=world.here)
+    world.git("read-tree", begin["from"], cwd=world.here)
+    (world.here / "orchestrator" / "server.py").write_text("")
+    for name in ("index.lock", "HEAD.lock", "refs/heads/main.lock"):
+        (world.here / ".git" / name).touch()
+    world.update("mend")
+    assert world.code == 0 and world.version() == "1.0.0" and world.left_over() == ["lock"]
+    assert world.git("status", "--porcelain", cwd=world.here) == "M frontend/src/notes.txt"  # as before
+
+
+def test_the_power_goes_off_while_the_database_is_copied(world):
+    """Half a copy must not take the place of the database."""
+    world.release("1.1.0")
+    world.update("prepare")
+    before = world.here / ".update" / "before"
+    before.mkdir()
+    (before / "orchestrator.db.part").write_text("half of")
+    head = world.git("rev-parse", "HEAD", cwd=world.here)
+    (world.here / ".update" / "switch.json").write_text(json.dumps(
+        {"version": "1.1.0", "before": "1.0.0", "from": head, "to": head, "swaps": ["frontend/dist"], "took": 1, "answered": False}))
+    world.update("mend")
+    assert world.code == 0 and world.version() == "1.0.0" and world.messages() == [("hello",)]
+
+
+def test_the_computer_shuts_down_meanwhile(world):
+    """The new version doesn't answer then, but it may be a good one."""
+    world.release("1.1.0", {"orchestrator/server.py": "import os, signal\n" + "os.kill(int(open(os.path.expanduser('~/update')).read()), signal.SIGTERM)"})
+    upgrade = world.here / "upgrade.sh"
+    upgrade.write_text(upgrade.read_text().replace("exec ", 'echo $$ > "$HOME/update"; exec '))
+    world.update()
+    assert world.code == 1 and world.version() == "1.0.0"
+    assert (world.report()["state"], world.report()["bad"]) == ("failed", [])
+
+
+def test_trouble_before_the_new_version_starts(world):
+    """That can't be its fault, so it is tried again another day."""
+    world.release("1.1.0")
+    run = world.here / "run.sh"
+    run.write_text(run.read_text().replace("    kill) ", '    kill) [ ! -e "$HOME/full" ] || { rm "$HOME/full"; echo "The disk is full"; exit 1; }; '))
+    (world.home / "full").touch()
+    said = world.update()
+    assert world.code == 1 and "The disk is full" in said and world.version() == "1.0.0", said
+    assert (world.report()["state"], world.report()["bad"]) == ("failed", [])
+
+
+def test_a_linked_worktree(world):
+    """There .git is a file, and git's own files are elsewhere."""
+    world.git("checkout", "-q", "--detach", cwd=world.here)
+    other = world.home / "other place"
+    world.git("worktree", "add", "-q", str(other), "main", cwd=world.here)
+    for name in (".env", ".venv", "data", "logs", "frontend/node_modules", "frontend/dist"):
+        shutil.move(world.here / name, other / name)
+    world.run_sh("kill")
+    world.here = other
+    world.run_sh("restart")
+    world.release("1.1.0", {"orchestrator/server.py": "raise SystemExit('broken')"})
+    world.update()
+    assert world.code == 1 and world.version() == "1.0.0"
+    world.release("1.1.1", {"orchestrator/server.py": SERVER})
+    said = world.update()
+    assert world.code == 0 and world.version() == "1.1.1", said
+
+
+def test_nothing_big_stays_after_a_crash(world):
+    """The try has a copy of all the data."""
+    world.release("1.1.0", {"orchestrator/main.py": "import os, signal; os.kill(os.getppid(), signal.SIGKILL)"})
+    world.update("prepare")
+    assert world.code == -signal.SIGKILL and list((world.here / ".update").rglob("db_path"))
+    world.release("1.2.0", {"orchestrator/main.py": MAIN})
+    world.update()
+    assert world.version() == "1.2.0" and world.left_over() == ["lock"]
+
+
 def test_it_did_not_work_before_either(world):
     """Then the newer version is the better one: it may be what repairs it."""
     world.run_sh("kill")

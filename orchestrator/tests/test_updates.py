@@ -184,6 +184,10 @@ def test_after_a_crash_in_the_middle(here):
     updates.mend()
     assert here.started == []
     here.says(".update/switch.json", version="1.1.0")
+    here.says("data/update.json", version="1.1.0", state="back")
+    updates.mend()  # it was tried to the end. Again and again it would only stop this server
+    assert here.started == []
+    here.says("data/update.json", version="1.1.0", state="working")
     with open(here.root / ".update" / "lock", "w") as lock:
         fcntl.flock(lock, fcntl.LOCK_EX)
         updates.mend()  # this server is the new version, and the update looks if it works
