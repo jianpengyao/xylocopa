@@ -31,6 +31,7 @@ from models import (
 from agent_dispatcher import ACTIVE_STATUSES
 from claude_call import material, run_claude
 from project_programs import own_server
+import former_names
 import other_install
 from project_scaffolder import MAX_CLAUDE_LINES, link_out_of_project
 from registry import read_registry, write_registry
@@ -1591,6 +1592,8 @@ async def rename_project(name: str, body: ProjectRename, request: Request, db: S
             if column.name in ("project", "project_name"):
                 db.execute(update(table).where(column == name).values({column.name: new_name}))
 
+    former_names.remember(db, name, new_name)
+
     ghost = db.execute(text("SELECT name FROM projects WHERE name = :old"), {"old": name}).fetchone()
     if ghost:
         db.execute(text("DELETE FROM projects WHERE name = :old"), {"old": name})
@@ -1622,6 +1625,9 @@ async def rename_project(name: str, body: ProjectRename, request: Request, db: S
             text("UPDATE cc_sessions SET project_path = :new WHERE project_path = :old"),
             {"new": new, "old": old},
         )
+    if moved:  # a task names the files attached to it by their whole path
+        db.execute(update(Task).where(Task.description.contains(old_path + "/", autoescape=True))
+                   .values(description=func.replace(Task.description, old_path + "/", new_path + "/")))
 
     db.commit()
 

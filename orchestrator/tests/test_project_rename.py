@@ -129,6 +129,80 @@ async def test_worktrees_go_on_after_a_rename(client, db_session, project):
     assert os.listdir(session_source_dir(str(tree))) == ["s1.jsonl"]
 
 
+async def found(client, project, path):
+    """Whether the chat shows this file, by the address that the page builds for it."""
+    answer = await client.get(f"/api/files/{project}/{path}")
+    batch = await client.post("/api/files/exists-batch", json={"items": [{"project": project, "path": path}]})
+    assert batch.json()["results"][0]["exists"] == (answer.status_code == 200)
+    return answer.text if answer.status_code == 200 else None
+
+
+@pytest.fixture()
+def nothing_kept(monkeypatch):
+    import routers.files
+    monkeypatch.setattr(routers.files, "_EXISTS_CACHE_TTL", 0)
+
+
+@pytest.mark.anyio
+@pytest.mark.parametrize("linked", [False, True], ids=["folder", "link"])
+async def test_old_chats_still_show_their_files(client, db_session, project, nothing_kept, tmp_path_factory, linked):
+    if linked:  # the project's files are somewhere else
+        (project / "old").rmdir()
+        elsewhere = tmp_path_factory.mktemp("elsewhere") / "work"
+        elsewhere.mkdir()
+        (project / "old").symlink_to(elsewhere)
+    (project / "old" / "plots").mkdir()
+    (project / "old" / "plots" / "loss.txt").write_text("mine")
+    before = str(project / "old" / "plots" / "loss.txt").lstrip("/")
+
+    for old, new in (("old", "new"), ("new", "newer")):
+        r = await client.put(f"/api/projects/{old}/rename", json={"new_name": new})
+        assert r.status_code == 200, r.text
+        assert await found(client, new, "plots/loss.txt") == "mine"
+        assert await found(client, "old", "plots/loss.txt") == "mine"
+        assert await found(client, new, before) == "mine"  # the whole path, as the chat has it
+        assert await found(client, new, "old/plots/loss.txt") == "mine"
+    assert await found(client, "new", "plots/loss.txt") == "mine"
+    assert await found(client, "never", "plots/loss.txt") is None
+
+    # The name goes back, or to another project: that is the one it means then.
+    r = await client.put("/api/projects/newer/rename", json={"new_name": "new"})
+    assert r.status_code == 200, r.text
+    (project / "old").mkdir()
+    (project / "old" / "plots").mkdir()
+    (project / "old" / "plots" / "loss.txt").write_text("another")
+    db_session.add(Project(name="old", display_name="old", path=str(project / "old")))
+    db_session.commit()
+    assert await found(client, "new", "plots/loss.txt") == "mine"
+    assert await found(client, "newer", "plots/loss.txt") == "mine"
+    assert await found(client, "old", "plots/loss.txt") == "another"
+
+
+@pytest.mark.anyio
+async def test_waiting_tasks_keep_their_files(client, db_session, project):
+    """The agent that starts on it later reads the path in the description."""
+    text = f"Look [Attached file: {project}/%s/.tidier/uploads/a.png] and at {project}/old-2/b.png"
+    db_session.add_all([Task(title="mine", project_name="old", description=text % "old"),
+                        Task(title="another's", description=text % "old"), Task(title="none", project_name="old")])
+    db_session.commit()
+    r = await client.put("/api/projects/old/rename", json={"new_name": "new"})
+    assert r.status_code == 200, r.text
+    db_session.expire_all()
+    assert {t.title: t.description for t in db_session.query(Task)} == {
+        "mine": text % "new", "another's": text % "new", "none": None}
+
+
+@pytest.mark.anyio
+async def test_only_files_are_found_by_a_former_name(client, db_session, project):
+    """Whoever deletes or changes a project has to name it as it is called now."""
+    assert (await client.put("/api/projects/old/rename", json={"new_name": "new"})).status_code == 200
+    assert (await client.get("/api/projects/old/file", params={"path": "PROGRESS.md"})).status_code == 404
+    assert (await client.put("/api/projects/old/rename", json={"new_name": "other"})).status_code == 404
+    assert (await client.post("/api/projects/old/archive")).status_code == 404
+    assert (await client.delete("/api/projects/old")).status_code == 404
+    assert (project / "new").is_dir()
+
+
 @pytest.mark.anyio
 async def test_deleting_a_project_elsewhere_leaves_the_folder_of_its_name(client, db_session, project, tmp_path_factory):
     elsewhere = tmp_path_factory.mktemp("disk") / "work"

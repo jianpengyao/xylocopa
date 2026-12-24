@@ -227,6 +227,20 @@ def test_resolve_legacy_agenthive_alias(env):
     assert r.resolve("demo", None, legacy) == "out/plot.png"
 
 
+def test_resolve_after_the_project_was_renamed(env):
+    """Old chats have the former name in whole paths, in addresses and in front of the path."""
+    r = ai.Resolver({"demo": str(env["root"]), "other": str(env["other"])}, {"first": "demo", "else": "other"})
+    folder = os.path.dirname(env["root"])
+    for path in (f"{folder}/first/out/plot.png", "/api/files/first/out/plot.png", "first/out/plot.png"):
+        assert r.resolve("demo", None, path) == "out/plot.png", path
+        assert r.resolve("demo", None, path, require_exists=True) == "out/plot.png", path
+    assert r.resolve("demo", None, f"{folder}/else/out/plot.png") is None
+    assert r.resolve("demo", None, "/api/files/else/out/plot.png") is None
+    # another project has the name now, and the file
+    _touch(os.path.join(folder, "first", "out", "plot.png"))
+    assert ai.Resolver(r.project_paths, r.names).resolve("demo", None, f"{folder}/first/out/plot.png") is None
+
+
 def test_resolve_missing_project_dir_skipped(env):
     r = ai.Resolver({"ghost": "/nonexistent/tidier-projects/ghost"})
     assert r.resolve("ghost", None, "out/a.png") is None

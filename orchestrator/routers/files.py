@@ -14,6 +14,7 @@ from fastapi.responses import FileResponse
 from sqlalchemy.orm import Session
 
 import brand
+import former_names
 from config import UPLOADS_DIR
 from database import get_db
 from route_helpers import get_project_or_404
@@ -303,7 +304,7 @@ def _resolve_project_file(project: str, path: str, db) -> str:
 
     Raises HTTPException(404) if the file cannot be found.
     """
-    proj = get_project_or_404(db, project)
+    proj = db.get(Project, project) or get_project_or_404(db, former_names.read(db).get(project, project))
 
     base_dir = os.path.realpath(proj.path)
     base_name = os.path.basename(base_dir)
@@ -321,6 +322,9 @@ def _resolve_project_file(project: str, path: str, db) -> str:
     # As it is written first: a folder in the project can have the project's name.
     if found := _file_in(base_dir, path) or _file_in(base_dir, clean):
         return found
+    rest = former_names.path_in_project(clean, proj.name, proj.path, former_names.read(db))
+    if rest and (found := _file_in(base_dir, rest)):
+        return found
 
     if not os.path.realpath(os.path.join(base_dir, clean)).startswith(base_dir + os.sep):
         # It may be the absolute path of a file in any registered project dir.
@@ -336,7 +340,7 @@ def _resolve_project_file(project: str, path: str, db) -> str:
     # path outside all of them, like an agent's scratch folder: chats
     # are full of those, and each took 20 ms.
     if not _is_outside_path(clean):
-        for other in db.query(Project).filter(Project.name != project).all():
+        for other in db.query(Project).filter(Project.name != proj.name).all():
             other_base = os.path.realpath(other.path)
             if found := _file_in(other_base, clean) or _file_one_level_down(other_base, clean):
                 return found

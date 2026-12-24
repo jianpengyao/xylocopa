@@ -42,6 +42,7 @@ from urllib.parse import quote
 
 import artifact_index
 import brand
+import former_names
 
 logger = logging.getLogger(__name__)
 
@@ -271,8 +272,9 @@ class Resolver:
     One instance per indexing run; caches results and project roots.
     """
 
-    def __init__(self, project_paths: dict[str, str]):
+    def __init__(self, project_paths: dict[str, str], names: dict[str, str] | None = None):
         self.project_paths = project_paths
+        self.names = names or {}  # former_names.read()
         self._roots: dict[str, str | None] = {}
         self._cache: dict[tuple, str | None] = {}
         self._subdirs: dict[str, list[str]] = {}
@@ -325,7 +327,7 @@ class Resolver:
             p = _RE_PROJECTS_FOLDER.sub(folder.group(), p)
         m = _RE_API_FILES.match(p)
         if m:
-            if m.group(1) != project:
+            if project not in (m.group(1), self.names.get(m.group(1))):
                 return None
             p = m.group(2)
         elif p.startswith("/projects/") and not os.path.isdir("/projects"):
@@ -335,7 +337,10 @@ class Resolver:
                 return None
             p = parts[3]
 
+        rest = former_names.path_in_project(p, project, self.project_paths[project], self.names)
         if p.startswith("/"):
+            if rest and not os.path.exists(p):
+                p = os.path.join(root, rest)
             if require_exists and not os.path.exists(p):
                 return None
             return self._canon(root, p, any_ext)
@@ -347,6 +352,8 @@ class Resolver:
             # "<project>/x.png" usually means <root>/x.png, but a project may
             # genuinely contain a same-named subdir — try both.
             rels = [p[len(project) + 1:], p]
+        elif rest:
+            rels = [p, rest]
         bases = []
         if worktree:
             bases.append(os.path.join(root, ".claude", "worktrees", worktree))
@@ -593,7 +600,7 @@ def _catch_up_locked(db, interactive: bool = False) -> set[str]:
     full = start == 0
 
     project_paths = dict(conn.execute("SELECT name, path FROM projects").fetchall())
-    resolver = Resolver(project_paths)
+    resolver = Resolver(project_paths, former_names.read(db))
     webapp_ids = {
         (p, k, t): wid for wid, p, k, t in
         conn.execute("SELECT id, project, kind, target FROM webapps")
