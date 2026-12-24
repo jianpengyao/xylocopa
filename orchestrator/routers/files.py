@@ -314,8 +314,9 @@ def _resolve_project_file(project: str, path: str, db) -> str:
     _dbl = re.match(r"api/files/[^/]+/(.+)", clean)
     if _dbl:
         clean = _dbl.group(1)
-    if clean.startswith(base_dir + "/"):
-        clean = clean[len(base_dir) + 1:]
+    whole = "/" + clean.lstrip("/")  # an address has no slash at the start of a whole path
+    if whole.startswith(base_dir + "/"):
+        clean = whole[len(base_dir) + 1:]
     elif clean.startswith(base_name + "/"):
         clean = clean[len(base_name) + 1:]
 

@@ -154,6 +154,8 @@ async def test_old_chats_still_show_their_files(client, db_session, project, not
     (project / "old" / "plots").mkdir()
     (project / "old" / "plots" / "loss.txt").write_text("mine")
     before = str(project / "old" / "plots" / "loss.txt").lstrip("/")
+    real = os.path.realpath(project / "old" / "plots" / "loss.txt").lstrip("/")
+    assert await found(client, "old", real) == "mine"
 
     for old, new in (("old", "new"), ("new", "newer")):
         r = await client.put(f"/api/projects/{old}/rename", json={"new_name": new})
@@ -161,6 +163,8 @@ async def test_old_chats_still_show_their_files(client, db_session, project, not
         assert await found(client, new, "plots/loss.txt") == "mine"
         assert await found(client, "old", "plots/loss.txt") == "mine"
         assert await found(client, new, before) == "mine"  # the whole path, as the chat has it
+        if linked:  # its agents work in the real folder and name their files by it
+            assert await found(client, new, real) == "mine"
         assert await found(client, new, "old/plots/loss.txt") == "mine"
     assert await found(client, "new", "plots/loss.txt") == "mine"
     assert await found(client, "never", "plots/loss.txt") is None
