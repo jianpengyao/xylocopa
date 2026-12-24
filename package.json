@@ -1,6 +1,6 @@
 {
   "name": "create-tidier",
-  "version": "1.1.0",
+  "version": "1.1.1",
   "description": "Installs Tidier: your Claude Code agents, on your phone",
   "bin": {
     "create-tidier": "./install.js"

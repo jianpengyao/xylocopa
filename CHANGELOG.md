@@ -4,6 +4,10 @@ Newest first. The same notes are on the [releases page](https://github.com/jianp
 
 ## [Unreleased]
 
+## [1.1.1] - 2026-12-24
+
+This one is about large videos, and about chats that lag behind.
+
 ### Fixed
 
 - A 4K video opens at once. Before, Tidier converted it first, which took more than a minute and 3 GB of memory. Now it converts only what your phone can't play, one video at a time and in 1080p.
