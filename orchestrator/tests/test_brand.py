@@ -54,6 +54,17 @@ def test_names_in_texts_for_agents():
     assert f"`mcp__{NOW.slug}__task_dispatch`" in Path(tasks.__file__).read_text()
 
 
+def test_the_page_that_dropbox_sends_people_back_to():
+    """GitHub serves docs/ at this address. Dropbox knows it, and nobody can link with another one.
+    If the repository gets a new name: FOR THE MAINTAINER in dropbox_sync/__init__.py."""
+    account, repo = NOW.repo.split("/")
+    address = f"https://{account}.github.io/{repo}/oauth/dropbox/"
+    assert f'os.getenv("DROPBOX_RELAY_URL", "{address}")' in (ROOT / "orchestrator" / "config.py").read_text()
+    assert address in (ROOT / "orchestrator" / "dropbox_sync" / "__init__.py").read_text()
+    page = (ROOT / "docs" / "oauth" / "dropbox" / "index.html").read_text()
+    assert "./relay.js" in page and NOW.name in page and "xylocopa" not in page.lower()
+
+
 def test_no_two_names_have_the_same_beginnings():
     for field in ("slug", "prefix", "session_token", "duet_token", "internal_project"):
         assert len({getattr(b, field) for b in brand.ALL}) == len(brand.ALL)

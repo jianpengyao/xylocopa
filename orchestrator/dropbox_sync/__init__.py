@@ -87,10 +87,11 @@ AN OWN DROPBOX APP
 4. DROPBOX_APP_KEY=<app key> in .env, then restart.
 
 FOR THE MAINTAINER
-The relay page is https://jianpengyao.github.io/dropbox-relay/. It has to be a redirect
-URI of the project's Dropbox app, and installed copies have it built in
-(DROPBOX_RELAY_URL in config.py), so it has to stay. Copies from before 0.21.1 used
-docs/oauth/dropbox/ of this repository. That address ended when the repository got its
-new name, so they link with a code. Dropbox wants an app to apply for production status
-once it has 50 linked users.
+The relay page is docs/oauth/dropbox/ in this repository. GitHub Pages serves docs/ of
+the branch main, so its address is https://jianpengyao.github.io/tidier/oauth/dropbox/.
+That address is a redirect URI of the project's Dropbox app, and installed copies have it
+built in (DROPBOX_RELAY_URL in config.py). So the page has to stay where it is. Before the
+repository or the account gets another name, register the new address with Dropbox.
+Copies up to 1.1.1 have an address that Dropbox doesn't know. They link with a code.
+Dropbox wants an app to apply for production status once it has 50 linked users.
 """

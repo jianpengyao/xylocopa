@@ -3,7 +3,9 @@
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
-<title>xylocopa &middot; Dropbox sign-in</title>
+<title>Tidier: Dropbox sign-in</title>
+<meta name="robots" content="noindex">
+<meta name="referrer" content="no-referrer">
 <style>
   *, *::before, *::after { box-sizing: border-box; margin: 0; padding: 0; }
   body {
@@ -25,13 +27,14 @@
     background: #fdfbf6;
     box-shadow: 0 1px 3px rgba(0,0,0,.12);
   }
-  .wordmark {
-    text-transform: uppercase;
-    letter-spacing: .08em;
-    font-size: .75rem;
+  .brand {
+    display: flex;
+    align-items: center;
+    gap: 0.5rem;
+    font-size: 0.875rem;
     font-weight: 600;
-    color: #546259;
-    margin-bottom: 0.25rem;
+    color: #1f3d36;
+    margin-bottom: 0.75rem;
   }
   h1 {
     font-size: 1.125rem;
@@ -83,6 +86,7 @@
     background: #2b6455;
     border: none;
     border-radius: 0.5rem;
+    margin-bottom: 0.75rem;
     cursor: pointer;
   }
   #idle-info { display: none; }
@@ -91,7 +95,7 @@
   @media (prefers-color-scheme: dark) {
     body { background: #16211e; color: #d6d5cb; }
     .card { background: #22312c; box-shadow: 0 1px 3px rgba(0,0,0,.3); }
-    .wordmark { color: #a5b1aa; }
+    .brand { color: #f3efe6; }
     .dim { color: #a5b1aa; }
     #ask-form input {
       background: #2a3b35;
@@ -108,27 +112,29 @@
 </head>
 <body>
   <div class="card">
-    <div class="wordmark">xylocopa</div>
+    <div class="brand">
+      <svg width="20" height="21" viewBox="26 27 68 73" aria-hidden="true"><rect x="29" y="29" width="28" height="28" rx="7" fill="currentColor"/><rect x="63" y="29" width="28" height="28" rx="7" fill="currentColor"/><rect x="29" y="63" width="28" height="28" rx="7" fill="currentColor"/><path d="M70 63h14a7 7 0 0 1 7 7v26.4a1.3 1.3 0 0 1-2.1 1L80.6 91H70a7 7 0 0 1-7-7V70a7 7 0 0 1 7-7z" fill="#FF7A45"/></svg>
+      Tidier
+    </div>
     <h1>Dropbox sign-in</h1>
 
     <p id="status"><span class="status-dot"></span> Dropbox sign-in return page</p>
 
     <!-- Shown when a code/error arrived but we have no stored origin -->
     <div id="ask-form">
-      <label for="origin-input">Where is your xylocopa?</label>
-      <input id="origin-input" type="url" value="https://localhost:3000"
-             placeholder="https://your-host:3000">
+      <label for="origin-input">What address do you open Tidier with?</label>
+      <input id="origin-input" type="url" placeholder="https://your-computer:8439">
       <button id="ask-submit" type="button">Continue</button>
-      <p class="dim">Enter the address you normally use to open xylocopa.</p>
+      <p class="dim">Copy it from the address bar, up to the first single slash.</p>
     </div>
 
     <!-- Shown when someone opens the page directly -->
     <div id="idle-info">
-      <p>This page helps xylocopa complete Dropbox sign-in.
-         It stores only your instance address in this browser's localStorage
-         so it can send you back after Dropbox approval.</p>
+      <p>When you link your Dropbox, it sends you back to this page, and the page
+         takes you on to your own Tidier. Until then it keeps the address of your
+         Tidier in this browser, and nothing else.</p>
       <p class="dim">
-        Source: <a href="https://github.com/jianpengyao/tidier">github.com/jianpengyao/tidier</a>
+        <a href="https://github.com/jianpengyao/tidier">Tidier on GitHub</a>
       </p>
     </div>
   </div>
@@ -149,21 +155,19 @@
     const dot = statusEl.querySelector(".status-dot");
 
     if (result.action === "start") {
-      let host;
-      try { host = new URL(result.origin).host; } catch { host = result.origin; }
       dot.classList.add("active");
       statusEl.lastChild.textContent = " Redirecting to Dropbox…";
       window.location.replace(result.authorize);
 
     } else if (result.action === "return") {
       let host;
-      try { host = new URL(result.url).host; } catch { host = "your instance"; }
+      try { host = new URL(result.url).host; } catch { host = "Tidier"; }
       dot.classList.add("active");
       statusEl.lastChild.textContent = " Returning to " + host + "…";
       window.location.replace(result.url);
 
     } else if (result.action === "ask") {
-      statusEl.lastChild.textContent = " Dropbox authorized — where should we send the result?";
+      statusEl.lastChild.textContent = " Dropbox has answered.";
       const form = document.getElementById("ask-form");
       const input = document.getElementById("origin-input");
       const btn = document.getElementById("ask-submit");
@@ -187,6 +191,7 @@
 
     } else {
       // idle
+      statusEl.style.display = "none";
       document.getElementById("idle-info").style.display = "block";
     }
   </script>

@@ -4,6 +4,10 @@ Newest first. The same notes are on the [releases page](https://github.com/jianp
 
 ## [Unreleased]
 
+### Fixed
+
+- You can link your Dropbox with a tap again. Before, Dropbox refused it, and you had to copy a code.
+
 ## [1.1.1] - 2026-12-24
 
 This one is about large videos, and about chats that lag behind.

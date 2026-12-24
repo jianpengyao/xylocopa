@@ -1,26 +1,18 @@
 /**
- * Xylocopa Dropbox OAuth relay — static return page.
+ * Return page for "Sign in with Dropbox".
+ * Dropbox only sends people to addresses that are registered with it, and every
+ * Tidier has another one. So Dropbox comes here, and this page goes on.
  *
- * Two hops:
+ * 1. Tidier opens  <this page>#return=<its own origin>&authorize=<Dropbox URL>.
+ *    The page keeps the origin in localStorage and goes to Dropbox.
+ * 2. Dropbox comes back with ?code=...&state=... (or ?error=...). The page goes to
+ *    <kept origin>/api/dropbox/callback with the same query.
  *
- *   Hop 1 ("start"):
- *     The user's xylocopa instance links here with a fragment:
- *       https://jianpengyao.github.io/xylocopa/oauth/dropbox/#return=<origin>&authorize=<url>
- *     We store the origin in localStorage (so it survives the redirect), then
- *     navigate the browser to the Dropbox authorize URL.
- *
- *   Hop 2 ("return"):
- *     Dropbox redirects back here with ?code=...&state=... (or ?error=...).
- *     We read the stored origin, build the callback URL as
- *       <stored_origin>/api/dropbox/callback?code=...&state=...
- *     and navigate there.  The origin is NEVER taken from the callback query
- *     string — only from localStorage — so this page is not an open redirector.
- *
- * If localStorage is unavailable or empty when a code/error arrives, the page
- * degrades to a small form asking the user for their instance address.
+ * The origin never comes from the query of step 2, so a link can't redirect
+ * anybody somewhere. Without a kept origin the page asks for it.
  */
 
-export const STORAGE_KEY = "xylocopa.dropbox.return";
+export const STORAGE_KEY = "tidier.dropbox.return";
 
 /**
  * Parse a hash or search string into a plain object.
