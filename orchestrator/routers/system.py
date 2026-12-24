@@ -80,7 +80,7 @@ def _is_ip_address(value: str) -> bool:
 
 
 @router.get("/api/cert/info")
-async def cert_info():
+def cert_info():  # in a thread: openssl would hold up the server
     """Return just the current cert's SAN (IPs + DNS).  Used by /cert-guide
     to tell the user whether their current address is already covered —
     avoids the "click Regenerate not knowing if anything will happen"

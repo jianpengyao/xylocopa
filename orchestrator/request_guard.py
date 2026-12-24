@@ -163,6 +163,15 @@ def _local_hostnames(hostname: str | None) -> set[str]:
     return names
 
 
+def _without_strange_ranges(scope):
+    """Starlette < 0.49.1 works on a long Range header for seconds, on the event loop
+    (CVE-2025-62727). Browsers ask for one range, and a server may ignore it."""
+    headers = scope.get("headers") or ()
+    if not any(k == b"range" and len(v) > 100 for k, v in headers):
+        return scope
+    return {**scope, "headers": [(k, v) for k, v in headers if k != b"range"]}
+
+
 class RequestGuardMiddleware:
     """See module docstring. ``hostname`` defaults to socket.gethostname();
     ``hook_port`` is the backend's own port (None disables rule 3)."""
@@ -274,7 +283,7 @@ class RequestGuardMiddleware:
             return await self.app(scope, receive, send)
         rejected = self.check(scope)
         if rejected is None:
-            return await self.app(scope, receive, send)
+            return await self.app(_without_strange_ranges(scope), receive, send)
         reason, host, origin = rejected
         self._log_reject(scope, reason, host, origin)
         if scope["type"] == "websocket":
