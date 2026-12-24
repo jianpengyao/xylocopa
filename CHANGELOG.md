@@ -4,6 +4,10 @@ Newest first. The same notes are on the [releases page](https://github.com/jianp
 
 ## [Unreleased]
 
+## [1.1.0] - 2026-12-24
+
+Tidier now looks for new versions itself. You can install them from your phone, or let them install themselves.
+
 ### New
 
 - Tidier tells you when there is a new version. The small **OK** at the top turns into **Update**. Tap it to see what's new, and to install it from your phone.
