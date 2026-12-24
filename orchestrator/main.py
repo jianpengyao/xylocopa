@@ -108,7 +108,7 @@ def load_registry(db: Session):
         if project is None:
             project = Project(name=name)
             db.add(project)
-        project.display_name = p.get("display_name") or name
+        project.display_name = p.get("display_name") or project.display_name or name
         project.path = p.get("path") or project.path or f"/projects/{name}"
         project.git_remote = p.get("git_remote")
         project.description = p.get("description")

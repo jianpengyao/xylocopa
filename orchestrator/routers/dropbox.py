@@ -369,7 +369,7 @@ async def trigger_sync(request: Request, db: Session = Depends(get_db)):
         if proj is None:
             raise HTTPException(status_code=404, detail=f"Project '{project}' not found")
         if not proj.dropbox_sync:
-            raise HTTPException(status_code=400, detail=f"Project '{project}' does not have Dropbox sync enabled")
+            raise HTTPException(status_code=400, detail=f"Project '{proj.display_name}' does not have Dropbox sync enabled")
 
     request_sync(project=project, trigger="manual")
     return {"detail": "queued", "queue": list(_queue)}

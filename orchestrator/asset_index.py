@@ -42,7 +42,7 @@ from urllib.parse import quote
 
 import artifact_index
 import brand
-import former_names
+import project_names
 
 logger = logging.getLogger(__name__)
 
@@ -274,7 +274,7 @@ class Resolver:
 
     def __init__(self, project_paths: dict[str, str], names: dict[str, str] | None = None):
         self.project_paths = project_paths
-        self.names = names or {}  # former_names.read()
+        self.names = names or {}  # project_names.former()
         self._roots: dict[str, str | None] = {}
         self._cache: dict[tuple, str | None] = {}
         self._subdirs: dict[str, list[str]] = {}
@@ -337,7 +337,7 @@ class Resolver:
                 return None
             p = parts[3]
 
-        rest = former_names.path_in_project(p, project, self.project_paths[project], self.names)
+        rest = project_names.path_in_project(p, project, self.project_paths[project], self.names)
         if p.startswith("/"):
             if rest and not os.path.exists(p):
                 p = os.path.join(root, rest)
@@ -600,7 +600,7 @@ def _catch_up_locked(db, interactive: bool = False) -> set[str]:
     full = start == 0
 
     project_paths = dict(conn.execute("SELECT name, path FROM projects").fetchall())
-    resolver = Resolver(project_paths, former_names.read(db))
+    resolver = Resolver(project_paths, project_names.former(db))
     webapp_ids = {
         (p, k, t): wid for wid, p, k, t in
         conn.execute("SELECT id, project, kind, target FROM webapps")

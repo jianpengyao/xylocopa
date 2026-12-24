@@ -31,8 +31,8 @@ from models import (
 from agent_dispatcher import ACTIVE_STATUSES
 from claude_call import material, run_claude
 from project_programs import own_server
-import former_names
 import other_install
+import project_names
 from project_scaffolder import MAX_CLAUDE_LINES, link_out_of_project
 from registry import read_registry, write_registry
 from schemas import (
@@ -211,6 +211,15 @@ def _check_registry():
 def _worktree_folders(project_path: str) -> list[str]:
     folder = os.path.join(project_path, ".claude", "worktrees")
     return [os.path.join(folder, name) for name in sorted(os.listdir(folder))] if os.path.isdir(folder) else []
+
+
+def _show_in_registry(name: str, shown: str):
+    """Every start takes the name on screen from there."""
+    data = read_registry(_registry_path())
+    for entry in data["projects"]:
+        if entry.get("name") == name and entry.get("display_name", name) != shown:
+            entry["display_name"] = shown
+            write_registry(_registry_path(), data)
 
 
 def _remove_from_registry(name: str):
@@ -1463,11 +1472,11 @@ async def create_project(body: ProjectCreate, request: Request, db: Session = De
             logger.info("Project '%s' re-activated from archive", body.name)
             proj = existing
         else:
-            raise HTTPException(status_code=409, detail=f"Project '{body.name}' already exists")
+            raise project_names.folder_taken(existing)
     else:
         proj = Project(
             name=body.name,
-            display_name=body.name,
+            display_name=project_names.checked(db, body.name),
             path=os.path.join(projects_dir, body.name),
             git_remote=body.git_url,
             description=body.description,
@@ -1529,7 +1538,8 @@ async def create_project(body: ProjectCreate, request: Request, db: Session = De
 
 @router.put("/api/projects/{name}/rename", response_model=ProjectOut)
 async def rename_project(name: str, body: ProjectRename, request: Request, db: Session = Depends(get_db)):
-    """Rename a project — updates all agent/task/session references, registry, and directory."""
+    """Rename a project's folder — updates all agent/task/session references, registry, and directory.
+    For the name on screen alone, see update_project_settings."""
 
     proj = get_project_or_404(db, name)
 
@@ -1541,8 +1551,10 @@ async def rename_project(name: str, body: ProjectRename, request: Request, db: S
     _check_registry()
 
     # Check new name is free
-    if db.get(Project, new_name):
-        raise HTTPException(status_code=409, detail=f"Project '{new_name}' already exists")
+    if existing := db.get(Project, new_name):
+        raise project_names.folder_taken(existing)
+    new_display = project_names.checked(db, body.display_name or (
+        new_name if proj.display_name == name else proj.display_name), name)
 
     # Block rename when agents are actively running (including IDLE)
     busy = (
@@ -1570,8 +1582,6 @@ async def rename_project(name: str, body: ProjectRename, request: Request, db: S
         if os.path.exists(new_path) and not os.path.samefile(old_path, new_path):
             raise HTTPException(status_code=409, detail=f"Folder '{new_name}' already exists")
 
-    new_display = body.display_name or (new_name if proj.display_name == name else proj.display_name)
-
     # --- Database updates (single transaction, raw SQL for PK change) ---
     # Expire ORM cache so it doesn't conflict with raw SQL
     db.expire_all()
@@ -1592,7 +1602,7 @@ async def rename_project(name: str, body: ProjectRename, request: Request, db: S
             if column.name in ("project", "project_name"):
                 db.execute(update(table).where(column == name).values({column.name: new_name}))
 
-    former_names.remember(db, name, new_name)
+    project_names.remember(db, name, new_name)
 
     ghost = db.execute(text("SELECT name FROM projects WHERE name = :old"), {"old": name}).fetchone()
     if ghost:
@@ -1643,6 +1653,7 @@ async def rename_project(name: str, body: ProjectRename, request: Request, db: S
             # Update path in registry if it contained old name
             if entry.get("path", "").endswith(f"/{name}"):
                 entry["path"] = entry["path"].rsplit("/", 1)[0] + f"/{new_name}"
+            entry["display_name"] = new_display
             write_registry(_registry_path(), data)
             break
 
@@ -1709,7 +1720,7 @@ async def archive_project(name: str, request: Request, db: Session = Depends(get
         raise HTTPException(
             status_code=409,
             detail=(
-                f"Can't archive {name} yet, it has agents that aren't stopped: "
+                f"Can't archive {proj.display_name} yet, it has agents that aren't stopped: "
                 f"{names}{more}. Stop them first."
             ),
         )
@@ -1737,7 +1748,7 @@ async def archive_project(name: str, request: Request, db: Session = Depends(get
     db.commit()
     _remove_from_registry(name)
     logger.info("Project '%s' archived (unassigned %d task(s))", name, unassigned_count)
-    return {"detail": f"Project '{name}' archived. {unassigned_count} task(s) have no project now."}
+    return {"detail": f"Project '{proj.display_name}' archived. {unassigned_count} task(s) have no project now."}
 
 
 @router.delete("/api/projects/{name}", status_code=200)
@@ -2398,10 +2409,13 @@ async def rebuild_insights(name: str, db: Session = Depends(get_db)):
 
 @router.patch("/api/projects/{name}/settings")
 async def update_project_settings(name: str, request: Request, db: Session = Depends(get_db)):
-    """Update project toggle settings (auto_progress_summary, etc.)."""
+    """Update project settings: the name on screen, the icon, toggles (auto_progress_summary, etc.)."""
     proj = get_project_or_404(db, name)
 
     body = await request.json()
+    if "display_name" in body:
+        _check_registry()
+        proj.display_name = project_names.checked(db, body["display_name"], name)
     if "auto_progress_summary" in body:
         proj.auto_progress_summary = bool(body["auto_progress_summary"])
     if "ai_insights" in body:
@@ -2440,6 +2454,8 @@ async def update_project_settings(name: str, request: Request, db: Session = Dep
         dropbox_changed = True
     db.commit()
     db.refresh(proj)
+    if "display_name" in body:
+        _show_in_registry(name, proj.display_name)
     from websocket import emit_project_update
     asyncio.ensure_future(emit_project_update(name))
     if dropbox_changed:

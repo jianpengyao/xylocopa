@@ -82,9 +82,9 @@ class Program:
 class ProgramsNotAllowed(HTTPException):
     """The launch would start programs that the user has not allowed."""
 
-    def __init__(self, project: str, programs: list[Program]):
+    def __init__(self, project: str, programs: list[Program], shown: str = ""):
         self.message = (
-            f"Not started: {project} brings programs that run on their own, and you "
+            f"Not started: {shown or project} brings programs that run on their own, and you "
             "have not allowed them yet. Start it from the web app to review them."
         )
         super().__init__(409, detail={
@@ -523,7 +523,7 @@ async def require_allowed(project: Project, worktree: str | None = None, cwd: st
     missing = [p for p in programs if p.key not in allowed]
     if missing:
         logger.info("Launch in %s held back: %s", project.name, ", ".join(p.title for p in missing))
-        raise ProgramsNotAllowed(project.name, missing)
+        raise ProgramsNotAllowed(project.name, missing, project.display_name)
 
 
 def allow(db: Session, project: Project, keys: list[str]):

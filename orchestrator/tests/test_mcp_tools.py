@@ -253,6 +253,38 @@ def test_which_projects_an_agent_sees(world):
         assert call(tool, **{argument: "none"}) == "Project `none` not found.\nAvailable: app, web"
 
 
+def test_a_project_with_a_name_of_its_own(world, db_session):
+    """The user sees "My App", the folder is still "app": the tools understand both and say "My App"."""
+    db_session.get(Project, "app").display_name = "My App"
+    db_session.add(WebApp(project="app", kind="static", target="viewer/index.html", title="Viewer"))
+    db_session.commit()
+    task = _task(db_session, title="Mine")
+    for name in ("My App", "app", "my app"):
+        assert "Found 1 " in call("task_list", project=name) and "INBOX: 1" in call("task_counts", project=name)
+        assert "agent aaaa" in call("agent_list", project=name) and "sid-aaaa" in call("session_list", project=name)
+        assert f"path: `{world}/app`" in call("project_get", name=name)
+        assert "**Viewer**" in call("webapp_list", project=name)
+    assert "**My App**" in call("project_list") and "Available: My App, web" in call("project_get", name="none")
+    for shown in (call("task_list"), call("agent_list"), call("session_list")):
+        assert "in My App\n" in shown and "in web\n" in shown + "in web\n" and "in app" not in shown
+    for shown in (call("task_get", task_id=task.id), call("agent_get", agent_id=APP)):
+        assert "- project: My App" in shown
+
+    assert "in project `My App`" in call("task_create", title="New", project="My App")
+    assert "project=My App" in call("task_update", task_id=_task(db_session, project_name="web").id, project="my app")
+    db_session.expire_all()
+    assert [t.project_name for t in db_session.query(Task)] == ["app"] * 3
+    assert "already exists" in call("project_create", name="app")
+
+
+def test_names_that_differ_only_in_case(world, db_session):
+    db_session.get(Project, "app").display_name = "Web"
+    db_session.commit()
+    _task(db_session, title="In app"), _task(db_session, title="In web", project_name="web")
+    assert "In app" in call("task_list", project="Web") and "In web" in call("task_list", project="web")
+    assert "No tasks" in call("task_list", project="WEB")  # it doesn't guess
+
+
 def _registry(world):
     path = world / "root" / "project-configs" / "registry.yaml"
     return yaml.safe_load(path.read_text())["projects"] if path.exists() else []

@@ -113,13 +113,49 @@ def _get_db() -> sqlite3.Connection | None:
     return conn
 
 
-def _available_projects(names) -> str:
+def _shown_project(column: str) -> str:
+    """For a SELECT: the project of a row as the user sees it. _folder_name leads back."""
+    return (f"COALESCE((SELECT display_name FROM projects WHERE projects.name = {column}), {column}) "
+            f"AS {column.split('.')[-1]}")
+
+
+def _shown_names() -> dict[str, str]:
+    """{name of the folder: name on screen} for all projects."""
+    db = _get_db()
+    if db is None:
+        return {}
+    try:
+        return dict(db.execute("SELECT name, display_name FROM projects").fetchall())
+    finally:
+        db.close()
+
+
+def _folder_name(project: str) -> str:
+    """The database knows a project by the name of its folder. The user may have given
+    it another one, and speaks of that. What fits no project comes back as it is."""
+    names = _shown_names() if project else {}
+    if project in names.values():
+        found = [name for name, shown in names.items() if shown == project]
+    elif project in names:
+        found = [project]
+    else:
+        said = project.casefold()
+        found = [name for name, shown in names.items() if said in (shown.casefold(), name.casefold())]
+    return found[0] if len(found) == 1 else project
+
+
+def _available_projects() -> str:
     """The projects an agent can name: not the hidden ones of Tidier itself."""
-    return f"Available: {', '.join(sorted(n for n in names if not n.startswith('.')))}"
+    db = _get_db()
+    try:
+        rows = db.execute("SELECT display_name FROM projects WHERE archived = 0 AND name NOT LIKE '.%' ORDER BY 1")
+        return f"Available: {', '.join(r[0] for r in rows)}"
+    finally:
+        db.close()
 
 
-def _project_not_found(name: str, names) -> str:
-    return f"Project `{name}` not found.\n{_available_projects(names)}"
+def _project_not_found(name: str) -> str:
+    return f"Project `{name}` not found.\n{_available_projects()}"
 
 
 # ---------------------------------------------------------------------------
@@ -254,7 +290,7 @@ def session_list(project: str = "") -> str:
 
     try:
         query = (
-            "SELECT id, name, project, session_id, status, "
+            f"SELECT id, name, {_shown_project('project')}, session_id, status, "
             "       last_message_preview, last_message_at "
             "FROM agents WHERE session_id IS NOT NULL "
             # Hide meta-agent sessions hosted on synthetic projects
@@ -264,7 +300,7 @@ def session_list(project: str = "") -> str:
         params: tuple = ()
         if project:
             query += "AND project = ? "
-            params = (project,)
+            params = (_folder_name(project),)
         query += "ORDER BY last_message_at DESC LIMIT 30"
 
         rows = db.execute(query, params).fetchall()
@@ -563,9 +599,9 @@ def task_create(
 
     with _get_write_session() as db:
         if project:
-            proj = db.query(Project).filter_by(name=project).one_or_none()
+            proj = db.get(Project, _folder_name(project))
             if proj is None:
-                return _project_not_found(project, (p.name for p in db.query(Project)))
+                return _project_not_found(project)
         else:
             cwd = os.getcwd()  # without links, so the paths have to be, too
             candidates = [
@@ -578,17 +614,16 @@ def task_create(
                 return (
                     f"Could not infer project from cwd ({cwd}).\n"
                     f"Pass `project` explicitly. "
-                    + _available_projects(p.name for p in db.query(Project))
+                    + _available_projects()
                 )
             proj = candidates[0]
-            project = proj.name
             inferred_from_cwd = True
 
         try:
             payload = TaskCreate(
                 title=title,
                 description=description or None,
-                project_name=project,
+                project_name=proj.name,
                 model=model or None,
                 effort=effort or None,
                 priority=priority,
@@ -600,8 +635,7 @@ def task_create(
         db.add(task)
         db.commit()
         task_id = task.id
-
-    project_note = f"{project}" + (" (inferred from cwd)" if inferred_from_cwd else "")
+        project_note = proj.display_name + (" (inferred from cwd)" if inferred_from_cwd else "")
     return (
         f"Created task `{task_id}` in project `{project_note}` [INBOX].\n"
         f"Title: {title}\n"
@@ -660,12 +694,12 @@ def task_update(
         changes: list[str] = []
 
         if project:
-            proj = db.query(Project).filter_by(name=project).one_or_none()
+            proj = db.get(Project, _folder_name(project))
             if proj is None:
-                return _project_not_found(project, (p.name for p in db.query(Project)))
-            if task.project_name != project:
-                task.project_name = project
-                changes.append(f"project={project}")
+                return _project_not_found(project)
+            if task.project_name != proj.name:
+                task.project_name = proj.name
+                changes.append(f"project={proj.display_name}")
 
         if title:
             if task.title != title:
@@ -788,13 +822,13 @@ def task_list(project: str = "", status: str = "", limit: int = 30) -> str:
         params: list = []
         if project:
             clauses.append("project_name = ?")
-            params.append(project)
+            params.append(_folder_name(project))
         if status:
             clauses.append("UPPER(status) = ?")
             params.append(status.strip().upper())
 
         query = (
-            "SELECT id, title, project_name, status, priority, created_at "
+            f"SELECT id, title, {_shown_project('project_name')}, status, priority, created_at "
             "FROM tasks"
         )
         if clauses:
@@ -842,7 +876,7 @@ def task_get(task_id: str) -> str:
 
     try:
         row = db.execute(
-            "SELECT id, title, description, project_name, status, priority, "
+            f"SELECT id, title, description, {_shown_project('project_name')}, status, priority, "
             "       model, effort, attempt_number, agent_id, worktree_name, "
             "       branch_name, created_at, started_at, completed_at, "
             "       error_message, agent_summary "
@@ -905,7 +939,7 @@ def task_counts(project: str = "") -> str:
             rows = db.execute(
                 "SELECT status, COUNT(*) FROM tasks WHERE project_name = ? "
                 "GROUP BY status ORDER BY status",
-                (project,),
+                (_folder_name(project),),
             ).fetchall()
         else:
             rows = db.execute(
@@ -980,12 +1014,11 @@ def list_tasks(project: str = "", status: str = "", limit: int = 30) -> str:
 # ---------------------------------------------------------------------------
 
 def _project_row(db: sqlite3.Connection, name: str) -> sqlite3.Row | None:
-    """Look up a project row by exact name."""
     return db.execute(
         "SELECT name, display_name, path, git_remote, description, archived, "
         "       default_model, max_concurrent, emoji "
         "FROM projects WHERE name = ?",
-        (name,),
+        (_folder_name(name),),
     ).fetchone()
 
 
@@ -1021,15 +1054,15 @@ def project_list(include_archived: bool = False) -> str:
         # list — agents calling project_list shouldn't see internal hosts.
         if include_archived:
             rows = db.execute(
-                "SELECT name, path, git_remote, description, archived, default_model "
+                "SELECT display_name, path, git_remote, description, archived, default_model "
                 "FROM projects WHERE name NOT LIKE '.%' "
-                "ORDER BY archived ASC, name ASC"
+                "ORDER BY archived ASC, display_name ASC"
             ).fetchall()
         else:
             rows = db.execute(
-                "SELECT name, path, git_remote, description, archived, default_model "
+                "SELECT display_name, path, git_remote, description, archived, default_model "
                 "FROM projects WHERE archived = 0 AND name NOT LIKE '.%' "
-                "ORDER BY name ASC"
+                "ORDER BY display_name ASC"
             ).fetchall()
     finally:
         db.close()
@@ -1041,7 +1074,7 @@ def project_list(include_archived: bool = False) -> str:
     for r in rows:
         archived_tag = " [ARCHIVED]" if r["archived"] else ""
         lines.append(
-            f"- **{r['name']}**{archived_tag}: `{r['path']}`\n"
+            f"- **{r['display_name']}**{archived_tag}: `{r['path']}`\n"
             f"  model: {r['default_model'] or '(default)'}  "
             f"git: {r['git_remote'] or '(local)'}\n"
             f"  {r['description'] or ''}"
@@ -1066,8 +1099,8 @@ def project_get(name: str) -> str:
     try:
         row = _project_row(db, name)
         if row is None:
-            return _project_not_found(name, (
-                r["name"] for r in db.execute("SELECT name FROM projects WHERE archived = 0")))
+            return _project_not_found(name)
+        name = row["name"]
 
         agent_total = db.execute(
             "SELECT COUNT(*) FROM agents WHERE project = ?", (name,)
@@ -1157,7 +1190,7 @@ def project_create(
     from project_scaffolder import scaffold_project
 
     with _get_write_session() as db:
-        existing = db.get(Project, name)
+        existing = db.get(Project, name) or db.query(Project).filter_by(display_name=name).first()
         if existing is not None:
             if existing.archived:
                 existing.archived = False
@@ -1167,7 +1200,7 @@ def project_create(
                     existing.description = description
                 db.commit()
                 # Ensure registry has the entry
-                entry = {"name": name, "path": existing.path}
+                entry = {"name": existing.name, "path": existing.path}
                 if existing.git_remote:
                     entry["git_remote"] = existing.git_remote
                 if existing.description:
@@ -1351,13 +1384,13 @@ def agent_list(project: str = "", status: str = "", limit: int = 30) -> str:
         params: list = []
         if project:
             clauses.append("project = ?")
-            params.append(project)
+            params.append(_folder_name(project))
         if status:
             clauses.append("UPPER(status) = ?")
             params.append(status.strip().upper())
 
         query = (
-            "SELECT id, name, project, status, session_id, model, effort, "
+            f"SELECT id, name, {_shown_project('project')}, status, session_id, model, effort, "
             "       last_message_preview, last_message_at, created_at "
             "FROM agents"
         )
@@ -1415,7 +1448,7 @@ def agent_get(agent_id: str) -> str:
 
         # Fetch the full row for the matched agent
         full = db.execute(
-            "SELECT id, name, project, status, session_id, mode, model, effort, "
+            f"SELECT id, name, {_shown_project('project')}, status, session_id, mode, model, effort, "
             "       branch, worktree, tmux_pane, last_message_preview, "
             "       last_message_at, unread_count, created_at, muted, "
             "       parent_id, task_id, is_subagent, has_pending_suggestions "
@@ -1761,7 +1794,7 @@ def _lookup_agent(db: sqlite3.Connection, identifier: str) -> dict | None:
     for matches in ("a.session_id = ?1", "a.id = ?1",
                     "substr(a.session_id, 1, length(?1)) = ?1", "substr(a.id, 1, length(?1)) = ?1"):
         row = db.execute(
-            "SELECT a.id, a.name, a.project, a.session_id, p.path "
+            "SELECT a.id, a.name, p.display_name AS project, a.session_id, p.path "
             "FROM agents a JOIN projects p ON a.project = p.name "
             f"WHERE {matches} ORDER BY a.last_message_at DESC LIMIT 1",
             (identifier,),
@@ -1929,7 +1962,7 @@ def webapp_present(target: str, title: str = "", description: str = "",
             if t.startswith("/"):
                 rt = os.path.realpath(t)
                 if not rt.startswith(ppath + "/"):
-                    return (f"Error: {target} is outside project {project} "
+                    return (f"Error: {target} is outside project {proj.display_name} "
                             f"({proj.path}) A static app must be inside "
                             f"the project directory.")
                 t = rt[len(ppath) + 1:]
@@ -1994,7 +2027,7 @@ def webapp_present(target: str, title: str = "", description: str = "",
         sess.refresh(msg)
         _ping_emit_message(msg.id)
         return (f"Web app card posted to chat (message {msg.id}, kind={kind}).\n"
-                f"- Registered: {project} / {kind} / {target}\n"
+                f"- Registered: {proj.display_name} / {kind} / {target}\n"
                 f"- The user can tap the card to open it.{hint}")
     finally:
         sess.close()
@@ -2018,12 +2051,15 @@ def webapp_list(project: str = "") -> str:
     sess = _get_write_session()
     try:
         q = sess.query(WebApp)
-        if not project:
+        names = _shown_names()
+        folder = _folder_name(project)
+        if not folder:
             agent, _err = _webapp_resolve_agent(sess)
             if agent is not None:
-                project = agent.project
-        if project:
-            q = q.filter(WebApp.project == project)
+                folder = agent.project
+        if folder:
+            q = q.filter(WebApp.project == folder)
+            project = names.get(folder, folder)
         rows = q.order_by(WebApp.last_presented_at.desc().nulls_last()).all()
         if not rows:
             scope = f"project `{project}`" if project else "any project"
@@ -2034,7 +2070,7 @@ def webapp_list(project: str = "") -> str:
         for r in rows:
             label = r.title or r.target
             lines.append(f"- **{label}**: kind={r.kind}, target=`{r.target}`"
-                         + (f", project={r.project}" if not project else ""))
+                         + (f", project={names.get(r.project, r.project)}" if not project else ""))
             if r.description:
                 lines.append(f"  {r.description}")
             if r.last_presented_at:
@@ -2144,16 +2180,18 @@ def dropbox_get() -> str:
                 parts.append(f"- error: {row['error_sample']}")
 
         # Next run (current running)
+        names = _shown_names()
         cur_row = sdb.execute(
             "SELECT id, started_at, trigger, project "
             "FROM runs WHERE status = 'running' ORDER BY id DESC LIMIT 1"
         ).fetchone()
         if cur_row:
+            running = cur_row["project"]
             parts.append("")
             parts.append(
                 f"## Current run (id {cur_row['id']}, trigger: {cur_row['trigger']}, "
                 f"started: {cur_row['started_at']}"
-                + (f", project: {cur_row['project']}" if cur_row["project"] else "")
+                + (f", project: {names.get(running, running)}" if running else "")
                 + ")"
             )
 
@@ -2170,7 +2208,7 @@ def dropbox_get() -> str:
             for pr in prows:
                 err = pr["last_error"] or ""
                 parts.append(
-                    f"| {pr['project']} | {pr['files_synced'] or 0} "
+                    f"| {names.get(pr['project'], pr['project'])} | {pr['files_synced'] or 0} "
                     f"| {_format_bytes(pr['bytes_synced'] or 0)} "
                     f"| {pr['last_synced_at'] or 'never'} | {err} |"
                 )
@@ -2183,7 +2221,7 @@ def dropbox_get() -> str:
             parts.append("")
             parts.append("## Recent errors")
             for er in erows:
-                proj = er["project"] or "?"
+                proj = names.get(er["project"], er["project"]) or "?"
                 path = er["path"] or ""
                 parts.append(f"- [{er['at']}] {proj}: {path}: {er['message']}")
     finally:
@@ -2211,11 +2249,10 @@ def dropbox_count(project: str) -> str:
         row = db.execute(
             "SELECT name, path, dropbox_folders, dropbox_ignore "
             "FROM projects WHERE name = ? AND archived = 0",
-            (project,),
+            (_folder_name(project),),
         ).fetchone()
         if row is None:
-            return _project_not_found(project, (
-                r["name"] for r in db.execute("SELECT name FROM projects WHERE archived = 0")))
+            return _project_not_found(project)
         proj_path = row["path"]
         folders_json = row["dropbox_folders"]
         ignore_text = row["dropbox_ignore"]

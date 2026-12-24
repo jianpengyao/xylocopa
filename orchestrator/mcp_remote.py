@@ -492,7 +492,7 @@ def _pending_cards(db, project: str = "", agent_id: str = "") -> list[dict]:
     permission prompt) of live agents from the last 3 days, newest first,
     one entry per tool_use_id. "open" has the questions still to answer."""
     sql = (
-        "SELECT m.agent_id, a.name, a.project, m.tool_use_id, m.metadata, m.created_at "
+        f"SELECT m.agent_id, a.name, {base._shown_project('a.project')}, m.tool_use_id, m.metadata, m.created_at "
         "FROM messages m JOIN agents a ON a.id = m.agent_id "
         "WHERE a.status IN ('STARTING', 'IDLE', 'EXECUTING') AND a.project NOT LIKE '.%' "
         "  AND m.metadata LIKE '%\"interactive\"%' "
@@ -501,7 +501,7 @@ def _pending_cards(db, project: str = "", agent_id: str = "") -> list[dict]:
     args: list = []
     if project:
         sql += " AND a.project = ?"
-        args.append(project)
+        args.append(base._folder_name(project))
     if agent_id:
         sql += " AND a.id = ?"
         args.append(agent_id)
@@ -589,11 +589,11 @@ def attention_summary(project: str = "") -> str:
 
     proj_sql, proj_args = ("", ())
     if project:
-        proj_sql, proj_args = (" AND project = ?", (project,))
+        proj_sql, proj_args = (" AND project = ?", (base._folder_name(project),))
     try:
         cards = _pending_cards(db, project)
         agents = db.execute(
-            "SELECT id, name, project, status, unread_count, muted, "
+            f"SELECT id, name, {base._shown_project('project')}, status, unread_count, muted, "
             "       last_message_preview, last_message_at, created_at "
             "FROM agents WHERE project NOT LIKE '.%' "
             "  AND COALESCE(is_subagent, 0) = 0 "
@@ -602,7 +602,7 @@ def attention_summary(project: str = "") -> str:
             proj_args,
         ).fetchall()
         errored = db.execute(
-            "SELECT id, name, project, last_message_preview, last_message_at "
+            f"SELECT id, name, {base._shown_project('project')}, last_message_preview, last_message_at "
             "FROM agents WHERE project NOT LIKE '.%' AND status = 'ERROR' "
             "  AND COALESCE(last_message_at, created_at) >= datetime('now', '-1 day')"
             + proj_sql + " ORDER BY last_message_at DESC LIMIT 20",
@@ -610,7 +610,7 @@ def attention_summary(project: str = "") -> str:
         ).fetchall()
         task_proj_sql = " AND project_name = ?" if project else ""
         waiting = db.execute(
-            "SELECT id, title, project_name, status, error_message, "
+            f"SELECT id, title, {base._shown_project('project_name')}, status, error_message, "
             "       COALESCE(completed_at, started_at, created_at) AS ts "
             "FROM tasks WHERE (status IN ('REVIEW', 'CONFLICT', 'FAILED', 'TIMEOUT') "
             "  AND COALESCE(completed_at, started_at, created_at) >= datetime('now', '-7 days')"
@@ -727,7 +727,7 @@ def _resolve_live_agent(identifier: str):
         return None, "Tidier database not found."
     try:
         rows = db.execute(
-            "SELECT id, name, project, status FROM agents "
+            f"SELECT id, name, {base._shown_project('project')}, status FROM agents "
             "WHERE substr(id, 1, ?) = ? LIMIT 3",
             (len(ident), ident),
         ).fetchall()

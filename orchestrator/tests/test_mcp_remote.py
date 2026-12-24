@@ -262,8 +262,10 @@ def test_attention_lists_a_task_that_came_back_to_the_inbox(token, remote_db):
     with _client("read") as c:
         text = _call(c, token, "attention_summary")
         other = _call(c, token, "attention_summary", {"project": "other"})
+        for name in ("demo", "Demo"):  # its folder, and what the user sees
+            assert "tables · Demo" in _call(c, token, "attention_summary", {"project": name})
     tasks = text.split("## Tasks waiting on the user, last 7 days")[1].split("\n## ")[0]
-    assert tasks.startswith(" (2)\n- [INBOX] tables · demo · id `t3heldback001`\n  error: " + reason + "\n")
+    assert tasks.startswith(" (2)\n- [INBOX] tables · Demo · id `t3heldback001`\n  error: " + reason + "\n")
     assert "[FAILED] flaky build" in tasks and "later" not in tasks and "long ago" not in tasks
     assert "INBOX: 2" in text and "tables" not in other
 
