@@ -1,5 +1,9 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { act, fireEvent, screen } from "@testing-library/react";
+import { Link } from "react-router-dom";
+import { prefetchChatData } from "../lib/chatPrefetch";
+import { POLL_IDLE_INTERVAL } from "../lib/constants";
+import { agentBriefCache } from "../lib/detailCache";
 import { browser, button, buttons, fakeServer, openApp, Refused, settle, tap, type, where, writes } from "../lib/fakeServer.testutil";
 import AgentChatPage from "./AgentChatPage";
 
@@ -329,10 +333,108 @@ describe("the lessons of a stopped agent", () => {
 
   it("can't be written down again, and the page says why", async () => {
     setAgent({ has_pending_suggestions: false, insight_status: "failed" });
-    refuse("POST /api/agents/a1/regenerate-insights", "Couldn't find the project's folder.");
+    refuse("POST /api/agents/a1/regenerate-insights", "The disk is full.");
     await open();
     await tap(button("Retry"));
-    expect(screen.getByText("Couldn't retry: Couldn't find the project's folder.")).toBeInTheDocument();
+    expect(screen.getByText("Couldn't retry: The disk is full.")).toBeInTheDocument();
     expect(button("Retry")).toBeEnabled();
+  });
+
+  it.each([
+    ["that wait for an answer", true, "Half the salt is enough"],
+    ["that were kept", false, "1 lesson saved"],
+  ])("can be loaded again if those %s couldn't be loaded", async (_, waiting, shown) => {
+    setAgent({ has_pending_suggestions: waiting });
+    refuse("GET /api/agents/a1/suggestions", "Database is locked");
+    await open();
+    expect(screen.getByText("Couldn't load the lessons: Database is locked")).toBeInTheDocument();
+    server.routes["GET /api/agents/a1/suggestions"] = [{ id: "l1", content: "Half the salt is enough", status: "accepted" }];
+    await tap(button("Retry"));
+    expect(screen.getByText(shown)).toBeInTheDocument();
+    expect(screen.queryByText(/Couldn't load/)).toBeNull();
+  });
+});
+
+describe("a chat that can't be loaded", () => {
+  const CHAT = ["GET /api/agents/a1", "GET /api/agents/a1/display/sent", "GET /api/agents/a1/display/pre-sent"];
+  let working;
+  const down = (status = 500, why = "Database is locked") => {
+    working = { ...server.routes };
+    for (const route of CHAT) server.routes[route] = () => { throw new Refused(status, why); };
+  };
+  const up = () => { for (const route of CHAT) server.routes[route] = working[route]; };
+  const message = "Couldn't load this chat: Database is locked";
+  // From the list, which knows the name and the state of the agent already.
+  const openFromList = async () => {
+    await openApp({ "/agents/:id": <AgentChatPage theme="dark" onToggleTheme={() => {}} />, "/agents": <Link to="/agents/a1">Parser</Link> }, "/agents");
+    agentBriefCache.set("a1", agent);
+    await tap(screen.getByText("Parser"));
+    await settle(100);
+  };
+
+  it("isn't gone, and comes with Retry", async () => {
+    down();
+    await open();
+    expect(screen.getByText(message)).toBeInTheDocument();
+    expect(screen.queryByText("Chat not found")).toBeNull();
+    await tap(button("Retry"));
+    expect(screen.getByText(message)).toBeInTheDocument();
+    up();
+    await tap(button("Retry"));
+    expect(screen.getByText("Which way?")).toBeInTheDocument();
+    expect(screen.queryByText(message)).toBeNull();
+  });
+
+  it("comes by itself when the server is back, with its lessons", async () => {
+    setAgent({ status: "STOPPED" });
+    server.routes["GET /api/agents/a1/suggestions"] = [{ id: "l1", content: "Half the salt is enough", status: "accepted" }];
+    down();
+    await open();
+    await settle(POLL_IDLE_INTERVAL);
+    expect(screen.getByText(message)).toBeInTheDocument();
+    up();
+    await settle(POLL_IDLE_INTERVAL);
+    expect(screen.getByText("Which way?")).toBeInTheDocument();
+    expect(screen.getByText("1 lesson saved")).toBeInTheDocument();
+  });
+
+  it("says so instead of the messages if the list knew the agent", async () => {
+    down();
+    await openFromList();
+    expect(composer()).toBeInTheDocument();
+    expect(screen.getByText(message)).toBeInTheDocument();
+    expect(screen.queryByText("This chat is not loaded yet")).toBeNull();
+    up();
+    await tap(button("Retry"));
+    expect(screen.getByText("Which way?")).toBeInTheDocument();
+  });
+
+  it("is gone if the server doesn't know the agent any more, also when the list still did", async () => {
+    down(404, "Agent not found");
+    await openFromList();
+    expect(screen.getByText("Chat not found")).toBeInTheDocument();
+    expect(composer()).toBeNull();
+  });
+
+  it("isn't called gone while the agent is still on its way", async () => {
+    server.routes["GET /api/agents/a1"] = () => new Promise(() => {});
+    await open();
+    expect(screen.queryByText("Chat not found")).toBeNull();
+  });
+
+  it("keeps what it shows while the server is away", async () => {
+    await open();
+    down();
+    await settle(2 * POLL_IDLE_INTERVAL);
+    expect(screen.getByText("Which way?")).toBeInTheDocument();
+    expect(screen.queryByText(message)).toBeNull();
+  });
+
+  it("comes with the tap although the request while the mouse was over it failed", async () => {
+    down();
+    await act(async () => prefetchChatData("a1"));
+    up();
+    await open();
+    expect(screen.getByText("Which way?")).toBeInTheDocument();
   });
 });
