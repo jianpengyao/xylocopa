@@ -826,7 +826,7 @@ html { font-size: calc(var(--td-text-scale, 1) * 100%); }
   --color-surface:    #22312c;
   --color-input:      #2a3b35;
   --color-elevated:   #30433c;
-  --color-hover:      #435a52;
+  --color-hover:      #3a4f47;
   --color-inset:      #16211e;
 
   --color-heading:    #f3efe6;
@@ -855,6 +855,8 @@ html { font-size: calc(var(--td-text-scale, 1) * 100%); }
   --color-accent:         #7cc4ae;
   --color-accent-rgb:     124 196 174;
   --color-accent-ink:     #16211e;
+  --accent-tint-15:       0.13;   /* its own letters stay readable on it */
+  --accent-tint-20:       0.18;
   --color-ok:             #b8d36a;
   --color-ok-rgb:         184 211 106;
   --color-danger:         #ff8fa0;
@@ -946,14 +948,14 @@ html.theme-pine:not(.eink) .bg-indigo-500:hover { background-color: #368070; }
 html.theme-pine:not(.eink) .bg-zinc-600:hover { background-color: #5a6d64; }
 html.theme-pine:not(.eink) .bg-violet-600:hover { background-color: #7d6399; }
 html.theme-pine:not(.eink) .bg-gray-400.text-white { background-color: var(--color-gray-600); }
-html.theme-pine:not(.eink) .text-red-500 { color: var(--color-red-400); }
+html.theme-pine:not(.eink) :is(.text-red-500, .hover\:text-red-500:hover) { color: var(--color-red-400); }
 html.theme-cream:not(.eink) .icon-gold { color: #a77c10; }
 html.theme-cream:not(.eink) .star-on-photo { color: #ffd86b; }
 html.theme-cream:not(.eink) .bg-amber-500:not(.needs-you, .needs-you *) { background-color: #8f6a0c; }
 /* half-transparent small print would be too pale */
 html:is(.theme-cream, .theme-pine):not(.eink) :is([class*="text-amber-300/"], [class*="text-amber-400/"]):not(.needs-you) { color: var(--color-amber-400); }
 html.theme-cream:not(.eink) :is([class*="text-red-300/"], [class*="text-red-400/"]) { color: var(--color-danger); }
-html.theme-cream:not(.eink) [class*="text-blue-300/"] { color: var(--color-blue-300); }
+html:is(.theme-cream, .theme-pine):not(.eink) [class*="text-blue-300/"] { color: var(--color-blue-300); }
 html.theme-cream:not(.eink) :is(.bg-red-500\/20, .bg-red-600\/20):not(:hover) { background-color: rgb(var(--color-danger-rgb) / 0.1); }
 html.theme-pine:not(.eink) :is(.bg-amber-500, .bg-orange-500).text-white { color: var(--color-attn-ink); }
 /* a planned or waiting message is filled, too, and has white letters */
@@ -2167,8 +2169,8 @@ svg text { font-family: inherit; }
   .border-accent    { border-color: var(--color-accent); }
   .focus\:border-accent:focus { border-color: var(--color-accent); }
   .accent-tint-10   { background-color: rgb(var(--color-accent-rgb) / 0.10); }
-  .accent-tint-15   { background-color: rgb(var(--color-accent-rgb) / 0.15); }
-  .accent-tint-20   { background-color: rgb(var(--color-accent-rgb) / 0.20); }
+  .accent-tint-15   { background-color: rgb(var(--color-accent-rgb) / var(--accent-tint-15, 0.15)); }
+  .accent-tint-20   { background-color: rgb(var(--color-accent-rgb) / var(--accent-tint-20, 0.20)); }
   .hover\:accent-tint-10:hover { background-color: rgb(var(--color-accent-rgb) / 0.10); }
   .hover\:accent-tint-25:hover { background-color: rgb(var(--color-accent-rgb) / 0.25); }
   .enabled\:hover\:accent-tint-25:hover:enabled { background-color: rgb(var(--color-accent-rgb) / 0.25); }

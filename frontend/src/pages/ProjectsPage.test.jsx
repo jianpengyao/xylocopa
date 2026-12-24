@@ -97,7 +97,8 @@ describe("ProjectsPage", () => {
     server.routes["POST /api/projects/scan"] = () => { folders.push(folder("found")); return { added: ["found"], scanned: 4 }; };
     await open();
     await tap(button("Refresh & scan"));
-    expect(screen.getByText("Added 1 project: found")).toBeInTheDocument();
+    // in a span: ToastContext turns only that white in the dark looks
+    expect(screen.getByText("Added 1 project: found").matches(".toast-pill span")).toBe(true);
     expect(shown()).toContain("found");
   });
 

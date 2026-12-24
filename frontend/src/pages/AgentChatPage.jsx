@@ -686,6 +686,7 @@ function _isPlanDismissed(item) {
 }
 
 function ProgressSuggestionsCard({ agentId, onApplied, onDiscarded }) {
+  const toast = useToast();
   // Seed from cache so re-entry / refresh paints the card immediately
   // instead of returning null for the 100-300ms fetch window. Selected
   // state is re-derived from cached ids (all selected by default), same
@@ -743,6 +744,7 @@ function ProgressSuggestionsCard({ agentId, onApplied, onDiscarded }) {
       onApplied?.(res?.accepted ?? accepted.length);
     } catch (err) {
       console.error("Failed to apply suggestions:", err);
+      toast.error("Couldn't keep the lessons: " + err.message);
       setSubmitting(false);
     }
   };
@@ -756,6 +758,7 @@ function ProgressSuggestionsCard({ agentId, onApplied, onDiscarded }) {
       onDiscarded?.();
     } catch (err) {
       console.error("Failed to discard suggestions:", err);
+      toast.error("Couldn't discard the lessons: " + err.message);
       setSubmitting(false);
     }
   };
@@ -846,6 +849,7 @@ function ProgressSuggestionsCard({ agentId, onApplied, onDiscarded }) {
 }
 
 function InsightStatusCard({ status, agentId, onRetry }) {
+  const toast = useToast();
   const [submitting, setSubmitting] = useState(false);
 
   const handleRetry = async () => {
@@ -855,6 +859,7 @@ function InsightStatusCard({ status, agentId, onRetry }) {
       onRetry?.();
     } catch (err) {
       console.error("Failed to regenerate insights:", err);
+      toast.error("Couldn't retry: " + err.message);
     } finally {
       setSubmitting(false);
     }
