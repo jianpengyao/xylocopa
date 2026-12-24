@@ -3,6 +3,7 @@ import { Link2, ChevronDown, ChevronUp, SquareTerminal, X } from "lucide-react";
 import { useNavigate, useLocation } from "react-router-dom";
 import { fetchAgents, stopAgent, deleteAgent, scanAgents, wakeSyncAll, searchMessages, markAgentRead, fetchUnlinkedSessions, replayPendingUnlinked, adoptUnlinkedSession, convertAndAdoptUnlinkedSession, dropUnlinkedSession, unstarSession, clog } from "../lib/api";
 import { relativeTime } from "../lib/formatters";
+import { sayWhy } from "../lib/sayWhy";
 import { POLL_INTERVAL, SYNC_SETTLE_DELAY_GLOBAL } from "../lib/constants";
 import LoadError from "../components/LoadError";
 import PageHeader from "../components/PageHeader";
@@ -112,7 +113,7 @@ export default function AgentsPage({ theme, onToggleTheme, isActive = true }) {
         })
         .catch((err) => {
           console.error('searchMessages failed:', err);
-          setSearchResults(null);
+          setSearchResults({ error: err });
           setSearchLoading(false);
         });
     }, 300);
@@ -752,6 +753,9 @@ export default function AgentsPage({ theme, onToggleTheme, isActive = true }) {
           )}
           {searchResults && searchResults.results && searchResults.results.length === 0 && !searchLoading && (
             <p className="text-xs text-dim">No messages match "{search.trim()}"</p>
+          )}
+          {searchResults?.error && !searchLoading && (
+            <p className="text-xs text-danger">{sayWhy("Couldn't search the messages", searchResults.error)}</p>
           )}
         </div>
       )}

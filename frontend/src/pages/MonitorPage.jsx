@@ -1,5 +1,5 @@
 import { useEffect, useState, useCallback } from "react";
-import LoadError from "../components/LoadError";
+import LoadError, { MissingSection } from "../components/LoadError";
 import PageHeader from "../components/PageHeader";
 import {
   truncateLogs,
@@ -95,16 +95,6 @@ function formatBytes(bytes) {
   return `${val < 10 ? val.toFixed(1) : Math.round(val)} ${units[i]}`;
 }
 
-/** A section that couldn't be loaded. */
-function Missing({ title, error, onRetry }) {
-  return (
-    <section>
-      <h2 className="text-xs font-semibold text-dim uppercase tracking-wider mb-2">{title}</h2>
-      <LoadError what="it" error={error} onRetry={onRetry} />
-    </section>
-  );
-}
-
 function StorageChart({ data, error, onRefresh }) {
   const [cleaning, setCleaning] = useState(false);
   const [failed, setFailed] = useState("");
@@ -123,7 +113,7 @@ function StorageChart({ data, error, onRefresh }) {
     }
   }, [onRefresh]);
 
-  if (!data) return error && <Missing title="Storage" error={error} onRetry={onRefresh} />;
+  if (!data) return error && <MissingSection title="Storage" error={error} onRetry={onRefresh} />;
   const { categories, total_bytes } = data;
   const visible = categories.filter((c) => c.size_bytes > 0);
   if (visible.length === 0) return null;
@@ -368,7 +358,7 @@ export default function MonitorPage({ theme, onToggleTheme }) {
         </section>
 
         {/* System Resources */}
-        {!sysStats && sysStatsError && <Missing title="Resources" error={sysStatsError} onRetry={refresh} />}
+        {!sysStats && sysStatsError && <MissingSection title="Resources" error={sysStatsError} onRetry={refresh} />}
         {sysStats && (
           <section>
             <h2 className="text-xs font-semibold text-dim uppercase tracking-wider mb-2">Resources</h2>

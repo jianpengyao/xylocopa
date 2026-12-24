@@ -10,11 +10,14 @@ import {
 import { useWsEvent } from "../../hooks/useWebSocket";
 import usePageVisible from "../../hooks/usePageVisible";
 import { formatBytes, formatRelative } from "./format";
+import { sayWhy } from "../../lib/sayWhy";
+import { MissingSection } from "../LoadError";
 import DropboxLinkModal from "./DropboxLinkModal";
 
 export default function DropboxMonitorCard() {
   const [status, setStatus] = useState(null);
-  const [error, setError] = useState(null);
+  const [error, setError] = useState(null); // of a button, or from Dropbox after the link
+  const [loadError, setLoadError] = useState(null);
   const [busy, setBusy] = useState(false);
   const [configOpen, setConfigOpen] = useState(false);
   const [errorsOpen, setErrorsOpen] = useState(false);
@@ -26,9 +29,9 @@ export default function DropboxMonitorCard() {
     try {
       const data = await fetchDropboxStatus();
       setStatus(data);
-      setError(null);
+      setLoadError(null);
     } catch (e) {
-      setError(e.message || "Failed to load status");
+      setLoadError(e);
     }
   }, []);
 
@@ -84,6 +87,7 @@ export default function DropboxMonitorCard() {
 
   // Config update handler (immediate, like backup panel)
   const handleUpdateConfig = useCallback(async (updates) => {
+    setError(null);
     try {
       await updateDropboxConfig(updates);
       await loadStatus();
@@ -93,6 +97,7 @@ export default function DropboxMonitorCard() {
   }, [loadStatus]);
 
   const handleSyncNow = useCallback(async () => {
+    setError(null);
     setBusy(true);
     try {
       await triggerDropboxSync();
@@ -105,6 +110,7 @@ export default function DropboxMonitorCard() {
   }, [loadStatus]);
 
   const handlePauseResume = useCallback(async () => {
+    setError(null);
     setBusy(true);
     try {
       if (status?.config?.paused) {
@@ -122,6 +128,7 @@ export default function DropboxMonitorCard() {
 
   const handleUnlink = useCallback(async () => {
     if (!window.confirm("Unlink Dropbox? This revokes access and stops all syncing.")) return;
+    setError(null);
     setBusy(true);
     try {
       await unlinkDropbox();
@@ -134,12 +141,13 @@ export default function DropboxMonitorCard() {
   }, [loadStatus]);
 
   const handleLinked = useCallback(async () => {
+    setError(null);
     setLinkOpen(false);
     await loadStatus();
   }, [loadStatus]);
 
   // Not loaded yet
-  if (!status && !error) return null;
+  if (!status) return loadError && <MissingSection title="Dropbox" error={loadError} onRetry={loadStatus} />;
 
   const linked = status?.linked;
   const config = status?.config;
@@ -304,8 +312,8 @@ export default function DropboxMonitorCard() {
     <section>
       <h2 className="text-xs font-semibold text-dim uppercase tracking-wider mb-2">Dropbox</h2>
       <div className="rounded-xl bg-surface shadow-card p-4 space-y-3">
-        {error && (
-          <p className="text-xs text-danger">{error}</p>
+        {(error || loadError) && (
+          <p className="text-xs text-danger">{error || sayWhy("Couldn't refresh", loadError)}</p>
         )}
 
         {!linked ? (

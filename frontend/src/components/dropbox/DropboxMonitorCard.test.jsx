@@ -1,5 +1,5 @@
 import { describe, it, expect, vi, beforeEach } from "vitest";
-import { render, screen } from "@testing-library/react";
+import { fireEvent, render, screen } from "@testing-library/react";
 import DropboxMonitorCard from "./DropboxMonitorCard";
 
 // Mock api module
@@ -221,5 +221,25 @@ describe("DropboxMonitorCard", () => {
     expect(btn).toBeInTheDocument();
     // "Not linked" heading
     expect(screen.getByText("Not linked")).toBeInTheDocument();
+  });
+
+  it("isn't called not linked when it couldn't be loaded, and comes after Retry", async () => {
+    fetchDropboxStatus.mockRejectedValueOnce(new Error("Database is locked"));
+    render(<DropboxMonitorCard />);
+    expect(await screen.findByText("Couldn't load it: Database is locked")).toBeInTheDocument();
+    expect(screen.queryByText("Not linked")).toBeNull();
+    fetchDropboxStatus.mockResolvedValue(MOCK_STATUS);
+    fireEvent.click(screen.getByText("Retry"));
+    expect(await screen.findByText("Alpha")).toBeInTheDocument();
+    expect(screen.queryByText(/Couldn't load/)).toBeNull();
+  });
+
+  it("says why Dropbox sent the user back without a link", async () => {
+    window.history.replaceState(null, "", "/monitor?dropbox=error&dropbox_message=You+refused+it.");
+    fetchDropboxStatus.mockResolvedValue({ linked: false });
+    render(<DropboxMonitorCard />);
+    expect(await screen.findByText("Not linked")).toBeInTheDocument();
+    expect(screen.getByText("You refused it.")).toBeInTheDocument();
+    expect(window.location.search).toBe("");
   });
 });

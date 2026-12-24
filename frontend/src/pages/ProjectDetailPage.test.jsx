@@ -103,6 +103,34 @@ describe("the agents of a project", () => {
     expect(server.asked("GET /api/messages/search")[0].query).toMatchObject({ q: "par*1", project: "demo" });
     expect(screen.getByText("v1.py")).toBeInTheDocument();
   });
+
+  it("don't seem to have no messages and files when these couldn't be searched", async () => {
+    for (const route of ["GET /api/messages/search", "GET /api/projects/:name/search-files"]) server.routes[route] = () => { throw new Refused(500, "Database is locked"); };
+    await open();
+    await type([...document.querySelectorAll("input[type=search]")].find(visible), "par");
+    await settle(300);
+    expect(screen.getByText("Couldn't search the messages: Database is locked")).toBeInTheDocument();
+    expect(screen.getByText("Couldn't search the files: Database is locked")).toBeInTheDocument();
+  });
+});
+
+describe("Dropbox sync", () => {
+  const toggle = () => screen.queryByText("Dropbox sync").parentElement.parentElement.querySelector("[role=switch]");
+
+  it("isn't shown as off when it couldn't be loaded, and has its switch after Retry", async () => {
+    server.routes["GET /api/projects/:name/dropbox/status"] = () => { throw new Refused(500, "Database is locked"); };
+    await open();
+    expect(screen.getByText("Couldn't load this setting: Database is locked")).toBeInTheDocument();
+    expect(toggle()).toBeNull();
+    server.routes["GET /api/projects/:name/dropbox/status"] = { linked: true, enabled: true, files_synced: 12 };
+    await tap(button("Retry"));
+    expect(toggle()).toHaveAttribute("aria-checked", "true");
+    server.routes["GET /api/projects/:name/dropbox/status"] = () => { throw new Refused(500, "Database is locked"); };
+    await server.push("dropbox_update", {});
+    await settle();
+    expect(toggle()).toHaveAttribute("aria-checked", "true");
+    expect(screen.queryByText(/Couldn't load/)).toBeNull();
+  });
 });
 
 describe("the project itself", () => {

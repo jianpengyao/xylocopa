@@ -17,3 +17,13 @@ export default function LoadError({ what, error, onRetry, className = "" }) {
     </div>
   );
 }
+
+/** The same in place of a whole section with this heading. */
+export function MissingSection({ title, error, onRetry }) {
+  return (
+    <section>
+      <h2 className="text-xs font-semibold text-dim uppercase tracking-wider mb-2">{title}</h2>
+      <LoadError what="it" error={error} onRetry={onRetry} />
+    </section>
+  );
+}

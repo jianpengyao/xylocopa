@@ -38,6 +38,7 @@ import AgentRow from "../components/AgentRow";
 import DropboxSyncRow from "../components/dropbox/DropboxSyncRow";
 import useDraft from "../hooks/useDraft";
 import { relativeTime } from "../lib/formatters";
+import { sayWhy } from "../lib/sayWhy";
 import { AGENT_STATUS_COLORS, AGENT_STATUS_TEXT_COLORS, modelDisplayName, agentBotState, rateColor } from "../lib/constants";
 import FilterTabs from "../components/FilterTabs";
 import ProjectFileModal from "../components/ProjectFileModal";
@@ -846,11 +847,11 @@ export default function ProjectDetailPage({ theme, onToggleTheme }) {
     searchTimerRef.current = setTimeout(() => {
       searchMessages(q, { project: name, includeSubagents: false })
         .then((data) => setMessageResults(data))
-        .catch((err) => { console.error("searchMessages failed:", err); setMessageResults(null); })
+        .catch((err) => { console.error("searchMessages failed:", err); setMessageResults({ error: err }); })
         .finally(() => setMessageSearchLoading(false));
       searchProjectFiles(name, q)
         .then((data) => setFileResults(data))
-        .catch((err) => { console.error("searchProjectFiles failed:", err); setFileResults(null); })
+        .catch((err) => { console.error("searchProjectFiles failed:", err); setFileResults({ error: err }); })
         .finally(() => setFileSearchLoading(false));
     }, 300);
     return () => { if (searchTimerRef.current) clearTimeout(searchTimerRef.current); };
@@ -1257,6 +1258,9 @@ export default function ProjectDetailPage({ theme, onToggleTheme }) {
           {messageResults && messageResults.results && messageResults.results.length === 0 && !messageSearchLoading && (
             <p className="text-xs text-dim">No messages match "{search.trim()}"</p>
           )}
+          {messageResults?.error && !messageSearchLoading && (
+            <p className="text-xs text-danger">{sayWhy("Couldn't search the messages", messageResults.error)}</p>
+          )}
 
           {/* Files */}
           {fileSearchLoading && (
@@ -1323,6 +1327,9 @@ export default function ProjectDetailPage({ theme, onToggleTheme }) {
           )}
           {fileResults && fileResults.total_files === 0 && !fileSearchLoading && (
             <p className="text-xs text-dim">No files match "{search.trim()}"</p>
+          )}
+          {fileResults?.error && !fileSearchLoading && (
+            <p className="text-xs text-danger">{sayWhy("Couldn't search the files", fileResults.error)}</p>
           )}
         </div>
       )}
@@ -1603,8 +1610,8 @@ export default function ProjectDetailPage({ theme, onToggleTheme }) {
             setFileModal(null);
             // Refresh existence state after modal closes
             Promise.all([
-              fetchProjectFile(name, "CLAUDE.md").catch(() => ({ exists: false })),
-              fetchProjectFile(name, "PROGRESS.md").catch(() => ({ exists: false })),
+              fetchProjectFile(name, "CLAUDE.md").catch(() => ({ exists: null })),
+              fetchProjectFile(name, "PROGRESS.md").catch(() => ({ exists: null })),
             ]).then(([c, p]) => {
               setFileExists({ "CLAUDE.md": c.exists, "PROGRESS.md": p.exists });
             });

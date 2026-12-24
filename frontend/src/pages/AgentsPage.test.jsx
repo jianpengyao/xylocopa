@@ -190,6 +190,21 @@ describe("search", () => {
     expect(server.asked("GET /api/messages/search").map((r) => r.query.q)).toEqual(["pars"]);
     expect(screen.getByText('No messages match "pars"')).toBeInTheDocument();
   });
+
+  it("says that the messages couldn't be searched, until the next search works", async () => {
+    const working = server.routes["GET /api/messages/search"];
+    server.routes["GET /api/messages/search"] = () => { throw new Refused(500, "Database is locked"); };
+    await open();
+    const field = screen.getByPlaceholderText("Search chats");
+    await type(field, "pars");
+    await settle(300);
+    expect(screen.getByText("Couldn't search the messages: Database is locked")).toBeInTheDocument();
+    server.routes["GET /api/messages/search"] = working;
+    await type(field, "parse");
+    await settle(300);
+    expect(screen.queryByText(/Couldn't search/)).toBeNull();
+    expect(screen.getByText('No messages match "parse"')).toBeInTheDocument();
+  });
 });
 
 describe("several agents at once", () => {
