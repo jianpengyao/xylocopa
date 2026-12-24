@@ -511,13 +511,16 @@ async def hook_agent_session_end(request: Request):
     # Terminal exit (/exit, logout, etc.) → STOP the agent.  Subsequent
     # /api/messages POSTs will be rejected with "Agent is stopped" at
     # agents.py's existing gate.
+    # Not if the user has stopped and resumed it meanwhile: then it is in a new
+    # pane, and this was the end of the program from before.
     if not is_rotation:
         from database import SessionLocal
         from models import Agent as _Agent
         _db = SessionLocal()
         try:
             _agent = _db.get(_Agent, agent_id)
-            if _agent:
+            pane = request.headers.get("X-Tmux-Pane")
+            if _agent and (not pane or _agent.tmux_pane in (None, pane)):
                 ad.stop_agent_cleanup(
                     _db, _agent,
                     reason=f"session ended ({reason})",

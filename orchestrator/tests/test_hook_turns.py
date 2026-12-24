@@ -7,7 +7,7 @@ import pytest
 
 from models import AgentStatus, Message, MessageRole
 from tests.background import until
-from tests.claude_session import calls, claude, result, says, turn_end, user  # noqa: F401
+from tests.claude_session import PANE, calls, claude, result, says, turn_end, user  # noqa: F401
 
 READ = {"tool_name": "Read", "tool_input": {"file_path": "/x/notes.txt"}, "tool_use_id": "t2"}
 
@@ -138,6 +138,27 @@ async def test_the_end_of_claude_ends_the_agent(claude, reason, by_user):  # noq
     # Sent again, as Claude Code does after a timeout, it ends nothing else.
     await claude.hook("SessionEnd", reason="other")
     assert claude.chat(MessageRole.SYSTEM)[-1:] == [f"session ended ({reason or 'other'})"]
+
+
+@pytest.mark.anyio
+async def test_a_quick_resume_is_not_ended_by_the_program_from_before(claude, monkeypatch):  # noqa: F811
+    """Stop, and Resume at once: the last hook of the old program came when the agent
+    was in its new pane already, and stopped it again, up to 10 s later."""
+    async def resume(*args, **more):
+        claude.agent().tmux_pane = "%79"
+        claude.db.commit()
+    await resume()
+    await claude.hook("SessionEnd", reason="prompt_input_exit")
+    assert claude.agent().status == AgentStatus.IDLE
+    # or while that hook waited for the end of the transcript
+    monkeypatch.setattr("routers.hooks._await_jsonl_flush", resume)
+    claude.agent().tmux_pane = PANE
+    claude.db.commit()
+    await claude.hook("SessionEnd", reason="prompt_input_exit")
+    assert claude.agent().status == AgentStatus.IDLE
+
+    await claude.hook("SessionEnd", pane="%79", reason="prompt_input_exit")
+    assert claude.agent().status == AgentStatus.STOPPED
 
 
 @pytest.mark.anyio
