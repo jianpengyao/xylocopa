@@ -3,13 +3,16 @@
 Prevents session loss on orchestrator restart by:
 1. Disabling Claude Code's auto-cleanup (cleanupPeriodDays -> 36500)
 2. Incrementally caching active session JSONL files (append-only, like git packfiles)
-3. Evicting old cached sessions when Claude assigns a new session_id (the new
+3. Keeping the files of subagents under a second name (hard link): they are most
+   of the data, and this takes no room
+4. Evicting old cached sessions when Claude assigns a new session_id (the new
    file already contains the full conversation — old one is redundant)
-4. Restoring from cache when --resume fails with stale session
-5. Repairing truncated JSONL lines from process kills
+5. Restoring from cache when --resume fails with stale session
+6. Repairing truncated JSONL lines from process kills
 """
 
 import asyncio
+import filecmp
 import glob
 import hashlib
 import itertools
@@ -18,6 +21,7 @@ import logging
 import os
 import re
 import shutil
+import time
 from typing import Callable
 
 from config import BACKUP_DIR, CLAUDE_HOME, SESSION_CACHE_INTERVAL
@@ -251,6 +255,64 @@ def _copy_new_bytes(src: str, dst: str) -> bool:
     return True
 
 
+def _link(src: str, dst: str) -> bool:
+    """Make the backup *dst* a second name of the file *src*. That takes no room, grows
+    with the file, and stays when Claude Code deletes its own. A backup that has more
+    than the file, or other text of the same length, is left as it is.
+
+    False if there was nothing to do. Raises OSError where links aren't possible,
+    for example because the backups are on another disk.
+    """
+    had = os.path.getsize(dst) if os.path.exists(dst) else -1
+    size = os.path.getsize(src)
+    if size < had or (had >= 0 and os.path.samefile(src, dst)):
+        return False
+    os.makedirs(os.path.dirname(dst), exist_ok=True)
+    tmp_path = dst + ".tmp"
+    if os.path.lexists(tmp_path):
+        os.unlink(tmp_path)  # left over from a crash
+    os.link(src, tmp_path)
+    try:
+        if size == had and not filecmp.cmp(tmp_path, dst, shallow=False):
+            return False
+        os.replace(tmp_path, dst)
+        return True
+    finally:
+        if os.path.lexists(tmp_path):
+            os.unlink(tmp_path)
+
+
+def _back_up(src: str, dst: str, of_subagent: bool) -> bool:
+    if of_subagent and not os.path.islink(src):
+        try:
+            return _link(src, dst)
+        except OSError:
+            pass
+    return _copy_new_bytes(src, dst)
+
+
+def _old_subagent_copies() -> list[str]:
+    """Backups of subagents' files that have only one name: earlier versions copied them."""
+    found = glob.glob(os.path.join(glob.escape(CACHE_DIR), "*", "*", "subagents", "**"), recursive=True)
+    return [path for path in found if os.path.isfile(path) and os.stat(path).st_nlink == 1]
+
+
+def _link_old_copies(waiting: list[str], seconds: float = 5) -> int:
+    """Turn copies into links, for a few seconds. Returns how many bytes that gave back."""
+    until = time.monotonic() + seconds
+    freed = 0
+    while waiting and time.monotonic() < until:
+        copy = waiting.pop()
+        original = os.path.join(CLAUDE_HOME, "projects", os.path.relpath(copy, CACHE_DIR))
+        try:
+            size = os.path.getsize(copy)
+            if os.path.isfile(original) and not os.path.islink(original) and _link(original, copy):
+                freed += size
+        except OSError as e:
+            logger.debug("%s stays a copy: %s", copy, e)
+    return freed
+
+
 def cache_session(session_id: str, project_path: str) -> bool:
     """Bring the backup of a session up to date: its JSONL file and its folder
     (subagents, tool-results). Only what is new gets written.
@@ -268,8 +330,9 @@ def cache_session(session_id: str, project_path: str) -> bool:
         files += [os.path.join(folder, name) for name in names]
     written = False
     for path in files:
+        name = os.path.relpath(path, source_dir)
         try:
-            written |= _copy_new_bytes(path, os.path.join(cache_dir, os.path.relpath(path, source_dir)))
+            written |= _back_up(path, os.path.join(cache_dir, name), name.split(os.sep)[1:2] == ["subagents"])
         except OSError as e:
             logger.warning("Failed to back up %s: %s", path, e)
     return written
@@ -464,17 +527,23 @@ async def run_session_cache_loop(
             for all agents with active sessions.
     """
     logger.info("Session cache loop started (interval=%ds)", SESSION_CACHE_INTERVAL)
+    old_copies = None
+    freed = 0
     while True:
         try:
             await asyncio.sleep(SESSION_CACHE_INTERVAL)
             sessions = get_active_sessions()
-            if not sessions:
-                continue
             cached = 0
             for session_id, project_path in sessions:
                 cached += await asyncio.to_thread(cache_session, session_id, project_path)
             if cached:
                 logger.info("Cached %d/%d active sessions", cached, len(sessions))
+            if old_copies is None:
+                old_copies = await asyncio.to_thread(_old_subagent_copies)
+            if old_copies:
+                freed += await asyncio.to_thread(_link_old_copies, old_copies)
+                if not old_copies and freed:
+                    logger.info("Backups of subagents are links now, %.1f GB are free again", freed / 1e9)
         except asyncio.CancelledError:
             logger.info("Session cache loop stopped")
             raise

@@ -2,6 +2,7 @@
 damaged ~/.claude they are what is left of a conversation."""
 
 import asyncio
+import errno
 import json
 import os
 from unittest.mock import MagicMock
@@ -79,8 +80,15 @@ def test_a_transcript_that_was_written_anew_is_copied_anew(home):
     assert home.read(home.copy()) == home.read(home.transcript())
 
 
-def test_subagents_are_in_the_copy(home):
+def _no_links(src, dst):
+    raise OSError(errno.EXDEV, "Invalid cross-device link")
+
+
+@pytest.mark.parametrize("links", [True, False])
+def test_subagents_are_in_the_copy(home, monkeypatch, links):
     """Only what they had said in the first seconds of the first one was."""
+    if not links:
+        monkeypatch.setattr(os, "link", _no_links)
     home.write("one")
     folder = os.path.join(os.path.dirname(home.transcript()), SID, "subagents")
     copy = os.path.join(os.path.dirname(home.copy()), SID, "subagents")
@@ -89,7 +97,8 @@ def test_subagents_are_in_the_copy(home):
         for text in ("started", "\nfinished"):
             with open(os.path.join(folder, name), "a") as f:
                 f.write(text)
-            assert session_cache.cache_session(SID, home.project) is True
+            grew_by_itself = links and text != "started"
+            assert session_cache.cache_session(SID, home.project) is not grew_by_itself
     assert session_cache.cache_session(SID, home.project) is False
     for name in ("agent-1.jsonl", "agent-2.jsonl"):
         with open(os.path.join(copy, name)) as f:
@@ -165,3 +174,137 @@ def test_deleting_a_session_removes_transcript_and_copy(home, worktree):
     session_cache.evict_session(SID, home.project, worktree)
     assert [sorted(os.listdir(p)) for p in places] == [["other", "other.jsonl"]] * 2
     assert session_cache.cleanup_source_session(SID, home.project, worktree) is False
+
+
+# ---- Subagents: a second name for the file instead of a copy ----
+
+@pytest.fixture()
+def subagent(home):
+    """The transcript of a subagent, and where its backup is."""
+    home.write("main chat")
+
+    class Subagent:
+        original = os.path.join(os.path.dirname(home.transcript()), SID, "subagents", "agent-1.jsonl")
+        backup = os.path.join(os.path.dirname(home.copy()), SID, "subagents", "agent-1.jsonl")
+
+        def write(self, path, text):
+            os.makedirs(os.path.dirname(path), exist_ok=True)
+            with open(path, "w") as f:
+                f.write(text)
+
+        def saved(self):
+            with open(self.backup) as f:
+                return f.read()
+
+    return Subagent()
+
+
+def test_the_backup_of_a_subagent_takes_no_room(home, subagent):
+    subagent.write(subagent.original, "started")
+    session_cache.cache_session(SID, home.project)
+    assert os.path.samefile(subagent.original, subagent.backup)
+    with open(subagent.original, "a") as f:
+        f.write(" and finished")
+    assert session_cache.cache_session(SID, home.project) is False  # it grew by itself
+    os.unlink(subagent.original)
+    assert subagent.saved() == "started and finished"
+
+
+def test_the_main_chat_and_the_results_of_tools_are_real_copies(home):
+    home.write("one")
+    result = os.path.join(os.path.dirname(home.transcript()), SID, "tool-results", "1.txt")
+    os.makedirs(os.path.dirname(result))
+    with open(result, "w") as f:
+        f.write("output")
+    session_cache.cache_session(SID, home.project)
+    for original, backup in ((home.transcript(), home.copy()),
+                             (result, os.path.join(os.path.dirname(home.copy()), SID, "tool-results", "1.txt"))):
+        assert os.path.exists(backup) and not os.path.samefile(original, backup)
+
+
+def test_a_disk_without_links_gets_copies(home, subagent, monkeypatch):
+    monkeypatch.setattr(os, "link", _no_links)
+    for text in ("started", "started and finished"):
+        subagent.write(subagent.original, text)
+        assert session_cache.cache_session(SID, home.project) is True
+        assert subagent.saved() == text
+    assert not os.path.samefile(subagent.original, subagent.backup)
+    assert session_cache._link_old_copies([subagent.backup]) == 0
+    assert subagent.saved() == "started and finished"
+
+
+def test_a_file_that_lost_its_end_does_not_shorten_the_backup(home, subagent):
+    subagent.write(subagent.backup, "started and finished")
+    subagent.write(subagent.original, "started")
+    assert session_cache.cache_session(SID, home.project) is True  # the main chat
+    assert subagent.saved() == "started and finished"
+    subagent.write(subagent.original, "a new and much longer version")
+    assert session_cache.cache_session(SID, home.project) is True
+    assert os.path.samefile(subagent.original, subagent.backup)
+
+
+@pytest.mark.parametrize("original, kept, linked", [
+    ("started and finished", "started and finished", True),
+    ("started and finished, later", "started and finished, later", True),  # ended after the last backup
+    ("a new and much longer version", "a new and much longer version", True),  # Claude Code wrote it anew
+    ("started\0\0\0\0\0\0\0\0\0\0\0\0\0", "started and finished", False),  # damaged, as after a power cut
+    ("started", "started and finished", False),
+    (None, "started and finished", False),
+])
+def test_old_copies_become_links_unless_they_have_more(home, subagent, original, kept, linked):
+    subagent.write(subagent.backup, "started and finished")
+    if original:
+        subagent.write(subagent.original, original)
+    old = session_cache._old_subagent_copies()
+    assert old == [subagent.backup]
+    assert session_cache._link_old_copies(old) == (len("started and finished") if linked else 0)
+    assert old == [] and subagent.saved() == kept
+    assert os.listdir(os.path.dirname(subagent.backup)) == ["agent-1.jsonl"]
+    if original:
+        assert os.path.samefile(subagent.original, subagent.backup) is linked
+    assert session_cache._old_subagent_copies() == ([] if linked else [subagent.backup])
+
+
+def test_a_backup_that_was_interrupted_does_not_stop_the_next(home, subagent):
+    subagent.write(subagent.original, "started")
+    subagent.write(subagent.backup + ".tmp", "sta")
+    session_cache.cache_session(SID, home.project)
+    assert os.path.samefile(subagent.original, subagent.backup)
+    assert os.listdir(os.path.dirname(subagent.backup)) == ["agent-1.jsonl"]
+
+
+def test_a_restored_session_does_not_share_its_files_with_the_backup(home, subagent):
+    subagent.write(subagent.original, "started")
+    session_cache.cache_session(SID, home.project)
+    session_cache.cleanup_source_session(SID, home.project)
+    assert session_cache.restore_session(SID, home.project) is True
+    subagent.write(subagent.original, "x")
+    assert subagent.saved() == "started"
+
+
+@pytest.mark.anyio
+async def test_old_copies_are_linked_while_no_agent_runs(home, subagent, backups):
+    for path in (subagent.original, subagent.backup):
+        subagent.write(path, "started and finished")
+    await until(lambda: os.path.samefile(subagent.original, subagent.backup), seconds=2)
+    assert not backups.done()
+
+
+@pytest.mark.anyio
+async def test_the_storage_numbers_count_a_linked_backup_once(client, home, subagent, tmp_path, monkeypatch):
+    from routers import system
+
+    monkeypatch.setattr(system, "CLAUDE_HOME", session_cache.CLAUDE_HOME)
+    monkeypatch.setattr(system, "BACKUP_DIR", str(tmp_path / "backups"))
+    monkeypatch.setattr(session_cache, "CACHE_DIR", str(tmp_path / "backups" / "session-cache"))
+    subagent.write(subagent.original, "s" * 100_000)
+    session_cache.cache_session(SID, home.project)
+    with open(tmp_path / "backups" / "app.db", "w") as f:
+        f.write("d" * 5000)
+
+    sizes = {c["name"]: (c["size_bytes"], c["file_count"])
+             for c in (await client.get("/api/system/storage")).json()["categories"]}
+    chat = os.path.getsize(home.transcript())
+    assert sizes["Session files"] == (chat + 100_000, 2)
+    assert sizes["Session cache"] == (chat, 2)
+    assert sizes["Database backups"] == (5000, 1)

@@ -725,19 +725,27 @@ async def system_storage():
 
     def _collect():
         """Synchronous work — run in a thread to avoid blocking the event loop."""
-        def _walk_size(path: str):
+        linked = set()  # files with two names, such as the backups of subagents: they take room once
+
+        def _walk_size(path: str, without: str = ""):
             total = 0
             count = 0
             if not os.path.isdir(path):
                 return 0, 0
-            for dirpath, _dirs, files in os.walk(path):
+            for dirpath, dirs, files in os.walk(path):
+                dirs[:] = [d for d in dirs if os.path.join(dirpath, d) != without]
                 for f in files:
                     fp = os.path.join(dirpath, f)
                     try:
-                        total += os.path.getsize(fp)
-                        count += 1
+                        st = os.stat(fp)
                     except OSError:
-                        pass
+                        continue
+                    count += 1
+                    if st.st_nlink > 1:
+                        if (st.st_dev, st.st_ino) in linked:
+                            continue
+                        linked.add((st.st_dev, st.st_ino))
+                    total += st.st_size
             return total, count
 
         def _file_size(path: str):
@@ -756,9 +764,8 @@ async def system_storage():
         sz, cnt = _walk_size(cache_dir)
         categories.append({"name": "Session cache", "size_bytes": sz, "file_count": cnt, "color": "violet"})
 
-        sz, cnt = _walk_size(BACKUP_DIR)
-        cache_sz, cache_cnt = categories[1]["size_bytes"], categories[1]["file_count"]
-        categories.append({"name": "Database backups", "size_bytes": max(sz - cache_sz, 0), "file_count": max(cnt - cache_cnt, 0), "color": "amber"})
+        sz, cnt = _walk_size(BACKUP_DIR, without=cache_dir)
+        categories.append({"name": "Database backups", "size_bytes": sz, "file_count": cnt, "color": "amber"})
 
         sz, cnt = _file_size(DB_PATH)
         categories.append({"name": "Database", "size_bytes": sz, "file_count": cnt, "color": "emerald"})
