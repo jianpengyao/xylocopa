@@ -46,7 +46,9 @@ afterAll(async () => {
 })
 
 const port = () => server.httpServer.address().port
-const settle = () => new Promise((resolve) => setTimeout(resolve, 300))
+const sleep = (ms) => new Promise((resolve) => setTimeout(resolve, ms))
+/** Until there is an answer, which can take a while on a busy computer, and then a little longer for what must not follow. */
+const settle = async (answered) => { await Promise.race([answered, sleep(3000)]); await sleep(300) }
 
 /** The answer to these bytes over HTTP/1.1, and what the backend got. */
 async function sendHttp1(text) {
@@ -55,7 +57,7 @@ async function sendHttp1(text) {
   let answer = ''
   socket.on('data', (data) => { answer += data }).on('error', () => {})
   socket.write(text)
-  await settle()
+  await settle(new Promise((resolve) => { socket.once('data', resolve).once('close', resolve) }))
   socket.destroy()
   return { answer, seen: [...seen] }
 }
@@ -68,7 +70,7 @@ async function sendHttp2(method, body) {
   let status
   stream.on('response', (headers) => { status = headers[':status'] }).on('error', () => {}).resume()
   if (body) stream.end(body)
-  await settle()
+  await settle(new Promise((resolve) => { stream.once('response', resolve).once('close', resolve) }))
   session.destroy()
   return { status, seen: [...seen] }
 }
