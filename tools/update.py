@@ -64,7 +64,8 @@ STEADY, PAUSE = 10, 2  # so many looks in a row have to be good, so many seconds
 _KEYS = {name for name in re.findall(r"^\s*(?:export\s+)?(\w+)\s*=", text_of(os.path.join(ROOT, ".env")), re.M)
          if re.search("KEY|TOKEN|SECRET|PASSW|PRIVATE|CREDENTIAL|URL", name)}
 ENV = {name: value for name, value in os.environ.items() if name not in _KEYS and not own_env.is_setting(name)}
-ENV.update(GIT_TERMINAL_PROMPT="0", GIT_SSH_COMMAND="ssh -oBatchMode=yes")  # nobody is there to answer
+# Nobody is there to answer. Only for git here: what run.sh starts hands its environment on to the agents.
+GIT_ENV = {**ENV, "GIT_TERMINAL_PROMPT": "0", "GIT_SSH_COMMAND": "ssh -oBatchMode=yes"}
 
 
 class Stop(Exception):
@@ -154,7 +155,7 @@ def last_line(text: str) -> str:
 def git(*arguments, fine=(0,)) -> str:
     # No hooks of the user, no cleaning up that goes on in the background, and no endless wait for a slow network.
     options = ("core.hooksPath=/dev/null", "gc.auto=0", "maintenance.auto=false", "http.lowSpeedLimit=1000", "http.lowSpeedTime=60")
-    done = subprocess.run(["git", *(part for option in options for part in ("-c", option)), *arguments], cwd=ROOT, env=ENV,
+    done = subprocess.run(["git", *(part for option in options for part in ("-c", option)), *arguments], cwd=ROOT, env=GIT_ENV,
                           stdin=subprocess.DEVNULL, capture_output=True, text=True, errors="surrogateescape")
     if done.returncode not in fine:
         log(f"$ git {' '.join(arguments)}\n{done.stderr}")

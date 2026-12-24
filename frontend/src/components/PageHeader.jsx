@@ -443,9 +443,11 @@ export default function PageHeader({ title, theme, onToggleTheme, actions, selec
   }, []);
 
   const isHealthy = isSystemHealthy(health);
-  // A new version that nobody takes care of: not if it comes by itself, or didn't work here.
+  // A new version that waits for the user: not if it comes by itself, or didn't work here.
   const newest = updates?.releases[0];
-  const hasNews = newest && (newest.big || !updates.auto) && !updates.run?.bad?.includes(newest.version);
+  const lastTry = updates?.run;
+  const stuck = lastTry?.state === "failed" && lastTry.version === newest?.version;
+  const hasNews = newest && (!updates.auto || newest.big || stuck) && !lastTry?.bad?.includes(newest.version);
   // Memory pressure — orchestrator + children RSS in MB. Steady state is
   // ~200MB; thresholds below trip the pill amber/red so the OOM cascade
   // we saw in early May (47GB before kernel kill) leaves a UI signal long

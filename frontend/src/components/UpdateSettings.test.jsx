@@ -101,8 +101,9 @@ describe("Updates", () => {
   });
 
   it("says what stood in the way", async () => {
-    await show({ ...ONE, run: { state: "failed", version: "1.1.0", why: "The disk is too full." } });
+    await show({ ...ONE, auto: true, run: { state: "failed", version: "1.1.0", why: "The disk is too full." } });
     expect(text()).toContain("It couldn't be installed. The disk is too full.");
+    expect(buttons("Update")).toHaveLength(1); // it would have come by itself, but now the user is needed
     expect(buttons("Try again")).toHaveLength(1);
   });
 

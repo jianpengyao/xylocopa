@@ -28,6 +28,7 @@ case "$1" in
     kill) [ ! -e "$HOME/pid" ] || kill -9 "$(cat "$HOME/pid")"; rm -f "$HOME/pid" ;;
     restart)
         [ ! -e "$HOME/cut-the-power" ] || { rm "$HOME/cut-the-power"; kill -9 $PPID; exit 1; }
+        env > "$HOME/run-env"
         DB_PATH="$PWD/data/orchestrator.db" "$PYTHON" orchestrator/server.py > "$HOME/server.log" 2>&1 &
         echo $! > "$HOME/pid"; sleep 0.4 ;;
     build-frontend-if-stale)
@@ -449,6 +450,17 @@ def test_keys_stay_out_of_it(world, monkeypatch):
     world.update("prepare")
     names = {line.split("=")[0] for line in (world.home / "npm-env").read_text().splitlines()}
     assert "https_proxy" in names and not names & {"MY_KEY", "TIDIER_ALLOWED_HOSTS"}
+
+
+def test_the_app_starts_as_it_did_before(world):
+    """pm2 and then the agents get the environment of run.sh. What is only meant for the update, such as
+    a git that never asks for a password, would stay with them from then on."""
+    def names():
+        return {line.split("=")[0] for line in (world.home / "run-env").read_text().splitlines() if "=" in line}
+    before = names()
+    world.release("1.1.0")
+    world.update()
+    assert world.version() == "1.1.0" and names() - before <= {"SHLVL", "OLDPWD", "_"}, names() - before
 
 
 def test_the_repository_has_moved(world):
