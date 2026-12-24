@@ -2,7 +2,7 @@
   "name": "tidier-frontend",
   "private": true,
   "version": "1.0.0",
-  "description": "Tidier frontend — multi-agent orchestration dashboard",
+  "description": "The page of Tidier",
   "type": "module",
   "scripts": {
     "dev": "vite",

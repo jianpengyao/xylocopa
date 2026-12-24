@@ -254,7 +254,7 @@ export default defineConfig({
       manifest: {
         name: APP_NAME,
         short_name: APP_NAME,
-        description: 'Multi-agent Claude Code dashboard',
+        description: 'All your Claude Code sessions, in one tidy app',
         theme_color: '#1f3d36',
         background_color: '#1f3d36',
         display: 'standalone',
