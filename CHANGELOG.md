@@ -20,6 +20,8 @@ Xylocopa is now called Tidier. It has its own folder, its own address and its ow
 - The page is on port 8439. That's TIDY on a phone keypad. The two ports behind it are 8440 and 8441.
 - New projects are in `~/tidier-projects`. The settings in `.env` that began with `XY_` or `XYLOCOPA_` begin with `TIDIER_` now, and the names of tmux sessions with `td-`.
 - There is one command now, `./tidier`, with `start`, `stop`, `restart`, `status`, `logs`, `password`, `update`, `startup` and `move`.
+- The backups of what subagents wrote take no room any more: each is a second name for the same file, and it stays when Claude Code deletes its own. Tidier changes the ones you have in the first minutes. The chats themselves are still copied.
+- If you have an OpenAI key: titles, hints and dictation use `gpt-6-luna` and `gpt-transcribe` now, because OpenAI ends the models from before early in 2027. If `OPENAI_BASE_URL` leads to another server, name its models in `.env`, as `OPENAI_QUICK_MODEL` and `TRANSCRIBE_MODEL`.
 
 ### Fixed
 
