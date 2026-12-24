@@ -156,6 +156,7 @@ export default function TrashPage({ theme, onToggleTheme }) {
     <button
       type="button"
       onClick={() => navigate("/projects")}
+      aria-label="Back"
       className="p-2 rounded-lg text-label hover:text-heading hover:bg-input transition-colors"
     >
       <svg className="w-4 h-4" fill="none" stroke="currentColor" strokeWidth={2} viewBox="0 0 24 24">

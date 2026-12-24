@@ -6,7 +6,7 @@ const DAY_LABELS = ["Su", "Mo", "Tu", "We", "Th", "Fr", "Sa"];
 const MONTHS = ["January", "February", "March", "April", "May", "June",
   "July", "August", "September", "October", "November", "December"];
 
-function Stepper({ value, min, max, onUp, onDown, onChange, padTo = 0, width = "w-6" }) {
+function Stepper({ label, value, min, max, onUp, onDown, onChange, padTo = 0, width = "w-6" }) {
   const display = padTo > 0 ? String(value).padStart(padTo, "0") : String(value);
   const handleInputChange = (e) => {
     // Strip non-digits; keep last 2 digits typed (so "346" → 46).
@@ -25,7 +25,7 @@ function Stepper({ value, min, max, onUp, onDown, onChange, padTo = 0, width = "
   };
   return (
     <div className="flex flex-col items-center">
-      <button type="button" onClick={onUp}
+      <button type="button" onClick={onUp} aria-label={`Next ${label}`}
         className="w-7 h-5 rounded-t-md bg-input hover:bg-hover flex items-center justify-center text-dim hover:text-heading transition-colors active:scale-95">
         <svg className="w-3 h-3" fill="none" stroke="currentColor" strokeWidth={2.5} viewBox="0 0 24 24">
           <path strokeLinecap="round" strokeLinejoin="round" d="M5 15l7-7 7 7" />
@@ -34,13 +34,14 @@ function Stepper({ value, min, max, onUp, onDown, onChange, padTo = 0, width = "
       <input
         type="text"
         inputMode="numeric"
+        aria-label={label}
         value={display}
         onChange={handleInputChange}
         onFocus={(e) => e.target.select()}
         onKeyDown={handleKeyDown}
         className={`text-sm font-semibold text-heading ${width} text-center leading-6 bg-transparent outline-none focus:bg-input rounded-sm`}
       />
-      <button type="button" onClick={onDown}
+      <button type="button" onClick={onDown} aria-label={`Previous ${label}`}
         className="w-7 h-5 rounded-b-md bg-input hover:bg-hover flex items-center justify-center text-dim hover:text-heading transition-colors active:scale-95">
         <svg className="w-3 h-3" fill="none" stroke="currentColor" strokeWidth={2.5} viewBox="0 0 24 24">
           <path strokeLinecap="round" strokeLinejoin="round" d="M19 9l-7 7-7-7" />
@@ -211,7 +212,7 @@ export default function SendLaterPicker({ onSelect, onClose, onClear, title = "R
               Clear
             </button>
           )}
-          <button type="button" onClick={onClose}
+          <button type="button" onClick={onClose} aria-label="Close"
             className="w-6 h-6 rounded-full bg-elevated flex items-center justify-center text-dim hover:text-heading transition-colors">
             <svg className="w-3.5 h-3.5" fill="none" stroke="currentColor" strokeWidth={2.5} viewBox="0 0 24 24">
               <path strokeLinecap="round" strokeLinejoin="round" d="M6 18L18 6M6 6l12 12" />
@@ -253,13 +254,13 @@ export default function SendLaterPicker({ onSelect, onClose, onClear, title = "R
             {MONTHS[viewMonth]} {viewYear}
           </span>
           <div className="flex items-center gap-1">
-            <button type="button" onClick={prevMonth}
+            <button type="button" onClick={prevMonth} aria-label="Previous month"
               className="w-6 h-6 rounded-full hover:bg-input flex items-center justify-center text-dim hover:text-heading transition-colors">
               <svg className="w-3.5 h-3.5" fill="none" stroke="currentColor" strokeWidth={2.5} viewBox="0 0 24 24">
                 <path strokeLinecap="round" strokeLinejoin="round" d="M15 19l-7-7 7-7" />
               </svg>
             </button>
-            <button type="button" onClick={nextMonth}
+            <button type="button" onClick={nextMonth} aria-label="Next month"
               className="w-6 h-6 rounded-full hover:bg-input flex items-center justify-center text-dim hover:text-heading transition-colors">
               <svg className="w-3.5 h-3.5" fill="none" stroke="currentColor" strokeWidth={2.5} viewBox="0 0 24 24">
                 <path strokeLinecap="round" strokeLinejoin="round" d="M9 5l7 7-7 7" />
@@ -302,6 +303,7 @@ export default function SendLaterPicker({ onSelect, onClose, onClear, title = "R
         <div className="flex items-center gap-1.5">
           <span className="text-xs font-medium text-label mr-0.5">Time</span>
           <Stepper
+            label="hour"
             value={hour12}
             min={1}
             max={12}
@@ -311,6 +313,7 @@ export default function SendLaterPicker({ onSelect, onClose, onClear, title = "R
           />
           <span className="text-sm font-semibold text-dim leading-6">:</span>
           <Stepper
+            label="minute"
             value={minute}
             min={0}
             max={59}

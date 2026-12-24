@@ -262,6 +262,7 @@ export default function DropboxSyncRow({ project, onProjectChange }) {
             type="button"
             role="switch"
             aria-checked={isOn ? "true" : "false"}
+            aria-label="Dropbox sync"
             disabled={busy || !status}
             onClick={handleToggle}
             className={`relative inline-flex h-6 w-11 shrink-0 items-center rounded-full transition-colors disabled:opacity-50 disabled:cursor-not-allowed ${

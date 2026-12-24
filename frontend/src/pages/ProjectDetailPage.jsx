@@ -1189,6 +1189,7 @@ export default function ProjectDetailPage({ theme, onToggleTheme }) {
           <button
             type="button"
             onClick={() => setSearch("")}
+            aria-label="Clear search"
             className="absolute right-2.5 top-1/2 -translate-y-1/2 text-faint hover:text-label transition-colors"
           >
             <svg className="w-4 h-4" fill="none" stroke="currentColor" strokeWidth={2} viewBox="0 0 24 24">
@@ -1655,7 +1656,7 @@ export default function ProjectDetailPage({ theme, onToggleTheme }) {
           <div className="bg-surface rounded-xl shadow-2xl max-w-2xl w-full max-h-[80vh] flex flex-col">
             <div className="flex items-center justify-between px-4 py-3 border-b border-divider">
               <h3 className="text-sm font-semibold text-label">Summary of PROGRESS.md</h3>
-              <button type="button" onClick={() => { setProgressDiffData(null); setProgressReady(false); }} className="text-dim hover:text-body">
+              <button type="button" onClick={() => { setProgressDiffData(null); setProgressReady(false); }} className="text-dim hover:text-body" aria-label="Close">
                 <svg className="w-4 h-4" fill="none" stroke="currentColor" strokeWidth={2} viewBox="0 0 24 24">
                   <path strokeLinecap="round" strokeLinejoin="round" d="M6 18L18 6M6 6l12 12" />
                 </svg>

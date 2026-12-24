@@ -21,6 +21,7 @@ function DragHandle({ listeners, attributes }) {
       type="button"
       {...attributes}
       {...listeners}
+      aria-label="Move"
       data-no-longpress
       className="touch-none p-1 -ml-2 mr-0 rounded text-ghost hover:text-faint transition-colors cursor-grab active:cursor-grabbing self-center"
       onClick={(e) => e.stopPropagation()}

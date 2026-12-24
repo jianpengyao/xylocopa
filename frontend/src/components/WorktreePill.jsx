@@ -59,6 +59,7 @@ export default function WorktreePill({ name, padY = "py-px", onCopy }) {
         ref={pillRef}
         role="button"
         tabIndex={0}
+        aria-label={`Worktree ${display}`}
         onPointerEnter={(e) => {
           if (e.pointerType !== "mouse") return;
           cancelHoverClose();

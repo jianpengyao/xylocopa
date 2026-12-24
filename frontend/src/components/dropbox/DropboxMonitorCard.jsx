@@ -445,6 +445,7 @@ export default function DropboxMonitorCard() {
                     type="button"
                     role="switch"
                     aria-checked={config?.prune ? "true" : "false"}
+                    aria-label="Prune deleted files"
                     onClick={() => handleUpdateConfig({ prune: !config?.prune })}
                     className={`relative w-9 h-5 rounded-full transition-colors ${config?.prune ? "bg-accent" : "bg-zinc-600"}`}
                   >
@@ -458,6 +459,7 @@ export default function DropboxMonitorCard() {
                     type="button"
                     role="switch"
                     aria-checked={config?.allowlist_mode ? "true" : "false"}
+                    aria-label="Allowlist mode"
                     onClick={() => handleUpdateConfig({ allowlist_mode: !config?.allowlist_mode })}
                     className={`relative w-9 h-5 rounded-full transition-colors ${config?.allowlist_mode ? "bg-accent" : "bg-zinc-600"}`}
                   >

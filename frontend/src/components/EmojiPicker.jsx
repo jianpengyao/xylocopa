@@ -93,7 +93,7 @@ export default function EmojiPicker({ current, onSelect, onClear, onClose, ancho
               Reset
             </button>
           )}
-          <button type="button" onClick={onClose}
+          <button type="button" onClick={onClose} aria-label="Close"
             className="w-6 h-6 rounded-full bg-elevated flex items-center justify-center text-dim hover:text-heading transition-colors">
             <svg className="w-3.5 h-3.5" fill="none" stroke="currentColor" strokeWidth={2.5} viewBox="0 0 24 24">
               <path strokeLinecap="round" strokeLinejoin="round" d="M6 18L18 6M6 6l12 12" />
@@ -119,7 +119,7 @@ export default function EmojiPicker({ current, onSelect, onClear, onClose, ancho
             className="w-full h-8 pl-8 pr-7 rounded-lg bg-elevated text-sm text-body placeholder-hint outline-none focus:ring-1 focus:ring-accent"
           />
           {query && (
-            <button type="button" onClick={() => setQuery("")}
+            <button type="button" onClick={() => setQuery("")} aria-label="Clear search"
               className="absolute right-2 top-1/2 -translate-y-1/2 text-faint hover:text-label">
               <svg className="w-3.5 h-3.5" fill="none" stroke="currentColor" strokeWidth={2} viewBox="0 0 24 24">
                 <path strokeLinecap="round" d="M6 18 18 6M6 6l12 12" />

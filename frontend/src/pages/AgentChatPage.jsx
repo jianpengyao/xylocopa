@@ -2427,7 +2427,7 @@ function ChatInput({ agentId, project, onSend, onSendLater, disabled, disabledRe
                     </button>
                   </div>
                 ) : (
-                  <button type="button" onClick={(e) => { e.stopPropagation(); removeAttachment(att.id); }} className="text-dim hover:text-heading shrink-0">
+                  <button type="button" onClick={(e) => { e.stopPropagation(); removeAttachment(att.id); }} className="text-dim hover:text-heading shrink-0" aria-label={`Remove ${att.originalName}`}>
                     <svg className="w-3.5 h-3.5" fill="none" stroke="currentColor" strokeWidth={2} viewBox="0 0 24 24">
                       <path strokeLinecap="round" strokeLinejoin="round" d="M6 18L18 6M6 6l12 12" />
                     </svg>
@@ -2542,6 +2542,7 @@ function ChatInput({ agentId, project, onSend, onSendLater, disabled, disabledRe
             type="button"
             onClick={handleSend}
             disabled={sendDisabled}
+            aria-label="Send"
             className={`shrink-0 w-10 h-10 rounded-full flex items-center justify-center transition-colors ${
               sendDisabled
                 ? "bg-elevated text-dim cursor-not-allowed"
@@ -4353,6 +4354,7 @@ function AgentChat({ id, embedded, onClose, onNavigateAgent }) {
                 const back = resolveBack(location.pathname, location.state);
                 navigate(back.to, { state: back.state });
               }}
+              aria-label="Back"
               className="shrink-0 w-7 h-7 flex items-center justify-center rounded-lg hover:bg-input transition-colors"
             >
               <svg className="w-5 h-5 text-label" fill="none" stroke="currentColor" strokeWidth={2} viewBox="0 0 24 24">
@@ -5058,6 +5060,7 @@ function AgentChat({ id, embedded, onClose, onNavigateAgent }) {
               scrollToLiveTail();
               setShowScrollToBottom(false);
             }}
+            aria-label="Go to the newest message"
             className="glass-bar-nav w-9 h-9 rounded-full flex items-center justify-center text-dim hover:text-heading transition-all active:scale-90 pointer-events-auto mb-2"
           >
             <svg className="w-4.5 h-4.5" fill="none" stroke="currentColor" strokeWidth={2} viewBox="0 0 24 24">
@@ -5144,7 +5147,7 @@ function AgentChat({ id, embedded, onClose, onNavigateAgent }) {
                                 <path className="opacity-75" fill="currentColor" d="M4 12a8 8 0 018-8V0C5.373 0 0 5.373 0 12h4z" />
                               </svg>
                             )}
-                            <button type="button" onClick={() => removeFeedbackAttachment(att.id)} className="text-dim hover:text-heading shrink-0">
+                            <button type="button" onClick={() => removeFeedbackAttachment(att.id)} className="text-dim hover:text-heading shrink-0" aria-label={`Remove ${att.originalName}`}>
                               <svg className="w-3.5 h-3.5" fill="none" stroke="currentColor" strokeWidth={2} viewBox="0 0 24 24">
                                 <path strokeLinecap="round" strokeLinejoin="round" d="M6 18L18 6M6 6l12 12" />
                               </svg>

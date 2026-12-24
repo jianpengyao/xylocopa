@@ -118,6 +118,7 @@ export default function ProjectFileModal({ project, filename, onClose }) {
         <button
           type="button"
           onClick={close}
+          aria-label="Close"
           className="w-8 h-8 flex items-center justify-center rounded-lg hover:bg-input transition-colors"
         >
           <svg className="w-5 h-5 text-label" fill="none" stroke="currentColor" strokeWidth={2} viewBox="0 0 24 24">

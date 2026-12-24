@@ -146,7 +146,7 @@ export default function FloatingTaskCard({ taskId, onClose, onAction }) {
                 </h3>
               )}
             </div>
-            <button type="button" onClick={close}
+            <button type="button" onClick={close} aria-label="Close"
               className="shrink-0 w-7 h-7 flex items-center justify-center rounded-full text-faint hover:text-body hover:bg-input transition-colors -mt-0.5">
               <svg className="w-4 h-4" fill="none" stroke="currentColor" strokeWidth={2} viewBox="0 0 24 24">
                 <path strokeLinecap="round" strokeLinejoin="round" d="M6 18L18 6M6 6l12 12" />
