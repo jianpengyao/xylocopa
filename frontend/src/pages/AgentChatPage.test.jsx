@@ -273,7 +273,7 @@ describe("a chat that opens in the place of another one", () => {
     expect(composer()).toHaveValue("delete the old checkpoints");
   });
 
-  it("drops what was spoken into the stop dialog of the other chat", async () => {
+  it("keeps the note of the stop dialog for its own chat, without what is still being recorded", async () => {
     server.agents[A] = agent(A, { task_id: "t1" });
     await open(A);
     api.transcribeVoice.mockResolvedValue({ text: "take the other road" });
@@ -288,10 +288,14 @@ describe("a chat that opens in the place of another one", () => {
     await press(screen.getByTitle("Stop recording"));
     expect(screen.getByPlaceholderText(/What should it do differently/)).toHaveValue("take the other road");
     await press(screen.getAllByTitle("Start voice input").at(-1));
+    server.agents[B] = agent(B, { task_id: "t2" });
     await switchTo(B);
-    await switchTo(A);
     expect(await note()).toHaveValue("");
+    await switchTo(A);
+    expect(await note()).toHaveValue("take the other road");
     expect(composer()).toHaveValue("");
+    await press(screen.getByText("Cancel"));
+    expect(await note()).toHaveValue("");
   });
 });
 

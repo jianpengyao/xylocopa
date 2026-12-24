@@ -2663,12 +2663,12 @@ function AgentChat({ id, embedded, onClose, onNavigateAgent }) {
   const [stopping, setStopping] = useState(false);
   const [generateSummary, setGenerateSummary] = useState(false);
   const [taskOutcome, setTaskOutcome] = useState("complete"); // "complete" | "incomplete" | "drop"
-  const [incompleteReason, setIncompleteReason] = useState("");
+  const [incompleteReason, setIncompleteReason] = useDraft(`stop-note:${id}`);
   const [feedbackAttachments, setFeedbackAttachments] = useState([]);
   const feedbackFileInputRef = useRef(null);
   const feedbackVoice = useVoiceRecorder({
-    // No persistKey: like the text of this dialog, a note that is still being
-    // transcribed is dropped when the chat is left.
+    // No persistKey: what is still being transcribed is dropped when the chat is
+    // left. The words that are in the note already stay there.
     onTranscript: (t) => setIncompleteReason((prev) => (prev ? prev + " " + t : t)),
     onError: (msg) => toastCtx.error(msg),
   });
