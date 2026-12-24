@@ -16,6 +16,7 @@ import {
 import { serverNow } from "../lib/serverTime";
 import { useAuth } from "../contexts/AuthContext";
 import { useToast } from "../contexts/ToastContext";
+import LoadError from "./LoadError";
 
 // Monitor > Security: password protection (DISABLE_AUTH in .env), server
 // idle lock, signed-in devices, password, sign out. Everything here talks to
@@ -513,7 +514,9 @@ export default function SecuritySettings() {
               ))}
             </select>
           </div>
-          {settingsError && <p className="text-xs text-danger mt-2">{settingsError}</p>}
+          {!settings && settingsError
+            ? <LoadError what="this setting" error={settingsError} onRetry={loadSettings} className="mt-3" />
+            : settingsError && <p className="text-xs text-danger mt-2">{settingsError}</p>}
         </div>
 
         {/* Signed-in devices */}
@@ -561,7 +564,9 @@ export default function SecuritySettings() {
               ))}
             </ul>
           )}
-          {sessionsError && <p className="text-xs text-danger mt-2">{sessionsError}</p>}
+          {sessions === null && sessionsError
+            ? <LoadError what="the devices" error={sessionsError} onRetry={loadSessions} className="mt-3" />
+            : sessionsError && <p className="text-xs text-danger mt-2">{sessionsError}</p>}
           <button
             type="button"
             onClick={handleRevokeOthers}

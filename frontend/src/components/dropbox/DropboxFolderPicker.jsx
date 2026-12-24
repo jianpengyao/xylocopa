@@ -7,6 +7,8 @@ import {
   updateProjectSettings,
   triggerDropboxSync,
 } from "../../lib/api";
+import { sayWhy } from "../../lib/sayWhy";
+import LoadError from "../LoadError";
 import { formatBytes } from "./format";
 
 const POLL_INTERVAL = 1500;
@@ -30,6 +32,8 @@ export default function DropboxFolderPicker({
 }) {
   const [entries, setEntries] = useState([]);
   const [loading, setLoading] = useState(true);
+  const [loadError, setLoadError] = useState(null);
+  const [attempt, setAttempt] = useState(0);
   const [selected, setSelected] = useState(new Set());
   const [dryRunStats, setDryRunStats] = useState({});
   const [dryRunTotal, setDryRunTotal] = useState(null);
@@ -99,6 +103,7 @@ export default function DropboxFolderPicker({
 
     setEntries([]);
     setLoading(true);
+    setLoadError(null);
     setSelected(new Set());
     setDryRunStats({});
     setDryRunTotal(null);
@@ -114,7 +119,13 @@ export default function DropboxFolderPicker({
     (async () => {
       try {
         // Fetch folder entries
-        const res = await fetchDropboxFolders(project);
+        let res;
+        try {
+          res = await fetchDropboxFolders(project);
+        } catch (err) {
+          if (!cancelled) { setLoadError(err); setLoading(false); }
+          return;
+        }
         if (cancelled) return;
         const list = res.entries || [];
         setEntries(list);
@@ -153,9 +164,8 @@ export default function DropboxFolderPicker({
         }, POLL_INTERVAL);
       } catch (err) {
         if (!cancelled) {
-          setLoading(false);
           setDryRunStatus("error");
-          setDryRunError(err.message || "Couldn't load the folders");
+          setDryRunError(sayWhy("Couldn't count the files", err));
         }
       }
     })();
@@ -165,7 +175,7 @@ export default function DropboxFolderPicker({
       stopPolling();
     };
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [open, project]);
+  }, [open, project, attempt]);
 
   // On close: stop dry run if still running
   const handleClose = useCallback(() => {
@@ -271,6 +281,17 @@ export default function DropboxFolderPicker({
 
         {loading ? (
           <p className="text-sm text-dim py-4 text-center">Loading folders…</p>
+        ) : loadError ? (
+          <>
+            <LoadError what="the folders" error={loadError} onRetry={() => setAttempt((n) => n + 1)} />
+            <button
+              type="button"
+              onClick={handleClose}
+              className="min-h-[44px] rounded-lg bg-input hover:bg-elevated text-body text-sm transition-colors"
+            >
+              Cancel
+            </button>
+          </>
         ) : (
           <>
             {/* Select all / Deselect all bar */}
@@ -373,7 +394,7 @@ export default function DropboxFolderPicker({
                   <span className="text-dim">Scanning…</span>
                 )}
                 {dryRunError && (
-                  <span className="text-danger truncate ml-2">{dryRunError}</span>
+                  <span className="text-danger text-right ml-2">{dryRunError}</span>
                 )}
               </div>
               {selectedTotals.files > BUDGET_FILES && (

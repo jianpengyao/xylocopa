@@ -11,6 +11,7 @@ import { useToast } from "../../contexts/ToastContext";
 import CardShell, { cardPadding, isCollapseZone } from "./CardShell";
 import TagPicker from "./TagPicker";
 import ImageLightbox from "../ImageLightbox";
+import LoadError from "../LoadError";
 import SendLaterPicker from "../SendLaterPicker";
 import WorktreePill from "../WorktreePill";
 import { uploadUrl } from "../../lib/urls";
@@ -72,7 +73,7 @@ function placeCaretAtPoint(el, x, y) {
 export default memo(function InboxCard({ task, selecting, selected, onToggle, onEnterSelect, expanded, onExpand, onRefresh, dragHandleProps }) {
   const projColor = "accent-tint-15 text-accent";
   const isExpanded = expanded && !selecting;
-  const { projects } = useProjects();
+  const { projects, error: projectsError, retry: retryProjects } = useProjects();
   const toast = useToast();
   const projectPicker = useMemo(() => [
     { value: "", label: "None" },
@@ -714,6 +715,7 @@ export default memo(function InboxCard({ task, selecting, selected, onToggle, on
                     </span>
                   )}
                   <TagPicker options={projectPicker} value={task.project_name || ""} onSelect={(v) => change("project_name", v)}
+                    extra={projectsError && <LoadError what="the projects" error={projectsError} onRetry={retryProjects} />}
                     className={`text-[11px] font-medium rounded-full px-2 py-0.5 cursor-pointer active:scale-90 transition-transform ${projColor}`}>
                     {task.project_name || "Pick a project"}
                   </TagPicker>

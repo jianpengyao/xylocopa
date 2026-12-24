@@ -11,13 +11,15 @@ const res = (status, body = {}, headers = {}) => ({
 });
 
 let calls;
+let infoAnswer;
 let regenAnswer;
 beforeEach(() => {
   calls = [];
+  infoAnswer = res(200, { ips: ["127.0.0.1"] });
   localStorage.clear();
   vi.stubGlobal("fetch", vi.fn((url, opts = {}) => {
     calls.push({ url, opts });
-    if (url === "/api/cert/info") return Promise.resolve(res(200, { ips: ["127.0.0.1"] }));
+    if (url === "/api/cert/info") return Promise.resolve(infoAnswer);
     if (url === "/api/cert/regenerate") return Promise.resolve(regenAnswer());
     return Promise.resolve(res(200, {}));
   }));
@@ -35,6 +37,27 @@ async function regenerate(ip = "100.64.0.10") {
   fireEvent.click(await screen.findByRole("button", { name: "Make it" }));
 }
 const regenCall = () => calls.find((c) => c.url === "/api/cert/regenerate");
+
+describe("CertGuidePage check of the address", () => {
+  it("says nothing about the certificate if that couldn't be loaded, and checks again after Retry", async () => {
+    infoAnswer = res(500, { detail: "openssl failed" });
+    render(<CertGuidePage />);
+    const retry = await screen.findByRole("button", { name: "Retry" });
+    expect(screen.getByText(/Couldn't check the certificate/)).toBeInTheDocument();
+    expect(screen.queryByText(/n the certificate/, { ignore: ".text-danger" })).toBeNull();
+    infoAnswer = res(200, { ips: [window.location.hostname] });
+    fireEvent.click(retry);
+    expect(await screen.findByText("✓ In the certificate")).toBeInTheDocument();
+    expect(screen.queryByText(/Couldn't check/)).toBeNull();
+  });
+
+  it("says that the address is missing if there is no certificate at all", async () => {
+    infoAnswer = res(404, { detail: "cert not found" });
+    render(<CertGuidePage />);
+    expect(await screen.findByText("⚠ Not in the certificate yet")).toBeInTheDocument();
+    expect(screen.queryByText(/Couldn't check/)).toBeNull();
+  });
+});
 
 describe("CertGuidePage regenerate", () => {
   it("sends the stored session as Bearer", async () => {

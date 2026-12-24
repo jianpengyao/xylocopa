@@ -115,6 +115,21 @@ describe("SecuritySettings", () => {
     expect(await screen.findByText(/must be one of/)).toBeInTheDocument();
   });
 
+  it("says which part couldn't be loaded, and has a Retry for each", async () => {
+    api.fetchAuthSettings.mockRejectedValue(new Error("Database is locked"));
+    api.fetchAuthSessions.mockRejectedValue(new Error("Database is locked"));
+    renderCard();
+    expect(await screen.findByText("Couldn't load this setting: Database is locked")).toBeInTheDocument();
+    expect(await screen.findByText("Couldn't load the devices: Database is locked")).toBeInTheDocument();
+    expect(screen.queryByText("No signed-in devices.")).toBeNull();
+    api.fetchAuthSettings.mockResolvedValue(SETTINGS());
+    api.fetchAuthSessions.mockResolvedValue(SESSIONS());
+    for (const retry of screen.getAllByText("Retry")) fireEvent.click(retry);
+    expect(await screen.findByTestId("device-list")).toBeInTheDocument();
+    await waitFor(() => expect(screen.getByLabelText("Idle timeout")).toHaveValue("30"));
+    expect(screen.queryByText(/Couldn't load/)).toBeNull();
+  });
+
   it("lists devices with a This-device marker, state and last IP; no Revoke on this device", async () => {
     renderCard();
     const list = await screen.findByTestId("device-list");

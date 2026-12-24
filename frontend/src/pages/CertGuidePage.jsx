@@ -113,16 +113,20 @@ function CertRegenSection() {
   const [ip, setIp] = useState(typeof window !== "undefined" ? window.location.hostname : "");
   const [regenerating, setRegenerating] = useState(false);
   const [msg, setMsg] = useState(null);
-  const [coveredIps, setCoveredIps] = useState(null);  // null=loading, [] on err
+  const [coveredIps, setCoveredIps] = useState(null);  // null = not known
+  const [checkFailed, setCheckFailed] = useState(false);
 
   // Pull the live SAN so we can tell the user up-front whether the typed
   // IP is already covered (button becomes a no-op).  Re-fetch after a real
   // regen completes so the badge updates.
   const refreshSan = () => {
     fetch("/api/cert/info")
-      .then((r) => r.json())
-      .then((j) => setCoveredIps(Array.isArray(j?.ips) ? j.ips : []))
-      .catch(() => setCoveredIps([]));
+      .then((r) => {
+        if (r.status === 404) return { ips: [] }; // there is no certificate yet
+        return r.ok ? r.json() : Promise.reject(new Error(`HTTP ${r.status}`));
+      })
+      .then((j) => { setCoveredIps(Array.isArray(j?.ips) ? j.ips : []); setCheckFailed(false); })
+      .catch(() => { setCoveredIps(null); setCheckFailed(true); });
   };
   useEffect(refreshSan, []);
 
@@ -187,6 +191,12 @@ function CertRegenSection() {
           {coveredIps !== null && ip.trim() && (
             <p className={`text-xs mt-1.5 ${isCovered ? "text-emerald-400" : "text-amber-400"}`}>
               {isCovered ? "✓ In the certificate" : "⚠ Not in the certificate yet"}
+            </p>
+          )}
+          {checkFailed && (
+            <p className="text-xs mt-1.5 text-danger">
+              Couldn't check the certificate.{" "}
+              <button type="button" onClick={refreshSan} className="underline">Retry</button>
             </p>
           )}
         </div>

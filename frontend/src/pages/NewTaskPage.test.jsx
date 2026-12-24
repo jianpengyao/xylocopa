@@ -2,7 +2,7 @@ import { describe, it, expect, vi, beforeEach, afterEach } from "vitest";
 import { act, fireEvent, render, screen } from "@testing-library/react";
 import { MemoryRouter } from "react-router-dom";
 import { ToastProvider } from "../contexts/ToastContext";
-import { createTaskV2, dispatchTask, uploadFile } from "../lib/api";
+import { createTaskV2, dispatchTask, fetchProjects, uploadFile } from "../lib/api";
 import NewTaskPage from "./NewTaskPage";
 
 vi.mock("../lib/api", () => ({
@@ -162,6 +162,22 @@ describe("launching an agent from the New Task sheet", () => {
     expect(screen.getByText(/^Couldn't start: Project is at capacity/)).toHaveTextContent("Inbox");
     await openSheet();
     expect(text()).toHaveValue("");
+  });
+});
+
+describe("the project of a new task", () => {
+  it("can be chosen after Retry if the projects couldn't be loaded", async () => {
+    fetchProjects.mockRejectedValueOnce(new Error("Database is locked"));
+    app.rerender(<App open={false} />);
+    await openSheet();
+    await click(screen.getByText("demo"));
+    await act(async () => vi.advanceTimersByTime(50));
+    expect(screen.getByText("Couldn't load the projects: Database is locked")).toBeInTheDocument();
+    fetchProjects.mockResolvedValueOnce([{ name: "website", display_name: "website" }]);
+    await click(screen.getByText("Retry"));
+    await click(screen.getByText("website"));
+    expect(localStorage.getItem("draft:new-task:project")).toBe("website");
+    expect(screen.queryByText(/Couldn't load/)).toBeNull();
   });
 });
 
