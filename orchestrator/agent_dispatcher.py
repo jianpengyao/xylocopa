@@ -638,10 +638,10 @@ def query_insights(db, project: str, query: str, limit: int = 15,
 
 
 def query_insights_ai(db, project: str, user_message: str, limit: int = 50) -> list[str]:
-    """Two-stage insight retrieval: FTS5 coarse fetch → 4o-mini semantic reranking.
+    """Two-stage insight retrieval: FTS5 coarse fetch → semantic reranking by OPENAI_QUICK_MODEL.
 
     Stage 1: Fetch *limit* candidates via FTS5 with recency padding.
-    Stage 2: Send candidates + user message to 4o-mini to select the most relevant.
+    Stage 2: Send candidates + user message to the model to select the most relevant.
 
     Falls back to standard FTS5 (no padding, limit=10) on any failure.
     """
@@ -654,7 +654,7 @@ def query_insights_ai(db, project: str, user_message: str, limit: int = 50) -> l
     if not os.getenv("OPENAI_API_KEY"):
         return candidates[:10]
 
-    # Stage 2: semantic reranking via 4o-mini
+    # Stage 2: semantic reranking
     numbered = "\n".join(f"{i+1}. {c}" for i, c in enumerate(candidates))
     prompt = (
         "You are a relevance filter for a software development assistant. "

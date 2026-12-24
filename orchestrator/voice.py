@@ -45,7 +45,7 @@ async def transcribe_audio(file: UploadFile):
 
     client = _get_client()
 
-    # Whisper accepts various formats: mp3, mp4, mpeg, mpga, m4a, wav, webm
+    # OpenAI accepts various formats: mp3, mp4, mpeg, mpga, m4a, wav, webm
     transcript = await client.audio.transcriptions.create(
         model=TRANSCRIBE_MODEL,
         file=(file.filename, content),
@@ -104,7 +104,7 @@ async def refine_text(req: RefineRequest):
             {"role": "system", "content": REFINE_SYSTEM_PROMPT},
             {"role": "user", "content": f"<transcript>\n{raw}\n</transcript>"},
         ],
-        # A Chinese character can take two tokens; gpt-4o-mini writes at most 16384
+        # A Chinese character can take two tokens; some models write at most 16384
         **quick_params(max_tokens=min(200 + 2 * len(raw), 16000), temperature=0, model=VOICE_REFINE_MODEL),
     )
     choice = resp.choices[0]

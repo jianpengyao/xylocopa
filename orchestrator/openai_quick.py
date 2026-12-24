@@ -5,6 +5,13 @@ import re
 from config import OPENAI_QUICK_MODEL
 
 
+def without_emoji(title: str | None, emoji: str | None) -> str | None:
+    """A short title without the emoji that belongs before it: models may write it twice."""
+    if not title or not emoji:
+        return title
+    return title.removeprefix(emoji.rstrip("\ufe0f")).lstrip("\ufe0f ")
+
+
 def quick_params(max_tokens: int, temperature: float, model: str = "") -> dict:
     """Model, length limit and temperature of one chat completion.
 

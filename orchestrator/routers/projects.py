@@ -1002,7 +1002,7 @@ async def _call_llm_for_hint(snapshot: dict) -> tuple[str | None, str | None]:
         return None, None
     try:
         from openai import AsyncOpenAI
-        from openai_quick import quick_params
+        from openai_quick import quick_params, without_emoji
     except ImportError:
         logger.warning("openai package missing — skipping resume hint")
         return None, None
@@ -1052,7 +1052,7 @@ async def _call_llm_for_hint(snapshot: dict) -> tuple[str | None, str | None]:
             timeout=10.0,
         )
         data = json.loads(resp.choices[0].message.content)
-        return data.get("emoji"), data.get("hint")
+        return data.get("emoji"), without_emoji(data.get("hint"), data.get("emoji"))
     except Exception as e:
         logger.warning("resume hint LLM failed: %s", e)
         return None, None

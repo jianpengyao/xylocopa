@@ -118,13 +118,11 @@ PROJECTS_DIR = os.getenv("PROJECTS_DIR", os.getenv("HOST_PROJECTS_DIR", ""))
 
 # Voice
 OPENAI_API_KEY = os.getenv("OPENAI_API_KEY", "")
-# OpenAI ends gpt-4o-mini on 2027-01-14 and whisper-1 on 2027-02-26. It names
-# gpt-6-luna and gpt-transcribe as successors:
-# https://developers.openai.com/api/docs/deprecations
-OPENAI_QUICK_MODEL = os.getenv("OPENAI_QUICK_MODEL") or "gpt-4o-mini"  # titles, hints, translation, ...
+# When OpenAI ends a model: https://developers.openai.com/api/docs/deprecations
+OPENAI_QUICK_MODEL = os.getenv("OPENAI_QUICK_MODEL") or "gpt-6-luna"  # titles, hints, translation, ...
 VOICE_REFINE_MODEL = os.getenv("VOICE_REFINE_MODEL") or OPENAI_QUICK_MODEL
 WORKTREE_NAME_MODEL = os.getenv("TRIAGE_MODEL") or OPENAI_QUICK_MODEL
-TRANSCRIBE_MODEL = os.getenv("TRANSCRIBE_MODEL") or "whisper-1"
+TRANSCRIBE_MODEL = os.getenv("TRANSCRIBE_MODEL") or "gpt-transcribe"
 
 # Backup
 BACKUP_ENABLED = os.getenv("BACKUP_ENABLED", "0").strip().lower() in ("1", "true", "yes")

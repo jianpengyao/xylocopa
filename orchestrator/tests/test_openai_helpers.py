@@ -1,5 +1,7 @@
 """The small OpenAI calls: titles, hints, names, voice clean-up. OpenAI itself is never asked."""
 
+import json
+import re
 import types
 
 import pytest
@@ -42,7 +44,7 @@ async def test_a_clean_up_that_was_cut_does_not_replace_the_dictation(client, mo
     """The page deletes the recording and the raw text as soon as it has the answer."""
     text, asked = await _refine(client, monkeypatch, DICTATION, DICTATION[:1100], finish_reason="length")
     assert text == DICTATION.strip()
-    assert asked["max_tokens"] > 2 * len(DICTATION.strip())
+    assert asked["max_completion_tokens"] > 2 * len(DICTATION.strip())
 
 
 @pytest.mark.anyio
@@ -108,15 +110,36 @@ async def test_a_title_the_user_typed_meanwhile_stays(db_session, monkeypatch):
     assert await _title_after(db_session, monkeypatch, before_answer=rename) == "Safari login"
 
 
+# ---- Bookmarks and project hints ----
+
+@pytest.mark.anyio
+@pytest.mark.parametrize("emoji, written, shown", [
+    ("🐛", "🐛 stale page fixed", "stale page fixed"),
+    ("🛠️", "🛠 stale page fixed", "stale page fixed"),
+    ("🛠", "🛠️ stale page fixed", "stale page fixed"),
+    ("🐛", "stale page fixed", "stale page fixed"),
+    ("", "stale page fixed", "stale page fixed"),
+])
+async def test_the_emoji_of_a_title_is_there_once(monkeypatch, emoji, written, shown):
+    from routers import bookmarks, projects
+
+    monkeypatch.setenv("OPENAI_API_KEY", "test-key")
+    for ask, key, snapshot in ((bookmarks._call_llm_for_bookmark, "summary", {"target": "x"}),
+                               (projects._call_llm_for_hint, "hint", {"turns": ["x"]})):
+        fake = FakeOpenAI(json.dumps({"emoji": emoji, key: written}))
+        monkeypatch.setattr("openai.AsyncOpenAI", lambda **kw: fake)
+        assert await ask(snapshot) == (emoji, shown)
+
+
 # ---- Model names ----
 
 def test_only_config_names_an_openai_model():
-    """gpt-4o-mini and whisper-1 end in 2027: one place to change them."""
+    """OpenAI ends its models after a few years: one place to change them."""
     from pathlib import Path
 
     root = Path(__file__).parents[1]
     named = [str(f.relative_to(root)) for f in root.rglob("*.py") if f.parts[-2] != "tests"
-             and ('"gpt-4o-mini"' in f.read_text() or '"whisper-1"' in f.read_text())]
+             and re.search(r'"(gpt-[\w.-]+|whisper-1)"', f.read_text())]
     assert named == ["config.py"]
 
 

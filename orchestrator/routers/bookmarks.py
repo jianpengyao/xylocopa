@@ -1,6 +1,6 @@
 """Bookmarked messages — long-press a chat bubble to save it.
 
-Each bookmark stores: the message id, an optional user note, and a 4o-mini
+Each bookmark stores: the message id, an optional user note, and an OpenAI
 generated summary (with emoji). Media references (image/file paths) are
 extracted from the message and ±2 neighbors and cached as `media_json`.
 """
@@ -17,7 +17,7 @@ from fastapi import APIRouter, BackgroundTasks, Depends, HTTPException
 from sqlalchemy.orm import Session
 
 from database import SessionLocal, get_db
-from openai_quick import quick_params
+from openai_quick import quick_params, without_emoji
 from route_helpers import get_project_or_404
 from models import (
     Agent, BookmarkedMessage, Message, MessageRole,
@@ -256,7 +256,7 @@ async def _call_llm_for_bookmark(snapshot: dict) -> tuple[str | None, str | None
             timeout=10.0,
         )
         data = json.loads(resp.choices[0].message.content)
-        return data.get("emoji"), data.get("summary")
+        return data.get("emoji"), without_emoji(data.get("summary"), data.get("emoji"))
     except Exception as e:
         logger.warning("bookmark summary LLM failed: %s", e)
         return None, None
