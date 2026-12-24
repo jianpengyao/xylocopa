@@ -231,6 +231,42 @@ function failWithInstallHint(missingCmds) {
   process.exit(1);
 }
 
+// ── Python ──────────────────────────────────────────────────────────
+
+// The server needs 3.11 or newer. python3 may be older, with a newer one beside it.
+function findPython() {
+  let old = '';
+  for (const cmd of ['python3', 'python3.14', 'python3.13', 'python3.12', 'python3.11']) {
+    if (!which(cmd)) continue;
+    const version = (run(`${cmd} -c "import sys; print('%d.%d' % sys.version_info[:2])"`, { quiet: true, allowFail: true }) || '').trim();
+    if (!version || Number(version.split('.')[1]) >= 11) return { cmd, version };
+    old = old || version;
+  }
+  return { version: old };
+}
+
+// The command that can make the virtual environment. Without one, what to install.
+function needPython() {
+  const { cmd, version } = findPython();
+  const mgr = detectPkgMgr();
+  if (!cmd) {
+    // Ubuntu 22.04 has 3.10 as python3, and a package with 3.11.
+    const has = v => run(`apt-cache show python${v}`, { quiet: true, allowFail: true });
+    const next = mgr && mgr.key === 'apt' && ['3.13', '3.12', '3.11'].find(has);
+    const pkgs = next ? `python${next} python${next}-venv` : mgr && { brew: 'python@3.12', dnf: 'python3.12' }[mgr.key];
+    fail(`Tidier needs Python 3.11 or newer. This computer has ${version}.\n    `
+      + (pkgs ? `Run this: ${mgr.install} ${pkgs}` : 'Get it from https://www.python.org/downloads')
+      + '\n    Then run the setup again.');
+  }
+  // Debian and Ubuntu keep this part in a package of its own.
+  if (run(`${cmd} -c "import ensurepip, venv"`, { quiet: true, allowFail: true }) === null) {
+    fail(`Python ${version} can't make a virtual environment here.\n    `
+      + (mgr && mgr.key === 'apt' ? `Run this: ${mgr.install} python${version}-venv` : 'Install its modules "venv" and "ensurepip".')
+      + '\n    Then run the setup again.');
+  }
+  return cmd;
+}
+
 // ── This computer ───────────────────────────────────────────────────
 
 const isApp = (dir) => fs.existsSync(path.join(dir, 'orchestrator', 'main.py'));
@@ -344,6 +380,9 @@ async function main() {
   } else {
     info('python3, tmux, openssl and git are there');
   }
+  const venvDir = path.join(ROOT, '.venv');
+  const pip = path.join(venvDir, 'bin', 'pip');
+  const python = fs.existsSync(pip) ? null : needPython();
 
   // Ports. Those in an .env that is there are checked by run.sh, once our own processes have ended.
   const ports = { FRONTEND_PORT: brand.ports.page, PORT: brand.ports.backend };
@@ -397,12 +436,8 @@ async function main() {
   // ─────────────────────────────────────────────────────────────────
   step(4, 'Python packages');
 
-  const venvDir = path.join(ROOT, '.venv');
-  if (!fs.existsSync(venvDir)) {
-    run(`python3 -m venv "${venvDir}"`);
-  }
+  if (python) run(`${python} -m venv "${venvDir}"`);
 
-  const pip = path.join(venvDir, 'bin', 'pip');
   info('Installing…');
   run(`"${pip}" install --upgrade pip -q`, { quiet: true });
   run(`"${pip}" install -q -r "${path.join(ROOT, 'orchestrator', 'requirements.txt')}"`);

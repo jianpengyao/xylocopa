@@ -6,6 +6,7 @@ import random
 import shutil
 import socket
 import subprocess
+import sys
 import time
 from pathlib import Path
 
@@ -86,6 +87,46 @@ def test_an_old_node_is_named_before_anything_starts(box):
     node.chmod(0o755)
     done = box("bash", "setup.sh")
     assert done.returncode == 1 and "22.12 or newer. This computer has 22.11.0" in done.stdout
+
+
+def pythons(box, versions, **others):
+    """Stand-ins for each python that the installer looks for. One that isn't named here says 3.10, and all write down
+    what they are asked."""
+    for name in ("python3", "python3.14", "python3.13", "python3.12", "python3.11"):
+        others[name] = f"""echo "{name} $*" >> "$HOME/python.log"
+case "$*" in *version_info*) echo {versions.get(name, "3.10")};; *) exit {versions.get("modules", 0)};; esac"""
+    for name, script in {"apt": "exit 0", "sudo": "exit 1", "claude": "echo 2.1", **others}.items():
+        stub = box.home.parent / "bin" / name
+        stub.write_text(f"#!/bin/bash\n{script}\n")
+        stub.chmod(0o755)
+    (box.app / "orchestrator").mkdir()
+    (box.app / "orchestrator" / "main.py").touch()
+    shutil.copy(ROOT / "install.js", box.app)
+    page, backend, remote = free_ports(3)
+    (box.app / "brand.json").write_text(json.dumps(
+        {**BRAND, "ports": {"page": page, "backend": backend, "remote": remote}}, indent=2))
+
+
+def test_an_old_python_is_named_before_anything_starts(box):
+    pythons(box, {}, **{"apt-cache": '[ "$2" = python3.11 ] && echo "Package: $2"'})
+    done = box("node", "install.js")
+    assert done.returncode == 1 and "3.11 or newer. This computer has 3.10." in done.stderr
+    assert sys.platform != "linux" or "apt-get install -y python3.11 python3.11-venv\n" in done.stderr
+    assert not (box.app / ".venv").exists()
+
+
+def test_a_python_without_its_part_for_environments_is_named(box):
+    pythons(box, {"python3": "3.12", "modules": 1})
+    done = box("node", "install.js")
+    assert done.returncode == 1 and "Python 3.12 can't make a virtual environment" in done.stderr
+    assert sys.platform != "linux" or "apt-get install -y python3.12-venv\n" in done.stderr
+
+
+def test_a_newer_python_beside_an_old_one_is_taken(box):
+    pythons(box, {"python3.12": "3.12"})
+    box("node", "install.js")
+    asked = (box.home / "python.log").read_text().splitlines()
+    assert [line for line in asked if " -m venv " in line] == [f"python3.12 -m venv {box.app / '.venv'}"]
 
 
 def test_run_works_where_the_backend_calls_it(box):
