@@ -7,7 +7,7 @@ import os
 import re
 import shutil
 import subprocess
-from contextlib import contextmanager
+from contextlib import contextmanager, nullcontext
 
 from fastapi import APIRouter, Depends, HTTPException, Request
 from fastapi.responses import FileResponse
@@ -19,7 +19,7 @@ from database import get_db
 from route_helpers import get_project_or_404
 from models import Project
 from project_scaffolder import link_out_of_project
-from thumbnails import ONLY_VIDEOS, new_file_for
+from thumbnails import FEW_THREADS, ONLY_VIDEOS, new_file_for
 
 logger = logging.getLogger("orchestrator")
 
@@ -31,7 +31,12 @@ _THUMB_IMAGE_EXTS = {".png", ".jpg", ".jpeg", ".gif", ".webp"}
 _THUMB_IMAGE_FORMATS = ("PNG", "JPEG", "GIF", "WEBP")
 _THUMB_VIDEO_EXTS = {".mp4", ".mov", ".webm", ".m4v"}
 _MP4_COMPAT_LOCKS: dict[str, asyncio.Lock] = {}
+# One video at a time, in 1080p and with few threads: that takes 0.6 GB of memory.
+# A 4K video that stayed 4K took 3 GB, and longer.
+_CONVERTING = asyncio.Semaphore(1)
+_UP_TO_1080P = "scale='trunc(iw*min(1,1920/max(iw,ih))/2)*2':'trunc(ih*min(1,1920/max(iw,ih))/2)*2'"
 _VIDEO_THUMB_LOCKS: dict[str, asyncio.Lock] = {}
+_VIDEO_THUMBS = asyncio.Semaphore(4)  # at once; for a 4K video each takes 0.3 GB
 _IMAGE_THUMB_LOCKS: dict[str, asyncio.Lock] = {}
 # Thumbnail max edge 1200 (chat/lightbox). ?tile=1 instead gives a 400px
 # center-cropped square for grid tiles (Assets view), which display it
@@ -82,11 +87,12 @@ async def _probe_video(path: str) -> dict | None:
         return None
 
 
-def _ios_can_decode(probe: dict | None) -> bool:
+def _ios_can_decode(probe: dict | None, h264_level: int = 42) -> bool:
     """True if iOS Safari hardware decode is likely to accept this stream.
 
     H.264 hardware decode caps at level 5.2 (level_idc 52); we use 4.2
-    as the conservative threshold so older iPads also play. Odd dimensions
+    as the conservative threshold so older iPads also play, unless the
+    device can tell us that it didn't (`h264_level`). Odd dimensions
     occasionally trip the decoder even on supported codecs.
     """
     if not probe:
@@ -102,7 +108,7 @@ def _ios_can_decode(probe: dict | None) -> bool:
         return False
     if w <= 0 or h <= 0 or w % 2 or h % 2:
         return False
-    if codec == "h264" and level > 42:
+    if codec == "h264" and level > h264_level:
         return False
     if codec == "hevc" and level > 156:  # HEVC level 5.2
         return False
@@ -121,27 +127,33 @@ def _new_cache_file(dest: str):
         yield path
 
 
-async def _ensure_ios_compat_mp4(full_path: str) -> str:
+async def _ensure_ios_compat_mp4(full_path: str, convert: bool | None = None) -> str:
     """If `full_path` is an mp4 iOS Safari can't stream/decode, return a
     cached compatible copy. Falls back to `full_path` on errors.
+
+    `convert` is what the device says: False, it will try the video itself,
+    also a 4K one, and gets a 415 if there is no use in trying; True, it
+    couldn't play it. Without it we have to guess.
 
     Two paths:
       - Remux (`-c copy`): codec/level/dims OK but moov is at the end —
         fast, lossless, just rewrites with `+faststart`.
       - Transcode (libx264 main@4.0): codec/level/dims unsupported by iOS
         hardware decode. Slower but produces a universally playable file.
-    Result is cached next to the original under `.thumbcache/<name>.ios.mp4`.
+    Result is cached next to the original under `.thumbcache/<name>.ios.mp4`,
+    or `<name>.converted.ios.mp4` for a transcoded one.
     """
-    probe = await _probe_video(full_path)
-    is_compat = _ios_can_decode(probe)
+    is_compat = not convert and _ios_can_decode(await _probe_video(full_path), 42 if convert is None else 52)
     has_faststart = _mp4_has_faststart(full_path)
     if is_compat and has_faststart:
         return full_path
     if not shutil.which("ffmpeg"):
         return full_path
+    if convert is False and not is_compat:
+        raise HTTPException(status_code=415, detail="This video has to be converted first")
 
     cached = os.path.join(os.path.dirname(full_path), ".thumbcache",
-                          os.path.basename(full_path) + ".ios.mp4")
+                          os.path.basename(full_path) + (".ios.mp4" if is_compat else ".converted.ios.mp4"))
     try:
         if os.path.isfile(cached) and os.path.getmtime(cached) >= os.path.getmtime(full_path):
             return cached
@@ -165,15 +177,16 @@ async def _ensure_ios_compat_mp4(full_path: str) -> str:
                 else:
                     # libx264 main@4.0 + yuv420p covers every iOS device since
                     # iPhone 5s. Even-pixel scale guards against odd dimensions.
-                    cmd = ["ffmpeg", "-y", "-loglevel", "error", *ONLY_VIDEOS, "-i", full_path,
+                    cmd = ["ffmpeg", "-y", "-loglevel", "error", *FEW_THREADS, *ONLY_VIDEOS, "-i", full_path,
                            "-c:v", "libx264", "-profile:v", "main", "-level:v", "4.0",
-                           "-pix_fmt", "yuv420p", "-preset", "veryfast",
-                           "-vf", "scale=trunc(iw/2)*2:trunc(ih/2)*2",
+                           "-pix_fmt", "yuv420p", "-preset", "veryfast", *FEW_THREADS,
+                           "-vf", _UP_TO_1080P,
                            "-c:a", "aac", "-b:a", "128k",
                            "-movflags", "+faststart", "-f", "mp4", tmp]
-                proc = await asyncio.create_subprocess_exec(
-                    *cmd, stdout=subprocess.DEVNULL, stderr=subprocess.PIPE)
-                _, stderr = await proc.communicate()
+                async with nullcontext() if is_compat else _CONVERTING:
+                    proc = await asyncio.create_subprocess_exec(
+                        *cmd, stdout=subprocess.DEVNULL, stderr=subprocess.PIPE)
+                    _, stderr = await proc.communicate()
                 if proc.returncode != 0 or not os.path.isfile(tmp):
                     logger.warning("ios-compat conversion failed for %s (transcode=%s): %s",
                                    full_path, not is_compat,
@@ -193,7 +206,7 @@ def _video_thumb_cmd(src: str, out: str, width: int, square: bool) -> list[str]:
     vf = (f"scale={w}:{w}:force_original_aspect_ratio=increase,crop={w}:{w}"
           if square else f"scale='min({w},iw)':-2")
     return ["ffmpeg", "-y", "-loglevel", "error", "-ss", "0.5",
-            *ONLY_VIDEOS, "-i", src, "-frames:v", "1", "-vf", vf,
+            *FEW_THREADS, *ONLY_VIDEOS, "-i", src, "-frames:v", "1", "-vf", vf,
             "-q:v", "4", out]
 
 
@@ -213,9 +226,10 @@ async def _extract_video_thumb(src: str, dest: str, width: int = _THUMB_DEFAULT_
         try:
             with _new_cache_file(dest) as tmp:
                 cmd = _video_thumb_cmd(src, tmp, width, square)
-                proc = await asyncio.create_subprocess_exec(
-                    *cmd, stdout=subprocess.DEVNULL, stderr=subprocess.PIPE)
-                _, stderr = await proc.communicate()
+                async with _VIDEO_THUMBS:
+                    proc = await asyncio.create_subprocess_exec(
+                        *cmd, stdout=subprocess.DEVNULL, stderr=subprocess.PIPE)
+                    _, stderr = await proc.communicate()
                 if proc.returncode != 0 or not os.path.isfile(tmp):
                     logger.debug("video thumb failed for %s: %s",
                                  src, stderr.decode("utf-8", "replace")[:200])
@@ -403,8 +417,10 @@ async def files_exists_batch(payload: dict, db: Session = Depends(get_db)):
 
 @router.get("/api/files/{project}/{path:path}")
 async def serve_project_file(project: str, path: str, request: Request,
-                             download: bool = False, db: Session = Depends(get_db)):
-    """Serve a file from a project's directory (images, videos, etc.)."""
+                             download: bool = False, convert: bool | None = None,
+                             db: Session = Depends(get_db)):
+    """Serve a file from a project's directory (images, videos, etc.).
+    `convert` is for videos: see _ensure_ios_compat_mp4."""
     import mimetypes
     full_path = _resolve_project_file(project, path, db)
     media_type = mimetypes.guess_type(full_path)[0] or "application/octet-stream"
@@ -415,7 +431,7 @@ async def serve_project_file(project: str, path: str, request: Request,
     # iOS Safari needs moov-at-front mp4 to stream and rejects H.264 levels
     # above ~5.2 — remux or transcode on demand, with on-disk caching.
     if media_type == "video/mp4":
-        full_path = await _ensure_ios_compat_mp4(full_path)
+        full_path = await _ensure_ios_compat_mp4(full_path, convert)
     return _serve_file_with_range(full_path, media_type, request)
 
 

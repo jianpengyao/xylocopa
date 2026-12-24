@@ -13,6 +13,8 @@ VIDEO_EXTS = {".mp4", ".webm", ".mov"}
 # Before each "-i": ffmpeg goes by the content, and some formats name other files
 # or addresses to open.
 ONLY_VIDEOS = ["-protocol_whitelist", "file", "-format_whitelist", "mov,matroska"]
+# There too: with one thread for each core, the thumbnail of a 4K video takes 0.5 GB of memory.
+FEW_THREADS = ["-threads", "4"]
 
 # Match file paths ending in video extensions — same patterns as formatters.jsx
 _VIDEO_EXT_LIST = "|".join(ext.lstrip(".") for ext in VIDEO_EXTS)
@@ -82,7 +84,7 @@ def generate_thumbnail(video_path: str) -> bool:
                 [
                     "ffmpeg", "-y",
                     "-ss", "0.5",
-                    *ONLY_VIDEOS, "-i", video_path,
+                    *FEW_THREADS, *ONLY_VIDEOS, "-i", video_path,
                     "-vframes", "1",
                     "-vf", "scale=320:-1",
                     "-q:v", "5",

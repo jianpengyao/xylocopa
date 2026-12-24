@@ -4,6 +4,11 @@ Newest first. The same notes are on the [releases page](https://github.com/jianp
 
 ## [Unreleased]
 
+### Fixed
+
+- A 4K video opens at once. Before, Tidier converted it first, which took more than a minute and 3 GB of memory. Now it converts only what your phone can't play, one video at a time and in 1080p.
+- The thumbnails of many large videos no longer fill the memory.
+
 ## [1.1.0] - 2026-12-24
 
 Tidier now looks for new versions itself. You can install them from your phone, or let them install themselves.

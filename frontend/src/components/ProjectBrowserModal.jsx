@@ -3,6 +3,7 @@ import { Share } from "lucide-react";
 import { fetchProjectTree, browseProjectFile, downloadFile as dlFile } from "../lib/api";
 import { isIOSWebApp } from "../lib/fileShare";
 import { useFileExists, withCacheBust } from "../lib/mediaState";
+import { useVideoSrc } from "../lib/videoSrc";
 import { renderMarkdown } from "../lib/formatters";
 import { fileUrl } from "../lib/urls";
 import { SCROLL_SAVE_DEBOUNCE } from "../lib/constants";
@@ -146,6 +147,7 @@ function FileViewer({ project, node }) {
   const { stat: fileStat, refresh: refreshStat } = useFileExists(isBinary ? url : null);
   const isMissing = isBinary && fileStat?.exists === false;
   const stableSrc = withCacheBust(url, fileStat?.mtime ?? null);
+  const video = useVideoSrc(isVideo ? url : null);
 
   const load = useCallback(() => (
     browseProjectFile(project, node.path)
@@ -172,8 +174,11 @@ function FileViewer({ project, node }) {
   }
   if (isVideo) {
     return (
-      <div className="p-4 flex items-center justify-center">
-        <video controls className="max-w-full max-h-[80vh] rounded-lg" src={url} />
+      <div className="p-4 flex flex-col items-center justify-center gap-2">
+        <video controls className="max-w-full max-h-[80vh] rounded-lg" {...video.props} />
+        {video.converting && (
+          <p role="status" className="text-sm text-label">Converting it for this device. This can take a minute.</p>
+        )}
       </div>
     );
   }

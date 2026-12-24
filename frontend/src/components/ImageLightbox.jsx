@@ -4,6 +4,7 @@ import { Share } from "lucide-react";
 import { downloadFile } from "../lib/api";
 import { isIOSWebApp } from "../lib/fileShare";
 import { useFileExists, withCacheBust } from "../lib/mediaState";
+import { useVideoSrc } from "../lib/videoSrc";
 import MissingFileCard from "./MissingFileCard";
 import {
   SWIPE_THRESHOLD, DISMISS_THRESHOLD,
@@ -84,6 +85,9 @@ export default function ImageLightbox({ media, initialIndex = 0, onClose }) {
 
   const isZoomed = scale > 1.01;
   const isCurrentVideo = media[currentIndex]?.type === "video";
+  const video = useVideoSrc(isCurrentVideo ? currentSrc : null, (err) => (
+    setVideoError(err ? `${err.message || "Cannot play this video"}` : "Video failed to load")
+  ));
 
   // Clear animating flag when the CSS transition finishes (replaces setTimeout hacks)
   const handleTransitionEnd = useCallback((e) => {
@@ -625,7 +629,7 @@ export default function ImageLightbox({ media, initialIndex = 0, onClose }) {
         <video
           ref={videoRef}
           key={current.src}
-          src={current.src}
+          {...video.props}
           poster={current.thumbSrc || current.src.replace(/(\?|$)/, ".thumb.jpg$1")}
           preload="auto"
           playsInline
@@ -634,10 +638,6 @@ export default function ImageLightbox({ media, initialIndex = 0, onClose }) {
           onPlay={() => setPlaying(true)}
           onPause={() => setPlaying(false)}
           onEnded={() => setPlaying(false)}
-          onError={(e) => {
-            const err = e.target.error;
-            setVideoError(err ? `${err.message || "Cannot play this video"}` : "Video failed to load");
-          }}
           className="chat-attachment-media max-h-[90vh] max-w-[90vw] object-contain select-none"
           style={transformStyle}
           onTransitionEnd={handleTransitionEnd}
@@ -654,6 +654,12 @@ export default function ImageLightbox({ media, initialIndex = 0, onClose }) {
         />
       )}
       </div>
+
+      {isCurrentVideo && video.converting && !isMissing && (
+        <div role="status" className="absolute bottom-20 left-1/2 -translate-x-1/2 z-10 px-4 py-2 rounded-lg bg-black/70 text-white text-sm w-max max-w-[80vw] text-center text-balance">
+          Converting it for this device. This can take a minute.
+        </div>
+      )}
 
       {/* Error overlay for videos (codec/playback errors — distinct from
           isMissing which catches a deleted/never-existed file). */}
