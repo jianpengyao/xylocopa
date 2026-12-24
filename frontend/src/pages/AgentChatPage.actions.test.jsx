@@ -157,7 +157,7 @@ describe("a request for permission", () => {
   it.each([["Yes", "allow"], ["Yes, and always allow", "allow_always"], ["No", "deny"]])("%s is sent as %s", async (label, decision) => {
     ask({ request_id: "r1" });
     await open();
-    await tap(buttons(new RegExp(`^${label}(Allow|Don't|Block)`))[0]);
+    await tap(buttons(new RegExp(`^${label}(Just|Don't)`))[0]);
     expect(server.asked("POST /api/agents/a1/permission/r1/respond").map((r) => r.body)).toEqual([{ decision, tool_name: "Bash" }]);
     expect(screen.getByText(decision === "deny" ? "Denied" : "Allowed")).toBeInTheDocument();
   });
