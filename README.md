@@ -3,7 +3,8 @@
 All your Claude Code sessions, in one tidy app on your phone.
 
 <p align="center">
-<img src="docs/pictures/film.webp" alt="A short film. Small colorful agents work on their own things. One of them needs an answer, so the round button on the phone gets a number. A tap, an answer, and it goes on. An idea waits in a nest until somebody has time for it." width="814">
+<a href="https://youtu.be/WOwrLMhnLK4"><img src="docs/pictures/film.webp" alt="A short film. Small colorful agents work on their own things. One of them needs an answer, so the round button on the phone gets a number. A tap, an answer, and it goes on. An idea waits in a nest until somebody has time for it." width="814"></a><br>
+<a href="https://youtu.be/WOwrLMhnLK4">Watch the whole film</a> (72 seconds, with music)
 </p>
 
 <p align="center">
