@@ -249,8 +249,9 @@ export default function DropboxSyncRow({ project, onProjectChange }) {
     </div>
   );
 
+  // One element, not a fragment: the gaps between the settings would cut off the dialogs below.
   return (
-    <>
+    <div>
       {/* Main settings row */}
       <div className="space-y-2">
         <div className="flex items-center justify-between gap-3">
@@ -334,6 +335,6 @@ export default function DropboxSyncRow({ project, onProjectChange }) {
         onSaved={handlePickerSaved}
         syncAfterSave={pickerSyncAfterSave}
       />
-    </>
+    </div>
   );
 }

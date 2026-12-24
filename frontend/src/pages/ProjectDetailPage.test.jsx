@@ -131,6 +131,16 @@ describe("Dropbox sync", () => {
     expect(toggle()).toHaveAttribute("aria-checked", "true");
     expect(screen.queryByText(/Couldn't load/)).toBeNull();
   });
+
+  // Tailwind's space-y gives a margin to every child, also to one that covers the window.
+  it("opens its dialogs outside the rows with gaps, so that they cover the window to its end", async () => {
+    server.routes["GET /api/projects/:name/dropbox/status"] = { linked: false, enabled: false, link_mode: "none" };
+    await open();
+    await tap(toggle());
+    const dialog = screen.getByText("Dropbox app key missing").closest(".fixed");
+    expect(dialog).toHaveClass("inset-0");
+    expect(dialog.parentElement.className).not.toMatch(/space-y/);
+  });
 });
 
 describe("the project itself", () => {
