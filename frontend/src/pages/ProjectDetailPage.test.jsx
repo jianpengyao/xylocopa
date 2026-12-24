@@ -216,6 +216,17 @@ describe("the project itself", () => {
     expect(button("Archive")).toBeInTheDocument();
   });
 
+  it.each([
+    ["Can't archive demo yet, it has agents that aren't stopped: Parser", "Can't archive demo yet, it has agents that aren't stopped: Parser"],
+    ["Database is locked", "Couldn't archive: Database is locked"],
+  ])("says only once that it can't be archived: %s", async (reason, message) => {
+    server.routes["POST /api/projects/:name/archive"] = () => { throw new Refused(409, reason); };
+    await open();
+    await tap(button("Archive"));
+    expect(screen.getByText(message)).toBeInTheDocument();
+    expect(badge()).toBe("Active");
+  });
+
   it("is deleted after a question, and the lists of projects and agents follow at once", async () => {
     const listed = (attribute) => [...document.querySelectorAll(`[hidden] [${attribute}]`)].map((el) => el.getAttribute(attribute));
     await open();

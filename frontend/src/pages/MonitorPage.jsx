@@ -13,6 +13,7 @@ import TextSizeSettings from "../components/TextSizeSettings";
 import SecuritySettings from "../components/SecuritySettings";
 import RemoteMcpSettings from "../components/RemoteMcpSettings";
 import { APP_NAME, APP_SLUG, APP_ENV, APP_REPO } from "../lib/brand";
+import { sayWhy } from "../lib/sayWhy";
 
 
 const HEALTH_COLORS = {
@@ -107,7 +108,7 @@ function StorageChart({ data, error, onRefresh }) {
       if (onRefresh) await onRefresh();
     } catch (err) {
       console.error("Failed to truncate logs:", err);
-      setFailed("Couldn't empty the logs: " + err.message);
+      setFailed(sayWhy("Couldn't empty the logs", err));
     } finally {
       setCleaning(false);
     }

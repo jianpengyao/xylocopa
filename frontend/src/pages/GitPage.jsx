@@ -19,6 +19,7 @@ import { relativeTime } from "../lib/formatters";
 import { useToast } from "../contexts/ToastContext";
 import { forwardState } from "../lib/nav";
 import { APP_SLUG } from "../lib/brand";
+import { sayWhy } from "../lib/sayWhy";
 
 // --- Parts of the prompts below ---
 // Their agents work in the project folder itself, while others may be at work there.
@@ -269,7 +270,7 @@ export default function GitPage({ theme, onToggleTheme, isActive = true }) {
         });
         navigate(`/agents/${agent.id}`, { state: forwardState(location) });
       } catch (err) {
-        addToast(`Couldn't merge: ${err.message}`, "error");
+        addToast(sayWhy("Couldn't merge", err), "error");
       } finally {
         setMergingBranch(null);
       }
@@ -287,7 +288,7 @@ export default function GitPage({ theme, onToggleTheme, isActive = true }) {
         addToast(`Switched to ${branchName}`, "success");
         await refresh();
       } catch (err) {
-        addToast(`Couldn't switch: ${err.message}`, "error");
+        addToast(sayWhy("Couldn't switch", err), "error");
       } finally {
         setCheckingOut(null);
       }
@@ -315,7 +316,7 @@ export default function GitPage({ theme, onToggleTheme, isActive = true }) {
       });
       navigate(`/agents/${agent.id}`, { state: forwardState(location) });
     } catch (err) {
-      addToast(`Couldn't push: ${err.message}`, "error");
+      addToast(sayWhy("Couldn't push", err), "error");
     } finally {
       setPushing(false);
     }
@@ -330,7 +331,7 @@ export default function GitPage({ theme, onToggleTheme, isActive = true }) {
       addToast("Pushed to origin", "success");
       await refresh();
     } catch (err) {
-      addToast(`Couldn't push: ${err.message}`, "error");
+      addToast(sayWhy("Couldn't push", err), "error");
     } finally {
       setPushing(false);
     }
@@ -365,7 +366,7 @@ export default function GitPage({ theme, onToggleTheme, isActive = true }) {
       });
       navigate(`/agents/${agent.id}`, { state: forwardState(location) });
     } catch (err) {
-      addToast(`Couldn't merge all: ${err.message}`, "error");
+      addToast(sayWhy("Couldn't merge all", err), "error");
     } finally {
       setMergingAll(false);
     }
@@ -409,7 +410,7 @@ export default function GitPage({ theme, onToggleTheme, isActive = true }) {
       });
       navigate(`/agents/${agent.id}`, { state: forwardState(location) });
     } catch (err) {
-      addToast(`Couldn't clean up: ${err.message}`, "error");
+      addToast(sayWhy("Couldn't clean up", err), "error");
     } finally {
       setCleaning(false);
       setCleanupMode(false);

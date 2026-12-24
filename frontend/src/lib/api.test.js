@@ -166,6 +166,24 @@ describe("401 handling", () => {
   });
 });
 
+describe("without an answer", () => {
+  it.each(["Failed to fetch", "Load failed"])("says it plainly instead of \"%s\", and is still a TypeError", async (words) => {
+    const { api } = await load({ token: "tds_a" });
+    stubFetch(() => { throw new TypeError(words); });
+    for (const asked of [api.fetchProjects(), api.uploadFile(new Blob(["x"])), api.transcribeVoice(new Blob(["x"]))]) {
+      const err = await asked.catch((e) => e);
+      expect(err).toBeInstanceOf(TypeError); // AuthGuard and the restart button look for it
+      expect(err.message).toBe("The server doesn't answer");
+    }
+  });
+
+  it("leaves a request that was called off as it is", async () => {
+    const { api } = await load({ token: "tds_a" });
+    stubFetch(() => { throw new DOMException("Aborted", "AbortError"); });
+    await expect(api.authCheck()).rejects.toMatchObject({ name: "AbortError" });
+  });
+});
+
 describe("X-User-Activity", () => {
   it("rides along only within 5 s of a user gesture", async () => {
     const { api, activity } = await load({ token: "tds_a" });

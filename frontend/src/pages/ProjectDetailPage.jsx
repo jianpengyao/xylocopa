@@ -546,7 +546,7 @@ export default function ProjectDetailPage({ theme, onToggleTheme }) {
 
       navigate(`/projects/${encodeURIComponent(slug)}`, { replace: true });
     } catch (err) {
-      showToast("Couldn't rename: " + err.message, "error"); // the question stays open with the new name
+      showToast(sayWhy("Couldn't rename", err), "error"); // the question stays open with the new name
     } finally {
       setRenaming(false);
     }
@@ -980,7 +980,7 @@ export default function ProjectDetailPage({ theme, onToggleTheme }) {
       showToast("Project is back");
       await refetchFolders();
     } catch (err) {
-      showToast("Couldn't unarchive: " + err.message, "error");
+      showToast(sayWhy("Couldn't unarchive", err), "error");
     } finally {
       setActivating(false);
     }
@@ -994,7 +994,7 @@ export default function ProjectDetailPage({ theme, onToggleTheme }) {
       showToast("Project archived");
       await refetchFolders();
     } catch (err) {
-      showToast("Couldn't archive: " + err.message, "error");
+      showToast(sayWhy("Couldn't archive", err), "error");
     } finally {
       setArchiving(false);
     }
@@ -1010,7 +1010,7 @@ export default function ProjectDetailPage({ theme, onToggleTheme }) {
       window.dispatchEvent(new CustomEvent("agents-data-changed"));
       navigate("/projects", { replace: true });
     } catch (err) {
-      showToast("Couldn't delete: " + err.message, "error");
+      showToast(sayWhy("Couldn't delete", err), "error");
     } finally {
       setDeleting(false);
       setShowDelete(false);
@@ -1641,7 +1641,7 @@ export default function ProjectDetailPage({ theme, onToggleTheme }) {
           onClose={() => { setDiffData(null); setClaudeMdReady(false); discardClaudeMd(name).catch(() => {}); }}
           onApplied={(lines, error) => {
             if (error) { // what the user has edited stays open
-              showToast("Couldn't save: " + error, "error");
+              showToast(sayWhy("Couldn't save", error), "error");
               return;
             }
             setDiffData(null);
@@ -1688,7 +1688,7 @@ export default function ProjectDetailPage({ theme, onToggleTheme }) {
                       setProgressReady(false);
                       showToast(`PROGRESS.md updated (${res.lines} lines)`);
                     } catch (err) {
-                      showToast("Couldn't save: " + (err.message || "unknown error"), "error");
+                      showToast(sayWhy("Couldn't save", err), "error");
                     }
                   }}
                   className="px-3 py-1.5 rounded-lg bg-accent text-accent-ink text-xs font-medium hover:bg-accent transition-colors"

@@ -14,6 +14,7 @@ import { attachmentUrl } from "../lib/urls";
 import { draftAttachmentForCache, restoreDraftAttachment } from "../lib/draftAttachments";
 import { keepUntilSent, restoreUnsent } from "../lib/unsentLaunches";
 import { designPx } from "../lib/textScale";
+import { sayWhy } from "../lib/sayWhy";
 
 function deriveTitle(description) {
   if (!description) return "";
@@ -361,7 +362,7 @@ export default function NewTaskPage({ embedded = false, onClose, contextPath }) 
         clearAttachments();
         showToast("Saved to your Inbox");
       } catch (err) {
-        showToast("Couldn't save: " + err.message, "error");
+        showToast(sayWhy("Couldn't save", err), "error");
         dismissClosingRef.current = false;
         return;
       }
@@ -413,7 +414,7 @@ export default function NewTaskPage({ embedded = false, onClose, contextPath }) 
       showToast("Saved to your Inbox");
       textareaRef.current?.focus();
     } catch (err) {
-      showToast("Couldn't save: " + err.message, "error");
+      showToast(sayWhy("Couldn't save", err), "error");
     } finally {
       submittingRef.current = false;
       setSubmitting(false);
@@ -475,7 +476,7 @@ export default function NewTaskPage({ embedded = false, onClose, contextPath }) 
         left = "The task is in your Inbox.";
         await dispatchTask(task.id);
       } catch (err) {
-        showToast(`Couldn't start: ${err.message.replace(/\.$/, "")}. ${left}`, "error");
+        showToast(`${sayWhy("Couldn't start", err).replace(/\.$/, "")}. ${left}`, "error");
       } finally {
         submittingRef.current = false;
         setSubmitting(false);

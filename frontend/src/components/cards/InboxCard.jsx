@@ -14,6 +14,7 @@ import ImageLightbox from "../ImageLightbox";
 import SendLaterPicker from "../SendLaterPicker";
 import WorktreePill from "../WorktreePill";
 import { uploadUrl } from "../../lib/urls";
+import { sayWhy } from "../../lib/sayWhy";
 
 const MODEL_PICKER = MODEL_OPTIONS.map(m => ({ value: m.value, label: m.version, group: m.family }));
 const EFFORT_PICKER = [
@@ -418,7 +419,7 @@ export default memo(function InboxCard({ task, selecting, selected, onToggle, on
       await dispatchTask(task.id);
       onRefresh?.();
     } catch (err) {
-      toast.error(`Couldn't start: ${err.message}`);
+      toast.error(sayWhy("Couldn't start", err));
       setDispatching(false);
     }
   };

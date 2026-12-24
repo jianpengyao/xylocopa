@@ -327,6 +327,15 @@ export function withTimeout(promiseFn, ms, { signal } = {}) {
   });
 }
 
+/** fetch(), but without the browser's words for no answer: "Failed to fetch", "Load failed". */
+async function reach(url, opts) {
+  try {
+    return await fetch(url, opts);
+  } catch (err) {
+    throw err instanceof TypeError ? new TypeError("The server doesn't answer", { cause: err }) : err;
+  }
+}
+
 const _API_SLOW_MS = 300;
 
 // --- Frontend log mirroring ---
@@ -385,7 +394,7 @@ async function request(url, opts = {}) {
 
   const method = fetchOpts.method || "GET";
   const t0 = performance.now();
-  const res = await fetch(`${BASE}${url}`, { ...fetchOpts, headers });
+  const res = await reach(`${BASE}${url}`, { ...fetchOpts, headers });
   _logTiming(method, url, res.status, performance.now() - t0);
 
   if (res.status === 401) await handle401(res, token, url);
@@ -900,7 +909,7 @@ export const updateBackupConfig = (data) =>
   request("/api/system/backup/config", { method: "PUT", body: JSON.stringify(data) });
 export const importBackup = (file) => {
   const fd = new FormData(); fd.append("file", file);
-  return formDataRequest("/api/system/backup/import", fd, "Import backup");
+  return formDataRequest("/api/system/backup/import", fd);
 };
 export const downloadBackupUrl = (name) => `/api/system/backup/${name}/download`;
 
@@ -930,7 +939,7 @@ export const fetchProjectDropboxStatus = (project) =>
 // --- FormData helper (shared by voice + upload) ---
 // Uploads, voice and backup import are always user-driven, so they always
 // count as activity.
-async function formDataRequest(url, formData, errorLabel = "Request", opts = {}) {
+async function formDataRequest(url, formData, opts = {}) {
   const headers = { "X-User-Activity": "1" };
   const token = getAuthToken();
   if (token) {
@@ -939,12 +948,12 @@ async function formDataRequest(url, formData, errorLabel = "Request", opts = {})
   const fetchOpts = { method: "POST", body: formData, headers, ...opts };
   let res;
   try {
-    res = await fetch(`${BASE}${url}`, fetchOpts);
+    res = await reach(`${BASE}${url}`, fetchOpts);
   } catch (e) {
     // keepalive has a 64 KB body-size limit — retry without it on TypeError
     if (opts.keepalive && e instanceof TypeError) {
       const { keepalive: _, ...rest } = fetchOpts;
-      res = await fetch(`${BASE}${url}`, rest);
+      res = await reach(`${BASE}${url}`, rest);
     } else {
       throw e;
     }
@@ -952,7 +961,7 @@ async function formDataRequest(url, formData, errorLabel = "Request", opts = {})
   if (res.status === 401) await handle401(res, token, url);
   if (!res.ok) {
     const body = await res.json().catch(() => null);
-    throw new Error(body?.detail || `${errorLabel} (${res.status})`);
+    throw new Error(body?.detail || `HTTP ${res.status}`);
   }
   return res.json();
 }
@@ -965,7 +974,7 @@ export async function transcribeVoice(audioBlob, mimeType) {
     : "webm";
   const formData = new FormData();
   formData.append("file", audioBlob, `recording.${ext}`);
-  return formDataRequest("/api/voice", formData, "Voice API error", { keepalive: true });
+  return formDataRequest("/api/voice", formData, { keepalive: true });
 }
 
 export const refineVoiceText = (text) =>
@@ -975,7 +984,7 @@ export async function uploadFile(file, project = null) {
   const formData = new FormData();
   formData.append("file", file);
   if (project) formData.append("project", project);
-  return formDataRequest("/api/upload", formData, "Upload failed");
+  return formDataRequest("/api/upload", formData);
 }
 
 /**

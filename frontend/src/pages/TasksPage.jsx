@@ -11,6 +11,7 @@ import { useInboxTasks, useInboxTasksActions } from "../contexts/InboxTasksConte
 import InboxView from "./tasks/InboxView";
 import { CardSwipeContext } from "../components/cards/CardShell";
 import { forwardState } from "../lib/nav";
+import { sayWhy } from "../lib/sayWhy";
 
 export default function TasksPage({ theme, onToggleTheme, isActive = true }) {
   const navigate = useNavigate();
@@ -146,7 +147,7 @@ export default function TasksPage({ theme, onToggleTheme, isActive = true }) {
         showToast(res.message || "Nothing to tidy up");
       }
     } catch (err) {
-      showToast(`Couldn't tidy up: ${err.message}`, "error");
+      showToast(sayWhy("Couldn't tidy up", err), "error");
     } finally {
       setBatchProcessing(false);
     }

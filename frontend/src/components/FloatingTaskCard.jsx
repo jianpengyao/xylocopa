@@ -9,6 +9,7 @@ import LoadError from "./LoadError";
 import useEditDraft from "../hooks/useEditDraft";
 import { useToast } from "../contexts/ToastContext";
 import { forwardState } from "../lib/nav";
+import { sayWhy } from "../lib/sayWhy";
 
 const STATUS_DOT = {
   inbox: "bg-slate-400",
@@ -99,7 +100,7 @@ export default function FloatingTaskCard({ taskId, onClose, onAction }) {
       try {
         setTask(await updateTaskV2(task.id, { [field]: next || null }));
       } catch (e) {
-        toast.error(`Couldn't save: ${e.message}`);
+        toast.error(sayWhy("Couldn't save", e));
         return;
       }
       const now = draftsRef.current[field];

@@ -343,7 +343,7 @@ function QuestionBubble({ item, agentId, onAnswered }) {
       onAnswered?.();
     } catch (e) {
       console.error("Failed to answer:", e);
-      setSubmitError("Couldn't send the answer: " + (e.message || "Unknown error"));
+      setSubmitError(sayWhy("Couldn't send the answer", e));
       setChosenIndices(prev => { const next = { ...prev }; delete next[qi]; return next; });
     } finally {
       setSubmittingQi(null);
@@ -552,7 +552,7 @@ function PermissionPromptBubble({ item, agentId, onAnswered }) {
       }
       onAnswered?.();
     } catch (e) {
-      setError("Couldn't send the answer: " + (e.message || "Unknown error"));
+      setError(sayWhy("Couldn't send the answer", e));
       setChosenIdx(null);
     } finally {
       setSubmitting(false);
@@ -752,7 +752,7 @@ function ProgressSuggestionsCard({ agentId, onApplied, onDiscarded }) {
       onApplied?.(res?.accepted ?? accepted.length);
     } catch (err) {
       console.error("Failed to apply suggestions:", err);
-      toast.error("Couldn't keep the lessons: " + err.message);
+      toast.error(sayWhy("Couldn't keep the lessons", err));
       setSubmitting(false);
     }
   };
@@ -766,7 +766,7 @@ function ProgressSuggestionsCard({ agentId, onApplied, onDiscarded }) {
       onDiscarded?.();
     } catch (err) {
       console.error("Failed to discard suggestions:", err);
-      toast.error("Couldn't discard the lessons: " + err.message);
+      toast.error(sayWhy("Couldn't discard the lessons", err));
       setSubmitting(false);
     }
   };
@@ -868,7 +868,7 @@ function InsightStatusCard({ status, agentId, onRetry }) {
       onRetry?.();
     } catch (err) {
       console.error("Failed to regenerate insights:", err);
-      toast.error("Couldn't retry: " + err.message);
+      toast.error(sayWhy("Couldn't retry", err));
     } finally {
       setSubmitting(false);
     }
@@ -1033,7 +1033,7 @@ function PlanBubble({ item, agentId, onAnswered }) {
       onAnswered?.();
     } catch (e) {
       console.error("Failed to answer plan:", e);
-      setPlanError("Couldn't send the answer: " + (e.message || "Unknown error"));
+      setPlanError(sayWhy("Couldn't send the answer", e));
       setChosenIdx(null); // revert on failure
     } finally {
       setSubmitting(false);
@@ -3391,7 +3391,7 @@ function AgentChat({ id, embedded, onClose, onNavigateAgent }) {
       // Rollback on failure
       setStarred(prevStarred);
       window.dispatchEvent(new CustomEvent("agent-star-changed", { detail: { agentId: id, starred: prevStarred } }));
-      showToast("Couldn't change the star: " + err.message, "error");
+      showToast(sayWhy("Couldn't change the star", err), "error");
     } finally {
       setStarLoading(false);
     }
@@ -3405,7 +3405,7 @@ function AgentChat({ id, embedded, onClose, onNavigateAgent }) {
       showToast(nextMuted ? "Chat muted" : "Chat unmuted");
     } catch (err) {
       setAgentMuted(id, !nextMuted);
-      showToast("Couldn't mute or unmute: " + (err.message || "Unknown error"), "error");
+      showToast(sayWhy("Couldn't mute or unmute", err), "error");
     }
   };
 
@@ -3420,7 +3420,7 @@ function AgentChat({ id, embedded, onClose, onNavigateAgent }) {
       showToast(`Set aside until ${when.toLocaleString()}`);
     } catch (err) {
       setDeferredTo(prev);
-      showToast("Couldn't set it aside: " + (err.message || "Unknown error"), "error");
+      showToast(sayWhy("Couldn't set it aside", err), "error");
     }
   };
 
@@ -3434,7 +3434,7 @@ function AgentChat({ id, embedded, onClose, onNavigateAgent }) {
       showToast("Back in your chats");
     } catch (err) {
       setDeferredTo(prev);
-      showToast("Couldn't bring it back: " + (err.message || "Unknown error"), "error");
+      showToast(sayWhy("Couldn't bring it back", err), "error");
     }
   };
 
@@ -4100,7 +4100,7 @@ function AgentChat({ id, embedded, onClose, onNavigateAgent }) {
       showToast("Renamed");
       setEditingName(false);
     } catch (err) {
-      showToast("Couldn't rename: " + err.message, "error");
+      showToast(sayWhy("Couldn't rename", err), "error");
     }
   };
 
@@ -4123,7 +4123,7 @@ function AgentChat({ id, embedded, onClose, onNavigateAgent }) {
       showToast(`Goes out at ${timeStr}`);
       loadData();
     } catch (err) {
-      showToast("Couldn't save it for later: " + err.message, "error");
+      showToast(sayWhy("Couldn't save it for later", err), "error");
       throw err;
     }
   };
@@ -4145,7 +4145,7 @@ function AgentChat({ id, embedded, onClose, onNavigateAgent }) {
       setSentMessages((prev) => prev.filter((m) => m.id !== messageId));
       showToast("Message deleted");
     } catch (err) {
-      showToast("Couldn't delete it: " + err.message, "error");
+      showToast(sayWhy("Couldn't delete it", err), "error");
     }
   }, [id, showToast, endEdit]);
 
@@ -4157,7 +4157,7 @@ function AgentChat({ id, embedded, onClose, onNavigateAgent }) {
       showToast("Message updated");
       return true;
     } catch (err) {
-      showToast("Couldn't change it: " + err.message, "error");
+      showToast(sayWhy("Couldn't change it", err), "error");
       return false;
     }
   }, [id, showToast]);
@@ -4180,7 +4180,7 @@ function AgentChat({ id, embedded, onClose, onNavigateAgent }) {
       setPreSentMessages((prev) => prev.map((m) => (m.id === messageId ? updated : m)));
       showToast("Sending now");
     } catch (err) {
-      showToast("Couldn't send it: " + err.message, "error");
+      showToast(sayWhy("Couldn't send it", err), "error");
     }
   }, [id, showToast]);
 
@@ -4215,7 +4215,7 @@ function AgentChat({ id, embedded, onClose, onNavigateAgent }) {
       loadData();
       window.dispatchEvent(new CustomEvent("agents-data-changed"));
     } catch (err) {
-      showToast("Couldn't stop: " + err.message, "error");
+      showToast(sayWhy("Couldn't stop", err), "error");
     } finally {
       setStopping(false);
     }
@@ -4241,7 +4241,7 @@ function AgentChat({ id, embedded, onClose, onNavigateAgent }) {
           return;
         }
       } catch {}
-      showToast("Couldn't resume: " + err.message, "error");
+      showToast(sayWhy("Couldn't resume", err), "error");
     } finally {
       setResuming(false);
     }
