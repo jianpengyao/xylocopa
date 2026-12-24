@@ -1573,6 +1573,36 @@ async def convert_and_adopt_unlinked_session(
 PENDING_UNLINKED_DIR = f"/tmp/{brand.NOW.prefix}pending-unlinked"
 
 
+def _take_over_signals(db: Session):
+    """The next sessions of agents that the app noted under its former name and did
+    not act on before its data was moved here. After /clear that can take minutes.
+
+    While no app ran, its hook noted `claude -p` that an agent runs, too."""
+    from agent_dispatcher import _resolve_session_jsonl
+    from route_helpers import session_signal_path
+
+    for b in brand.OWN[1:]:
+        for agent, folder in db.query(Agent, Project.path).join(Project, Project.name == Agent.project).filter(
+                Agent.status.notin_([AgentStatus.STOPPED, AgentStatus.ERROR])).all():
+            note = os.path.join(tempfile.gettempdir(), f"{b.prefix}{agent.id}.newsession")
+            if not os.path.exists(note):
+                continue
+            with open(note) as f:
+                sid = f.read().strip()
+            noted = os.path.getmtime(note)
+            _safe_unlink(note)
+            if not agent.session_id or sid in ("", agent.session_id):
+                continue
+            now, then = (_resolve_session_jsonl(s, folder, agent.worktree) for s in (agent.session_id, sid))
+            if not os.path.exists(then) or os.path.exists(now) and os.path.getmtime(now) > noted + 60:
+                continue  # never written, or the agent went on where it is
+            with open(then, encoding="utf-8", errors="replace") as f:  # it may be growing
+                kinds = re.findall(r'"entrypoint": ?"([\w-]+)"', f.read())
+            if kinds[-1:] != ["sdk-cli"]:
+                with open(session_signal_path(agent.id), "w") as f:
+                    f.write(sid)
+
+
 def _do_replay_pending_unlinked(db: Session) -> dict:
     """Replay SessionStart events the hook stashed when backend was offline.
 
@@ -1590,7 +1620,11 @@ def _do_replay_pending_unlinked(db: Session) -> dict:
     from routers.projects import active_projects
 
     counts = {"replayed": 0, "rotated": 0, "rejected": 0, "skipped": 0}
-    if not os.path.isdir(PENDING_UNLINKED_DIR):
+    _take_over_signals(db)
+    parent = os.path.dirname(PENDING_UNLINKED_DIR)
+    folders = [PENDING_UNLINKED_DIR, *(os.path.join(parent, f"{b.prefix}pending-unlinked") for b in brand.OWN[1:])]
+    stashed = [path for folder in folders for path in glob.glob(os.path.join(glob.escape(folder), "*.json"))]
+    if not stashed:
         return {"ok": True, **counts}
 
     project_reals = [(p, os.path.realpath(p.path)) for p in active_projects(db)]
@@ -1598,10 +1632,7 @@ def _do_replay_pending_unlinked(db: Session) -> dict:
     # pane is dead or whose session_id has rotated past the stashed value.
     pane_map = _build_tmux_claude_map()
 
-    for fname in os.listdir(PENDING_UNLINKED_DIR):
-        if not fname.endswith(".json"):
-            continue
-        fpath = os.path.join(PENDING_UNLINKED_DIR, fname)
+    for fpath in stashed:
         try:
             with open(fpath) as f:
                 ev = json.load(f)
