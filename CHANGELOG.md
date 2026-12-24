@@ -34,8 +34,12 @@ Many small things. These you may notice:
 - Starting a task or stopping an agent waits for words that are still being turned into text, and for files that are still on their way. A note in the Stop dialog is still there when you come back to the chat.
 - When one task opens in place of another, the page never starts the wrong one.
 - If something can't be saved, you are told why, and what you typed stays.
+- A page that couldn't load something says what and why, and has a button to try again. Before, it looked as if there was nothing.
 - Notifications work on a new install.
 - "Tell me when this agent is finished" really tells you.
+- An agent with Auto off also waits for you while the app restarts. Before, a step that began in those seconds ran without a card.
+- You can resume a chat right after Stop. Before, it could stop again a few seconds later.
+- After `/compact` in a chat that is still short, the agent isn't shown at work any more, and your next message reaches it.
 - Before you delete a project, you see what goes.
 - The app keeps answering during a backup, and while you delete a large project.
 - A web page that an agent shows you can't read passwords, keys or files outside its project.

@@ -1,6 +1,6 @@
 # What an agent may do
 
-New tasks start with **Auto** on, so the agent works without asking you. In the terminal Claude Code calls that "bypass permissions". Turn Auto off for a task and you get a card before each step, except when the agent only reads or searches.
+New tasks start with **Auto** on, so the agent works without asking you. In the terminal Claude Code calls that "bypass permissions". Turn Auto off for a task and you get a card before each step, except when the agent only reads or searches. If Tidier restarts meanwhile, the agent waits for it.
 
 Even with Auto on, some things need your OK.
 
