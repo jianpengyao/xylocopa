@@ -234,6 +234,19 @@ describe("while the server fails", () => {
     expect(screen.getByText("No bookmarks yet")).toBeInTheDocument();
   });
 
+  it("the graph comes after Retry, and then stays", async () => {
+    server.routes["GET /api/projects/:name/agents"] = locked;
+    await open();
+    await tap(lastButton("Graph"));
+    expect(screen.getByText("Couldn't load the graph: Database is locked")).toBeInTheDocument();
+    server.routes["GET /api/projects/:name/agents"] = () => agents.filter((a) => a.project === "demo");
+    await tap(visibleButtons("Retry")[0]);
+    expect(screen.getByText("2 chats")).toBeInTheDocument();
+    server.routes["GET /api/projects/:name/agents"] = locked;
+    await settle(5000);
+    expect(screen.getByText("2 chats")).toBeInTheDocument();
+  });
+
   it("the page keeps the bookmarks that it has", async () => {
     bookmarks = [{ message_id: "m1", agent_id: "a1", body: "the answer", kind: "message", created_at: "2026-01-01T10:00:00Z" }];
     await open();

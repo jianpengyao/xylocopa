@@ -1402,7 +1402,7 @@ export default function ProjectDetailPage({ theme, onToggleTheme }) {
       )}
 
       {/* Task graph view */}
-      <TaskGraphSection projectName={name} visible={agentTab === "graph"} />
+      <TaskGraphSection key={name} projectName={name} visible={agentTab === "graph"} />
 
       {/* Assets view — replaces bookmarks + settings below while active */}
       <AssetsSection projectName={name} visible={isAssetsTab} />

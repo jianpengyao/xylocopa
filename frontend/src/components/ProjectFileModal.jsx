@@ -1,6 +1,7 @@
 import { useState, useEffect, useCallback, useRef } from "react";
 import { fetchProjectFile, updateProjectFile } from "../lib/api";
 import { renderMarkdown } from "../lib/formatters";
+import LoadError from "./LoadError";
 
 export default function ProjectFileModal({ project, filename, onClose }) {
   const [content, setContent] = useState("");
@@ -25,7 +26,7 @@ export default function ProjectFileModal({ project, filename, onClose }) {
       setContent(res.content || "");
       setDraft(res.content || "");
     } catch (e) {
-      setError(e.message);
+      setError(e);
     } finally {
       setLoading(false);
     }
@@ -126,7 +127,7 @@ export default function ProjectFileModal({ project, filename, onClose }) {
 
         <h2 className="text-base font-bold text-heading flex-1 truncate">{label}</h2>
 
-        {exists && !loading && (
+        {exists && !loading && !error && (
           <>
             {editing ? (
               <>
@@ -164,7 +165,7 @@ export default function ProjectFileModal({ project, filename, onClose }) {
         {loading ? (
           <div className="flex items-center justify-center h-40 text-label text-sm">Loading…</div>
         ) : error ? (
-          <div className="p-4 text-red-400 text-sm">{error}</div>
+          <div className="p-4"><LoadError what={label} error={error} onRetry={load} /></div>
         ) : (<>
         {saveError && (
           <div className="p-4 flex flex-wrap items-center gap-2 text-red-400 text-sm">

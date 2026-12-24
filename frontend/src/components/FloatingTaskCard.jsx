@@ -1,10 +1,11 @@
-import { useState, useEffect, useRef, useMemo } from "react";
+import { useState, useCallback, useEffect, useRef, useMemo } from "react";
 import { useNavigate, useLocation } from "react-router-dom";
 import { fetchTaskV2, updateTaskV2 } from "../lib/api";
 import { renderMarkdown, splitAttachments } from "../lib/formatters";
 import { modelDisplayName } from "../lib/constants";
 import { uploadUrl } from "../lib/urls";
 import ImageLightbox from "./ImageLightbox";
+import LoadError from "./LoadError";
 import useEditDraft from "../hooks/useEditDraft";
 import { useToast } from "../contexts/ToastContext";
 import { forwardState } from "../lib/nav";
@@ -42,6 +43,7 @@ export default function FloatingTaskCard({ taskId, onClose, onAction }) {
   const location = useLocation();
   const [task, setTask] = useState(null);
   const [loading, setLoading] = useState(true);
+  const [error, setError] = useState(null);
   const [editing, setEditing] = useState(null); // "title", "description" or "note"
   const [selectedPill, setSelectedPill] = useState(null);
   const [lightboxIndex, setLightboxIndex] = useState(null);
@@ -56,17 +58,21 @@ export default function FloatingTaskCard({ taskId, onClose, onAction }) {
   const cardRef = useRef(null);
   const parsed = useMemo(() => splitAttachments(task?.description), [task?.description]);
 
-  useEffect(() => {
-    if (!taskId) return;
-    setLoading(true);
+  const load = useCallback(() => (
     fetchTaskV2(taskId)
       .then((t) => {
         setTask(t);
+        setError(null);
         if (t.attempt_agents?.length) setSelectedPill(t.attempt_agents.length - 1);
       })
-      .catch((e) => console.warn("Task fetch failed:", e))
-      .finally(() => setLoading(false));
-  }, [taskId]);
+      .catch(setError)
+      .finally(() => setLoading(false))
+  ), [taskId]);
+  useEffect(() => {
+    if (!taskId) return;
+    setLoading(true);
+    load();
+  }, [taskId, load]);
 
   const close = () => {
     document.activeElement?.blur(); // saves the open field: once the card is gone, it can't
@@ -135,7 +141,7 @@ export default function FloatingTaskCard({ taskId, onClose, onAction }) {
                   onClick={() => { if (canEdit) edit("title"); }}
                   className={`text-lg font-semibold text-heading leading-snug ${canEdit ? "cursor-pointer hover:text-accent" : ""}`}
                 >
-                  {task?.title || "Untitled"}
+                  {task ? task.title || "Untitled" : ""}
                 </h3>
               )}
             </div>
@@ -375,6 +381,8 @@ export default function FloatingTaskCard({ taskId, onClose, onAction }) {
               ) : null;
             })()}
           </>
+        ) : error && error.status !== 404 ? (
+          <div className="px-5 pb-5"><LoadError what="this task" error={error} onRetry={load} /></div>
         ) : (
           <div className="px-5 pb-5 text-center text-dim text-sm">Task not found</div>
         )}
