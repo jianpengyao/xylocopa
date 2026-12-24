@@ -4,6 +4,7 @@ Code is a script in a real tmux pane that shows the same signs."""
 import json
 import os
 import shutil
+import sqlite3
 import subprocess
 from unittest.mock import AsyncMock, MagicMock
 
@@ -94,6 +95,20 @@ async def test_the_prompt_arrives(client, db_session, project, dispatcher, claud
     assert db_session.get(Agent, agent["id"]).session_id == "new-session"
     message = db_session.query(Message).filter(Message.role == MessageRole.USER).one()
     assert (message.agent_id, message.content, message.source) == (agent["id"], "Fix the tables", "web")
+
+
+@pytest.mark.anyio
+@pytest.mark.parametrize("url", [LAUNCH, "/api/agents"])
+async def test_the_database_is_free_while_the_terminal_opens(client, db_engine, project, dispatcher, launches, url):
+    """The launch itself has to write to it, too: the secret of the agent's hooks."""
+    def write():
+        other = sqlite3.connect(db_engine.url.database, timeout=0)
+        other.execute("BEGIN IMMEDIATE")
+        other.close()
+
+    launches.before = write
+    answer = await client.post(url, json={"project": "app", "prompt": "Fix the tables"})
+    assert answer.status_code == 201, answer.text
 
 
 @pytest.mark.anyio

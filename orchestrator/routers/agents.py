@@ -513,11 +513,10 @@ async def create_agent(body: AgentCreate, request: Request, db: Session = Depend
         last_message_preview=name,
         last_message_at=_utcnow(),
     )
-    db.add(agent)
-    db.flush()  # Get agent.id
 
     if is_sync:
         # Sync mode: import existing history, don't create initial user message
+        db.add(agent)
         db.commit()
         db.refresh(agent)
 
@@ -561,6 +560,7 @@ async def create_agent(body: AgentCreate, request: Request, db: Session = Depend
             tmux_session, project.path, claude_cmd, agent_id,
         )
         agent.tmux_pane = pane_id
+        db.add(agent)  # not before the launch, which has to write to the database itself
 
         # Commit the agent row NOW so we release SQLite's exclusive write lock
         # before the ~1s _prepare_dispatch (OpenAI translate + FTS5).  Otherwise
