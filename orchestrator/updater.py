@@ -18,6 +18,17 @@ def _path(*parts: str) -> str:
     return os.path.join(brand.ROOT, *parts)
 
 
+def _commit() -> str:
+    try:
+        asked = subprocess.run(["git", "rev-parse", "HEAD"], cwd=brand.ROOT, capture_output=True, text=True, timeout=5)
+        return "" if asked.returncode else asked.stdout.strip()
+    except (OSError, subprocess.TimeoutExpired):
+        return ""
+
+
+RUNS = _commit()  # the code of this server. After a git pull by hand the folder has another one
+
+
 def read(*parts: str) -> dict:
     """What it has written into a file. Nothing if there is none."""
     try:
@@ -42,7 +53,7 @@ def at_work() -> bool:
 def start(command: str, by: str, version: str = "") -> None:
     """tools/update.py must not be a child of this server: pm2 stops a process together with
     its children, and this one stops us."""
-    options = ["--by", by, *(["--to", version] if version else [])]
+    options = ["--by", by, *(["--to", version] if version else []), *(["--from", RUNS] if RUNS else [])]
     # Not the python of .venv, which may be replaced. The packages there aren't needed.
     python = os.path.realpath(sys.executable)
     subprocess.run(["sh", "-c", '"$0" "$@" >/dev/null 2>&1 &', python, "-I", _path("tools", "update.py"), command, *options],

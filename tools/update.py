@@ -238,6 +238,26 @@ def get(release: dict) -> str:
     return commit
 
 
+def what_runs(commit: str) -> str:
+    """The commit to go back to: the one of the server that runs. After a git pull by hand this folder
+    is ahead of it. Then it's the one of the folder only if going back would undo a change of the user's."""
+    here = git("rev-parse", "HEAD").strip()
+    if commit and commit != here:
+        with contextlib.suppress(Stop):
+            git("merge-base", "--is-ancestor", commit, here)
+            changed = git("diff", "--name-only", "-z", "--no-renames", commit, here).split("\0")
+            if not any(path in changed for _state, path in own_changes()):
+                return commit
+    return here
+
+
+def version_of(commit: str) -> str:
+    with contextlib.suppress(Stop, ValueError, KeyError):
+        if commit:
+            return json.loads(git("show", f"{commit}:frontend/package.json"))["version"]
+    return releases.installed()
+
+
 def follow_the_repository() -> str:
     """GitHub redirects its old addresses only until somebody else takes those names."""
     old = git("config", "--get", "remote.origin.url", fine=(0, 1)).strip()
@@ -440,13 +460,13 @@ def move(source: str, target: str):
     os.rename(source, target)
 
 
-def switch(ready: dict, worked: list) -> bool:
+def switch(ready: dict, worked: list, runs: str) -> bool:
     """The new version takes the place of the old one, which comes back if that doesn't work."""
-    version, before = ready["version"], releases.installed()
+    version, before = ready["version"], version_of(runs)
     log(f"What works before: {', '.join(worked) or 'nothing'}")
     shutil.rmtree(BEFORE, ignore_errors=True)
     os.makedirs(BEFORE)
-    begin = {"version": version, "before": before, "from": git("rev-parse", "HEAD").strip(), "to": ready["commit"],
+    begin = {"version": version, "before": before, "from": runs, "to": ready["commit"],
              "swaps": ready["swaps"], "took": ready["took"]}
     write(SWITCH, begin)
     told_to_end = []
@@ -601,13 +621,14 @@ def news(version: str = "") -> dict | None:
     return next((release for release in found if version in ("", release["version"])), None)
 
 
-def update(command: str, by: str, version: str) -> int:
-    here = releases.installed()
+def update(command: str, by: str, version: str, runs: str) -> int:
+    here = version_of(runs)
     if version:  # the page waits for it
         report(state="working", version=version, before=here, by=by, step="Asking GitHub", why="")
     try:
         if version and pulled(version):
-            release = {"version": here, "url": f"https://github.com/{NOW.repo}/releases/tag/v{here}"}
+            version = releases.installed()
+            release = {"version": version, "url": f"https://github.com/{NOW.repo}/releases/tag/v{version}"}
         elif release := news(version):
             version = release["version"]
         elif version:
@@ -622,21 +643,21 @@ def update(command: str, by: str, version: str) -> int:
             report(state="ready", step="")
             return 0
         make_room(False, False)
-        worked = what_worked()
+        worked, runs = what_worked(), what_runs(runs)
     except (Stop, OSError, sqlite3.Error, ValueError, KeyboardInterrupt) as e:
         why = str(e) or "Broken off."
         clear()
         if version:  # else it hasn't even begun
             report(state="failed", step="", why=why)
         raise Stop(f"{why}\n  Nothing was changed, and {here} goes on.") from None
-    if not switch(ready, worked):
+    if not switch(ready, worked, runs):
         return 1
     say(f"{NOW.name} {release['version']} is here. What's new: {release['url']}")
     return 0
 
 
 def main(arguments: list) -> int:
-    options = {"--by": "you", "--to": ""}  # the server uses these
+    options = {"--by": "you", "--to": "", "--from": ""}  # the server uses these
     for name in options:
         if name in arguments:
             at = arguments.index(name)
@@ -664,7 +685,7 @@ def main(arguments: list) -> int:
                 time.sleep(3 * PAUSE)
             go_back(begin, "The last update was broken off in the middle.", its_fault=False)
             return 0
-        return 0 if command == "mend" else update(command, by, options["--to"])
+        return 0 if command == "mend" else update(command, by, options["--to"], options["--from"])
     except AtWork as e:
         print(f"  {e}", file=sys.stderr)
         return AT_WORK

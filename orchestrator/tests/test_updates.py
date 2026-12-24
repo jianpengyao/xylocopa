@@ -265,12 +265,13 @@ def test_it_outlives_the_server(tmp_path, monkeypatch):
         "os.rename('said.tmp', 'said')")
     monkeypatch.setattr(brand, "ROOT", str(tmp_path))
     monkeypatch.setattr(updater, "at_work", lambda: True)
+    monkeypatch.setattr(updater, "RUNS", "abc123")
     updater.start("run", "you", "1.1.0")
     end = time.monotonic() + 10
     while not (tmp_path / "said").exists() and time.monotonic() < end:
         time.sleep(0.05)
     parent, session, arguments = json.loads((tmp_path / "said").read_text())
-    assert parent != os.getpid() and session != os.getsid(0) and arguments == ["run", "--by", "you", "--to", "1.1.0"]
+    assert parent != os.getpid() and session != os.getsid(0) and arguments == ["run", "--by", "you", "--to", "1.1.0", "--from", "abc123"]
 
 
 # ---- releases.py ----

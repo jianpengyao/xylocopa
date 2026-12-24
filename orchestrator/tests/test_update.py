@@ -296,6 +296,29 @@ def test_after_a_git_pull_by_hand(world):
     assert world.report()["state"] == "done" and world.left_over() == ["lock"]
 
 
+def test_after_a_git_pull_by_hand_of_a_broken_one(world):
+    """The server says which commit it runs, because the folder doesn't know it any more."""
+    runs = world.git("rev-parse", "HEAD", cwd=world.here)
+    world.release("1.1.0", {"orchestrator/server.py": "raise SystemExit('broken')", "orchestrator/database.py": MIGRATES, "frontend/src/new.txt": "new"})
+    world.git("pull", "-q", cwd=world.here)
+    (world.here / "frontend" / "src" / "notes.txt").write_text("my notes")
+    said = world.update("--to", "1.1.0", "--from", runs)
+    assert world.code == 1 and "All is as it was before, and 1.0.0 runs" in said, said
+    assert world.version() == "1.0.0" and world.messages() == [("hello",)] and world.git("rev-parse", "HEAD", cwd=world.here) == runs
+    assert world.git("status", "--porcelain", cwd=world.here) == "M frontend/src/notes.txt" and world.report()["before"] == "1.0.0"
+
+
+def test_a_change_of_the_user_since_a_git_pull_by_hand(world):
+    """Going back to the commit that ran would undo it. So there is no way back, but nothing of theirs is lost."""
+    runs = world.git("rev-parse", "HEAD", cwd=world.here)
+    world.release("1.1.0", {"orchestrator/server.py": "raise SystemExit('broken')"})
+    world.git("pull", "-q", cwd=world.here)
+    page = world.here / "frontend" / "src" / "page.html"
+    page.write_text("<html>1.1.0, and mine")
+    said = world.update("--to", "1.1.0", "--from", runs)
+    assert world.code == 1 and "1.1.0 doesn't answer yet" in said and page.read_text() == "<html>1.1.0, and mine", said
+
+
 def test_prepared_again_by_itself(world):
     """That takes a while, and by then somebody may use the app. The server asks again when it's quiet."""
     world.release("1.1.0")
