@@ -23,7 +23,7 @@ The chats and tasks from your trial don't come along. They are set aside, not de
 ./tidier move run
 ```
 
-Run this in a terminal of your own, not through an agent. It asks before it begins. Then it makes a copy of the database, stops Xylocopa, and gives its chats, tasks, settings and backups to Tidier. Agents that are working go on. Your projects stay in the folder they are in. If Tidier doesn't come up, everything goes back by itself.
+Run this in a terminal of your own, not through an agent. It asks before it begins. Then it makes a copy of the database, stops Xylocopa, and gives its chats, tasks, settings and backups to Tidier. Agents that are working go on. Only one with **Auto** off has to be done first, because for a few seconds nobody could ask you. Your projects stay in the folder they are in. If Tidier doesn't come up, everything goes back by itself.
 
 Tidier also takes over the old address and the old password. Your phone finds it where Xylocopa was, and you stay signed in. If the icon on your Home Screen is still the old one, remove it and add it again.
 
