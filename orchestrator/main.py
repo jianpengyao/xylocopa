@@ -14,6 +14,10 @@ from logging.handlers import RotatingFileHandler
 os.environ.pop("CLAUDECODE", None)
 os.environ.pop("CLAUDE_CODE_ENTRYPOINT", None)
 
+import updater
+
+updater.mend()  # before the other imports: they may be what a broken version ends at
+
 from dotenv import dotenv_values
 from fastapi import FastAPI, Request
 from fastapi.middleware.cors import CORSMiddleware

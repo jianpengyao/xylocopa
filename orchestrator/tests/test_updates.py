@@ -16,6 +16,7 @@ import pytest
 import brand
 import config
 import releases
+import updater
 import updates
 from models import AgentStatus
 
@@ -57,7 +58,7 @@ def here(tmp_path, monkeypatch, db_engine):
     monkeypatch.setattr(updates, "RUNNING", "1.0.0")
     monkeypatch.setattr(updates, "_last_used", time.monotonic() - DAY)
     monkeypatch.setattr(releases, "newer", h.newer)
-    monkeypatch.setattr(updates, "start", lambda *command: h.started.append(command))
+    monkeypatch.setattr(updater, "start", lambda *command: h.started.append(command))
     return h
 
 
@@ -181,19 +182,32 @@ def test_how_far_it_is(here):
 
 
 def test_after_a_crash_in_the_middle(here):
-    updates.mend()
+    updater.mend()
     assert here.started == []
     here.says(".update/switch.json", version="1.1.0")
     here.says("data/update.json", version="1.1.0", state="back")
-    updates.mend()  # it was tried to the end. Again and again it would only stop this server
+    updater.mend()  # it was tried to the end. Again and again it would only stop this server
     assert here.started == []
     here.says("data/update.json", version="1.1.0", state="working")
     with open(here.root / ".update" / "lock", "w") as lock:
         fcntl.flock(lock, fcntl.LOCK_EX)
-        updates.mend()  # this server is the new version, and the update looks if it works
+        updater.mend()  # this server is the new version, and the update looks if it works
         assert here.started == []
-    updates.mend()
+    updater.mend()
     assert here.started == [("mend", "itself")]
+
+
+def test_going_back_comes_first():
+    """Else a version that can't be imported, say because a package is missing, could not go back."""
+    import ast
+    for statement in ast.parse((ROOT / "orchestrator" / "main.py").read_text()).body:
+        if isinstance(statement, ast.Expr) and ast.unparse(statement) == "updater.mend()":
+            break
+        names = [alias.name for alias in statement.names] if isinstance(statement, ast.Import) else \
+            [statement.module] if isinstance(statement, ast.ImportFrom) else []
+        assert {name.split(".")[0] for name in names} <= {*sys.stdlib_module_names, "updater"}, names
+    else:
+        pytest.fail("main.py doesn't call updater.mend()")
 
 
 @pytest.mark.anyio
@@ -223,21 +237,19 @@ async def test_a_tap_counts_as_use(here, client):
 
 
 def test_it_outlives_the_server(tmp_path, monkeypatch):
-    """pm2 stops the server together with its children. And no key of ours gets there."""
+    """pm2 stops the server together with its children."""
     (tmp_path / "tools").mkdir()
     (tmp_path / "tools" / "update.py").write_text(
-        "import json, os, sys; f = open('said.tmp', 'w'); json.dump([os.getppid(), os.getsid(0), sys.argv[1:], dict(os.environ)], f); f.close()\n"
+        "import json, os, sys; f = open('said.tmp', 'w'); json.dump([os.getppid(), os.getsid(0), sys.argv[1:]], f); f.close()\n"
         "os.rename('said.tmp', 'said')")
     monkeypatch.setattr(brand, "ROOT", str(tmp_path))
-    monkeypatch.setattr(updates, "at_work", lambda: True)
-    monkeypatch.setenv("TIDIER_ALLOWED_HOSTS", "x")
-    updates.start("run", "you", "1.1.0")
+    monkeypatch.setattr(updater, "at_work", lambda: True)
+    updater.start("run", "you", "1.1.0")
     end = time.monotonic() + 10
     while not (tmp_path / "said").exists() and time.monotonic() < end:
         time.sleep(0.05)
-    parent, session, arguments, env = json.loads((tmp_path / "said").read_text())
+    parent, session, arguments = json.loads((tmp_path / "said").read_text())
     assert parent != os.getpid() and session != os.getsid(0) and arguments == ["run", "--by", "you", "--to", "1.1.0"]
-    assert "TIDIER_ALLOWED_HOSTS" not in env and "DB_PATH" not in env and env["PATH"]
 
 
 # ---- releases.py ----
@@ -287,8 +299,8 @@ def test_the_version_here():
 
 
 @pytest.mark.skipif(not shutil.which("python3"), reason="needs a python3")
-def test_it_needs_no_packages():
-    """./tidier update runs on any python3."""
-    done = subprocess.run([sys.executable, "-I", "-S", "-c", f"import sys; sys.path.insert(0, {str(ROOT / 'orchestrator')!r}); import releases"],
+def test_they_need_no_packages():
+    """./tidier update runs on any python3, and updater.py helps a server whose packages are broken."""
+    done = subprocess.run([sys.executable, "-I", "-S", "-c", f"import sys; sys.path.insert(0, {str(ROOT / 'orchestrator')!r}); import releases, updater"],
                           capture_output=True, text=True)
     assert (done.returncode, done.stderr) == (0, "")

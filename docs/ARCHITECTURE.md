@@ -92,7 +92,7 @@ In `orchestrator/`:
 | `notify.py`, `push.py` | Notifications |
 | `attention/` | Reminders, and other jobs that wait for a time or an event |
 | `asset_index.py` | The Assets page |
-| `updates.py`, `releases.py` | Look for new versions, and choose the moment. `tools/update.py` installs them |
+| `updates.py`, `releases.py` | Look for new versions, and choose the moment. `tools/update.py` installs them, and `updater.py` starts it |
 | `project_scaffolder.py` | Writes a project's `CLAUDE.md` and `PROGRESS.md` |
 | `mcp_server.py` | [The tools for agents](agent-mcp-tools.md), a process of its own per session |
 | `mcp_remote.py` | [The connector for Claude Duet](remote-mcp.md), off by default |
@@ -128,7 +128,9 @@ In `frontend/src/`: `pages/`, `components/`, `contexts/` for what several pages 
 **Updates**
 
 - `tools/update.py` installs the next version, so it's the old one that does the work. Try a change to it with two versions, one after the other.
+- After a power cut in the middle it's the other way round: the new one's `tools/update.py` goes back with what the old one wrote into `.update/switch.json`. So that file may only get more entries.
 - When a new version doesn't start, the one before goes on, maybe with the changed database. So a migration may add something, or take away what the version before didn't use any more. Nothing else.
+- `updater.mend()` stays the first thing in `main.py`. After a power cut in the middle of an update it goes back, also from a version that can't start.
 - The new version loads once with a copy of the database before it takes over. Nothing may start when `main.py` is imported, only in `lifespan`.
 
 **Database**

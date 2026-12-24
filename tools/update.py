@@ -63,7 +63,7 @@ STEADY, PAUSE = 10, 2  # so many looks in a row have to be good, so many seconds
 # Without the keys in .env: npm and pip run programs of strangers, and run.sh reads .env itself.
 _KEYS = {name for name in re.findall(r"^\s*(?:export\s+)?(\w+)\s*=", text_of(os.path.join(ROOT, ".env")), re.M)
          if re.search("KEY|TOKEN|SECRET|PASSW|PRIVATE|CREDENTIAL|URL", name)}
-ENV = {name: value for name, value in os.environ.items() if name not in _KEYS and not own_env.is_setting(name)}
+ENV = {name: value for name, value in os.environ.items() if name not in _KEYS | own_env.FROM_PM2 and not own_env.is_setting(name)}
 # Nobody is there to answer. Only for git here: what run.sh starts hands its environment on to the agents.
 GIT_ENV = {**ENV, "GIT_TERMINAL_PROMPT": "0", "GIT_SSH_COMMAND": "ssh -oBatchMode=yes"}
 
@@ -641,6 +641,8 @@ def main(arguments: list) -> int:
             os.remove(LOG)
         log(f"\n######## {time.strftime('%Y-%m-%d %H:%M:%S')} {command}, by {by}")
         if begin := read(SWITCH):
+            if by == "itself":  # the computer has just started, and pm2 still starts what it had before
+                time.sleep(3 * PAUSE)
             go_back(begin, "The last update was broken off in the middle.", its_fault=False)
             return 0
         return 0 if command == "mend" else update(command, by, options["--to"])

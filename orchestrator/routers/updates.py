@@ -3,6 +3,7 @@
 from fastapi import APIRouter, HTTPException
 from pydantic import BaseModel
 
+import updater
 import updates
 
 router = APIRouter(prefix="/api/updates", tags=["updates"])
@@ -41,7 +42,7 @@ def install_update(body: Wanted):
     status = updates.status()
     if body.version not in [r["version"] for r in status["releases"]]:
         raise HTTPException(status_code=404, detail=f"There is no version {body.version} to update to.")
-    if updates.at_work():
+    if updater.at_work():
         raise HTTPException(status_code=409, detail="An update is at work already.")
-    updates.start("run", "you", body.version)
+    updater.start("run", "you", body.version)
     return updates.status()

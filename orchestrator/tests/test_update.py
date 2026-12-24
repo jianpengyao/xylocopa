@@ -37,6 +37,8 @@ case "$1" in
 esac
 """
 SERVER = """
+import updater
+updater.mend()
 import http.server, json, os, sqlite3, threading
 import database, main
 
@@ -88,7 +90,7 @@ class World:
         (self.home / "pm2.json").write_text("[]")
 
         for name in ("upgrade.sh", "heal-venv.sh", "brand.json", ".gitignore", "tools/check.py", "tools/ports.sh",
-                     *(f"orchestrator/{name}.py" for name in ("brand", "releases", "own_env", "env_file"))):
+                     *(f"orchestrator/{name}.py" for name in ("brand", "releases", "updater", "own_env", "env_file"))):
             (self.origin / name).parent.mkdir(exist_ok=True)
             shutil.copy(ROOT / name, self.origin / name)
         update = (ROOT / "tools" / "update.py").read_text()
@@ -361,6 +363,19 @@ def test_the_power_goes_off_in_the_middle(world):
     assert world.code == 0 and world.version() == "1.0.0"
 
 
+def test_the_power_goes_off_and_the_new_version_is_broken(world):
+    """pm2 starts what is there, without run.sh, and that can't even be imported."""
+    world.release("1.1.0", {"orchestrator/server.py": "import updater\nupdater.mend()\nimport a_missing_library"})
+    (world.home / "cut-the-power").touch()
+    world.update()
+    assert world.code == -signal.SIGKILL and world.report()["state"] == "working"
+    world.run_sh("restart")
+    end = time.monotonic() + 20
+    while world.report()["state"] == "working" and time.monotonic() < end:
+        time.sleep(0.1)
+    assert world.version() == "1.0.0" and world.report()["state"] == "failed" and world.left_over() == ["lock"]
+
+
 def test_the_power_goes_off_while_git_works(world):
     """Some files are the new ones already, some are empty because the disk had no time for them, and git's
     own lists are still the old ones."""
@@ -528,10 +543,11 @@ def test_keys_stay_out_of_it(world, monkeypatch):
     world.release("1.1.0", {LOCK: '{"packages": {}}'})
     npm = Path(world.env["PATH"].split(":")[0]) / "npm"
     npm.write_text(npm.read_text() + 'env > "$HOME/npm-env"\n')
-    world.env.update(MY_KEY="secret", TIDIER_ALLOWED_HOSTS="x", https_proxy="http://proxy:1")
+    world.env.update(MY_KEY="secret", TIDIER_ALLOWED_HOSTS="x", https_proxy="http://proxy:1", NODE_CHANNEL_FD="3")
     world.update("prepare")
     names = {line.split("=")[0] for line in (world.home / "npm-env").read_text().splitlines()}
     assert "https_proxy" in names and not names & {"MY_KEY", "TIDIER_ALLOWED_HOSTS"}
+    assert "NODE_CHANNEL_FD" not in names  # from pm2, if the server starts the update. With it npm ends at once
 
 
 def test_the_app_starts_as_it_did_before(world):

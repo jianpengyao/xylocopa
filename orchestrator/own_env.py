@@ -21,6 +21,9 @@ PLACES = frozenset({
     "DB_PATH", "LOG_DIR", "BACKUP_DIR", "PROJECTS_DIR", "HOST_PROJECTS_DIR",
     "PROJECT_CONFIGS_PATH", "DISPLAY_DIR", "UPLOADS_DIR", "DROPBOX_SYNC_DIR",
 })
+# pm2 talks to the backend over a file that its children don't have: node ends at
+# once when it finds the number of it. The other one is for the backend's memory.
+FROM_PM2 = frozenset({"NODE_CHANNEL_FD", "NODE_CHANNEL_SERIALIZATION_MODE", "MALLOC_ARENA_MAX"})
 _PREFIXES = tuple(f"{prefix}_" for b in brand.ALL for prefix in b.env)
 _OF_AN_AGENT = tuple({b.var(name)[len(b.env[-1]):] for b in brand.ALL for name in ("AGENT_ID", "HOOK_NONCE")})
 
