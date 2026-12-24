@@ -9,6 +9,26 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [0.21.2] - 2026-12-23
+
+Two security fixes, and one for notes on tasks that 0.21.1 hid. Updating is recommended for everybody, together with an update of Node.js; see the upgrade notes.
+
+### Upgrade notes
+
+- **Backend and frontend both change.** `./upgrade.sh` or `./run.sh restart` applies them. There is no database migration, and no dependency changes.
+- **Update Node.js, too.** The page server runs on it and is open to your network. The Node.js releases of July to December 2026 fix faults with which another device can end such a server or, under certain conditions, read its memory. `node --version` should say 22.24.0, 24.24.0, 26.15.0 or newer. Restart Xylocopa afterwards from a new terminal, with `./run.sh restart`.
+- **If you come from 0.21.0 or earlier**, read the upgrade notes of 0.21.1, too.
+
+### Fixed
+
+- **A note on a task that 0.21.0 kept only in the browser is shown again.** There, a tap beside the task card closed it without saving the note, and the next visit showed it again. 0.21.1 showed an empty field instead, and a tap into that field and out again deleted the note. (3d0e9ba9)
+
+### Security
+
+- **From the same network, without the password.**
+  - A request with more than 1000 headers could still carry a second one to the addresses for the agents' hooks, which are meant for this computer only. The sender got no answer, and agents that Xylocopa started have a key of their own against this. (90183fe0)
+  - Two addresses for the certificate could still hold up the server, for about a second per request or longer. (90183fe0)
+
 ## [0.21.1] - 2026-12-23
 
 Security and bug fixes. Updating is recommended for everybody: this version closes gaps through which a repository that you open could overwrite your files, a web app that an agent shows could read keys in its project, and a device in the same network could hold up the server or reach addresses that are meant for this computer only. Many faults are fixed in which something got lost or happened twice: messages to agents, typed texts, tasks that started two agents, projects that were renamed or deleted. An agent no longer stays at EXECUTING after a usage limit or another error of the API. Long transcripts take less memory and time, and the backend no longer keeps a processor core busy where Dropbox isn't linked. The uninstall instructions of earlier versions had a command that deletes your projects; see the upgrade notes.
