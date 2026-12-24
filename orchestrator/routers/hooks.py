@@ -75,6 +75,16 @@ def _resolve_agent_for_hook(request: Request, body: dict) -> str:
     return ""
 
 
+def _session_of(ad, agent_id: str) -> str | None:
+    """The session an agent is in. Before its sync loop runs, as right after a start
+    of the app, only the database knows it."""
+    ctx = ad._sync_contexts.get(agent_id)
+    if ctx and ctx.session_id:
+        return ctx.session_id
+    with SessionLocal() as db:
+        return db.query(Agent.session_id).filter(Agent.id == agent_id).scalar()
+
+
 def _is_subprocess_session(agent_id: str, hook_session_id: str, request: Request) -> bool:
     """Return True if a hook is from a Claude Code subprocess, not the main agent.
 
@@ -82,19 +92,17 @@ def _is_subprocess_session(agent_id: str, hook_session_id: str, request: Request
     inherit TIDIER_AGENT_ID and fire hooks with the parent agent's ID.
     These must be ignored to prevent session theft and false state changes.
 
-    Checks if the hook's session_id differs from the agent's tracked
-    session in the sync context. The first hook after /clear or /resume does,
-    too: then the agent goes over to the session that SessionStart announced.
+    Checks if the hook's session_id differs from the agent's session. The
+    first hook after /clear or /resume does, too: then the agent goes over to
+    the session that SessionStart announced.
     """
     if not agent_id or not hook_session_id:
         return False
     ad = getattr(request.app.state, "agent_dispatcher", None)
     if not ad:
         return False
-    ctx = ad._sync_contexts.get(agent_id)
-    if not ctx or not ctx.session_id:
-        return False
-    return ctx.session_id != hook_session_id and not ad.follow_session(agent_id, hook_session_id)
+    return _session_of(ad, agent_id) not in (None, "", hook_session_id) and not ad.follow_session(
+        agent_id, hook_session_id)
 
 
 def _from_subagent(body: dict) -> bool:
@@ -2076,12 +2084,13 @@ async def hook_agent_session_start(request: Request):
             ad_check = getattr(request.app.state, "agent_dispatcher", None)
             if ad_check:
                 ctx = ad_check._sync_contexts.get(agent_id)
-                if ctx and ctx.session_id and ctx.session_id != session_id:
-                    if not ctx.awaiting_rotation:
+                known = _session_of(ad_check, agent_id)
+                if known and known != session_id and (ctx or source == "startup"):
+                    if not (ctx and ctx.awaiting_rotation):
                         logger.info(
                             "SessionStart hook: agent=%s has active session %s, "
                             "ignoring subprocess session %s",
-                            agent_id[:8], ctx.session_id[:12], session_id[:12],
+                            agent_id[:8], known[:12], session_id[:12],
                         )
                         return {}
                     else:

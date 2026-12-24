@@ -189,6 +189,24 @@ async def test_hooks_of_other_sessions_stay_ignored(world):
 
 
 @pytest.mark.anyio
+async def test_hooks_of_other_sessions_stay_ignored_before_the_loop_runs(world):
+    """Right after a start of the app. The end of `claude -p` would stop its agent."""
+    other = "0ther000-0000-4000-8000-000000000000"
+    await _hook("agent-session-start", other, source="startup")
+    assert not find_session_signal(world.id)
+    await _hook("agent-user-prompt", other)
+    assert world.agent().status == AgentStatus.IDLE
+    await _hook("agent-session-end", other, reason="other")
+    assert world.agent().status == AgentStatus.IDLE
+
+    _announce(world, NEW)
+    await _hook("agent-user-prompt", NEW)
+    assert world.agent().status == AgentStatus.EXECUTING
+    await _hook("agent-session-end", NEW, reason="prompt_input_exit")
+    assert world.agent().status == AgentStatus.STOPPED
+
+
+@pytest.mark.anyio
 async def test_locked_database_only_delays_the_switch(world, monkeypatch):
     await world.start()
     await _switch("clear")

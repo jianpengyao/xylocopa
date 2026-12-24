@@ -3804,7 +3804,9 @@ class AgentDispatcher:
         from route_helpers import announced_session, find_session_signal, session_signal_path
         if announced_session(agent_id) != session_id:
             return False
-        ctx = self._sync_contexts[agent_id]
+        ctx = self._sync_contexts.get(agent_id)
+        if not ctx:
+            return True  # the loop sees the signal when it begins
         if self._detect_successor_session(ctx.session_id, ctx.project_path, agent_id, worktree=ctx.worktree):
             try:
                 rotated = self._rotate_agent_session(agent_id, session_id, ctx.project_path, worktree=ctx.worktree)
