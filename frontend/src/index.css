@@ -9,6 +9,43 @@
    underneath. */
 html { font-size: calc(var(--td-text-scale, 1) * 100%); }
 
+/* The names of our colors, for Tailwind. It leaves out every class of a color
+   that it does not know, without a word, so each name used in JSX has to stand
+   here: then "hover:bg-input" and "border-edge/30" work like those of the stock
+   colors. With `reference` these values are not written into the page, the real
+   ones come from the palettes below. Only a browser without color-mix() sees
+   them (old e-ink ones), and only through an opacity: a mid gray that shows on
+   light and dark, and for grounds a faint one, so never a solid block. */
+@theme reference {
+  --color-page:       rgb(128 128 128 / 0.3);
+  --color-surface:    rgb(128 128 128 / 0.3);
+  --color-input:      rgb(128 128 128 / 0.3);
+  --color-elevated:   rgb(128 128 128 / 0.3);
+  --color-hover:      rgb(128 128 128 / 0.3);
+  --color-inset:      rgb(128 128 128 / 0.3);
+  --color-skel:       rgb(128 128 128 / 0.3);
+  --color-divider:    #808080;
+  --color-edge:       #808080;
+  --color-ring-hover: #808080;
+  --color-heading:    #808080;
+  --color-body:       #808080;
+  --color-label:      #808080;
+  --color-dim:        #808080;
+  --color-faint:      #808080;
+  --color-ghost:      #808080;
+  --color-hint:       #808080;
+  --color-accent:     #808080;
+  --color-accent-ink: #808080;
+  --color-ok:         #808080;
+  --color-danger:     #808080;
+  --color-warn:       #808080;
+  --color-attn:       #808080;
+  --color-attn-ink:   #808080;
+  --color-bubble:     #808080;
+  --color-bubble-ink: #808080;
+  --color-bubble-dim: #808080;
+}
+
 /* ── Theme Color Tokens ── */
 :root {
   color-scheme: light;
@@ -2058,7 +2095,9 @@ html.eink.dark :where(.text-gray-300, .text-zinc-300, .text-slate-300, .text-neu
    inline SVG labels match the rest of the UI's system-ui stack. */
 svg text { font-family: inherit; }
 
-/* ── Semantic Utility Classes ── */
+/* ── Semantic Utility Classes ──
+   Tailwind makes the plain ones, too (@theme reference on top). They stay here
+   because the later rule wins: ours over a stock color on the same element. */
 @layer utilities {
   /* Backgrounds */
   .bg-page      { background-color: var(--color-page); }
@@ -2085,28 +2124,15 @@ svg text { font-family: inherit; }
   .border-ring-hover  { border-color: var(--color-ring-hover); }
   .border-input       { border-color: var(--color-input); }
 
-  /* Without a rule a line is drawn in the color of the text, so in black. */
-  .divide-divider > :not(:last-child) { border-color: var(--color-divider); }
-  .border-page        { border-color: var(--color-page); }
-  .border-divider\/40, .border-divider\/50, .border-edge\/30 { border-color: var(--color-divider); }
-  .ring-edge\/10, .ring-edge\/20, .ring-edge\/40 { --tw-ring-color: var(--color-divider); }
-  .bg-edge            { background-color: var(--color-edge); }
-  .bg-divider         { background-color: var(--color-divider); }
-  .stroke-elevated    { stroke: var(--color-elevated); }
-
   .hover\:ring-ring-hover:hover { --tw-ring-color: var(--color-ring-hover); }
 
   /* Attention assistant.
-     Written out by hand like every other token in this block: Tailwind does
-     NOT generate utilities from a --color-* declaration in :root (that is
-     why .bg-surface / .text-dim above exist at all), so omitting these
-     silently produces no rule and the element renders unstyled.
-     The alpha steps use rgb() slash-alpha rather than a `/NN` Tailwind
-     modifier — an alpha cannot be applied to a bare var() color, and
-     color-mix() downlevels to a fully-opaque fallback, which would paint a
-     solid orange block on engines that lack it (this app ships to forked
-     e-ink browsers, see html.no-glass). Add a step here if a new one is
-     needed; arbitrary opacities are not available. */
+     Written out by hand: some of these take more than one token, and the
+     alpha steps use rgb() slash-alpha with the -rgb token rather than a
+     `/NN` Tailwind modifier. That one needs color-mix(), and an engine that
+     lacks it (this app ships to forked e-ink browsers, see html.no-glass)
+     would paint the gray of the @theme block instead of our color. Add a
+     step here if a new one is needed. */
   .bg-attn      { background-color: var(--color-attn); }
   .text-attn    { color: var(--color-attn-text, var(--color-attn)); }
   .bg-warn      { background-color: var(--color-warn, var(--color-attn)); }
@@ -2114,8 +2140,7 @@ svg text { font-family: inherit; }
   .border-attn  { border-color: var(--color-attn); }
   .focus\:border-attn:focus { border-color: var(--color-attn); }
 
-  /* User chat bubble. Alpha steps written out (no `/NN` modifiers on
-     custom classes — see the attn note above). */
+  /* User chat bubble. Alpha steps written out, see the attn note above. */
   .bg-bubble        { background-color: var(--color-bubble); }
   .bg-bubble-60     { background-color: rgb(var(--color-bubble-rgb) / 0.6); }
   .text-bubble-ink  { color: var(--color-bubble-ink); }
@@ -2124,9 +2149,8 @@ svg text { font-family: inherit; }
 
   /* Accent — the tag-chip / link / inline-code / active-chrome family
      (project chips, mode pills, markdown links, FAB, filter pills, status
-     EXECUTING). Hand-written like attn/bubble above: Tailwind generates
-     nothing from a --color-* var in :root, so every step used in JSX must
-     exist here, hover/focus forms included. Filled accent surfaces pair
+     EXECUTING). Hand-written like attn/bubble above, so every tint used in
+     JSX must exist here, hover/focus forms included. Filled accent surfaces pair
      with --color-accent-ink (white on the dark light-base accents,
      page-ink on the pale dark-base ones). */
   .text-accent      { color: var(--color-accent); }

@@ -348,7 +348,7 @@ export function WebAppCardBubble({ message, agentId }) {
             <span className="text-sm text-label truncate block">{label}</span>
             <span className="text-xs text-dim truncate block">{sub}</span>
             {app.description && (
-              <span className="text-xs text-dim/80 mt-0.5 line-clamp-2 block">{app.description}</span>
+              <span className="text-xs text-dim mt-0.5 line-clamp-2 block">{app.description}</span>
             )}
           </div>
           {isUrl ? (

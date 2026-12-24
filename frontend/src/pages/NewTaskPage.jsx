@@ -550,7 +550,7 @@ export default function NewTaskPage({ embedded = false, onClose, contextPath }) 
                 onPaste={handlePaste}
                 placeholder="What should get done?"
                 rows={3}
-                className="w-full min-h-[60px] max-h-[180px] bg-transparent text-sm text-heading placeholder-hint/40 resize-none focus:outline-none leading-relaxed"
+                className="w-full min-h-[60px] max-h-[180px] bg-transparent text-sm text-heading placeholder-hint resize-none focus:outline-none leading-relaxed"
               />
               {voice.refining && (
                 <div className="text-sm text-accent italic animate-pulse">

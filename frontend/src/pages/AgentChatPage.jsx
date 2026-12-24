@@ -467,7 +467,7 @@ function QuestionBubble({ item, agentId, onAnswered }) {
                       <div>
                         <span className="font-medium">{opt.label}</span>
                         {opt.description && (
-                          <p className={`text-xs mt-0.5 ${dimmed ? "text-dim/30" : "text-dim"}`}>{opt.description}</p>
+                          <p className={`text-xs mt-0.5 ${dimmed ? "text-faint" : "text-dim"}`}>{opt.description}</p>
                         )}
                       </div>
                     </div>
@@ -629,7 +629,7 @@ function PermissionPromptBubble({ item, agentId, onAnswered }) {
                 </span>
                 <div>
                   <span className="font-medium">{label}</span>
-                  {desc && <p className={`text-xs mt-0.5 ${dimmed ? "text-dim/30" : "text-dim"}`}>{desc}</p>}
+                  {desc && <p className={`text-xs mt-0.5 ${dimmed ? "text-faint" : "text-dim"}`}>{desc}</p>}
                 </div>
               </div>
             </button>
@@ -962,7 +962,7 @@ function InsightsHistoryCard({ agentId }) {
       {expanded && (
         <div className="mt-2 space-y-1 pl-6">
           {accepted.map((s) => (
-            <p key={s.id} className="text-sm text-body/70 leading-relaxed flex items-start gap-1.5">
+            <p key={s.id} className="text-sm text-label leading-relaxed flex items-start gap-1.5">
               <svg className="w-3.5 h-3.5 text-ok opacity-60 mt-0.5 shrink-0" fill="none" stroke="currentColor" strokeWidth={2} viewBox="0 0 24 24">
                 <path strokeLinecap="round" strokeLinejoin="round" d="M5 13l4 4L19 7" />
               </svg>
@@ -970,7 +970,7 @@ function InsightsHistoryCard({ agentId }) {
             </p>
           ))}
           {rejected.map((s) => (
-            <p key={s.id} className="text-sm text-dim/50 leading-relaxed line-through flex items-start gap-1.5">
+            <p key={s.id} className="text-sm text-faint leading-relaxed line-through flex items-start gap-1.5">
               <svg className="w-3.5 h-3.5 text-red-400/40 mt-0.5 shrink-0" fill="none" stroke="currentColor" strokeWidth={2} viewBox="0 0 24 24">
                 <path strokeLinecap="round" strokeLinejoin="round" d="M6 18L18 6M6 6l12 12" />
               </svg>
@@ -1097,7 +1097,7 @@ function PlanBubble({ item, agentId, onAnswered }) {
                 </span>
                 <div>
                   <span className="font-medium">{opt.label}</span>
-                  <p className={`text-xs mt-0.5 ${dimmed ? "text-dim/30" : "text-dim"}`}>{opt.description}</p>
+                  <p className={`text-xs mt-0.5 ${dimmed ? "text-faint" : "text-dim"}`}>{opt.description}</p>
                 </div>
               </div>
             </button>
@@ -1136,7 +1136,7 @@ function InteractiveBubbles({ metadata, agentId, onAnswered, messageContent, pro
       <div key={item.tool_use_id} className="mt-3 rounded-xl bg-surface/60 border border-divider/40 p-3">
         <div className="flex items-center gap-2 mb-1">
           <span className="text-sm font-medium text-dim">Interactive prompt</span>
-          <span className="ml-auto px-2 py-0.5 rounded-full text-[10px] font-semibold uppercase tracking-wider bg-dim/20 text-dim">
+          <span className="ml-auto px-2 py-0.5 rounded-full text-[10px] font-semibold uppercase tracking-wider bg-elevated text-dim">
             {item.type}
           </span>
         </div>
@@ -2452,7 +2452,7 @@ function ChatInput({ agentId, project, onSend, onSendLater, disabled, disabledRe
               title={escapeDisabled ? "The agent is stopped" : !escapeAvailable ? "No terminal open" : "Interrupt (Esc)"}
               className={`shrink-0 w-10 h-10 rounded-full flex items-center justify-center transition-colors ${
                 escapeDisabled || !escapeAvailable
-                  ? "bg-elevated text-dim/30 cursor-not-allowed"
+                  ? "bg-elevated text-faint cursor-not-allowed"
                   : escapeUrgent && !escCooldown
                     ? "bg-red-500/80 hover:bg-red-500 text-white cursor-pointer"
                     : "bg-elevated text-dim cursor-not-allowed"
@@ -4802,7 +4802,7 @@ function AgentChat({ id, embedded, onClose, onNavigateAgent }) {
                         )}
                       </div>
                       {taskData?.description && (
-                        <p className="text-xs text-dim/80 whitespace-pre-wrap">{taskData.description.replace(/\[Attached file: [^\]]+\]/g, "").trim()}</p>
+                        <p className="text-xs text-dim whitespace-pre-wrap">{taskData.description.replace(/\[Attached file: [^\]]+\]/g, "").trim()}</p>
                       )}
                       {showSummary && (
                         <details className="mt-2">
@@ -4812,9 +4812,9 @@ function AgentChat({ id, embedded, onClose, onNavigateAgent }) {
                           </summary>
                           <div className="mt-1">
                             {taskData.agent_summary === ":::generating:::" ? (
-                              <p className="text-xs text-dim/50 italic">Writing a summary…</p>
+                              <p className="text-xs text-dim italic">Writing a summary…</p>
                             ) : (
-                              <p className="text-xs text-dim/80 whitespace-pre-wrap">{taskData.agent_summary}</p>
+                              <p className="text-xs text-dim whitespace-pre-wrap">{taskData.agent_summary}</p>
                             )}
                           </div>
                         </details>
@@ -4826,7 +4826,7 @@ function AgentChat({ id, embedded, onClose, onNavigateAgent }) {
                             Your feedback
                           </summary>
                           <div className="mt-1">
-                            <p className="text-xs text-dim/80 whitespace-pre-wrap">{taskData.retry_context}</p>
+                            <p className="text-xs text-dim whitespace-pre-wrap">{taskData.retry_context}</p>
                           </div>
                         </details>
                       )}

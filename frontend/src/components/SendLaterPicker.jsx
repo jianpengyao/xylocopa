@@ -285,7 +285,7 @@ export default function SendLaterPicker({ onSelect, onClose, onClear, title = "R
               onClick={() => handleDayClick(day)}
               className={`h-8 text-xs rounded-full flex items-center justify-center transition-colors ${
                 !day ? ""
-                  : isPast(day) ? "text-faint/30 cursor-not-allowed"
+                  : isPast(day) ? "text-faint/60 cursor-not-allowed"
                   : isSelected(day) ? "bg-accent text-accent-ink font-semibold"
                   : isToday(day) ? "accent-tint-15 text-accent font-semibold hover:accent-tint-25"
                   : "text-body hover:bg-input"

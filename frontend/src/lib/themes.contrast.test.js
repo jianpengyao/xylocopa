@@ -24,6 +24,15 @@ function contrast(a, b) {
   return (hi + 0.05) / (lo + 0.05);
 }
 
+// Text in one of our colors with an opacity ("text-body/70"), wherever the code has one.
+const ON_PURPOSE = ["faint/40", "faint/60"]; // a pencil that is in use, and days that are over
+const SRC = path.resolve(process.cwd(), "src");
+const PALE = [...new Set(fs.readdirSync(SRC, { recursive: true })
+  .filter((f) => /\.jsx$/.test(f) && !/\.test/.test(f))
+  .flatMap((f) => fs.readFileSync(path.join(SRC, f), "utf8").match(/(?<![\w-])text-(heading|body|label|dim|faint|hint|ghost)\/\d+/g) || []))]
+  .map((name) => name.slice(5)).filter((name) => !ON_PURPOSE.includes(name))
+  .map((name) => [name.split("/")[0], Number(name.split("/")[1])]);
+
 describe.each(["cream", "pine"])("the colors of %s", (id) => {
   const t = tokens(id);
   const c = (name) => rgb(name.startsWith("#") ? name : t[name]);
@@ -48,6 +57,10 @@ describe.each(["cream", "pine"])("the colors of %s", (id) => {
   it.each(TEXT)("%s can be read on a chip of its own color", (name) => {
     const tint = name === "attn-text" ? "attn" : name;
     expect(contrast(c(name), over(c(tint), c("surface"), 0.15))).toBeGreaterThanOrEqual(4.5);
+  });
+
+  it.each(PALE)("%s at %i% can be read on a card", (name, percent) => {
+    expect(contrast(over(c(name), c("surface"), percent / 100), c("surface"))).toBeGreaterThanOrEqual(4.5);
   });
 
   it.each(["ring-hover", "warn"])("%s stands out from a card", (name) => {
