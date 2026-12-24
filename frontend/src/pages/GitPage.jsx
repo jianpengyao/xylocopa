@@ -419,6 +419,7 @@ export default function GitPage({ theme, onToggleTheme, isActive = true }) {
   }, [selectedProject, cleaning, selectedCleanup, branches, addToast, navigate]);
 
   // --- Render ---
+  const noGit = status?.repo === false;
   return (
     <div className="h-full flex flex-col">
       <PageHeader
@@ -472,8 +473,15 @@ export default function GitPage({ theme, onToggleTheme, isActive = true }) {
         </div>
       )}
 
+      {/* No git message */}
+      {noGit && (
+        <div className="rounded-xl bg-surface shadow-card p-4 text-label text-sm">
+          This project doesn't use git.
+        </div>
+      )}
+
       {/* Worktrees section */}
-      {selectedProject && (
+      {selectedProject && !noGit && (
         <div className="rounded-xl bg-surface shadow-card p-4 space-y-3">
           <div className="flex items-center justify-between">
             <h2 className="text-sm font-semibold text-body uppercase tracking-wide">
@@ -547,7 +555,7 @@ export default function GitPage({ theme, onToggleTheme, isActive = true }) {
       )}
 
       {/* Branches section */}
-      {selectedProject && (
+      {selectedProject && !noGit && (
         <div className="rounded-xl bg-surface shadow-card p-4 space-y-3">
           <div className="flex items-center justify-between">
             <h2 className="text-sm font-semibold text-body uppercase tracking-wide">
@@ -694,7 +702,7 @@ export default function GitPage({ theme, onToggleTheme, isActive = true }) {
       )}
 
       {/* Working tree status */}
-      {selectedProject && (
+      {selectedProject && !noGit && (
         <div className="rounded-xl bg-surface shadow-card p-4 space-y-3">
           <div className="flex items-center justify-between">
             <h2 className="text-sm font-semibold text-body uppercase tracking-wide">
@@ -740,7 +748,7 @@ export default function GitPage({ theme, onToggleTheme, isActive = true }) {
                 <span className={`text-sm ${status.clean ? "text-ok" : "text-amber-600 dark:text-amber-400"}`}>
                   {status.clean ? "Nothing to commit" : "Uncommitted changes"}
                 </span>
-                <span className="text-xs text-dim ml-1">on {status.branch}</span>
+                {status.branch && <span className="text-xs text-dim ml-1">on {status.branch}</span>}
               </div>
 
               {/* Sync status line — only when ahead */}
@@ -811,7 +819,7 @@ export default function GitPage({ theme, onToggleTheme, isActive = true }) {
       )}
 
       {/* Commit log section */}
-      {selectedProject && (
+      {selectedProject && !noGit && (
         <div className="rounded-xl bg-surface shadow-card p-4 space-y-3">
           <h2 className="text-sm font-semibold text-body uppercase tracking-wide">
             Commits

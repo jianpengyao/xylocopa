@@ -50,10 +50,35 @@ async def test_what_the_page_shows(client, git):
     log = (await client.get("/api/git/app/log?limit=1")).json()
     assert [c["message"] for c in log] == ["second"]
     status = (await client.get("/api/git/app/status")).json()
-    assert (status["branch"], status["ahead"], len(status["untracked"])) == ("main", 1, 1)
+    assert (status["repo"], status["branch"], status["ahead"], len(status["untracked"])) == (True, "main", 1, 1)
     branches = (await client.get("/api/git/app/branches")).json()
     assert {"main", "other"} <= {b["name"] for b in branches}
     assert len((await client.get("/api/git/app/worktrees")).json()) == 1
+
+
+@pytest.mark.anyio
+async def test_a_project_without_git_says_so(client, db_session, git, tmp_path):
+    """It said "Nothing to commit on unknown"."""
+    (tmp_path / "notes").mkdir()
+    db_session.add(Project(name="notes", display_name="Notes", path=str(tmp_path / "notes")))
+    db_session.commit()
+    status = (await client.get("/api/git/notes/status")).json()
+    assert (status["repo"], status["branch"]) == (False, "")
+
+
+@pytest.mark.anyio
+async def test_no_branch_checked_out(client, git):
+    git("checkout", "-q", "--detach")
+    status = (await client.get("/api/git/app/status")).json()
+    assert (status["repo"], status["branch"], status["clean"]) == (True, "", True)
+
+
+@pytest.mark.anyio
+async def test_no_status_is_not_nothing_to_commit(client, git):
+    (git.path / ".git" / "index").write_text("broken")
+    resp = await client.get("/api/git/app/status")
+    assert resp.status_code == 409 and "index file" in resp.json()["detail"]
+    assert not resp.json()["detail"].startswith("ERROR")
 
 
 @pytest.mark.anyio

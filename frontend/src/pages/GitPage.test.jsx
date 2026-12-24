@@ -464,6 +464,24 @@ describe("Project loading", () => {
     expect(screen.queryByText(/Couldn't load/)).toBeNull();
   });
 
+  it("says in one line that a project doesn't use git", async () => {
+    setupMocks({ worktrees: [], branches: [] });
+    fetchGitLog.mockResolvedValue([]);
+    fetchGitStatus.mockResolvedValue({ ...MOCK_STATUS_CLEAN, repo: false, branch: "" });
+    renderGitPage();
+    expect(await screen.findByText("This project doesn't use git.")).toBeInTheDocument();
+    for (const text of [/Nothing to commit/, /No branches/, /No commits/, /No worktrees/]) expect(screen.queryByText(text)).toBeNull();
+  });
+
+  it("names no branch when none is checked out", async () => {
+    setupMocks();
+    fetchGitStatus.mockResolvedValue({ ...MOCK_STATUS_CLEAN, repo: true, branch: "" });
+    renderGitPage();
+    const line = (await screen.findByText("Nothing to commit")).parentElement;
+    expect(line).toHaveTextContent(/^Nothing to commit$/);
+    expect(screen.queryByText("This project doesn't use git.")).toBeNull();
+  });
+
   it("selects first project by default and fetches git data", async () => {
     setupMocks();
     renderGitPage();

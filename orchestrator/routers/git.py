@@ -33,7 +33,10 @@ def git_log(limit: int = 30, path: str = Depends(project_path), gm: GitManager =
 @router.get("/{project}/status")
 def git_status(path: str = Depends(project_path), gm: GitManager = Depends(git_manager)):
     """Get git status (staged, unstaged, untracked) for a project."""
-    return gm.get_status(path)
+    status = gm.get_status(path)
+    if "error" in status:
+        raise HTTPException(status_code=409, detail=status["error"])
+    return status
 
 
 @router.get("/{project}/branches")
@@ -71,5 +74,5 @@ def git_checkout(branch: str, path: str = Depends(project_path), gm: GitManager 
     """Checkout a branch for a project."""
     result = gm.checkout(path, branch)
     if result.startswith("ERROR:"):
-        raise HTTPException(status_code=409, detail=result)
+        raise HTTPException(status_code=409, detail=result.removeprefix("ERROR: "))
     return {"success": True, "branch": branch, "message": result}
