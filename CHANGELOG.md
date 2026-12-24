@@ -4,6 +4,10 @@ Newest first. The same notes are on the [releases page](https://github.com/jianp
 
 ## [Unreleased]
 
+## [1.1.2] - 2026-12-24
+
+You can now rename a project while its agents work, and link Dropbox without a code again.
+
 ### Changed
 
 - Rename a project at any time: double-tap its name. Its agents go on working, and the name can have spaces and any letters. The folder on your computer keeps its name, unless you tick **Rename the folder, too**.
