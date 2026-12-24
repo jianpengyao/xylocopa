@@ -1203,6 +1203,12 @@ async def hook_agent_tool_activity(request: Request):
             import time as _time
             ad._sync_contexts[agent_id].compact_notified = True
             ad._sync_contexts[agent_id].compact_notified_at = _time.monotonic()
+            if _pc_trigger == "manual":
+                async def _wake_after_a_refusal():
+                    """Claude Code says "Not enough messages to compact", and no other hook follows."""
+                    if await _await_jsonl_flush(ad, agent_id, wait_for=b"<local-command-stdout>"):
+                        ad.wake_sync(agent_id)
+                asyncio.ensure_future(_wake_after_a_refusal())
         # Write a SYSTEM "Compacting context..." bubble immediately so the
         # user sees pre-compact feedback. Hook-owned: synthetic uuid keeps
         # sync's UUID-dedup from collision; source="hook" keeps compact

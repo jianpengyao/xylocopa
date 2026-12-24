@@ -11,7 +11,7 @@ import pytest
 
 from models import Agent, AgentStatus, Message, MessageRole, MessageStatus, Project
 from tests.background import until
-from tests.claude_session import calls, claude, says, turn_end, user  # noqa: F401
+from tests.claude_session import calls, claude, entry, says, turn_end, user  # noqa: F401
 
 NEW = str(uuid.uuid4())  # of this run: other runs of the tests see the same processes
 
@@ -194,6 +194,22 @@ async def test_a_slash_command_gets_its_ticks(claude, command, after_the_turn): 
     assert claude.db.query(Message).filter(Message.content == command).count() == 1
     await claude.hook("SessionEnd", reason="other")
     assert ticks(claude) == 2
+
+
+@pytest.mark.anyio
+async def test_a_compaction_that_claude_code_refuses(claude, monkeypatch):  # noqa: F811
+    """The agent stayed at work, and what the user sent next was not delivered."""
+    dispatched = []
+
+    async def dispatch(agent_id, **more):
+        dispatched.append(agent_id)
+    monkeypatch.setattr(claude.dispatcher, "dispatch_pending_message", dispatch)
+    await claude.hook("PreCompact", trigger="manual")
+    assert claude.agent().status == AgentStatus.EXECUTING
+    claude.write(user("c1", "<command-name>/compact</command-name>"), entry("system", "c2", subtype="local_command", content=(
+        "<local-command-stdout>Not enough messages to compact.</local-command-stdout>")))
+    await until(lambda: claude.agent().status == AgentStatus.IDLE)
+    assert dispatched == [claude.id]
 
 
 SUMMARY = "This session is being continued from a previous conversation that ran out of context. We did it."

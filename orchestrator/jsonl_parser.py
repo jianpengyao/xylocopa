@@ -859,6 +859,8 @@ def _read_turns(lines, interactive_by_id: dict[str, dict]) -> tuple[list[tuple],
             if subtype or content:
                 label = content or subtype.replace("_", " ")
                 _kind = "stop_hook" if subtype == "stop_hook_summary" else None
+                if subtype == "local_command" and "Not enough messages to compact" in label:
+                    _kind = "interrupt"  # the refused /compact ends here, no hook tells of it
                 # Use entry uuid when available (stop_hook_summary has one);
                 # fall back to content-derived hash for other system entries.
                 _sys_uuid = entry_uuid or f"sys-{hashlib.md5(label.encode()).hexdigest()[:16]}"
