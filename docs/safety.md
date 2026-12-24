@@ -24,6 +24,8 @@ This catches accidents. It doesn't look inside scripts, and it misses things lik
 
 Everybody on your Wi-Fi can open the login page, so choose a good password. After half an hour without a tap you have to type it in again. You can change that under Monitor & Settings, Security, "Lock after inactivity".
 
+Keep Node.js up to date, too. It serves the page to your Wi-Fi, and old versions have faults that let somebody there stop it, or worse.
+
 ## Code from strangers
 
 Some repositories start programs of their own as soon as an agent opens them. The first time, you see a list, and nothing starts until you tap **Allow and start**. If an update brings a new one, you are asked again.
