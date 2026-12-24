@@ -25,7 +25,7 @@ Type in the new address when it asks. Your settings and your password stay as th
 Open `https://ADDRESS:8439` in Safari or Chrome, with your address and with the `https://`. If nothing loads at all, [look here](troubleshooting.md). Your phone will warn you. The certificate was made on your own computer, and your phone hasn't met it yet. Go on anyway and tap **Set it up**, the link below the password field. The page behind it takes you through the rest. If it says "In the certificate", go straight to its Step 2. If it says "Not in the certificate yet", make a new one with the commands above. The password is the one you chose in the setup. If you skipped that, you choose one now.
 
 <p align="center">
-<picture><source media="(prefers-color-scheme: dark)" srcset="pictures/guide-login-dark.webp"><img src="pictures/guide-login-light.webp" alt="The login page. Below the password it says: First time on this device? Install CA certificate." width="392" align="top"></picture>
+<picture><source media="(prefers-color-scheme: dark)" srcset="pictures/guide-login-dark.webp"><img src="pictures/guide-login-light.webp" alt="The login page. Below the password it says: First time on this device? Set it up." width="392" align="top"></picture>
 </p>
 
 An iPhone has one more switch, and it's easy to miss: Settings, General, About, Certificate Trust Settings. Turn on the entry called "tidier" or "mkcert". Without it the app will get stuck on "Reconnecting" sooner or later.

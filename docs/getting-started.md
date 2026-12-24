@@ -7,7 +7,7 @@ Here is how to give an agent its first job, and what to try after that. If Tidie
 Tap the plus and write what you want done, the way you would tell a friend. Tap **Pick a project** and take `random-things`. It's there from the start, for everything that doesn't need a project of its own. Then tap **Start**.
 
 <p align="center">
-<picture><source media="(prefers-color-scheme: dark)" srcset="pictures/guide-new-idea-dark.webp"><img src="pictures/guide-new-idea-light.webp" alt="The sheet behind the plus. It says: Make a web page with a clock on it. The project is random-things, and a ring marks the paper plane." width="392" align="top"></picture>
+<picture><source media="(prefers-color-scheme: dark)" srcset="pictures/guide-new-idea-dark.webp"><img src="pictures/guide-new-idea-light.webp" alt="The sheet behind the plus. It says: Make a web page with a clock on it. The project is random-things, and a ring marks Start." width="392" align="top"></picture>
 </p>
 
 The agent starts, and its chat is under **Chats**. You don't have to watch.
@@ -83,7 +83,7 @@ The clock on the Projects page shows how long you've had the chats of each proje
 
 <p align="center">
 <picture><source media="(prefers-color-scheme: dark)" srcset="pictures/guide-trackers-time-dark.webp"><img src="pictures/guide-trackers-time-light.webp" alt="Twelve hours this week, by day and by project." width="392" align="top"></picture>
-<picture><source media="(prefers-color-scheme: dark)" srcset="pictures/guide-trackers-success-dark.webp"><img src="pictures/guide-trackers-success-light.webp" alt="20 tasks this week. 18 are completed, 2 failed, and the ring says 90." width="392" align="top"></picture>
+<picture><source media="(prefers-color-scheme: dark)" srcset="pictures/guide-trackers-success-dark.webp"><img src="pictures/guide-trackers-success-light.webp" alt="20 tasks this week. 18 are done, 2 failed, and the ring says 90." width="392" align="top"></picture>
 </p>
 
 If you'd rather ask than look, [connect Claude Duet](remote-mcp.md).

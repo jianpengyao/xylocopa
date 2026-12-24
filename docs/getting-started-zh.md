@@ -7,7 +7,7 @@
 点中间的加号，想让它做什么就写什么，像跟朋友说话一样。点 **Pick a project**，选 `random-things`。这个项目装好就有，不值得单独建项目的事都可以放这儿。然后点 **Start**。
 
 <p align="center">
-<picture><source media="(prefers-color-scheme: dark)" srcset="pictures/guide-new-idea-dark.webp"><img src="pictures/guide-new-idea-light.webp" alt="点加号后弹出的面板。上面写着：做一个带时钟的网页。项目选的是 random-things，纸飞机上画了个圈。" width="392" align="top"></picture>
+<picture><source media="(prefers-color-scheme: dark)" srcset="pictures/guide-new-idea-dark.webp"><img src="pictures/guide-new-idea-light.webp" alt="点加号后弹出的面板。上面写着：做一个带时钟的网页。项目选的是 random-things，Start 上画了个圈。" width="392" align="top"></picture>
 </p>
 
 agent 这就开工了，聊天在 **Chats** 里。不用一直盯着。
