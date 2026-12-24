@@ -92,7 +92,7 @@ class World:
         db = sqlite3.connect(f"{root}/data/orchestrator.db")
         db.executescript("PRAGMA journal_mode=WAL;"
                          "CREATE TABLE projects (name TEXT, path TEXT, archived INT DEFAULT 0);"
-                         "CREATE TABLE agents (id TEXT, name TEXT, project TEXT, status TEXT, is_subagent INT DEFAULT 0);"
+                         "CREATE TABLE agents (id TEXT, name TEXT, project TEXT, status TEXT, is_subagent INT DEFAULT 0, tmux_pane TEXT, skip_permissions INT DEFAULT 1);"
                          "CREATE TABLE tasks (id TEXT);"
                          "CREATE TABLE messages (id TEXT, agent_id TEXT, metadata TEXT, tool_use_id TEXT, created_at TEXT);"
                          "CREATE TABLE agent_hook_nonces (agent_id TEXT);")
@@ -190,6 +190,7 @@ def world(tmp_path, monkeypatch):
     monkeypatch.setattr(steps.Context, "get", lambda ctx, url: world.get(url))
     monkeypatch.setattr(steps.Context, "port_in_use", lambda ctx, port: False)
     monkeypatch.setattr(steps, "wait_until", lambda condition, seconds: condition())
+    monkeypatch.setattr(steps, "NOTES", str(tmp_path / "notes"))
     monkeypatch.setattr(look, "processes", lambda ctx: [])
     monkeypatch.setattr(cli.signal, "signal", lambda *args: None)
     monkeypatch.setattr(journal.os, "fsync", lambda fd: None)  # slow, and hundreds of moves here
@@ -257,7 +258,7 @@ def test_run_moves_everything_and_leaves_links(world):
 
 def test_check_and_run_give_the_same_numbers(world, capsys):
     db = sqlite3.connect(f"{world.old}/data/orchestrator.db")
-    db.execute("INSERT INTO agents VALUES ('9', 'a', 'paper', 'STOPPED', 1)")  # a subagent, which is no chat of its own
+    db.execute("INSERT INTO agents (id, name, project, status, is_subagent) VALUES ('9', 'a', 'paper', 'STOPPED', 1)")  # a subagent, which is no chat of its own
     db.execute("INSERT INTO projects (name, path) VALUES ('.xylo-internal', '/nowhere')")  # the app's own
     db.commit()
     db.close()
@@ -303,6 +304,23 @@ def test_back_brings_the_old_state_and_what_was_done_meanwhile(world):
 
     assert move(world, "back", "--yes") == 1  # nothing to undo any more
     assert move(world, "run", "--yes") == 0  # and once more
+
+
+def test_a_clear_at_the_last_moment_is_not_lost_on_the_way_back(world, tmp_path):
+    assert move(world, "run", "--yes") == 0
+    db = sqlite3.connect(f"{world.new}/data/orchestrator.db")
+    db.executemany("UPDATE agents SET status = 'IDLE', tmux_pane = ? WHERE id = ?", [("%1", "0"), ("%2", "1"), ("%3", "2")])
+    db.commit()
+    db.close()
+    notes = tmp_path / "notes"
+    (notes / "td-pending-unlinked").mkdir(parents=True)
+    (notes / "td-0.newsession").write_text("noted by Tidier\n")
+    for pane, session, source in ((2, "while no app ran", "clear"), (3, "claude -p", "startup")):
+        (notes / "td-pending-unlinked" / f"pane-{pane}.json").write_text(json.dumps({"session_id": session, "source": source}))
+
+    assert move(world, "back", "--yes") == 0
+    assert {p.name: p.read_text() for p in notes.glob("xy-*")} == {
+        "xy-0.newsession": "noted by Tidier", "xy-1.newsession": "while no app ran"}
 
 
 def test_goes_back_by_itself_when_tidier_does_not_answer(world, capsys):
@@ -521,6 +539,17 @@ def test_there_is_no_way_back_without_the_old_folder(world, capsys):
     os.rename(f"{world.home}/trash", world.old)
     assert move(world, "back", "--yes") == 0
     as_before(world, before, "from the trash")
+
+
+def test_no_way_back_while_an_agent_needs_an_approval_for_each_step(world, capsys):
+    assert move(world, "run", "--yes") == 0
+    db = sqlite3.connect(f"{world.new}/data/orchestrator.db")
+    db.execute("UPDATE agents SET status = 'EXECUTING', skip_permissions = 0 WHERE id = '1'")
+    db.commit()
+    db.close()
+    assert move(world, "back", "--yes") == 1
+    assert look.NOBODY_ASKS.format("a") in capsys.readouterr().err
+    assert "tidier-backend" in world.processes
 
 
 def test_back_refuses_what_the_old_app_cannot_read(world, capsys):

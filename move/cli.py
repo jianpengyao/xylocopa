@@ -160,6 +160,10 @@ def back(ctx, options) -> int:
         if agents := ctx.trial_agents():
             return refuse(f"Agents that {NOW.name} started are still running, and {OLD.name} doesn't know them: "
                           f"{', '.join(agents)}. Stop them first. Their chats stay.")
+        with contextlib.closing(look.open_db(ctx.database)) as db:
+            approved = look.approved_at_work(db)
+        if approved:
+            return refuse(look.NOBODY_ASKS.format("; ".join(approved)))
         if steps.structure(ctx.database) != ctx.journal.data["structure"]:
             return refuse(f"{NOW.name} was updated since and keeps its data in another form that {OLD.name} can't read.")
         if not ask(f"Stop {NOW.name} and start {OLD.name} again, with the same data?", options):

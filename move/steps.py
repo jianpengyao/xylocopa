@@ -276,8 +276,29 @@ class Stop(Step):
         if left != before:
             for name in left:  # broken off between two of them
                 ctx.must(["pm2", "delete", name])
+            if self.slug == OLD.slug:
+                hand_over_notes(ctx)
             ctx.must(["pm2", "start", os.path.join(self.root(ctx), "ecosystem.config.cjs")])
         ctx.must(["pm2", "save", "--force"])
+
+
+NOTES = "/tmp"  # where the hooks of both apps note the sessions that begin
+
+
+def hand_over_notes(ctx):
+    """On the way back: agents that went over to another session (/clear) after Tidier's
+    last look. The old app looks for such notes under its own name. It takes over
+    whatever it finds, so `claude -p` that an agent ran (startup) must not get there."""
+    def noted(*parts) -> str:
+        return read(os.path.join(NOTES, NOW.prefix + os.path.join(*parts))) or ""
+
+    for agent, pane in query(ctx.database, "SELECT id, tmux_pane FROM agents WHERE status NOT IN ('STOPPED', 'ERROR')"):
+        session = noted(f"{agent}.newsession").strip()
+        event = json.loads(noted("pending-unlinked", f"pane-{(pane or '').strip('%')}.json") or "{}")
+        if event.get("source") in ("clear", "resume"):
+            session = event["session_id"]
+        if session:
+            write(os.path.join(NOTES, f"{OLD.prefix}{agent}.newsession"), session)
 
 
 class StopTrial(Stop):

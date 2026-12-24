@@ -204,6 +204,14 @@ def test_open_cards(ctx, card, waits):
     assert look.report(ctx)["blockers"] == expected
 
 
+def test_an_agent_at_work_whose_steps_the_user_approves(ctx):
+    db = sqlite3.connect(f"{ctx.old}/data/orchestrator.db")
+    db.execute("UPDATE agents SET skip_permissions = 0")  # of these, only Agent 0 is at work
+    db.commit()
+    db.close()
+    assert look.report(ctx)["blockers"] == [look.NOBODY_ASKS.format("Agent 0")]
+
+
 def _process(ctx, pid, cwd, *args):
     folder = Path(ctx.proc, str(pid))
     put(folder / "cmdline", "".join(f"{arg}\0" for arg in args))

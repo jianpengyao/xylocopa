@@ -149,6 +149,17 @@ def open_cards(db) -> list[str]:
     return names
 
 
+def approved_at_work(db) -> list[str]:
+    """Names of the agents at work whose steps the user approves. While no app runs, the
+    hook that asks gets no answer, and Claude Code goes on without asking."""
+    return [row["name"] for row in db.execute(
+        f"SELECT name FROM agents WHERE status IN {LIVE} AND status != 'IDLE' AND NOT is_subagent AND NOT skip_permissions")]
+
+
+NOBODY_ASKS = ("Agents at work whose steps you approve: {}. For some seconds nobody would ask you. "
+               "Wait until they are done, or stop them.")
+
+
 def counts(db) -> dict:
     """To show, and to compare before and after."""
     live = f"status IN {LIVE} AND NOT is_subagent"
@@ -304,7 +315,7 @@ def _data(ctx, old, new, facts, blockers):
     try:
         with contextlib.closing(open_db(old["db"])) as db:
             n = counts(db)
-            cards = open_cards(db)
+            cards, approved = open_cards(db), approved_at_work(db)
             folders = project_folders(db)
     except (sqlite3.Error, OSError) as e:
         blockers.append(f"The database {old['db']} can't be read: {e}.")
@@ -316,6 +327,8 @@ def _data(ctx, old, new, facts, blockers):
         blockers.append(f"Cards that wait for your answer: {len(cards)} ({'; '.join(cards)}). Answer them first.")
     else:
         facts.append("No card is waiting for your answer.")
+    if approved:
+        blockers.append(NOBODY_ASKS.format("; ".join(approved)))
 
     files = changed_files(ctx, folders)
     home_settings = os.path.join(ctx.home, ".claude", "settings.json")
