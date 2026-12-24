@@ -49,6 +49,11 @@ describe("relativeTime", () => {
     const threeDaysAgo = new Date(now.getTime() - 259_200_000);
     expect(relativeTime(threeDaysAgo.toISOString())).toBe("3d ago");
   });
+
+  it("calls a moment that the clock of the server is ahead now, not the future", () => {
+    expect(relativeTime(new Date(Date.now() + 600).toISOString())).toBe("0s ago");
+    expect(relativeTime(new Date(Date.now() + 90_000).toISOString())).toMatch(/^in \d+(s|m)$/);
+  });
 });
 
 describe("extractFileAttachments", () => {

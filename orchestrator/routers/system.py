@@ -750,15 +750,15 @@ async def system_storage():
 
         sessions_dir = os.path.join(CLAUDE_HOME, "projects")
         sz, cnt = _walk_size(sessions_dir)
-        categories.append({"name": "Session Files", "size_bytes": sz, "file_count": cnt, "color": "cyan"})
+        categories.append({"name": "Session files", "size_bytes": sz, "file_count": cnt, "color": "cyan"})
 
         cache_dir = os.path.join(BACKUP_DIR, "session-cache")
         sz, cnt = _walk_size(cache_dir)
-        categories.append({"name": "Session Cache", "size_bytes": sz, "file_count": cnt, "color": "violet"})
+        categories.append({"name": "Session cache", "size_bytes": sz, "file_count": cnt, "color": "violet"})
 
         sz, cnt = _walk_size(BACKUP_DIR)
         cache_sz, cache_cnt = categories[1]["size_bytes"], categories[1]["file_count"]
-        categories.append({"name": "DB Backups", "size_bytes": max(sz - cache_sz, 0), "file_count": max(cnt - cache_cnt, 0), "color": "amber"})
+        categories.append({"name": "Database backups", "size_bytes": max(sz - cache_sz, 0), "file_count": max(cnt - cache_cnt, 0), "color": "amber"})
 
         sz, cnt = _file_size(DB_PATH)
         categories.append({"name": "Database", "size_bytes": sz, "file_count": cnt, "color": "emerald"})
@@ -774,7 +774,7 @@ async def system_storage():
                 tmp_count += 1
             except OSError:
                 pass
-        categories.append({"name": "Tmp Output", "size_bytes": tmp_total, "file_count": tmp_count, "color": "gray"})
+        categories.append({"name": "Temporary files", "size_bytes": tmp_total, "file_count": tmp_count, "color": "gray"})
 
         sz, cnt = _walk_size(UPLOADS_DIR)
         # Include per-project upload dirs

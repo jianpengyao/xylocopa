@@ -38,7 +38,7 @@ import AgentRow from "../components/AgentRow";
 import DropboxSyncRow from "../components/dropbox/DropboxSyncRow";
 import useDraft from "../hooks/useDraft";
 import { relativeTime } from "../lib/formatters";
-import { AGENT_STATUS_COLORS, AGENT_STATUS_TEXT_COLORS, modelDisplayName, agentBotState } from "../lib/constants";
+import { AGENT_STATUS_COLORS, AGENT_STATUS_TEXT_COLORS, modelDisplayName, agentBotState, rateColor } from "../lib/constants";
 import FilterTabs from "../components/FilterTabs";
 import ProjectFileModal from "../components/ProjectFileModal";
 import ProjectBrowserModal from "../components/ProjectBrowserModal";
@@ -66,7 +66,7 @@ function TaskRing({ total, completed, pct: pctOverride, size = 22 }) {
   const pct = pctOverride != null ? pctOverride : Math.round(completed / total * 100);
   const r = (size - 4) / 2, c = 2 * Math.PI * r;
   const offset = c * (1 - pct / 100);
-  const color = pct >= 80 ? "var(--chart-good)" : pct >= 50 ? "var(--chart-mid)" : "var(--chart-bad)";
+  const color = rateColor(pct);
   const half = size / 2;
   return (
     <svg width={size} height={size} viewBox={`0 0 ${size} ${size}`} className="shrink-0">
@@ -75,7 +75,7 @@ function TaskRing({ total, completed, pct: pctOverride, size = 22 }) {
         strokeLinecap="round" strokeDasharray={c} strokeDashoffset={offset}
         transform={`rotate(-90 ${half} ${half})`} style={{ transition: "stroke-dashoffset 0.6s ease" }} />
       <text x={half} y={half} textAnchor="middle" dominantBaseline="central"
-        fill={color} style={{ fontSize: `${size * 0.32}px`, fontWeight: 700 }}>
+        fill={rateColor(pct, true)} style={{ fontSize: `${size * 0.32}px`, fontWeight: 700 }}>
         {pct}
       </text>
     </svg>
@@ -99,14 +99,14 @@ function ProjectStatsPopover({ stats, onClose, containerRef }) {
   const wRejected = stats?.weekly_rejected ?? 0;
   const wRetries = stats?.weekly_retries ?? 0;
   const wPct = stats?.weekly_success_pct ?? 0;
-  const ringColor = wTotal === 0 ? "#9ca3af" : wPct >= 80 ? "var(--chart-good)" : wPct >= 50 ? "var(--chart-mid)" : "var(--chart-bad)";
+  const ringColor = wTotal === 0 ? "var(--color-gray-400)" : rateColor(wPct);
 
   const rows = [
     { label: "Done", count: wCompleted, color: "var(--chart-good)" },
     { label: "Redone",    count: wRetries,   color: "var(--chart-retry)" },
     { label: "Failed",    count: wFailed,    color: "var(--chart-bad)" },
     { label: "Timed out", count: wTimeout,   color: "var(--chart-timeout)" },
-    { label: "Dropped",   count: wCancelled, color: "#9ca3af" },
+    { label: "Dropped",   count: wCancelled, color: "var(--color-gray-400)" },
     { label: "Rejected",  count: wRejected,  color: "var(--chart-rejected)" },
   ].filter(r => r.count > 0);
 
@@ -123,11 +123,11 @@ function ProjectStatsPopover({ stats, onClose, containerRef }) {
             strokeLinecap="round" strokeDasharray={2 * Math.PI * 17} strokeDashoffset={2 * Math.PI * 17 * (1 - wPct / 100)}
             transform="rotate(-90 22 22)" style={{ transition: "stroke-dashoffset 0.6s ease" }} />
           <text x="22" y="22" textAnchor="middle" dominantBaseline="central"
-            fill={ringColor} style={{ fontSize: "12px", fontWeight: 700 }}>{wPct}</text>
+            fill={wTotal === 0 ? ringColor : rateColor(wPct, true)} style={{ fontSize: "12px", fontWeight: 700 }}>{wPct}</text>
         </svg>
         <div>
           <div className="text-heading text-sm font-semibold">Weekly success rate</div>
-          <div className="text-dim text-xs mt-0.5">{wTotal} tasks{wRetries > 0 ? ` · ${wRetries} retries` : ""}</div>
+          <div className="text-dim text-xs mt-0.5">{wTotal} tasks{wRetries > 0 ? ` · ${wRetries} redone` : ""}</div>
         </div>
       </div>
 
@@ -158,7 +158,7 @@ function ProjectStatsPopover({ stats, onClose, containerRef }) {
               {wRetries > 0 && <div style={{ width: `${(wRetries / adjTotal) * 100}%`, backgroundColor: "var(--chart-retry)" }} />}
               {wFailed > 0 && <div style={{ width: `${(wFailed / adjTotal) * 100}%`, backgroundColor: "var(--chart-bad)" }} />}
               {wTimeout > 0 && <div style={{ width: `${(wTimeout / adjTotal) * 100}%`, backgroundColor: "var(--chart-timeout)" }} />}
-              {wCancelled > 0 && <div style={{ width: `${(wCancelled / adjTotal) * 100}%`, backgroundColor: "#9ca3af" }} />}
+              {wCancelled > 0 && <div style={{ width: `${(wCancelled / adjTotal) * 100}%`, backgroundColor: "var(--color-gray-400)" }} />}
               {wRejected > 0 && <div style={{ width: `${(wRejected / adjTotal) * 100}%`, backgroundColor: "var(--chart-rejected)" }} />}
             </div>
           </div>
@@ -230,7 +230,7 @@ export default function ProjectDetailPage({ theme, onToggleTheme }) {
   const location = useLocation();
   const visible = usePageVisible();
   // Read shared folder list from context — no per-mount fetchAllFolders.
-  const { folders, seeded: foldersSeeded } = useFolders();
+  const { folders, seeded: foldersSeeded, error: foldersError } = useFolders();
   const { refetch: refetchFolders } = useFoldersActions();
   const renamed = useRef(null); // { from, folders } until the list and the address have the new name
 
@@ -1017,12 +1017,12 @@ export default function ProjectDetailPage({ theme, onToggleTheme }) {
     return <ProjectDetailSkeleton />;
   }
 
-  if (!project && loadError) {
+  if (!project && (loadError || foldersError)) {
     return (
       <div className="px-4 py-10">
-        <div className="bg-red-950/40 border border-red-800 rounded-xl p-4">
-          <p className="text-danger text-sm">Couldn't load the project: {loadError}</p>
-          <button type="button" onClick={loadData} className="mt-2 text-xs text-red-300 underline hover:text-red-200">
+        <div className="danger-tint-10 border danger-edge-40 rounded-xl p-4">
+          <p className="text-danger text-sm">Couldn't load the project: {loadError || foldersError}</p>
+          <button type="button" onClick={() => { refetchFolders(); loadData(); }} className="mt-2 text-xs text-danger underline hover:opacity-80">
             Retry
           </button>
         </div>
@@ -1089,7 +1089,7 @@ export default function ProjectDetailPage({ theme, onToggleTheme }) {
                 {project.active ? (
                   <span className="shrink-0 px-2 py-0.5 text-[10px] font-bold uppercase rounded-full bg-emerald-500/15 text-emerald-400 tracking-wide">Active</span>
                 ) : (
-                  <span className="shrink-0 px-2 py-0.5 text-[10px] font-bold uppercase rounded-full bg-zinc-500/15 text-zinc-400 tracking-wide">Archived</span>
+                  <span className="shrink-0 px-2 py-0.5 text-[10px] font-bold uppercase rounded-full bg-zinc-500/15 text-zinc-500 dark:text-zinc-400 tracking-wide">Archived</span>
                 )}
                 <div className="ml-auto flex items-center gap-1">
                   {(project.task_total || 0) > 0 && (
@@ -1353,7 +1353,7 @@ export default function ProjectDetailPage({ theme, onToggleTheme }) {
             <div className="min-h-[8rem]" />
           ) : filtered.length === 0 ? (
             <div className="text-center py-8 text-faint text-sm">
-              No {agentTab === "all" ? "" : agentTab + " "}chats
+              {agentTab === "insights" ? "No chats with lessons" : `No ${agentTab === "all" ? "" : `${agentTab} `}chats`}
             </div>
           ) : (
             <div className="space-y-3">
@@ -1628,7 +1628,7 @@ export default function ProjectDetailPage({ theme, onToggleTheme }) {
           onClose={() => { setDiffData(null); setClaudeMdReady(false); discardClaudeMd(name).catch(() => {}); }}
           onApplied={(lines, error) => {
             if (error) { // what the user has edited stays open
-              showToast("Apply failed: " + error, "error");
+              showToast("Couldn't save: " + error, "error");
               return;
             }
             setDiffData(null);
@@ -1640,7 +1640,7 @@ export default function ProjectDetailPage({ theme, onToggleTheme }) {
       {progressDiffData && (
         <div className="fixed inset-0 z-50 bg-black/60 flex items-center justify-center p-4">
           <div className="bg-surface rounded-xl shadow-2xl max-w-2xl w-full max-h-[80vh] flex flex-col">
-            <div className="flex items-center justify-between px-4 py-3 border-b border-border">
+            <div className="flex items-center justify-between px-4 py-3 border-b border-divider">
               <h3 className="text-sm font-semibold text-label">Summary of PROGRESS.md</h3>
               <button type="button" onClick={() => { setProgressDiffData(null); setProgressReady(false); }} className="text-dim hover:text-body">
                 <svg className="w-4 h-4" fill="none" stroke="currentColor" strokeWidth={2} viewBox="0 0 24 24">
@@ -1657,7 +1657,7 @@ export default function ProjectDetailPage({ theme, onToggleTheme }) {
                 <pre className="text-xs font-mono whitespace-pre-wrap text-body">{progressDiffData.proposed}</pre>
               )}
             </div>
-            <div className="flex items-center justify-end gap-2 px-4 py-3 border-t border-border">
+            <div className="flex items-center justify-end gap-2 px-4 py-3 border-t border-divider">
               <button
                 type="button"
                 onClick={() => { setProgressDiffData(null); setProgressReady(false); }}
@@ -1675,7 +1675,7 @@ export default function ProjectDetailPage({ theme, onToggleTheme }) {
                       setProgressReady(false);
                       showToast(`PROGRESS.md updated (${res.lines} lines)`);
                     } catch (err) {
-                      showToast("Apply failed: " + (err.message || "unknown error"), "error");
+                      showToast("Couldn't save: " + (err.message || "unknown error"), "error");
                     }
                   }}
                   className="px-3 py-1.5 rounded-lg bg-accent text-accent-ink text-xs font-medium hover:bg-accent transition-colors"

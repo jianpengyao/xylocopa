@@ -106,7 +106,7 @@ describe("a message for later", () => {
     await open();
     await menu();
     await tap(button("Delete"));
-    expect(screen.getByText("Failed: database is locked")).toBeInTheDocument();
+    expect(screen.getByText("Couldn't delete it: database is locked")).toBeInTheDocument();
     expect(screen.getByText("water the plants")).toBeInTheDocument();
   });
 });
@@ -157,7 +157,7 @@ describe("a request for permission", () => {
   it.each([["Yes", "allow"], ["Yes, and always allow", "allow_always"], ["No", "deny"]])("%s is sent as %s", async (label, decision) => {
     ask({ request_id: "r1" });
     await open();
-    await tap(buttons(new RegExp(`^${label}(Allow|Don't|Block)`))[0]);
+    await tap(buttons(new RegExp(`^${label}(Just|Don't)`))[0]);
     expect(server.asked("POST /api/agents/a1/permission/r1/respond").map((r) => r.body)).toEqual([{ decision, tool_name: "Bash" }]);
     expect(screen.getByText(decision === "deny" ? "Denied" : "Allowed")).toBeInTheDocument();
   });
@@ -167,7 +167,7 @@ describe("a request for permission", () => {
     refuse("POST /api/agents/a1/permission/:request/respond", "Request expired");
     await open();
     await tap(option("Yes"));
-    expect(screen.getByText("Failed: Request expired")).toBeInTheDocument();
+    expect(screen.getByText("Couldn't send the answer: Request expired")).toBeInTheDocument();
     expect(screen.queryByText("Allowed")).toBeNull();
     expect(option("Yes")).toBeEnabled();
   });

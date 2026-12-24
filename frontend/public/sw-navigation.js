@@ -76,7 +76,7 @@
     'button:active{opacity:.6}',
     '.hint{margin:0 0 18px;padding:10px 12px;border-radius:10px;background:rgba(69,152,129,.16);opacity:1;font-size:14px;text-align:left}',
     '[hidden]{display:none!important}',
-    '.reset{display:block;margin:8px auto 0;font-size:13px;opacity:.6;background:none;color:inherit;text-decoration:underline;padding:12px 16px}',
+    '.reset{display:block;margin:8px auto 0;font-size:13px;opacity:.7;background:none;color:inherit;text-decoration:underline;padding:12px 16px}',
     '</style></head>',
     '<body><div class="box">',
     '<div class="spin"></div>',

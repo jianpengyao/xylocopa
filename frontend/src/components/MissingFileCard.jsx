@@ -45,7 +45,7 @@ export default function MissingFileCard({ filename, originalPath, dark = false, 
     >
       <FileIconSvg className="w-4 h-4 text-dim shrink-0" />
       <span className="text-xs text-dim truncate flex-1 min-w-0">{filename}</span>
-      <span className="text-[10px] text-dim uppercase shrink-0 opacity-60">missing</span>
+      <span className="text-[10px] text-dim uppercase shrink-0">missing</span>
     </div>
   );
 }

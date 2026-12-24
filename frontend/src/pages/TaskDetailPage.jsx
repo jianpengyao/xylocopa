@@ -2,7 +2,7 @@ import { useState, useEffect, useCallback, useRef } from "react";
 import { Bell } from "lucide-react";
 import { useParams, useNavigate, useLocation } from "react-router-dom";
 import { fetchTaskV2, updateTaskV2, dispatchTask, cancelTask } from "../lib/api";
-import { TASK_STATUS_COLORS, TASK_STATUS_TEXT_COLORS, projectBadgeColor, modelDisplayName, POLL_INTERVAL, worktreeLoss } from "../lib/constants";
+import { TASK_STATUS_COLORS, TASK_STATUS_LABELS, TASK_STATUS_TEXT_COLORS, projectBadgeColor, modelDisplayName, POLL_INTERVAL, worktreeLoss } from "../lib/constants";
 import { relativeTime, renderMarkdown, durationDisplay, elapsedDisplay, toLocalInputValue, DATE_SHORT } from "../lib/formatters";
 import { serverNow } from "../lib/serverTime";
 import ProjectSelector from "../components/ProjectSelector";
@@ -196,7 +196,7 @@ export default function TaskDetailPage({ theme, onToggleTheme }) {
           </button>
           <div className="ml-auto flex items-center gap-1.5">
             <span className={`w-2 h-2 rounded-full ${dotColor}`} />
-            <span className={`text-xs font-medium ${textColor}`}>{task.status}</span>
+            <span className={`text-xs font-medium ${textColor}`}>{TASK_STATUS_LABELS[task.status] || task.status}</span>
           </div>
         </div>
         <h1 className="text-lg font-bold text-heading leading-tight">{task.title}</h1>
@@ -244,8 +244,8 @@ export default function TaskDetailPage({ theme, onToggleTheme }) {
       <div className="flex-1 overflow-y-auto overflow-x-hidden">
         <div className="max-w-2xl mx-auto w-full pb-24 p-4 space-y-3">
           {error && !task && (
-            <div className="bg-red-950/40 border border-red-800 rounded-xl p-3">
-              <p className="text-red-400 text-sm">{error}</p>
+            <div className="danger-tint-10 border danger-edge-40 rounded-xl p-3">
+              <p className="text-danger text-sm">{error}</p>
             </div>
           )}
 

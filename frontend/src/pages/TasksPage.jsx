@@ -235,7 +235,7 @@ export default function TasksPage({ theme, onToggleTheme, isActive = true }) {
               {allSelected ? "Deselect all" : "Select all"}
             </button>
             <span className="justify-self-center text-sm text-label">
-              {selected.size > 0 ? `${selected.size} selected` : "Select items"}
+              {selected.size > 0 ? `${selected.size} selected` : "Select tasks"}
             </span>
             <button
               type="button"

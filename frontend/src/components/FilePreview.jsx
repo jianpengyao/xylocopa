@@ -284,7 +284,7 @@ function DocGroupRow({ att, exists, onRetry }) {
       </svg>
       <span className={`text-xs truncate flex-1 min-w-0 ${missing ? "text-dim" : "text-label"}`}>{filename}</span>
       {missing ? (
-        <span className="text-[10px] text-dim uppercase shrink-0 opacity-60">missing</span>
+        <span className="text-[10px] text-dim uppercase shrink-0">missing</span>
       ) : (
         <>
           <span className="text-[10px] text-dim uppercase shrink-0">{att.ext}</span>

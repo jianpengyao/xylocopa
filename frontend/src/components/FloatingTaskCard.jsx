@@ -12,7 +12,7 @@ import { forwardState } from "../lib/nav";
 const STATUS_DOT = {
   inbox: "bg-slate-400",
   pending: "bg-blue-500",
-  executing: "bg-amber-500",
+  executing: "bg-accent",
   complete: "bg-ok",
   failed: "bg-red-500",
   cancelled: "bg-gray-400",

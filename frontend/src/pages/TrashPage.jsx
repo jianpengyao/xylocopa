@@ -41,7 +41,7 @@ const TrashRow = memo(function TrashRow({ folder, busy, onRestore, onDelete, sel
             onClick={(e) => { e.stopPropagation(); onRestore(folder.name); }}
             className="px-3 py-1.5 text-xs font-semibold rounded-lg accent-tint-20 text-accent hover:accent-tint-25 disabled:opacity-50 transition-colors"
           >
-            {busy === folder.name ? "..." : "Restore"}
+            {busy === folder.name ? "…" : "Restore"}
           </button>
           <button
             type="button"
@@ -50,7 +50,7 @@ const TrashRow = memo(function TrashRow({ folder, busy, onRestore, onDelete, sel
             onClick={(e) => { e.stopPropagation(); onDelete(folder.name); }}
             className="px-3 py-1.5 text-xs font-semibold rounded-lg bg-red-600/20 text-red-400 hover:bg-red-600/30 disabled:opacity-50 transition-colors"
           >
-            {busy === folder.name ? "..." : "Delete"}
+            {busy === folder.name ? "…" : "Delete"}
           </button>
         </div>
       )}
@@ -196,8 +196,8 @@ export default function TrashPage({ theme, onToggleTheme }) {
         )}
 
         {error && (
-          <div className="bg-red-950/40 border border-red-800 rounded-xl p-4 mb-4">
-            <p className="text-red-400 text-sm">{error}</p>
+          <div className="danger-tint-10 border danger-edge-40 rounded-xl p-4 mb-4">
+            <p className="text-danger text-sm">{error}</p>
           </div>
         )}
 
@@ -240,7 +240,7 @@ export default function TrashPage({ theme, onToggleTheme }) {
               <svg className="w-4 h-4" fill="none" stroke="currentColor" strokeWidth={2} viewBox="0 0 24 24">
                 <path strokeLinecap="round" strokeLinejoin="round" d="M4 4v5h.582m15.356 2A8.001 8.001 0 004.582 9m0 0H9m11 11v-5h-.581m0 0a8.003 8.003 0 01-15.357-2m15.357 2H15" />
               </svg>
-              {bulkBusy ? "..." : `Restore ${selected.size}`}
+              {bulkBusy ? "…" : `Restore ${selected.size}`}
             </button>
             <button
               type="button"
@@ -251,7 +251,7 @@ export default function TrashPage({ theme, onToggleTheme }) {
               <svg className="w-4 h-4" fill="none" stroke="currentColor" strokeWidth={2} viewBox="0 0 24 24">
                 <path strokeLinecap="round" strokeLinejoin="round" d="M19 7l-.867 12.142A2 2 0 0116.138 21H7.862a2 2 0 01-1.995-1.858L5 7m5 4v6m4-6v6m1-10V4a1 1 0 00-1-1h-4a1 1 0 00-1 1v3M4 7h16" />
               </svg>
-              {bulkBusy ? "..." : `Delete ${selected.size}`}
+              {bulkBusy ? "…" : `Delete ${selected.size}`}
             </button>
           </div>
         </div>

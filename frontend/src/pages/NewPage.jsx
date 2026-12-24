@@ -47,7 +47,7 @@ function NewProjectForm({ showToast, navigate }) {
       clearAllDrafts();
       navigate("/projects");
     } catch (err) {
-      showToast("Failed: " + err.message, "error");
+      showToast("Couldn't create it: " + err.message, "error");
     } finally {
       setSubmitting(false);
     }

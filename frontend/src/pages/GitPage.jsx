@@ -487,7 +487,7 @@ export default function GitPage({ theme, onToggleTheme, isActive = true }) {
 
       {/* Error state */}
       {error && (
-        <div className="rounded-xl bg-red-900/30 border border-red-800 p-4 text-red-300 text-sm">
+        <div className="rounded-xl danger-tint-10 border danger-edge-40 p-4 text-danger text-sm">
           {error}
         </div>
       )}

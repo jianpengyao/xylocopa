@@ -180,7 +180,7 @@ export default function BookmarkNotePrompt({ project, messageId, onClose }) {
         .dark .bookmark-note-text { color: #f5f5f7; }
         .bookmark-note-dismiss {
           margin-left: 4px;
-          color: rgba(28, 28, 30, 0.4);
+          color: rgba(28, 28, 30, 0.68);
           font-size: 16px;
           line-height: 1;
           padding: 0 4px;
@@ -188,14 +188,14 @@ export default function BookmarkNotePrompt({ project, messageId, onClose }) {
           transition: color 0.15s;
         }
         .bookmark-note-dismiss:hover { color: rgba(28, 28, 30, 0.85); }
-        .dark .bookmark-note-dismiss { color: rgba(245, 245, 247, 0.45); }
+        .dark .bookmark-note-dismiss { color: rgba(245, 245, 247, 0.65); }
         .dark .bookmark-note-dismiss:hover { color: rgba(245, 245, 247, 0.95); }
         .bookmark-note-hint {
           font-size: 11px;
-          color: rgba(28, 28, 30, 0.45);
+          color: rgba(28, 28, 30, 0.68);
           font-weight: 400;
         }
-        .dark .bookmark-note-hint { color: rgba(245, 245, 247, 0.45); }
+        .dark .bookmark-note-hint { color: rgba(245, 245, 247, 0.65); }
         .bookmark-note-textarea {
           width: 100%;
           border-radius: 10px;
@@ -209,23 +209,23 @@ export default function BookmarkNotePrompt({ project, messageId, onClose }) {
           transition: border-color 0.15s;
         }
         .bookmark-note-textarea:focus { border-color: rgba(0, 0, 0, 0.20); }
-        .bookmark-note-textarea::placeholder { color: rgba(28, 28, 30, 0.35); }
+        .bookmark-note-textarea::placeholder { color: rgba(28, 28, 30, 0.62); }
         .dark .bookmark-note-textarea {
           background: rgba(255, 255, 255, 0.04);
           border-color: rgba(255, 255, 255, 0.10);
           color: #f5f5f7;
         }
         .dark .bookmark-note-textarea:focus { border-color: rgba(255, 255, 255, 0.25); }
-        .dark .bookmark-note-textarea::placeholder { color: rgba(245, 245, 247, 0.35); }
+        .dark .bookmark-note-textarea::placeholder { color: rgba(245, 245, 247, 0.6); }
         .bookmark-note-btn-skip {
           font-size: 12px;
           padding: 4px 12px;
           border-radius: 9999px;
-          color: rgba(28, 28, 30, 0.55);
+          color: rgba(28, 28, 30, 0.68);
           transition: background-color 0.15s;
         }
         .bookmark-note-btn-skip:hover { background-color: rgba(0, 0, 0, 0.05); }
-        .dark .bookmark-note-btn-skip { color: rgba(245, 245, 247, 0.55); }
+        .dark .bookmark-note-btn-skip { color: rgba(245, 245, 247, 0.65); }
         .dark .bookmark-note-btn-skip:hover { background-color: rgba(255, 255, 255, 0.06); }
         .bookmark-note-btn-save {
           font-size: 12px;

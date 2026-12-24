@@ -254,7 +254,7 @@ const END_REASON_STYLE = {
   compact:       { dot: "bg-accent",     label: "compact" },
   clear:         { dot: "bg-accent",     label: "clear" },
   reconciled:    { dot: "bg-accent",     label: "reconciled" },
-  subagent_done: { dot: "bg-violet-500",  label: "subagent" },
+  subagent_done: { dot: "bg-violet-500",  label: "sub-agent" },
   stopped:       { dot: "bg-gray-500",    label: "stopped" },
   error:         { dot: "bg-gray-500",    label: "error" },
 };

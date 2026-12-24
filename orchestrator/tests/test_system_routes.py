@@ -164,8 +164,8 @@ async def test_what_takes_up_the_disk(client, db_session, folders):
     db_session.commit()
     storage = (await client.get("/api/system/storage")).json()
     sizes = {c["name"]: c["size_bytes"] for c in storage["categories"]}
-    sizes.pop("Tmp Output")  # the folder of all programs
-    assert sizes == {"Session Files": 10, "Session Cache": 100, "DB Backups": 1000, "Database": 10_000, "Logs": 100_000,
+    sizes.pop("Temporary files")  # the folder of all programs
+    assert sizes == {"Session files": 10, "Session cache": 100, "Database backups": 1000, "Database": 10_000, "Logs": 100_000,
                      "Uploads": 11_000_000}
 
 

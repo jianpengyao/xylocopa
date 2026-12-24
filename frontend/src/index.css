@@ -9,6 +9,43 @@
    underneath. */
 html { font-size: calc(var(--td-text-scale, 1) * 100%); }
 
+/* The names of our colors, for Tailwind. It leaves out every class of a color
+   that it does not know, without a word, so each name used in JSX has to stand
+   here: then "hover:bg-input" and "border-edge/30" work like those of the stock
+   colors. With `reference` these values are not written into the page, the real
+   ones come from the palettes below. Only a browser without color-mix() sees
+   them (old e-ink ones), and only through an opacity: a mid gray that shows on
+   light and dark, and for grounds a faint one, so never a solid block. */
+@theme reference {
+  --color-page:       rgb(128 128 128 / 0.3);
+  --color-surface:    rgb(128 128 128 / 0.3);
+  --color-input:      rgb(128 128 128 / 0.3);
+  --color-elevated:   rgb(128 128 128 / 0.3);
+  --color-hover:      rgb(128 128 128 / 0.3);
+  --color-inset:      rgb(128 128 128 / 0.3);
+  --color-skel:       rgb(128 128 128 / 0.3);
+  --color-divider:    #808080;
+  --color-edge:       #808080;
+  --color-ring-hover: #808080;
+  --color-heading:    #808080;
+  --color-body:       #808080;
+  --color-label:      #808080;
+  --color-dim:        #808080;
+  --color-faint:      #808080;
+  --color-ghost:      #808080;
+  --color-hint:       #808080;
+  --color-accent:     #808080;
+  --color-accent-ink: #808080;
+  --color-ok:         #808080;
+  --color-danger:     #808080;
+  --color-warn:       #808080;
+  --color-attn:       #808080;
+  --color-attn-ink:   #808080;
+  --color-bubble:     #808080;
+  --color-bubble-ink: #808080;
+  --color-bubble-dim: #808080;
+}
+
 /* ── Theme Color Tokens ── */
 :root {
   color-scheme: light;
@@ -683,14 +720,14 @@ html { font-size: calc(var(--td-text-scale, 1) * 100%); }
   --color-body:       #33443e;
   --color-label:      #46554e;
   --color-dim:        #546259;
-  --color-faint:      #626e67;
+  --color-faint:      #5b6760;
   --color-ghost:      #a8afa6;
 
   --color-divider:    #e3ddce;
   --color-edge:       #d2cbba;
   --color-ring-hover: #928a76;
 
-  --color-hint:       #626e67;
+  --color-hint:       #5b6760;
   --color-shadow:     rgba(60,48,20,0.07);
   --color-skel:       #ede8dc;
   --color-glass:      #fdfbf6;
@@ -733,6 +770,9 @@ html { font-size: calc(var(--td-text-scale, 1) * 100%); }
   --chart-emerald:  #7fa33a;
   --chart-orange:   #a9713a;
   --chart-rose:     #c43a63;
+  --chart-good-text: #456812;   /* the number in a ring */
+  --chart-mid-text:  #755506;
+  --chart-bad-text:  #a81c48;
   --login-glow-1:   rgba(43,100,85,0.28);
   --login-glow-2:   rgba(210,166,60,0.22);
   --login-glow-3:   rgba(124,196,174,0.25);
@@ -742,6 +782,7 @@ html { font-size: calc(var(--td-text-scale, 1) * 100%); }
   --color-amber-400: #755506;
   --color-amber-500: #755506;
   --color-amber-600: #755506;
+  --color-amber-700: #755506;
   --color-orange-400: #755506;
   --color-orange-500: #755506;
   --color-orange-600: #755506;
@@ -749,18 +790,35 @@ html { font-size: calc(var(--td-text-scale, 1) * 100%); }
   --color-green-600: #456812;
   --color-emerald-400: #456812;
   --color-emerald-500: #456812;
+  --color-emerald-600: #456812;
+  --color-emerald-700: #3c5a10;
+  --color-red-300: #a81c48;
   --color-red-400: #a81c48;
-  --color-gray-400: #626e67;
+  --color-red-500: #b92c57;
+  --color-red-600: #a81c48;
+  --color-red-700: #8c173c;
+  --color-gray-400: #5b6760;
+  --color-gray-500: #868f89;
+  --color-gray-600: #5b6760;
+  --color-slate-400: #868f89;
   --color-zinc-300: #46554e;   /* the hover step of zinc-400 */
-  --color-zinc-400: #626e67;
+  --color-zinc-400: #5b6760;
   --color-zinc-500: #546259;
+  --color-zinc-600: #46554e;
   --color-blue-300: #2b5f86;
   --color-blue-400: #2b5f86;
+  --color-blue-500: #2b5f86;
+  --color-blue-600: #2b5f86;
   --color-indigo-400: #2b6455;   /* "Save" and "set aside" are the app's green */
   --color-indigo-500: #2b6455;
   --color-violet-400: #6d4a94;
+  --color-violet-500: #8a6a9c;
+  --color-violet-600: #6d4a94;
   --color-purple-400: #4c5b54;   /* the worktree chip needs nobody */
   --color-purple-500: #4c5b54;
+  --color-purple-600: #4c5b54;
+  --color-purple-700: #4c5b54;
+  --color-purple-900: #c1b391;   /* a fifth of it, under a sub-agent */
 }
 
 .theme-pine {
@@ -774,15 +832,15 @@ html { font-size: calc(var(--td-text-scale, 1) * 100%); }
   --color-heading:    #f3efe6;
   --color-body:       #d6d5cb;
   --color-label:      #b3beb6;
-  --color-dim:        #a5b1aa;
-  --color-faint:      #909d96;
+  --color-dim:        #a9b5ae;
+  --color-faint:      #a0ada6;
   --color-ghost:      #53615a;
 
   --color-divider:    #2a3b35;
   --color-edge:       #3c5049;
   --color-ring-hover: #6f8980;
 
-  --color-hint:       #98a59e;
+  --color-hint:       #a0ada6;
   --color-shadow:     rgba(0,0,0,0.35);
   --color-skel:       #2a3b35;
   --color-glass:      #22312c;
@@ -838,14 +896,30 @@ html { font-size: calc(var(--td-text-scale, 1) * 100%); }
   --color-emerald-300: #b8d36a;
   --color-emerald-400: #b8d36a;
   --color-emerald-500: #b8d36a;
+  --color-red-300: #ffb3be;
   --color-red-400: #ff8fa0;
+  --color-red-500: #c9355f;   /* only filled, under white */
+  --color-red-600: #b02a52;
+  --color-gray-400: #a0ada6;
+  --color-gray-500: #8a9790;
+  --color-gray-600: #5f7068;
+  --color-slate-400: #a0ada6;
+  --color-zinc-300: #c5cdc7;   /* the hover step of zinc-400 */
+  --color-zinc-400: #a9b5ae;
+  --color-zinc-500: #98a59e;
+  --color-zinc-600: #4c5d55;   /* only filled, under white */
   --color-blue-300: #8fbbdd;
   --color-blue-400: #8fbbdd;
+  --color-blue-500: #8fbbdd;
   --color-indigo-400: #7cc4ae;
   --color-indigo-500: #2f7a67;   /* only filled, under white */
   --color-violet-400: #bfa6ea;
-  --color-purple-400: #b0bbb3;
+  --color-violet-500: #b48fc4;
+  --color-violet-600: #6a5384;   /* only filled, under white */
+  --color-purple-300: #bac4bd;
+  --color-purple-400: #bac4bd;
   --color-purple-500: #b0bbb3;
+  --color-purple-900: #98cbb4;   /* a fifth of it, under a sub-agent */
 }
 
 /* What needs the user now. The other palettes keep the colors of the classes
@@ -869,13 +943,32 @@ html:is(.theme-cream, .theme-pine):not(.eink) .ring-amber-400 { --tw-ring-color:
 /* "Auto" and "Task" are on nearly every row and need nobody. */
 html:is(.theme-cream, .theme-pine):not(.eink) .tag-quiet { background-color: var(--color-elevated); color: var(--color-label); }
 html.theme-pine:not(.eink) .bg-indigo-500:hover { background-color: #368070; }
+html.theme-pine:not(.eink) .bg-zinc-600:hover { background-color: #5a6d64; }
+html.theme-pine:not(.eink) .bg-violet-600:hover { background-color: #7d6399; }
+html.theme-pine:not(.eink) .bg-gray-400.text-white { background-color: var(--color-gray-600); }
+html.theme-pine:not(.eink) .text-red-500 { color: var(--color-red-400); }
 html.theme-cream:not(.eink) .icon-gold { color: #a77c10; }
+html.theme-cream:not(.eink) .star-on-photo { color: #ffd86b; }
 html.theme-cream:not(.eink) .bg-amber-500:not(.needs-you, .needs-you *) { background-color: #8f6a0c; }
-/* half-transparent small print would be too pale on cream */
-html.theme-cream:not(.eink) :is([class*="text-amber-300/"], [class*="text-amber-400/"]):not(.needs-you) { color: var(--color-amber-400); }
+/* half-transparent small print would be too pale */
+html:is(.theme-cream, .theme-pine):not(.eink) :is([class*="text-amber-300/"], [class*="text-amber-400/"]):not(.needs-you) { color: var(--color-amber-400); }
 html.theme-cream:not(.eink) :is([class*="text-red-300/"], [class*="text-red-400/"]) { color: var(--color-danger); }
 html.theme-cream:not(.eink) [class*="text-blue-300/"] { color: var(--color-blue-300); }
+html.theme-cream:not(.eink) :is(.bg-red-500\/20, .bg-red-600\/20):not(:hover) { background-color: rgb(var(--color-danger-rgb) / 0.1); }
 html.theme-pine:not(.eink) :is(.bg-amber-500, .bg-orange-500).text-white { color: var(--color-attn-ink); }
+/* a planned or waiting message is filled, too, and has white letters */
+html.theme-cream:not(.eink) .bg-amber-600\/80 { background-color: #7f6318; }
+html.theme-cream:not(.eink) .bg-bubble-60 { background-color: rgb(var(--color-bubble-rgb) / 0.88); }
+/* "web" and "cli" in a message of the user */
+html:is(.theme-cream, .theme-pine):not(.eink) :is(.bg-amber-600\/80 .bg-white\/20, .bg-gray-400 .bg-gray-500\/40) { background-color: rgba(0,0,0,0.15); }
+html.theme-pine:not(.eink) :is(.bg-bubble, .bg-bubble-60) .bg-white\/20 { background-color: rgba(255,255,255,0.1); }
+/* the ticks and links in the dark bubble of the user */
+html.theme-cream:not(.eink) :is(.bg-bubble, .bg-bubble-60) {
+  --color-ok: #b8d36a;
+  --color-ok-rgb: 184 211 106;
+  --color-accent: #7cc4ae;
+  --color-accent-rgb: 124 196 174;
+}
 .theme-cream ::selection { background-color: rgba(43,100,85,0.22); }
 .theme-pine ::selection { background-color: rgba(124,196,174,0.30); }
 
@@ -2006,7 +2099,9 @@ html.eink.dark :where(.text-gray-300, .text-zinc-300, .text-slate-300, .text-neu
    inline SVG labels match the rest of the UI's system-ui stack. */
 svg text { font-family: inherit; }
 
-/* ── Semantic Utility Classes ── */
+/* ── Semantic Utility Classes ──
+   Tailwind makes the plain ones, too (@theme reference on top). They stay here
+   because the later rule wins: ours over a stock color on the same element. */
 @layer utilities {
   /* Backgrounds */
   .bg-page      { background-color: var(--color-page); }
@@ -2036,16 +2131,12 @@ svg text { font-family: inherit; }
   .hover\:ring-ring-hover:hover { --tw-ring-color: var(--color-ring-hover); }
 
   /* Attention assistant.
-     Written out by hand like every other token in this block: Tailwind does
-     NOT generate utilities from a --color-* declaration in :root (that is
-     why .bg-surface / .text-dim above exist at all), so omitting these
-     silently produces no rule and the element renders unstyled.
-     The alpha steps use rgb() slash-alpha rather than a `/NN` Tailwind
-     modifier — an alpha cannot be applied to a bare var() color, and
-     color-mix() downlevels to a fully-opaque fallback, which would paint a
-     solid orange block on engines that lack it (this app ships to forked
-     e-ink browsers, see html.no-glass). Add a step here if a new one is
-     needed; arbitrary opacities are not available. */
+     Written out by hand: some of these take more than one token, and the
+     alpha steps use rgb() slash-alpha with the -rgb token rather than a
+     `/NN` Tailwind modifier. That one needs color-mix(), and an engine that
+     lacks it (this app ships to forked e-ink browsers, see html.no-glass)
+     would paint the gray of the @theme block instead of our color. Add a
+     step here if a new one is needed. */
   .bg-attn      { background-color: var(--color-attn); }
   .text-attn    { color: var(--color-attn-text, var(--color-attn)); }
   .bg-warn      { background-color: var(--color-warn, var(--color-attn)); }
@@ -2053,8 +2144,7 @@ svg text { font-family: inherit; }
   .border-attn  { border-color: var(--color-attn); }
   .focus\:border-attn:focus { border-color: var(--color-attn); }
 
-  /* User chat bubble. Alpha steps written out (no `/NN` modifiers on
-     custom classes — see the attn note above). */
+  /* User chat bubble. Alpha steps written out, see the attn note above. */
   .bg-bubble        { background-color: var(--color-bubble); }
   .bg-bubble-60     { background-color: rgb(var(--color-bubble-rgb) / 0.6); }
   .text-bubble-ink  { color: var(--color-bubble-ink); }
@@ -2063,9 +2153,8 @@ svg text { font-family: inherit; }
 
   /* Accent — the tag-chip / link / inline-code / active-chrome family
      (project chips, mode pills, markdown links, FAB, filter pills, status
-     EXECUTING). Hand-written like attn/bubble above: Tailwind generates
-     nothing from a --color-* var in :root, so every step used in JSX must
-     exist here, hover/focus forms included. Filled accent surfaces pair
+     EXECUTING). Hand-written like attn/bubble above, so every tint used in
+     JSX must exist here, hover/focus forms included. Filled accent surfaces pair
      with --color-accent-ink (white on the dark light-base accents,
      page-ink on the pale dark-base ones). */
   .text-accent      { color: var(--color-accent); }

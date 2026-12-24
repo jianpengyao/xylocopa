@@ -585,12 +585,12 @@ export default memo(function InboxCard({ task, selecting, selected, onToggle, on
                   className="text-sm leading-relaxed outline-none whitespace-pre-wrap min-h-[60px] cursor-text text-body"
                 />
                 {!descText && (
-                  <span className="pointer-events-none absolute top-0 left-0 text-sm leading-relaxed text-faint/40">
+                  <span className="pointer-events-none absolute top-0 left-0 text-sm leading-relaxed text-faint">
                     Tap to add details
                   </span>
                 )}
                 {voice.refining && (
-                  <div className="px-1 pb-1 text-sm text-accent-70 italic animate-pulse">
+                  <div className="px-1 pb-1 text-sm text-accent italic animate-pulse">
                     Refining…
                   </div>
                 )}
@@ -662,18 +662,18 @@ export default memo(function InboxCard({ task, selecting, selected, onToggle, on
                       </p>
                       {task.agent_summary && task.agent_summary !== ":::generating:::" && (
                         <button
-                          className="text-[10px] text-dim/40 px-1 hover:text-accent"
+                          className="text-[10px] text-faint px-1 hover:text-accent"
                           onClick={(e) => { e.stopPropagation(); regenerateTaskSummary(task.id); }}
                         >refresh</button>
                       )}
                     </div>
                     {task.agent_summary === ":::generating:::" ? (
-                      <p className="text-xs text-dim/50 italic">Writing a summary…</p>
+                      <p className="text-xs text-dim italic">Writing a summary…</p>
                     ) : task.agent_summary ? (
-                      <p className="text-xs text-dim/80 whitespace-pre-wrap">{task.agent_summary}</p>
+                      <p className="text-xs text-dim whitespace-pre-wrap">{task.agent_summary}</p>
                     ) : (
                       <button
-                        className="text-xs text-accent-70 hover:text-accent"
+                        className="text-xs text-accent hover:opacity-80"
                         onClick={(e) => { e.stopPropagation(); regenerateTaskSummary(task.id); }}
                       >Write a summary</button>
                     )}

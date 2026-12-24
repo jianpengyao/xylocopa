@@ -153,7 +153,7 @@ describe("NewPage", () => {
     const first = await open("/new");
     await fill();
     await tap(button("Create project"));
-    expect(screen.getByText("Failed: git clone failed")).toBeInTheDocument();
+    expect(screen.getByText("Couldn't create it: git clone failed")).toBeInTheDocument();
     expect(where()).toBe("/new");
     first.unmount();
     await open("/new");

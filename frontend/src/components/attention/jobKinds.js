@@ -170,7 +170,7 @@ const SIGNAL_LABELS = {
   "agent.has_pending_suggestions": "new lessons",
   "agent.context_percent": "context usage",
   "task.status": "task status",
-  "task.attempt_number": "retry count",
+  "task.attempt_number": "number of tries",
   "agents.count": "agent count",
   "agents.unread_total": "total unread",
   "tasks.count": "task count",
