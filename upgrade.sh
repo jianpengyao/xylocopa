@@ -13,12 +13,12 @@ warn()  { echo -e "  ${YELLOW}!${R} $1"; }
 
 echo -e "\n  ${B}Update Tidier${R}\n"
 
-# ── Follow the renamed GitHub account ───────────────────────────────
-# GitHub redirects the old address only until somebody else takes that name.
+# ── Follow the repository to its new address ────────────────────────
+# GitHub redirects the old ones only until somebody else takes those names.
 old_origin=$(git config --get remote.origin.url || true)
-new_origin=$(printf '%s' "$old_origin" | sed -E 's#([Gg]it[Hh]ub\.com[:/])jyao97/([Aa]gent[Hh]ive|[Xx]ylocopa)(\.git)?/?$#\1jianpengyao/xylocopa\3#')
+new_origin=$(printf '%s' "$old_origin" | sed -E 's#([Gg]it[Hh]ub\.com[:/])(jyao97|jianpengyao)/([Aa]gent[Hh]ive|[Xx]ylocopa)(\.git)?/?$#\1jianpengyao/tidier\4#')
 if [ "$new_origin" != "$old_origin" ] && git remote set-url origin "$new_origin"; then
-    info "The repository has moved: origin is now jianpengyao/xylocopa on GitHub"
+    info "The repository has moved: origin is now jianpengyao/tidier on GitHub"
 fi
 
 # ── Pull latest code ────────────────────────────────────────────────

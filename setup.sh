@@ -4,10 +4,10 @@ set -euo pipefail
 # Installs Tidier (Linux and macOS).
 #
 # In a clone:      ./setup.sh
-# In one line:     curl -fsSL https://raw.githubusercontent.com/jianpengyao/xylocopa/main/setup.sh | bash
+# In one line:     curl -fsSL https://raw.githubusercontent.com/jianpengyao/tidier/main/setup.sh | bash
 
-REPO="https://github.com/jianpengyao/xylocopa.git"
-BRANCH="main"  # as in brand.json: the default branch may still hold the old app
+REPO="https://github.com/jianpengyao/tidier.git"
+BRANCH="main"  # as in brand.json. The branch master has the old app
 INSTALL_DIR="${TIDIER_DIR:-$HOME/tidier}"
 
 is_tidier() { grep -q '^  "name": "Tidier"' "$1/brand.json" 2>/dev/null && [ -f "$1/install.js" ]; }

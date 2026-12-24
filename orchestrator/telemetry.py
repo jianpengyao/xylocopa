@@ -57,7 +57,7 @@ I know somebody uses it. In it: a random id, the version, the kind
 of system, the time. No prompts, no code, no file names.
 Turn it off on the Monitor page, with TIDIER_TELEMETRY=0 in .env,
 or with `telemetry: false` in ~/.tidier/config.yaml.
-See: https://github.com/jianpengyao/xylocopa#telemetry
+See: https://github.com/jianpengyao/tidier#telemetry
 ----------------------------------------------------------------
 """
 
