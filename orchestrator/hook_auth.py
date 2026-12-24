@@ -183,9 +183,10 @@ def forget_nonce(agent_id: str, db) -> None:
     db.execute(sa_delete(AgentHookNonce).where(AgentHookNonce.agent_id == agent_id))
 
 
-def inject_header(hooks: dict) -> dict:
-    """Copy of a hooks config where every http hook sends the nonce header
-    and allows $TIDIER_HOOK_NONCE to be interpolated. Pure."""
+def inject_header(hooks: dict, header: str = NONCE_HEADER, variable: str = NONCE_ENV, url: str = "") -> dict:
+    """Copy of a hooks config where every http hook (to an address that begins with
+    `url`) sends a header, by default the nonce, and allows its environment variable
+    to be interpolated. Pure."""
     out = copy.deepcopy(hooks)
     for entries in out.values():
         if not isinstance(entries, list):
@@ -194,12 +195,12 @@ def inject_header(hooks: dict) -> dict:
             if not isinstance(entry, dict):
                 continue
             for hook in entry.get("hooks") or []:
-                if not isinstance(hook, dict) or hook.get("type") != "http":
+                if not isinstance(hook, dict) or hook.get("type") != "http" or not str(hook.get("url")).startswith(url):
                     continue
                 headers = dict(hook.get("headers") or {})
-                headers[NONCE_HEADER] = f"${NONCE_ENV}"
+                headers[header] = f"${variable}"
                 hook["headers"] = headers
-                hook["allowedEnvVars"] = list(dict.fromkeys([*(hook.get("allowedEnvVars") or []), NONCE_ENV]))
+                hook["allowedEnvVars"] = list(dict.fromkeys([*(hook.get("allowedEnvVars") or []), variable]))
     return out
 
 

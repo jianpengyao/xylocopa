@@ -238,8 +238,8 @@ def _announce(world, session):
 @pytest.mark.anyio
 @pytest.mark.parametrize("looks", [0, 1])
 async def test_the_chat_follows_without_another_hook(world, quick, looks):
-    """Claude Code's http hooks don't name their pane, so those of the new session
-    find no agent. And it writes the transcript only after the hook of SessionStart."""
+    """The other hooks may be lost. Claude Code writes the transcript of the new
+    session only after the hook of SessionStart."""
     await world.start()
     for _ in range(looks):
         idle = world.dispatcher._sync_contexts[world.id].idle_polls

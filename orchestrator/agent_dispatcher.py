@@ -4158,8 +4158,8 @@ class AgentDispatcher:
 
         def _switching() -> bool:
             """Whether the agent goes on in another session (/clear, /resume in the
-            terminal). Then nothing more comes into this transcript, and no hook may
-            wake this loop: most of them name only the session, which is new here."""
+            terminal). Then nothing more comes into this transcript, and maybe no
+            hook either that wakes this loop."""
             return announced_session(agent_id) not in ("", session_id)
         try:
             _wait = STARTUP_LOOK if os.path.getsize(jsonl_path) > ctx.last_offset or _switching() else POLL_INTERVAL

@@ -229,7 +229,7 @@ def test_templates_that_the_user_changed(tmp_path, monkeypatch, folder):
     for _ in range(2):
         http, own = agents._agent_hooks()["Stop"][0]["hooks"]
         assert http["headers"]["X-Agent-Id"] == "$TIDIER_AGENT_ID"
-        assert http["allowedEnvVars"] == ["TIDIER_AGENT_ID", "TIDIER_HOOK_NONCE"]
+        assert http["allowedEnvVars"] == ["TIDIER_AGENT_ID", "TIDIER_HOOK_NONCE", "TMUX_PANE"]
         assert own["command"] == "notify-send XY_ done"
         text = project_scaffolder.load_template("claude-md-universal.md", "default")
         assert text == "- Logs: `${TIDIER_AGENT_ID}.log`, before `$TIDIER_AGENT_ID`\n"

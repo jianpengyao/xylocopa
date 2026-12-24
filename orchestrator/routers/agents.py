@@ -270,8 +270,9 @@ def _agent_hooks() -> dict:
     # Not in the template of an older installation: Claude Code sends it instead
     # of Stop when the API refuses.
     hooks.setdefault("StopFailure", copy.deepcopy(hooks.get("Stop", [])))
-    # Every http hook also sends the per-agent nonce (hook_auth.py).
-    return hook_auth.inject_header(hooks)
+    # Every http hook also sends the per-agent nonce (hook_auth.py), and ours the
+    # pane: after /clear only that tells whose hook it is (_resolve_agent_for_hook).
+    return hook_auth.inject_header(hook_auth.inject_header(hooks), "X-Tmux-Pane", "TMUX_PANE", base_url)
 
 
 def _write_agent_hooks_config(project_path: str, approve_mcp_servers: bool = False):
