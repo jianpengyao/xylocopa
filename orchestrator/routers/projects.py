@@ -21,6 +21,7 @@ from sqlalchemy import case, func, update, text
 from sqlalchemy.orm import Session
 
 import brand
+from auth import LoopLocal
 from config import CC_MODEL, PROJECT_CONFIGS_PATH, SUMMARY_MODEL
 from database import SessionLocal, get_db
 from models import (
@@ -1295,10 +1296,22 @@ async def list_trash_folders():
     return [{"name": d} for d in dirs]
 
 
+# A folder that is being deleted for good can't be restored meanwhile, and a second tap
+# on Delete waits for the first.
+_trash_change = LoopLocal(asyncio.Lock)
+_project_deletion = LoopLocal(asyncio.Lock)
+
+
 @router.delete("/api/projects/trash/{name}", status_code=200)
 async def delete_trash_folder(name: str):
     """Permanently delete a project folder from .trash."""
     _validate_folder_name(name)
+    async with _trash_change():
+        return await asyncio.to_thread(_delete_trash_folder, name)
+
+
+def _delete_trash_folder(name: str) -> dict:
+    """With a large project this takes long, so it runs in a thread."""
     import shutil
     from config import PROJECTS_DIR
     projects_dir = PROJECTS_DIR or "/projects"
@@ -1321,6 +1334,11 @@ async def delete_trash_folder(name: str):
 async def restore_trash_folder(name: str):
     """Restore a project folder from .trash back to projects dir."""
     _validate_folder_name(name)
+    async with _trash_change():
+        return await asyncio.to_thread(_restore_trash_folder, name)
+
+
+def _restore_trash_folder(name: str) -> dict:
     import shutil
     from config import PROJECTS_DIR
     projects_dir = PROJECTS_DIR or "/projects"
@@ -1720,6 +1738,11 @@ async def archive_project(name: str, request: Request, db: Session = Depends(get
 async def delete_project(name: str, request: Request, db: Session = Depends(get_db)):
     """Delete a project — unregisters and moves files to .trash. Works even if not registered."""
     _validate_folder_name(name)
+    async with _project_deletion():
+        return await _delete_project(name, db)
+
+
+async def _delete_project(name: str, db: Session) -> dict:
     import shutil
     from config import PROJECTS_DIR
     from models import Task
@@ -1736,9 +1759,11 @@ async def delete_project(name: str, request: Request, db: Session = Depends(get_
 
         # Kill any lingering tmux sessions before deleting DB records
         import subprocess as _sp_del
+        from orphan_cleanup import _active_tmux_sessions
         agents_to_delete = db.query(Agent).filter(Agent.project == name).all()
+        open_sessions = _active_tmux_sessions() or set()
         for agent in agents_to_delete:
-            for sess_name in tmux_session_candidates(agent.id):
+            for sess_name in open_sessions.intersection(tmux_session_candidates(agent.id)):
                 try:
                     _sp_del.run(["tmux", "kill-session", "-t", sess_name],
                                 capture_output=True, timeout=5)
@@ -1748,7 +1773,7 @@ async def delete_project(name: str, request: Request, db: Session = Depends(get_
         # Read before the rows go; the files follow once the database has changed.
         sessions = [(a.session_id, a.worktree) for a in agents_to_delete if a.session_id]
         agent_ids = [a.id for a in agents_to_delete]
-        msg_ids = [m.id for m in db.query(Message.id).filter(Message.agent_id.in_(agent_ids))]
+        msg_ids = {m.id for m in db.query(Message.id).filter(Message.agent_id.in_(agent_ids))}
         db.query(Message).filter(Message.agent_id.in_(agent_ids)).delete(synchronize_session=False)
         # Tasks before agents: in databases of older versions, tasks.agent_id has no ON DELETE.
         db.query(Task).filter(Task.project_name == name).delete(synchronize_session=False)
@@ -1762,18 +1787,22 @@ async def delete_project(name: str, request: Request, db: Session = Depends(get_
         db.commit()
         _remove_from_registry(name)
 
-        # Clean up session files and output logs of the deleted agents
-        from session_cache import cleanup_source_session, evict_session
-        import glob as globmod
-        for session_id, worktree in sessions:
-            cleanup_source_session(session_id, project_path, worktree)
-            evict_session(session_id, project_path, worktree)
-        for mid in msg_ids:
-            for f in globmod.glob(os.path.join(tempfile.gettempdir(), f"claude-output-*-{mid}.log")):
-                try:
-                    os.remove(f)
-                except OSError:
-                    pass
+        # Clean up session files and output logs of the deleted agents. There can be
+        # thousands, so this runs in a thread, and looks for the logs only once.
+        def delete_files():
+            from session_cache import cleanup_source_session, evict_session
+            import glob as globmod
+            for session_id, worktree in sessions:
+                cleanup_source_session(session_id, project_path, worktree)
+                evict_session(session_id, project_path, worktree)
+            for f in globmod.glob(os.path.join(tempfile.gettempdir(), "claude-output-*.log")):
+                if f.removesuffix(".log").rsplit("-", 1)[1] in msg_ids:
+                    try:
+                        os.remove(f)
+                    except OSError:
+                        pass
+
+        await asyncio.to_thread(delete_files)
 
     # Move files to .trash regardless of DB registration. A project somewhere else
     # keeps its files, and so does another folder of this name.
@@ -1788,7 +1817,7 @@ async def delete_project(name: str, request: Request, db: Session = Depends(get_
             number += 1
             trashed = f"{name}-{number}"
         try:
-            shutil.move(src, dst)
+            await asyncio.to_thread(shutil.move, src, dst)  # to another disk it is a copy
             logger.info("Moved %s to %s", src, dst)
             outcome = f"files moved to .trash/{trashed}"
         except OSError as e:

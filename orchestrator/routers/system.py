@@ -16,6 +16,7 @@ from fastapi.responses import FileResponse, HTMLResponse, Response, StreamingRes
 from sqlalchemy.orm import Session
 
 import brand
+from auth import LoopLocal
 from config import BACKUP_DIR, CLAUDE_HOME, DB_PATH, LOG_DIR, UPLOADS_DIR
 from plat import platform as _platform
 from database import SessionLocal, get_db
@@ -108,6 +109,12 @@ def cert_info():  # in a thread: openssl would hold up the server
     }
 
 
+# One after the other: two at once could leave the certificate of one request beside the
+# key of another, or build the same page twice in one folder.
+_signing = LoopLocal(asyncio.Lock)
+_restarting = LoopLocal(asyncio.Lock)
+
+
 @router.post("/api/cert/regenerate")
 async def cert_regenerate(request: Request):
     """Re-sign the leaf cert with mkcert for explicit IPs/DNS.
@@ -119,8 +126,6 @@ async def cert_regenerate(request: Request):
     clients out of TLS. Same mkcert CA is preserved, so any client that
     trusts the CA root sees the new leaf as valid automatically.
     """
-    import subprocess
-
     try:
         body = await request.json()
     except Exception:
@@ -146,6 +151,15 @@ async def cert_regenerate(request: Request):
     for name in dns:
         if not isinstance(name, str) or not _CERT_DNS_NAME_RE.fullmatch(name):
             raise HTTPException(status_code=400, detail=f"invalid DNS name: {name!r}")
+
+    async with _signing():
+        return await asyncio.to_thread(_sign_cert, ips, dns)
+
+
+def _sign_cert(ips: list[str], dns: list[str]) -> dict:
+    """Sign the leaf cert for these names, which have been checked. mkcert can take
+    seconds, so this runs in a thread."""
+    import subprocess
 
     certs_dir = os.path.normpath(
         os.path.join(os.path.dirname(os.path.dirname(__file__)), "..", "certs")
@@ -938,7 +952,7 @@ async def trigger_manual_backup():
 
 
 @router.delete("/api/system/backup")
-async def purge_backups():
+def purge_backups():
     """Delete ALL backup snapshots (not session-cache), also those that older
     versions left here as a zip when they were downloaded."""
     import glob as globmod
@@ -1076,6 +1090,12 @@ async def system_restart():
 
     Then spawns a new instance via run.sh and exits.
     """
+    async with _restarting():
+        return await asyncio.to_thread(_check_and_restart)
+
+
+def _check_and_restart() -> dict:
+    """The check and the build can take a minute, so this runs in a thread."""
     import subprocess as _sp
     import sys
 
