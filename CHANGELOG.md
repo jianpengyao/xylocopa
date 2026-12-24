@@ -4,6 +4,10 @@ Newest first. The same notes are on the [releases page](https://github.com/jianp
 
 ## [Unreleased]
 
+## [1.0.1] - 2026-12-24
+
+Claude Code can install Tidier and look after it, and `./tidier check` says what doesn't work. If you have 1.0.0 and `./tidier update` stops with "Your local changes", run `git checkout -- frontend/package-lock.json` once and update again.
+
 ### New
 
 - Claude Code can install Tidier for you, and look after it later. Run `claude plugin install tidier --marketplace jianpengyao/tidier`, then `claude "Install Tidier"`.
@@ -16,9 +20,13 @@ Newest first. The same notes are on the [releases page](https://github.com/jianp
 
 ### Fixed
 
-- `./tidier update` stopped with "Your local changes" when a newer npm had changed `frontend/package-lock.json`. If you installed 1.0.0 and see that, run `git checkout -- frontend/package-lock.json` once.
-- Tidier didn't start if the folder of your projects had a space in its name.
-- `./tidier startup` said that all is well when the Node.js it was made with was gone.
+- `./tidier update` no longer stops when a newer npm has changed `frontend/package-lock.json`.
+- Tidier starts if the folder of your projects has a space in its name.
+- `./tidier startup` tells you when the Node.js it was made with is gone. Before, it said that all is well.
+
+### Security
+
+- Newer versions of the libraries, in the page and in the server, close known security holes. `./tidier update` brings them.
 
 ## [1.0.0] - 2026-12-24
 
