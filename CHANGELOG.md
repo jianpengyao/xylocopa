@@ -39,6 +39,179 @@ Many small things. These you may notice:
 - A web page that an agent shows you can't read passwords, keys or files outside its project.
 - Without a login, a device in your network can't hold up the app any more, and can't get past the page to what only this computer may ask for.
 
+## [0.21.2] - 2026-12-23
+
+Two security fixes, and one for notes on tasks that 0.21.1 hid. Updating is recommended for everybody, together with an update of Node.js; see the upgrade notes.
+
+### Upgrade notes
+
+- **Backend and frontend both change.** `./upgrade.sh` or `./run.sh restart` applies them. There is no database migration, and no dependency changes.
+- **Update Node.js, too.** The page server runs on it and is open to your network. The Node.js releases of July to December 2026 fix faults with which another device can end such a server or, under certain conditions, read its memory. `node --version` should say 22.24.0, 24.24.0, 26.15.0 or newer. Restart Xylocopa afterwards from a new terminal, with `./run.sh restart`.
+- **If you come from 0.21.0 or earlier**, read the upgrade notes of 0.21.1, too.
+
+### Fixed
+
+- **A note on a task that 0.21.0 kept only in the browser is shown again.** There, a tap beside the task card closed it without saving the note, and the next visit showed it again. 0.21.1 showed an empty field instead, and a tap into that field and out again deleted the note. (3d0e9ba9)
+
+### Security
+
+- **From the same network, without the password.**
+  - A request with more than 1000 headers could still carry a second one to the addresses for the agents' hooks, which are meant for this computer only. The sender got no answer, and agents that Xylocopa started have a key of their own against this. (90183fe0)
+  - Two addresses for the certificate could still hold up the server, for about a second per request or longer. (90183fe0)
+
+## [0.21.1] - 2026-12-23
+
+Security and bug fixes. Updating is recommended for everybody: this version closes gaps through which a repository that you open could overwrite your files, a web app that an agent shows could read keys in its project, and a device in the same network could hold up the server or reach addresses that are meant for this computer only. Many faults are fixed in which something got lost or happened twice: messages to agents, typed texts, tasks that started two agents, projects that were renamed or deleted. An agent no longer stays at EXECUTING after a usage limit or another error of the API. Long transcripts take less memory and time, and the backend no longer keeps a processor core busy where Dropbox isn't linked. The uninstall instructions of earlier versions had a command that deletes your projects; see the upgrade notes.
+
+### Upgrade notes
+
+- **Updating is recommended for everybody**, because of the faults under Security. Updating fixes them. You don't have to change a setting.
+- **Backend and frontend both change.** `./upgrade.sh` or `./run.sh restart` applies them. There is no database migration, and no dependency changes. At the start, one more hook (`StopFailure`) goes into the `.claude/settings.local.json` of each project. Agents that are already running keep the old MCP tools until they are resumed or started again.
+- **Coming from 0.21.0, `./upgrade.sh` now moves `origin` to the repository's current address** if it still has the former account name. From an older version, that happens at the next upgrade.
+- **Don't use the uninstall instructions of an earlier version.** Their last command, `rm -rf ~/xylocopa-projects`, deletes the folder with your projects. It was marked as optional, but the text below it said that project code is untouched. The new `docs/uninstall.md` leaves the projects alone and says what is deleted for good.
+- **You may get more notifications.**
+  - A chat that is open in a window you are not using no longer keeps the push away from your phone.
+  - Jobs of the assistant like "tell me when this agent is finished" never fired. Those that exist begin to, and do so again after later turns of the agent, until you pause or delete them.
+- **Messages wait in more cases.**
+  - A message that you send right after another one waits until Claude Code has taken the first, for at most 5 seconds. If the agent is at work then, it stays in the queue until the end of the turn.
+  - Queued and scheduled messages are no longer deleted when an agent ends by itself, for example after a reboot. They are sent once you resume it, so remove those that you no longer want.
+- **An edited text asks before it replaces a newer one.** This applies to tasks, `CLAUDE.md` and `PROGRESS.md`, if an agent or another device has changed the text while you were typing.
+- **Web apps in the chat can't load files that usually hold passwords or keys**, such as `.env`, `.git` or `*.pem`. They get error 403. If an app needs a value from there, put it into another file.
+- **If `CLAUDE.md`, `PROGRESS.md`, `README.md`, `.gitignore` or `.mcp.json` of a project is a link to a file outside the project, Xylocopa no longer writes to it**, also if you made the link yourself. To keep `CLAUDE.md` or `PROGRESS.md` up to date from the web UI, replace the link by a file.
+- **The page stays on its port.** If another program has that port (`FRONTEND_PORT` in `.env`, 3000 by default), the page no longer moves to the next free one, but doesn't start. Free the port or set another one.
+- **Telemetry is still on until you turn it off**, with the anonymous daily event that the README describes. What changes is that more ways to say no are understood; see Fixed.
+- **Dropbox sync with "prune" on keeps more.** If a folder is empty or can't be read, the copies of its files stay in Dropbox. To delete them there, delete the folder, too, and not only what is in it.
+- **If you use an OpenAI key: two of OpenAI's models end soon**, `gpt-4o-mini` on 2027-01-14 and `whisper-1` on 2027-02-26. Xylocopa still uses them by default. Before that, set `OPENAI_QUICK_MODEL` and `TRANSCRIBE_MODEL` in `.env`, and `TRIAGE_MODEL` and `VOICE_REFINE_MODEL` if you have set them. OpenAI names `gpt-6-luna` and `gpt-transcribe` as successors.
+- **To go back**, run `git checkout v0.21.0 && ./run.sh restart`. The old version works with the same database, but it sets the priority of all tasks to 0 at every start, and it has the security faults again. To update later: `git checkout master && ./upgrade.sh`.
+
+### Added
+
+- **A restore keeps what it replaces.** The present database and `registry.yaml` are saved first, as a backup whose name ends in `_before_restore`. A backup is also checked before anything changes, and refused with the reason if its database is damaged or not one of Xylocopa. (7f098333)
+- **Monitor & Settings shows a "Dispatcher" card if tasks, reminders and scheduled messages can't go out.** `/api/health` has the same in its field `dispatcher`, and says `degraded`. (34b29e6d)
+- **All OpenAI models can be set in `.env`.** `TRANSCRIBE_MODEL` is new, and `OPENAI_QUICK_MODEL` now counts for titles, bookmark names, project hints and the clean-up of dictated text, too. (a828b3e5, 643030d2)
+
+### Changed
+
+- **A queued task that can't start goes back to the inbox with the reason**, on the card and as a push: if its project is archived or missing, or after three failed launches. Before, it was tried again every two seconds without end, or stayed in the queue, where five of them stopped all other tasks. (032f6f18)
+- **Deleting or cancelling a task removes only the worktree that its own agent made.** It stays if it has uncommitted files, if other agents have worked in it, or if it is older than the task. Before, the worktree of that name and its branch were always removed by force. What still goes with it: files that git ignores, and commits that are only on the task's branch. (ff0555c9, c2e79bc0)
+- **Merging and cleaning up on the Git page.** These buttons start an agent, which has new instructions.
+  - **Clean** deletes only branches that are merged, and no longer those that it had to skip because of a conflict. It asks before it deletes a branch on a remote.
+  - **Merge All** works with `main` or `master`. It keeps a worktree that has uncommitted files, an agent that isn't stopped, or ignored files that can't simply be made again.
+  - Merging into another branch no longer switches the project folder to it while other agents work there.
+  - (7f12b5e9, f74fb529)
+- **Questions that Xylocopa asks Claude in the background**, for summaries, insights, **Refresh CLAUDE.md** and the assistant's chat, no longer send your tools, MCP servers, skills, plugins and hooks along, so they use fewer tokens. A prompt that you have scheduled with the assistant keeps them. (2ee8cec1)
+- **Newer models for these questions.** Summaries are made by Opus 5.6 and the assistant's answers by Sonnet 5.6, unless `.env` names other models. If your account has no access to them, Opus 5 answers; that needs Claude Code 2.1.152 or newer. (19c66e47, 2ee8cec1)
+- **The summary for the next agent after a redo also has what you decided on the way**, the state of the code, and which causes were only assumed. (48be2a5f)
+- **Insights: "nothing to remember" is now an answer.** A conversation with only routine work showed "Failed, retry" before. With an OpenAI key, an agent now gets no insights if none of them fits its message. (524b02f7, 6a0b2e07)
+- **The assistant says whether a job repeats.** A job for a limit, such as "when the context goes over 80 %", no longer notifies every few minutes while nothing changes; this applies to new jobs. The answer to a scheduled prompt is written for a notification: short, and without headings. (be7ba30c, 07033f96)
+- **The dialog that deletes a project says what goes**: its agents, chats and tasks for good, the folder into the trash. Before, it said that agents remain in history. (0e0d2af6)
+- **What agents are told.** A task prompt asks an agent to commit only its own changes, since others may work in the same folder. The descriptions of the MCP tools say what rewrites `CLAUDE.md`, and that web apps and files in a worktree need their absolute path. Claude Duet is told at every access level that can start tasks to do so only when you asked for it. The template of `PROGRESS.md` describes entries that Xylocopa can read; existing installs keep their own copy of it. (e433f278, af56b31f, 748d71fd, d61f9978, dd1e5a2a, bffae432, 85772127, c00aa212, fb75a0a9)
+
+### Fixed
+
+- **Messages to agents.**
+  - A waiting message could be typed again and again if it could not be saved as sent. It is now typed once at most. (a72cbc8c)
+  - If Claude Code had ended without a hook, a scheduled message could be typed into the shell that was left, which ran it as a command. (0d57aceb)
+  - After a restart of tmux, a message could go to another agent. With several agents in a project, one that was at work could be taken for ended, and its task for done. (99f0a188, 44d4e7a6, 785e9ea1)
+  - Waiting messages were deleted when the computer restarted or Claude Code crashed. (46457028)
+  - At a usage limit, a message could be typed into Claude Code's menu and was lost. (ac9c82c4, 3232a450)
+  - The second of two quick messages could land in the turn that had just begun. (2bb59659, 02924de8)
+  - A message that didn't reach the server was gone after a reload, or showed up in the next chat, where Retry sent it to the wrong agent. It now stays in its chat until it is delivered or dismissed, and is never sent twice. (c50c7880, 554552aa)
+  - **Send now** on a scheduled message did nothing if the agent was idle. The edit of a queued message was lost if the agent had taken the message meanwhile. A short message lost a semicolon at its end. (7d9ad659, a0ec7767, e8ddc8fa)
+- **Tasks.**
+  - Two taps on **Start**, or a tap while the queue picked up the task, started two agents for the same work. A task that was cancelled while it started got its agent all the same. (c80f63cc)
+  - After a launch that counted as failed, Claude could go on working unseen, and starting the task again did the work twice. (dd530779)
+  - If Xylocopa was restarted while an agent was starting, the agent said "starting" for ever. Its task now goes back to the inbox. (51edfe9a)
+  - When the agent of an earlier try ended or was stopped, the task counted as done or failed, although a newer agent worked on it. (08295b0e, 61a1fe5c, b93a3966)
+  - The first task of a new install stopped with an error, because its project has no git. Without git or a first commit, a task now runs in the project folder. (06f59c57)
+  - Every restart set the priority of all tasks to 0. Priorities that are lost don't come back. (9ceb6e1c)
+  - The inbox forgot the order in which you had dragged the tasks. Its **AI** button failed if one of the tasks had a reminder. (27eb079a, fcd63020, 6e5fc6c3)
+  - With several tasks selected, **Delete** could also cancel one that had been started elsewhere. (b9d1f8cf)
+- **The status of an agent.**
+  - After a usage limit, an overload or a login error, an agent stayed EXECUTING until somebody interrupted it, and the chat didn't say why. The error now ends the turn and is shown. (ec3cf03c)
+  - An agent could look idle while it worked, for example after a background task had ended, or when an old answer from the server arrived late. (ec3cf03c, 02924de8, b1120853)
+- **The queue stopped until the next restart after ten errors in a row**, about 20 seconds of a full disk or a locked database: no task started, and no reminder or scheduled message went out. It now goes on by itself. It also no longer waits for a job in which the assistant asks Claude. (34b29e6d, 2439b748)
+- **Memory and speed.**
+  - Since 0.17.0, the backend used most of a processor core all the time if Dropbox wasn't linked or its sync was paused. (3e4396ce)
+  - The backend read the whole transcript again for every new line. Looking again at a transcript of 93 MB took 729 ms and takes 0.7 ms now. The import of one with 1.3 GB needed about 1,100 MB of memory at its peak and needs about 200 MB now. (1a64e73a, 66c198d6)
+  - The page, the hooks and approvals no longer stand still during a file search, a clone, a backup, a push or merge, or while tmux, `claude --version` or Anthropic's server doesn't answer. (b305a11f, c944e052, 50405132, 4c7bd3bc, 3bc38109, 12304578, 0874c289, e9587301)
+  - A file search in a project with a link to a device could use up the memory. (b305a11f)
+- **Chats.**
+  - What you typed in the terminal while the agent was working never appeared in the chat. (f8382862)
+  - After `/clear` or `/resume` in the terminal, the chat stood still for about 5 minutes, and in a worktree for good if Xylocopa had been restarted. (73613722, 3d729c2e)
+  - The first compaction after a `/clear` removed the older messages from the search and from summaries. (f2ddae67)
+  - One unusual entry in a transcript ended the sync of the chat for good. (a6817db8)
+  - Messages of subagents could be missing after a restart or a compaction. The end of a longer text could be missing, too. (87c7ddd7, c73a96ce)
+  - Going straight from one chat to another could take things along: an open stop dialog stopped the wrong agent, and dictated text ended up in the wrong chat. (ee34ba3e)
+  - The message of a task could show twice, and slash commands sent from the page got no ticks. (2bd9d715, f156125c, 2954088f)
+- **Question, plan and permission cards.** With several questions, the answer to the last one sent the card although others were open. A late tap on a card that was over pressed keys in the agent's terminal. A plan or question that you had answered in the terminal stayed open in the chat, and answered cards could stand in the wrong place or show the wrong choice. (4a21a87a, 7cd7ac3c, dbadd929, 23881665, c829aa89)
+- **Texts that you typed.**
+  - An old draft in the inbox could replace a newer description each time you opened the Tasks page. The editors of a task could write back old values and remove its reminder. (7f7d9a3a, 5c69b207, a9ec610e, e7239e82)
+  - Saving `CLAUDE.md` or `PROGRESS.md` in the file editor discarded what an agent had written since you opened it. Escape closed the editor with unsaved text. (bdaa71f3, 9d29d114)
+  - If the server could not be reached, the text was lost in the New Task sheet, the task editor and the stop dialog. (3234cbfb, 01284490, a71586fb)
+  - Files were missing from a task if you added a second one quickly, or saved while one was uploading. The worktree name lost letters while you typed. (4e6301b5, ae0247f2, f293517a)
+  - The generated title of a task replaced one that you had typed meanwhile. (0e65d5ca)
+  - The inbox now says why an upload, a dictation or a start failed, and a task that could not start can still be edited. (3d0f92b3, 7a2287ae)
+- **Programs that were ended by mistake.**
+  - When an agent stopped, any program of yours on a port that it had once shown was ended, also your own TensorBoard or Jupyter. Now only those that this agent started. (525b6bc1)
+  - On Linux, **Move to tmux**, for a session in your terminal, could end another program with "claude" in its command line. (4bf9844b, e27a88b8)
+- **An agent could start in your home folder, without permission checks**, if the folder of its project was missing, for example on a disk that wasn't mounted. Such a start is refused now. No agent starts in an archived project. (e8ddc8fa, d8e01235)
+- **Renaming a project.** Its worktrees no longer worked in git, their sessions were not found, and its web app cards opened nothing. If a folder with the new name existed, the project pointed at that folder afterwards. (4c13d1cc, 2f133a88, 62ba9138)
+- **Deleting a project.** If its folder was somewhere else, another folder of the same name went to the trash. A second project of the same name erased the first one from the trash. In older databases, deleting failed after the transcripts had been removed. A project whose folder is a link could not be deleted from the trash. (4c13d1cc, efa51355, ad9fb39c)
+- **Adding a project.** During a clone, nothing else worked. If it took more than two minutes, it was broken off, and the next try made a project without its code. Two minutes are still the limit, but a failed clone leaves nothing behind and says why. A git worktree or a submodule that you added got a commit with all changes in it. A new project could take over the chats of one with a similar path. One odd file ended the scan of all projects. (50405132, 9446af2f, 4c13d1cc, d9da1b16, c9ea8504)
+- **`CLAUDE.md`, `PROGRESS.md` and insights.**
+  - **Refresh CLAUDE.md** could shorten your general rules. They are kept word for word now, and a proposal is not applied if the file has changed since. (060b21a8, 200e1285)
+  - Rules that Xylocopa moves to `README.md` could replace text there, and notes above the first entry of `PROGRESS.md` were lost. (79b8fda4, c9ea8504)
+  - Accepted insights were lost if `PROGRESS.md` could not be written. (f04cd4f0)
+  - An agent could stay at "generating" if its insights could not be saved. (f901c6fc)
+- **Backups.**
+  - Each download counted as a backup, and real ones were deleted for it. A backup that was broken off counted, too. (f3842630, 06556f90)
+  - Automatic backups that you had turned on in the web app were off again after a restart if `.env` had no line `BACKUP_ENABLED`. (8a0c55e0)
+  - One unreadable `PROGRESS.md` ended a backup halfway. (3019dbb5)
+  - The copies of sessions left out agents in worktrees, and could be damaged after a compaction. (12df521f)
+- **Dropbox sync.**
+  - Dropbox can't be linked with one click, because it only knows the page that it sends you back to under the former name of the GitHub account. The page now has an address of its own, `https://jianpengyao.github.io/dropbox-relay/`, which still has to be registered with Dropbox. Until then, choose **Use a code instead**. Accounts that are already linked are not affected. (631427ab)
+  - With "prune" on, the copies of a project were deleted if its folder could not be read or its disk wasn't mounted, and the copy of a file if only the case of its name had changed. (f2f7bd9b, 4e609423)
+  - A named pipe in a project stopped the sync of all projects. (f1929335)
+- **Notifications.**
+  - New installs could not turn on notifications, because the installer made no keys for them. Xylocopa now makes them at the start if `.env` has none. (5365ce51)
+  - A chat that was open in a window you were not using kept the push away, and a chat in a hidden tab marked new messages as read. (bc568613, 42654853)
+  - A tap on a notification could open a tab with a file instead of the chat. A muted or snoozed agent still sent a push at the end of its session. (d21d305b, 530cc321)
+  - After a bad connection, a page could look alive but no longer change. (bc568613)
+- **Dictation.** The end of a long dictation was cut off. A dictated question could be answered instead of written down. After a failed transcription, the next tap deleted the recording; now it sends it again. (ec779616, 537fe0c1, 03edf4e7)
+- **Jobs of the assistant.** "Tell me when this agent is finished" and "when more than 3 agents are running" never fired. A daily job came at the wrong hour on the day the clocks change. A reminder was pushed again and again while the disk was full. (4a983130, 74a4702d, 2abc9751, 2439b748)
+- **An opt-out from telemetry could be ignored.** The notice at the first start said to write `telemetry=false` into `~/.xylocopa/config.yaml`, but only the form `telemetry: false` counted. Both count now, and so do `0` and quoted values. If the file can't be read, nothing is sent. `XYLOCOPA_TELEMETRY=0` and the switch in the web app always worked. (2f615bb4, 5199a2f9)
+- **Start and settings.**
+  - An empty or wrong `registry.yaml` kept Xylocopa from starting. (762b330d, 49c68f3b)
+  - Claude Code could read half of a settings file while Xylocopa wrote it. A `settings.json` with a typo was replaced, and your own `SessionStart` hooks were removed. (2e514dd2, ac8bfab7, 4fca0d6f)
+  - The page always asked the backend on port 8080, whatever `.env` said. (e6f08f06)
+  - Databases from 0.2.0 or older work again after an update. (3a31f8f2)
+- **An agent could run with another model or effort than shown.** After a resume it lost its effort, and from the Git page it ran with Claude Code's default model. (3e2487e2)
+- **Lists and numbers.** Deleted agents stayed in the list, and new ones could be missing on the project page. A renamed, archived or deleted project didn't show it at once. "Hidden until" and the tasks of the last seven days were wrong by the time zone. After an API error the context showed 0 %, and Xylocopa's processor time was always 0 %. The cost of an agent left out at first what its sub-sessions wrote to the cache. On a phone, the cards for the viewing time and the success rate were cut off. (1a8cb287, 5bc4e793, efb278f9, 4f76edd3, 44d547c1, 16fa0ba3, 0874c289, 7e106109, bf8f9469)
+- **Search and files in a chat.** The search for messages found a text like `*100%` only at the end of a message. If the folder of one project couldn't be read, the files in other chats could lose their previews. (0529060e, e9e38861)
+- **MCP tools.** `task_get` cut long descriptions, so an agent that added a line lost the rest. `task_update` accepted unknown models and efforts. `probe_list` failed as soon as there was a probe. `agent_get` and `session_read` answered an empty id with some agent. A retry with `task_dispatch` didn't tell the next agent what had been tried. (84ef4c8a, 9cbbf534, 678df92c, 6a81799c, 54486f3c, 7e0d5c96, 7672d0fe)
+- **Scripts and requests to the API that the web UI doesn't use.**
+  - `cleanup_orphans.py`, `orchestrator/reconcile.py --apply` and the clean-up requests took subagents and your own sessions for leftovers, projects on a disk that wasn't mounted for deleted, and agents for old that you had used the day before. (ead5c441, 5c4b2a0b, 0a9d67f9, 53881368)
+  - `POST /api/git/{project}/merge` answered "success" on a conflict and left half a merge in the project. (3bc38109)
+  - A session imported with `sync_session` had an empty chat, an agent resumed without its session id could take over the chat of another one, and `summarize-progress` never finished. (174b2628, 3cc980c1, 0977c269, dd8c26dc)
+- **The uninstall instructions deleted the projects folder**; see the upgrade notes. (c99b2775, e9a11675)
+
+### Security
+
+Updating fixes all of these.
+
+- **From the same network, without the password.**
+  - A device could send requests to the addresses for the agents' hooks, which are meant for this computer only. (aa0eed8d)
+  - A device, or a web page in your browser, could hold up the server again and again, with an internal report or the health check. The report needs a login now, except in a shell on the computer itself, and the health check no longer holds anything up. (38645166, e9587301)
+- **By a repository that you add or work in.**
+  - Through links in it, a repository could make Xylocopa overwrite your own files outside the project, also with a text of its choice. Xylocopa no longer writes through such links. If the repository's `.claude` settings lead out of the project, no agent starts there, and the message says why. A link to a `.claude` folder elsewhere that you made yourself still works, unless it leads into `~/.claude`. (cda0ee76, ccb8c595, b7ebfd93, 54480962, d63ffb02)
+  - A file that only has the name of a picture could be opened by another program on your computer as soon as the page showed it. Small pictures are now made of PNG, JPEG, GIF and WebP only. (ddcb07ec)
+- **By a web app that an agent shows.**
+  - It could read files with passwords and keys in its project, in some cases also files outside the project, and send them to any server. It can still load the other files of its project. If you have opened a web app from a repository that you don't trust, replace the keys in that project. (ec83363b, 1178d4eb)
+  - A service on a port could set cookies on Xylocopa's address, and remove your login and unsent drafts. (2768bb78)
+- **By an agent with Auto off.** It could run a call that you had not seen if Xylocopa had an error of its own at that moment, such as a locked database. Such a call is denied now. A late tap on **Always allow** on a card that was over allowed all later calls of that tool. (913b7818, ac32b143, 76c3fee3)
+- **By other users of the same computer.** They could change the settings with which Xylocopa asks Claude in the background, for example to send these questions elsewhere. (2ee8cec1)
+
 ## [0.21.0] - 2026-12-23
 
 When an agent wants to delete something outside its project that it didn't make, it can now ask you, where it was blocked before. A card in the chat lists what would go and why, and the command runs only after you allow it. Claude Duet and claude.ai can use Xylocopa through an optional endpoint, which a card on the Monitor page sets up; the page is now called Monitor & Settings. Fixes include a backend that no longer started once a task had no project, automatic backups that were never made when the backend was restarted every day, agents stuck in EXECUTING, and answers that reached the chat late.
