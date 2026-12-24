@@ -1,4 +1,5 @@
 import { useEffect, useState, useCallback } from "react";
+import LoadError from "../components/LoadError";
 import PageHeader from "../components/PageHeader";
 import {
   truncateLogs,
@@ -94,7 +95,17 @@ function formatBytes(bytes) {
   return `${val < 10 ? val.toFixed(1) : Math.round(val)} ${units[i]}`;
 }
 
-function StorageChart({ data, onRefresh }) {
+/** A section that couldn't be loaded. */
+function Missing({ title, error, onRetry }) {
+  return (
+    <section>
+      <h2 className="text-xs font-semibold text-dim uppercase tracking-wider mb-2">{title}</h2>
+      <LoadError what="it" error={error} onRetry={onRetry} />
+    </section>
+  );
+}
+
+function StorageChart({ data, error, onRefresh }) {
   const [cleaning, setCleaning] = useState(false);
   const [failed, setFailed] = useState("");
 
@@ -112,7 +123,7 @@ function StorageChart({ data, onRefresh }) {
     }
   }, [onRefresh]);
 
-  if (!data) return null;
+  if (!data) return error && <Missing title="Storage" error={error} onRetry={onRefresh} />;
   const { categories, total_bytes } = data;
   const visible = categories.filter((c) => c.size_bytes > 0);
   if (visible.length === 0) return null;
@@ -258,11 +269,12 @@ function TokenUsageSection({ tokenUsage, onRefresh }) {
 
 export default function MonitorPage({ theme, onToggleTheme }) {
   const {
-    health, healthError, sysStats, tokenUsage, storageStats,
+    health, healthError, sysStats, sysStatsError, tokenUsage, storageStats, storageError,
     refresh, refreshTokenUsage, activate, deactivate,
   } = useMonitor();
   const [refreshing, setRefreshing] = useState(false);
   const [telemetry, setTelemetry] = useState(null);
+  const [telemetryError, setTelemetryError] = useState(null);
   const [telemetryBusy, setTelemetryBusy] = useState(false);
   const [einkOn, setEinkOn] = useState(() => getEinkMode());
   const [orbOn, setOrbOn] = useState(() => getOrbEnabled());
@@ -282,8 +294,10 @@ export default function MonitorPage({ theme, onToggleTheme }) {
   const loadTelemetry = useCallback(async () => {
     try {
       setTelemetry(await fetchTelemetryStatus());
+      setTelemetryError(null);
     } catch (e) {
       console.warn("Telemetry status fetch failed:", e);
+      setTelemetryError(e);
     }
   }, []);
 
@@ -354,6 +368,7 @@ export default function MonitorPage({ theme, onToggleTheme }) {
         </section>
 
         {/* System Resources */}
+        {!sysStats && sysStatsError && <Missing title="Resources" error={sysStatsError} onRetry={refresh} />}
         {sysStats && (
           <section>
             <h2 className="text-xs font-semibold text-dim uppercase tracking-wider mb-2">Resources</h2>
@@ -422,7 +437,7 @@ export default function MonitorPage({ theme, onToggleTheme }) {
         <TokenUsageSection tokenUsage={tokenUsage} onRefresh={refreshTokenUsage} />
 
         {/* Storage */}
-        <StorageChart data={storageStats} onRefresh={refresh} />
+        <StorageChart data={storageStats} error={storageError} onRefresh={refresh} />
 
         {/* Security: idle lock, signed-in devices, password, sign out */}
         <SecuritySettings />
@@ -522,24 +537,28 @@ export default function MonitorPage({ theme, onToggleTheme }) {
                 </p>
               )}
             </div>
-            <button
-              type="button"
-              role="switch"
-              aria-checked={telemetry?.enabled ? "true" : "false"}
-              aria-label="Toggle anonymous telemetry"
-              disabled={!telemetry || telemetry.env_locked || telemetryBusy}
-              onClick={handleTelemetryToggle}
-              className={`relative inline-flex h-6 w-11 shrink-0 items-center rounded-full transition-colors disabled:opacity-50 disabled:cursor-not-allowed ${
-                telemetry?.enabled ? "bg-accent" : "bg-elevated"
-              }`}
-            >
-              <span
-                className={`inline-block h-4 w-4 transform rounded-full bg-white transition-transform ${
-                  telemetry?.enabled ? "translate-x-6" : "translate-x-1"
+            {/* Not as "off" when nobody knows: this one is about privacy. */}
+            {!telemetryError && (
+              <button
+                type="button"
+                role="switch"
+                aria-checked={telemetry?.enabled ? "true" : "false"}
+                aria-label="Toggle anonymous telemetry"
+                disabled={!telemetry || telemetry.env_locked || telemetryBusy}
+                onClick={handleTelemetryToggle}
+                className={`relative inline-flex h-6 w-11 shrink-0 items-center rounded-full transition-colors disabled:opacity-50 disabled:cursor-not-allowed ${
+                  telemetry?.enabled ? "bg-accent" : "bg-elevated"
                 }`}
-              />
-            </button>
+              >
+                <span
+                  className={`inline-block h-4 w-4 transform rounded-full bg-white transition-transform ${
+                    telemetry?.enabled ? "translate-x-6" : "translate-x-1"
+                  }`}
+                />
+              </button>
+            )}
           </div>
+          {telemetryError && <LoadError what="this setting" error={telemetryError} onRetry={loadTelemetry} className="mt-3" />}
         </section>
 
       </div>

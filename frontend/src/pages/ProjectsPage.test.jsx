@@ -101,6 +101,18 @@ describe("ProjectsPage", () => {
     expect(shown()).toHaveLength(3);
   });
 
+  it("doesn't say that there was no viewing time when it doesn't know", async () => {
+    vi.spyOn(Element.prototype, "getBoundingClientRect").mockReturnValue({ left: 100, width: 300 }); // jsdom has no layout
+    server.routes["GET /api/stats/viewing/week"] = () => { throw new Refused(500, "disk error"); };
+    await open();
+    await tap(button("Viewing time"));
+    expect(screen.getByText("Couldn't load the times: disk error")).toBeInTheDocument();
+    expect(screen.queryByText(/No viewing time/)).toBeNull();
+    server.routes["GET /api/stats/viewing/week"] = { days: [], projects: [], total_seconds: 0 };
+    await tap(button("Retry"));
+    expect(screen.getByText(/No viewing time/)).toBeInTheDocument();
+  });
+
   it("names the projects that a scan finds", async () => {
     server.routes["POST /api/projects/scan"] = () => { folders.push(folder("found")); return { added: ["found"], scanned: 4 }; };
     await open();
@@ -202,6 +214,16 @@ describe("TrashPage", () => {
     await tap(inRow("one", "Delete"));
     expect(writes(server)).toEqual(["DELETE /api/projects/trash/one"]);
     expect(screen.queryByText("one")).toBeNull();
+  });
+
+  it("isn't called empty when it couldn't be loaded, and comes after Retry", async () => {
+    server.routes["GET /api/projects/trash"] = () => { throw new Refused(500, "disk error"); };
+    await open("/projects/trash");
+    expect(screen.getByText("Couldn't load the Trash: disk error")).toBeInTheDocument();
+    expect(screen.queryByText("Trash is empty")).toBeNull();
+    server.routes["GET /api/projects/trash"] = () => trash;
+    await tap(button("Retry"));
+    expect(row("one")).toBeInTheDocument();
   });
 
   it("says why one couldn't be restored", async () => {

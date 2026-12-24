@@ -21,8 +21,10 @@ export function MonitorProvider({ children }) {
   const [agents, setAgents] = useState([]);
   const [agentCounts, setAgentCounts] = useState({});
   const [sysStats, setSysStats] = useState(null);
+  const [sysStatsError, setSysStatsError] = useState(null);
   const [tokenUsage, setTokenUsage] = useState(null);
   const [storageStats, setStorageStats] = useState(null);
+  const [storageError, setStorageError] = useState(null);
   const [taskStats, setTaskStats] = useState(null);
   const [monitorActive, setMonitorActive] = useState(false);
 
@@ -52,8 +54,10 @@ export function MonitorProvider({ children }) {
   const fetchSysStats = useCallback(async () => {
     try {
       setSysStats(await fetchSystemStats());
+      setSysStatsError(null);
     } catch (err) {
       console.error("MonitorContext: failed to fetch system stats:", err);
+      setSysStatsError(err);
     }
   }, []);
 
@@ -71,8 +75,10 @@ export function MonitorProvider({ children }) {
   const fetchStorage = useCallback(async () => {
     try {
       setStorageStats(await fetchStorageStats());
+      setStorageError(null);
     } catch (err) {
       console.error("MonitorContext: failed to fetch storage stats:", err);
+      setStorageError(err);
     }
   }, []);
 
@@ -144,7 +150,7 @@ export function MonitorProvider({ children }) {
 
   return (
     <MonitorContext.Provider value={{
-      health, healthError, agents, agentCounts, sysStats, tokenUsage, storageStats, taskStats,
+      health, healthError, agents, agentCounts, sysStats, sysStatsError, tokenUsage, storageStats, storageError, taskStats,
       refresh: refreshAll, refreshTokenUsage: fetchUsage, activate, deactivate,
     }}>
       {children}

@@ -1,6 +1,7 @@
 import { useState, useEffect, useCallback, memo } from "react";
 import { useNavigate } from "react-router-dom";
 import { fetchTrashFolders, deleteTrashFolder, restoreTrashFolder } from "../lib/api";
+import LoadError from "../components/LoadError";
 import PageHeader from "../components/PageHeader";
 import useLongPress from "../hooks/useLongPress";
 
@@ -62,7 +63,8 @@ export default function TrashPage({ theme, onToggleTheme }) {
   const navigate = useNavigate();
   const [folders, setFolders] = useState([]);
   const [loading, setLoading] = useState(true);
-  const [error, setError] = useState(null);
+  const [error, setError] = useState(null); // of a button
+  const [loadError, setLoadError] = useState(null);
   const [busy, setBusy] = useState(null);
 
   // Multi-select state
@@ -92,8 +94,9 @@ export default function TrashPage({ theme, onToggleTheme }) {
       const data = await fetchTrashFolders();
       setFolders(data);
       setError(null);
+      setLoadError(null);
     } catch (err) {
-      setError(err.message);
+      setLoadError(err);
     } finally {
       setLoading(false);
     }
@@ -195,13 +198,15 @@ export default function TrashPage({ theme, onToggleTheme }) {
           </div>
         )}
 
+        {loadError && <LoadError what="the Trash" error={loadError} onRetry={load} className="mb-4" />}
+
         {error && (
           <div className="danger-tint-10 border danger-edge-40 rounded-xl p-4 mb-4">
             <p className="text-danger text-sm">{error}</p>
           </div>
         )}
 
-        {!loading && !error && folders.length === 0 && (
+        {!loading && !error && !loadError && folders.length === 0 && (
           <div className="flex flex-col items-center justify-center py-16 text-faint">
             <svg className="w-12 h-12 mb-3" fill="none" stroke="currentColor" strokeWidth={1.5} viewBox="0 0 24 24">
               <path strokeLinecap="round" strokeLinejoin="round" d="M19 7l-.867 12.142A2 2 0 0116.138 21H7.862a2 2 0 01-1.995-1.858L5 7m5 4v6m4-6v6m1-10V4a1 1 0 00-1-1h-4a1 1 0 00-1 1v3M4 7h16" />
