@@ -76,6 +76,15 @@ describe("the list", () => {
     expect(screen.queryByText(/Couldn't load/)).toBeNull();
   });
 
+  it("comes by itself when the server is back", async () => {
+    server.routes["GET /api/agents"] = () => { throw new Refused(500, "database is locked"); };
+    await open();
+    server.routes["GET /api/agents"] = () => agents;
+    await settle(POLL_INTERVAL);
+    expect(names()).toHaveLength(3);
+    expect(screen.queryByText(/Couldn't load/)).toBeNull();
+  });
+
   it("keeps what it shows while the server is away", async () => {
     await open();
     vi.spyOn(console, "error").mockImplementation(() => {});
@@ -180,6 +189,21 @@ describe("search", () => {
     await settle(300);
     expect(server.asked("GET /api/messages/search").map((r) => r.query.q)).toEqual(["pars"]);
     expect(screen.getByText('No messages match "pars"')).toBeInTheDocument();
+  });
+
+  it("says that the messages couldn't be searched, until the next search works", async () => {
+    const working = server.routes["GET /api/messages/search"];
+    server.routes["GET /api/messages/search"] = () => { throw new Refused(500, "Database is locked"); };
+    await open();
+    const field = screen.getByPlaceholderText("Search chats");
+    await type(field, "pars");
+    await settle(300);
+    expect(screen.getByText("Couldn't search the messages: Database is locked")).toBeInTheDocument();
+    server.routes["GET /api/messages/search"] = working;
+    await type(field, "parse");
+    await settle(300);
+    expect(screen.queryByText(/Couldn't search/)).toBeNull();
+    expect(screen.getByText('No messages match "parse"')).toBeInTheDocument();
   });
 });
 

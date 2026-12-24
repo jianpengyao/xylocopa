@@ -8,6 +8,7 @@ import {
 import useTheme from "../hooks/useTheme";
 import DraggableFab from "../components/DraggableFab";
 import BottomNavBar from "../components/BottomNavBar";
+import NoPage from "../components/NoPage";
 import { named } from "../lib/brand";
 
 // Reset parent router context so MemoryRouter can be nested inside BrowserRouter.
@@ -165,6 +166,7 @@ function PaneShell({ theme, onToggleTheme, onPathChange, navigateRef }) {
             <Route path="/new" element={<NewPage {...themeProps} />} />
             <Route path="/monitor" element={<MonitorPage {...themeProps} />} />
             <Route path="/git" element={<GitPage {...themeProps} />} />
+            <Route path="*" element={<NoPage />} />
           </Routes>
           {bgLocation && (
             <Routes>

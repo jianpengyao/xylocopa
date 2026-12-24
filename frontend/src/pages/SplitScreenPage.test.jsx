@@ -101,6 +101,16 @@ describe("SplitScreenPage", () => {
     expect(where()).toBe("/split");
   });
 
+  it("says in a pane that its address has no page, with a way to the chats", async () => {
+    saved("/nowhere", "/git");
+    await openApp({ "/split": <SplitScreenPage /> }, "/split");
+    await expectPanes(undefined, "git");
+    expect(document.querySelector(".split-pane")).toHaveTextContent("There's no page at this address.");
+    await tap(document.querySelector(".split-pane a.underline"));
+    await expectPanes("agents", "git");
+    expect(where()).toBe("/split");
+  });
+
   it("starts with the usual panes if what was saved is unreadable", async () => {
     localStorage.setItem("td:split-panes", "[");
     await open();

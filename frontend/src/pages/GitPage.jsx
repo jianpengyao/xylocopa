@@ -2,6 +2,7 @@ import { useState, useEffect, useCallback, useRef, useId } from "react";
 import { useNavigate, useLocation } from "react-router-dom";
 import PageHeader from "../components/PageHeader";
 import FilterTabs from "../components/FilterTabs";
+import LoadError from "../components/LoadError";
 import useDraft from "../hooks/useDraft";
 import {
   fetchProjects as apiFetchProjects,
@@ -18,6 +19,7 @@ import { relativeTime } from "../lib/formatters";
 import { useToast } from "../contexts/ToastContext";
 import { forwardState } from "../lib/nav";
 import { APP_SLUG } from "../lib/brand";
+import { sayWhy } from "../lib/sayWhy";
 
 // --- Parts of the prompts below ---
 // Their agents work in the project folder itself, while others may be at work there.
@@ -127,42 +129,36 @@ export default function GitPage({ theme, onToggleTheme, isActive = true }) {
   const [selectedCleanup, setSelectedCleanup] = useState(new Set()); // selected branch names
   const [refreshing, setRefreshing] = useState(false);
   const [error, setError] = useState(null);
+  const [failed, setFailed] = useState({}); // section -> why there is nothing to show in it
   const toast = useToast();
   const addToast = useCallback((message, type) => type === "error" ? toast.error(message) : toast.success(message), [toast]);
 
   // --- Fetch projects ---
-  useEffect(() => {
-    let cancelled = false;
-    async function fetchProjectsList() {
-      setLoadingProjects(true);
-      setError(null);
-      try {
-        const data = await apiFetchProjects();
-        if (!cancelled) {
-          // Sort by latest agent activity (most recent first)
-          const sorted = [...data].sort((a, b) => {
-            const ta = a.last_activity ? new Date(a.last_activity).getTime() : 0;
-            const tb = b.last_activity ? new Date(b.last_activity).getTime() : 0;
-            return tb - ta;
-          });
-          setProjects(sorted);
-          if (sorted.length > 0) {
-            // Keep saved selection if it still exists in the list
-            setSelectedProject((prev) => {
-              if (prev && sorted.some((p) => p.name === prev)) return prev;
-              return sorted[0].name;
-            });
-          }
-        }
-      } catch (err) {
-        if (!cancelled) setError(err.message);
-      } finally {
-        if (!cancelled) setLoadingProjects(false);
+  const loadProjects = useCallback(async () => {
+    try {
+      const data = await apiFetchProjects();
+      // Sort by latest agent activity (most recent first)
+      const sorted = [...data].sort((a, b) => {
+        const ta = a.last_activity ? new Date(a.last_activity).getTime() : 0;
+        const tb = b.last_activity ? new Date(b.last_activity).getTime() : 0;
+        return tb - ta;
+      });
+      setProjects(sorted);
+      if (sorted.length > 0) {
+        // Keep saved selection if it still exists in the list
+        setSelectedProject((prev) => {
+          if (prev && sorted.some((p) => p.name === prev)) return prev;
+          return sorted[0].name;
+        });
       }
+      setError(null);
+    } catch (err) {
+      setError(err);
+    } finally {
+      setLoadingProjects(false);
     }
-    fetchProjectsList();
-    return () => { cancelled = true; };
   }, []);
+  useEffect(() => { loadProjects(); }, [loadProjects]);
 
   // Per-project cache so re-selecting a project shows its data instantly
   // while a fresh fetch runs in the background. Cache lives only in memory
@@ -181,32 +177,31 @@ export default function GitPage({ theme, onToggleTheme, isActive = true }) {
     const project = selectedProject;
     const t0 = performance.now();
 
-    const [commitRes, branchRes, statusRes, wtRes] = await Promise.allSettled([
-      fetchGitLog(project).catch(() => []),
-      fetchGitBranches(project).catch(() => []),
-      fetchGitStatus(project).catch(() => null),
-      fetchGitWorktrees(project).catch(() => []),
+    // What couldn't be loaded stays as it was, if it was there.
+    const fresh = { ...gitDataCacheRef.current[project] };
+    const why = {};
+    const load = async (section, fetchIt) => {
+      try { fresh[section] = await fetchIt(project); } catch (err) { if (!fresh[section]) why[section] = err; }
+    };
+    await Promise.all([
+      load("commits", fetchGitLog), load("branches", fetchGitBranches),
+      load("status", fetchGitStatus), load("worktrees", fetchGitWorktrees),
     ]);
 
     if (seq !== refreshSeqRef.current) return;
 
-    const fresh = {
-      commits: commitRes.status === "fulfilled" ? commitRes.value : [],
-      branches: branchRes.status === "fulfilled" ? branchRes.value : [],
-      status: statusRes.status === "fulfilled" ? statusRes.value : null,
-      worktrees: wtRes.status === "fulfilled" ? wtRes.value : [],
-    };
-    setCommits(fresh.commits);
-    setBranches(fresh.branches);
-    setStatus(fresh.status);
-    setWorktrees(fresh.worktrees);
+    setCommits(fresh.commits || []);
+    setBranches(fresh.branches || []);
+    setStatus(fresh.status || null);
+    setWorktrees(fresh.worktrees || []);
+    setFailed(why);
     setLoadingCommits(false);
     setLoadingBranches(false);
     setLoadingStatus(false);
     setLoadingWorktrees(false);
     gitDataCacheRef.current[project] = fresh;
     const t1 = performance.now();
-    clog(`[git] refresh ${(t1 - t0).toFixed(0)}ms commits=${fresh.commits.length} branches=${fresh.branches.length} worktrees=${fresh.worktrees.length}`);
+    clog(`[git] refresh ${(t1 - t0).toFixed(0)}ms commits=${fresh.commits?.length} branches=${fresh.branches?.length} worktrees=${fresh.worktrees?.length}`);
   }, [selectedProject]);
 
   // --- Fetch commits and branches when project changes ---
@@ -216,27 +211,16 @@ export default function GitPage({ theme, onToggleTheme, isActive = true }) {
     const cached = gitDataCacheRef.current[selectedProject];
     clog(`[git] select project=${selectedProject} cache=${cached ? "hit" : "miss"}`);
 
-    if (cached) {
-      // Hit — render cached state immediately, do not show skeletons.
-      setCommits(cached.commits);
-      setBranches(cached.branches);
-      setStatus(cached.status);
-      setWorktrees(cached.worktrees);
-      setLoadingCommits(false);
-      setLoadingBranches(false);
-      setLoadingStatus(false);
-      setLoadingWorktrees(false);
-    } else {
-      // Miss — first time on this project: clear + show skeletons.
-      setCommits([]);
-      setBranches([]);
-      setStatus(null);
-      setWorktrees([]);
-      setLoadingCommits(true);
-      setLoadingBranches(true);
-      setLoadingStatus(true);
-      setLoadingWorktrees(true);
-    }
+    // What is cached shows at once, the rest starts with a skeleton.
+    setCommits(cached?.commits || []);
+    setBranches(cached?.branches || []);
+    setStatus(cached?.status || null);
+    setWorktrees(cached?.worktrees || []);
+    setLoadingCommits(!cached?.commits);
+    setLoadingBranches(!cached?.branches);
+    setLoadingStatus(!cached?.status);
+    setLoadingWorktrees(!cached?.worktrees);
+    setFailed({});
 
     refresh();
   }, [selectedProject, refresh]);
@@ -286,7 +270,7 @@ export default function GitPage({ theme, onToggleTheme, isActive = true }) {
         });
         navigate(`/agents/${agent.id}`, { state: forwardState(location) });
       } catch (err) {
-        addToast(`Couldn't merge: ${err.message}`, "error");
+        addToast(sayWhy("Couldn't merge", err), "error");
       } finally {
         setMergingBranch(null);
       }
@@ -302,20 +286,14 @@ export default function GitPage({ theme, onToggleTheme, isActive = true }) {
       try {
         await checkoutBranch(selectedProject, branchName);
         addToast(`Switched to ${branchName}`, "success");
-        // Refresh branches and status
-        const [branchRes, statusRes] = await Promise.allSettled([
-          fetchGitBranches(selectedProject).catch(() => []),
-          fetchGitStatus(selectedProject).catch(() => null),
-        ]);
-        setBranches(branchRes.status === "fulfilled" ? branchRes.value : []);
-        setStatus(statusRes.status === "fulfilled" ? statusRes.value : null);
+        await refresh();
       } catch (err) {
-        addToast(`Couldn't switch: ${err.message}`, "error");
+        addToast(sayWhy("Couldn't switch", err), "error");
       } finally {
         setCheckingOut(null);
       }
     },
-    [selectedProject, checkingOut, addToast]
+    [selectedProject, checkingOut, addToast, refresh]
   );
 
   // --- Stage, commit & push handler (spawns an agent) ---
@@ -338,7 +316,7 @@ export default function GitPage({ theme, onToggleTheme, isActive = true }) {
       });
       navigate(`/agents/${agent.id}`, { state: forwardState(location) });
     } catch (err) {
-      addToast(`Couldn't push: ${err.message}`, "error");
+      addToast(sayWhy("Couldn't push", err), "error");
     } finally {
       setPushing(false);
     }
@@ -351,18 +329,13 @@ export default function GitPage({ theme, onToggleTheme, isActive = true }) {
     try {
       await gitPush(selectedProject);
       addToast("Pushed to origin", "success");
-      const [statusRes, commitRes] = await Promise.allSettled([
-        fetchGitStatus(selectedProject).catch(() => null),
-        fetchGitLog(selectedProject).catch(() => []),
-      ]);
-      setStatus(statusRes.status === "fulfilled" ? statusRes.value : null);
-      setCommits(commitRes.status === "fulfilled" ? commitRes.value : []);
+      await refresh();
     } catch (err) {
-      addToast(`Couldn't push: ${err.message}`, "error");
+      addToast(sayWhy("Couldn't push", err), "error");
     } finally {
       setPushing(false);
     }
-  }, [selectedProject, pushing, addToast]);
+  }, [selectedProject, pushing, addToast, refresh]);
 
   // --- Merge all worktrees handler ---
   const handleMergeAll = useCallback(async () => {
@@ -393,7 +366,7 @@ export default function GitPage({ theme, onToggleTheme, isActive = true }) {
       });
       navigate(`/agents/${agent.id}`, { state: forwardState(location) });
     } catch (err) {
-      addToast(`Couldn't merge all: ${err.message}`, "error");
+      addToast(sayWhy("Couldn't merge all", err), "error");
     } finally {
       setMergingAll(false);
     }
@@ -437,7 +410,7 @@ export default function GitPage({ theme, onToggleTheme, isActive = true }) {
       });
       navigate(`/agents/${agent.id}`, { state: forwardState(location) });
     } catch (err) {
-      addToast(`Couldn't clean up: ${err.message}`, "error");
+      addToast(sayWhy("Couldn't clean up", err), "error");
     } finally {
       setCleaning(false);
       setCleanupMode(false);
@@ -446,6 +419,7 @@ export default function GitPage({ theme, onToggleTheme, isActive = true }) {
   }, [selectedProject, cleaning, selectedCleanup, branches, addToast, navigate]);
 
   // --- Render ---
+  const noGit = status?.repo === false;
   return (
     <div className="h-full flex flex-col">
       <PageHeader
@@ -486,21 +460,28 @@ export default function GitPage({ theme, onToggleTheme, isActive = true }) {
       <div className="pb-24 p-4 space-y-4">
 
       {/* Error state */}
-      {error && (
-        <div className="rounded-xl danger-tint-10 border danger-edge-40 p-4 text-danger text-sm">
-          {error}
-        </div>
+      {error ? (
+        <LoadError what="the projects" error={error} onRetry={loadProjects} />
+      ) : Object.keys(failed).length > 0 && (
+        <LoadError what="the git data" error={Object.values(failed)[0]} onRetry={refresh} />
       )}
 
       {/* No projects message */}
-      {!loadingProjects && projects.length === 0 && (
+      {!loadingProjects && !error && projects.length === 0 && (
         <div className="rounded-xl bg-surface shadow-card p-4 text-label text-sm">
           No projects yet. Add one to see its git history.
         </div>
       )}
 
+      {/* No git message */}
+      {noGit && (
+        <div className="rounded-xl bg-surface shadow-card p-4 text-label text-sm">
+          This project doesn't use git.
+        </div>
+      )}
+
       {/* Worktrees section */}
-      {selectedProject && (
+      {selectedProject && !noGit && (
         <div className="rounded-xl bg-surface shadow-card p-4 space-y-3">
           <div className="flex items-center justify-between">
             <h2 className="text-sm font-semibold text-body uppercase tracking-wide">
@@ -532,6 +513,8 @@ export default function GitPage({ theme, onToggleTheme, isActive = true }) {
           </div>
           {loadingWorktrees ? (
             <div className="min-h-[2rem]" />
+          ) : failed.worktrees ? (
+            <p className="text-sm text-dim">Couldn't load the worktrees.</p>
           ) : worktrees.length <= 1 ? (
             <p className="text-sm text-dim">No worktrees.</p>
           ) : (
@@ -572,7 +555,7 @@ export default function GitPage({ theme, onToggleTheme, isActive = true }) {
       )}
 
       {/* Branches section */}
-      {selectedProject && (
+      {selectedProject && !noGit && (
         <div className="rounded-xl bg-surface shadow-card p-4 space-y-3">
           <div className="flex items-center justify-between">
             <h2 className="text-sm font-semibold text-body uppercase tracking-wide">
@@ -621,6 +604,8 @@ export default function GitPage({ theme, onToggleTheme, isActive = true }) {
           </div>
           {loadingBranches ? (
             <div className="min-h-[2rem]" />
+          ) : failed.branches ? (
+            <p className="text-sm text-dim">Couldn't load the branches.</p>
           ) : branches.length === 0 ? (
             <p className="text-sm text-dim">No branches.</p>
           ) : (
@@ -717,7 +702,7 @@ export default function GitPage({ theme, onToggleTheme, isActive = true }) {
       )}
 
       {/* Working tree status */}
-      {selectedProject && (
+      {selectedProject && !noGit && (
         <div className="rounded-xl bg-surface shadow-card p-4 space-y-3">
           <div className="flex items-center justify-between">
             <h2 className="text-sm font-semibold text-body uppercase tracking-wide">
@@ -763,7 +748,7 @@ export default function GitPage({ theme, onToggleTheme, isActive = true }) {
                 <span className={`text-sm ${status.clean ? "text-ok" : "text-amber-600 dark:text-amber-400"}`}>
                   {status.clean ? "Nothing to commit" : "Uncommitted changes"}
                 </span>
-                <span className="text-xs text-dim ml-1">on {status.branch}</span>
+                {status.branch && <span className="text-xs text-dim ml-1">on {status.branch}</span>}
               </div>
 
               {/* Sync status line — only when ahead */}
@@ -834,13 +819,15 @@ export default function GitPage({ theme, onToggleTheme, isActive = true }) {
       )}
 
       {/* Commit log section */}
-      {selectedProject && (
+      {selectedProject && !noGit && (
         <div className="rounded-xl bg-surface shadow-card p-4 space-y-3">
           <h2 className="text-sm font-semibold text-body uppercase tracking-wide">
             Commits
           </h2>
           {loadingCommits ? (
             <div className="min-h-[6rem]" />
+          ) : failed.commits ? (
+            <p className="text-sm text-dim">Couldn't load the commits.</p>
           ) : commits.length === 0 ? (
             <p className="text-sm text-dim">No commits yet.</p>
           ) : (

@@ -14,6 +14,7 @@ import ImageLightbox from "../ImageLightbox";
 import SendLaterPicker from "../SendLaterPicker";
 import WorktreePill from "../WorktreePill";
 import { uploadUrl } from "../../lib/urls";
+import { sayWhy } from "../../lib/sayWhy";
 
 const MODEL_PICKER = MODEL_OPTIONS.map(m => ({ value: m.value, label: m.version, group: m.family }));
 const EFFORT_PICKER = [
@@ -418,7 +419,7 @@ export default memo(function InboxCard({ task, selecting, selected, onToggle, on
       await dispatchTask(task.id);
       onRefresh?.();
     } catch (err) {
-      toast.error(`Couldn't start: ${err.message}`);
+      toast.error(sayWhy("Couldn't start", err));
       setDispatching(false);
     }
   };
@@ -480,6 +481,7 @@ export default memo(function InboxCard({ task, selecting, selected, onToggle, on
               type="button"
               {...dragHandleProps.listeners}
               {...dragHandleProps.attributes}
+              aria-label="Move"
               data-collapse-zone
               className="touch-none p-1 -ml-2 mr-0 rounded text-ghost hover:text-faint transition-colors cursor-grab active:cursor-grabbing self-center"
             >
@@ -693,7 +695,7 @@ export default memo(function InboxCard({ task, selecting, selected, onToggle, on
                           </svg>
                         )}
                         <span className="truncate flex-1 min-w-0 text-dim">{fileName(f)}</span>
-                        <button type="button" onClick={(e) => { e.stopPropagation(); removeFile(f); }}
+                        <button type="button" onClick={(e) => { e.stopPropagation(); removeFile(f); }} aria-label={`Remove ${fileName(f)}`}
                           className="shrink-0 text-faint hover:text-heading">
                           <svg className="w-3 h-3" fill="none" stroke="currentColor" strokeWidth={2} viewBox="0 0 24 24">
                             <path strokeLinecap="round" strokeLinejoin="round" d="M6 18L18 6M6 6l12 12" />

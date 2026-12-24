@@ -6,6 +6,7 @@ import {
 } from "../lib/constants";
 import { relativeTime } from "../lib/formatters";
 import { forwardState } from "../lib/nav";
+import LoadError from "./LoadError";
 
 // Status dot colors for the tree nodes: chart tokens of index.css, or the colors behind the Tailwind classes
 const STATUS_HEX = {
@@ -227,10 +228,9 @@ export default function TaskGraphSection({ projectName, visible }) {
       }
       setAgentTaskMap(taskMap);
       setError(null);
-    } catch (err) {
-      setError(err.message || "Couldn't load the graph");
-    } finally {
       setInitialized(true);
+    } catch (err) {
+      setError(err);
     }
   }, [projectName]);
 
@@ -244,17 +244,10 @@ export default function TaskGraphSection({ projectName, visible }) {
   if (!visible) return null;
 
   if (!initialized) {
+    if (error) return <LoadError what="the graph" error={error} onRetry={load} />;
     return (
       <div className="py-8 text-center">
         <span className="text-dim text-sm animate-pulse">Loading graph…</span>
-      </div>
-    );
-  }
-
-  if (error) {
-    return (
-      <div className="rounded-xl danger-tint-10 border danger-edge-40 p-3">
-        <p className="text-danger text-sm">{error}</p>
       </div>
     );
   }

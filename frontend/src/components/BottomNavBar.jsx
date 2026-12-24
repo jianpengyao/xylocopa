@@ -82,6 +82,7 @@ function CenterFab({ tab, onNewTask }) {
     <button
       type="button"
       {...handlers}
+      aria-label="New task"
       className={`flex items-center justify-center mx-auto -mt-4 w-13 h-13 rounded-full transition-[opacity,background-color] shadow-accent-fab select-none touch-none bg-accent text-accent-ink ${
         isActive ? "opacity-100" : "hover:opacity-90"
       }`}

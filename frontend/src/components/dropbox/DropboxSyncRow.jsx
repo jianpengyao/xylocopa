@@ -7,6 +7,7 @@ import {
 import { useWsEvent } from "../../hooks/useWebSocket";
 import usePageVisible from "../../hooks/usePageVisible";
 import { formatBytes, formatRelative } from "./format";
+import LoadError from "../LoadError";
 import DropboxLinkModal from "./DropboxLinkModal";
 import DropboxFolderPicker from "./DropboxFolderPicker";
 
@@ -16,6 +17,7 @@ import DropboxFolderPicker from "./DropboxFolderPicker";
  */
 export default function DropboxSyncRow({ project, onProjectChange }) {
   const [status, setStatus] = useState(null);
+  const [loadError, setLoadError] = useState(null);
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState("");
   const [showLink, setShowLink] = useState(false);
@@ -39,9 +41,10 @@ export default function DropboxSyncRow({ project, onProjectChange }) {
     if (!name) return null;
     try {
       const s = await fetchProjectDropboxStatus(name);
-      if (mountedRef.current) setStatus(s);
+      if (mountedRef.current) { setStatus(s); setLoadError(null); }
       return s;
-    } catch {
+    } catch (err) {
+      if (mountedRef.current) setLoadError(err);
       return null;
     }
   }, [name]);
@@ -238,8 +241,17 @@ export default function DropboxSyncRow({ project, onProjectChange }) {
   const isPaused = status?.paused;
   const isRunning = !!status?.current || !!status?.queued;
 
+  if (!status && loadError) return ( // no switch: it would say "off"
+    <div className="space-y-2">
+      <p className="text-sm text-body">Dropbox sync</p>
+      {error && <p className="text-xs text-danger">{error}</p>}
+      <LoadError what="this setting" error={loadError} onRetry={fetchStatus} />
+    </div>
+  );
+
+  // One element, not a fragment: the gaps between the settings would cut off the dialogs below.
   return (
-    <>
+    <div>
       {/* Main settings row */}
       <div className="space-y-2">
         <div className="flex items-center justify-between gap-3">
@@ -251,7 +263,8 @@ export default function DropboxSyncRow({ project, onProjectChange }) {
             type="button"
             role="switch"
             aria-checked={isOn ? "true" : "false"}
-            disabled={busy}
+            aria-label="Dropbox sync"
+            disabled={busy || !status}
             onClick={handleToggle}
             className={`relative inline-flex h-6 w-11 shrink-0 items-center rounded-full transition-colors disabled:opacity-50 disabled:cursor-not-allowed ${
               isOn ? "bg-accent" : "bg-elevated"
@@ -322,6 +335,6 @@ export default function DropboxSyncRow({ project, onProjectChange }) {
         onSaved={handlePickerSaved}
         syncAfterSave={pickerSyncAfterSave}
       />
-    </>
+    </div>
   );
 }

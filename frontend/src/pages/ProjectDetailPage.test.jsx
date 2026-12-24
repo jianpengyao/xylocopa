@@ -103,6 +103,44 @@ describe("the agents of a project", () => {
     expect(server.asked("GET /api/messages/search")[0].query).toMatchObject({ q: "par*1", project: "demo" });
     expect(screen.getByText("v1.py")).toBeInTheDocument();
   });
+
+  it("don't seem to have no messages and files when these couldn't be searched", async () => {
+    for (const route of ["GET /api/messages/search", "GET /api/projects/:name/search-files"]) server.routes[route] = () => { throw new Refused(500, "Database is locked"); };
+    await open();
+    await type([...document.querySelectorAll("input[type=search]")].find(visible), "par");
+    await settle(300);
+    expect(screen.getByText("Couldn't search the messages: Database is locked")).toBeInTheDocument();
+    expect(screen.getByText("Couldn't search the files: Database is locked")).toBeInTheDocument();
+  });
+});
+
+describe("Dropbox sync", () => {
+  const toggle = () => screen.queryByText("Dropbox sync").parentElement.parentElement.querySelector("[role=switch]");
+
+  it("isn't shown as off when it couldn't be loaded, and has its switch after Retry", async () => {
+    server.routes["GET /api/projects/:name/dropbox/status"] = () => { throw new Refused(500, "Database is locked"); };
+    await open();
+    expect(screen.getByText("Couldn't load this setting: Database is locked")).toBeInTheDocument();
+    expect(toggle()).toBeNull();
+    server.routes["GET /api/projects/:name/dropbox/status"] = { linked: true, enabled: true, files_synced: 12 };
+    await tap(button("Retry"));
+    expect(toggle()).toHaveAttribute("aria-checked", "true");
+    server.routes["GET /api/projects/:name/dropbox/status"] = () => { throw new Refused(500, "Database is locked"); };
+    await server.push("dropbox_update", {});
+    await settle();
+    expect(toggle()).toHaveAttribute("aria-checked", "true");
+    expect(screen.queryByText(/Couldn't load/)).toBeNull();
+  });
+
+  // Tailwind's space-y gives a margin to every child, also to one that covers the window.
+  it("opens its dialogs outside the rows with gaps, so that they cover the window to its end", async () => {
+    server.routes["GET /api/projects/:name/dropbox/status"] = { linked: false, enabled: false, link_mode: "none" };
+    await open();
+    await tap(toggle());
+    const dialog = screen.getByText("Dropbox app key missing").closest(".fixed");
+    expect(dialog).toHaveClass("inset-0");
+    expect(dialog.parentElement.className).not.toMatch(/space-y/);
+  });
 });
 
 describe("the project itself", () => {
@@ -188,6 +226,17 @@ describe("the project itself", () => {
     expect(button("Archive")).toBeInTheDocument();
   });
 
+  it.each([
+    ["Can't archive demo yet, it has agents that aren't stopped: Parser", "Can't archive demo yet, it has agents that aren't stopped: Parser"],
+    ["Database is locked", "Couldn't archive: Database is locked"],
+  ])("says only once that it can't be archived: %s", async (reason, message) => {
+    server.routes["POST /api/projects/:name/archive"] = () => { throw new Refused(409, reason); };
+    await open();
+    await tap(button("Archive"));
+    expect(screen.getByText(message)).toBeInTheDocument();
+    expect(badge()).toBe("Active");
+  });
+
   it("is deleted after a question, and the lists of projects and agents follow at once", async () => {
     const listed = (attribute) => [...document.querySelectorAll(`[hidden] [${attribute}]`)].map((el) => el.getAttribute(attribute));
     await open();
@@ -207,6 +256,54 @@ describe("the project itself", () => {
     await tap(lastButton("Delete"));
     expect(screen.getByText("Couldn't delete: 1 agent is running")).toBeInTheDocument();
     expect(where()).toBe("/projects/demo");
+  });
+});
+
+describe("while the server fails", () => {
+  const locked = () => { throw new Refused(500, "Database is locked"); };
+
+  it("the chats aren't called missing, and come after Retry", async () => {
+    server.routes["GET /api/agents"] = locked;
+    await open();
+    const [message] = screen.getAllByText("Couldn't load the chats: Database is locked").filter(visible);
+    expect(message).toBeInTheDocument();
+    server.routes["GET /api/agents"] = () => agents;
+    await tap(visibleButtons("Retry")[0]);
+    expect(names()).toEqual(["Agent a1"]);
+    expect(message).not.toBeInTheDocument();
+  });
+
+  it("the bookmarks aren't called missing, and come after Retry", async () => {
+    server.routes["GET /api/projects/:name/bookmarks"] = locked;
+    await open();
+    expect(screen.getByText("Couldn't load the bookmarks: Database is locked")).toBeInTheDocument();
+    expect(screen.queryByText("No bookmarks yet")).toBeNull();
+    server.routes["GET /api/projects/:name/bookmarks"] = [];
+    await tap(visibleButtons("Retry")[0]);
+    expect(screen.getByText("No bookmarks yet")).toBeInTheDocument();
+  });
+
+  it("the graph comes after Retry, and then stays", async () => {
+    server.routes["GET /api/projects/:name/agents"] = locked;
+    await open();
+    await tap(lastButton("Graph"));
+    expect(screen.getByText("Couldn't load the graph: Database is locked")).toBeInTheDocument();
+    server.routes["GET /api/projects/:name/agents"] = () => agents.filter((a) => a.project === "demo");
+    await tap(visibleButtons("Retry")[0]);
+    expect(screen.getByText("2 chats")).toBeInTheDocument();
+    server.routes["GET /api/projects/:name/agents"] = locked;
+    await settle(5000);
+    expect(screen.getByText("2 chats")).toBeInTheDocument();
+  });
+
+  it("the page keeps the bookmarks that it has", async () => {
+    bookmarks = [{ message_id: "m1", agent_id: "a1", body: "the answer", kind: "message", created_at: "2026-01-01T10:00:00Z" }];
+    await open();
+    server.routes["GET /api/projects/:name/bookmarks"] = locked;
+    await server.push("project_update", { name: "demo" });
+    await settle();
+    expect(server.asked("GET /api/projects/demo/bookmarks").length).toBeGreaterThan(1);
+    expect(screen.getByText("the answer")).toBeInTheDocument();
   });
 });
 

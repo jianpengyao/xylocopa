@@ -5,6 +5,7 @@ import { useMonitor } from "../contexts/MonitorContext";
 import { restartServer, fetchHealth, fetchViewingStatsWeek } from "../lib/api";
 import { isSystemHealthy, rateColor } from "../lib/constants";
 import HeaderPopover from "./HeaderPopover";
+import LoadError from "./LoadError";
 import { APP_NAME, APP_SLUG } from "../lib/brand";
 
 // Project bars/dots in the viewing-time popover use the theme accent token
@@ -215,6 +216,7 @@ function TaskStatsPopover({ taskStats, onClose, containerRef }) {
 /* ── Viewing Time Stats Popover ── */
 function TimeStatsPopover({ onClose, containerRef, mode, onModeChange }) {
   const [week, setWeek] = useState(null);
+  const [error, setError] = useState(null);
 
   useEffect(() => {
     const handler = (e) => {
@@ -224,13 +226,16 @@ function TimeStatsPopover({ onClose, containerRef, mode, onModeChange }) {
     return () => document.removeEventListener("mousedown", handler);
   }, [onClose, containerRef]);
 
-  useEffect(() => {
-    fetchViewingStatsWeek(7).then(setWeek).catch(() => setWeek({ days: [], projects: [], total_seconds: 0 }));
-  }, []);
+  const load = useCallback(() => (
+    fetchViewingStatsWeek(7).then((data) => { setWeek(data); setError(null); }).catch(setError)
+  ), []);
+  useEffect(() => { load(); }, [load]);
 
   return (
     <HeaderPopover>
-      <WeekView week={week} mode={mode} onModeChange={onModeChange} />
+      {error
+        ? <LoadError what="the times" error={error} onRetry={load} className="m-3" />
+        : <WeekView week={week} mode={mode} onModeChange={onModeChange} />}
     </HeaderPopover>
   );
 }

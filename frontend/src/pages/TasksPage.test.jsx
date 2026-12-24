@@ -61,6 +61,24 @@ describe("the inbox", () => {
     expect(screen.getByText("Nothing saved")).toBeInTheDocument();
   });
 
+  it("isn't called empty when it couldn't be loaded, and comes after Retry", async () => {
+    server.routes["GET /api/v2/tasks"] = () => { throw new Refused(500, "database is locked"); };
+    await open();
+    expect(screen.getByText("Couldn't load your Inbox: database is locked")).toBeInTheDocument();
+    expect(screen.queryByText("Nothing saved")).toBeNull();
+    server.routes["GET /api/v2/tasks"] = () => tasks;
+    await tap(button("Retry"));
+    expect(titles()).toEqual(["t3", "t2", "t1"]);
+    expect(screen.queryByText(/Couldn't load/)).toBeNull();
+  });
+
+  it("keeps the tasks while the server is away", async () => {
+    await open();
+    server.routes["GET /api/v2/tasks"] = () => { throw new Refused(500, "database is locked"); };
+    await settle(5000);
+    expect(titles()).toEqual(["t3", "t2", "t1"]);
+  });
+
   it("shows why the queue could not start a task", async () => {
     await open();
     tasks = tasks.map((t) => (t.id === "t1" ? { ...t, error_message: "The project is archived" } : t));

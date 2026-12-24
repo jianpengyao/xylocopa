@@ -12,7 +12,7 @@ import { MonitorProvider } from "../contexts/MonitorContext";
 import { ToastProvider } from "../contexts/ToastContext";
 import { UnreadProvider } from "../contexts/UnreadContext";
 import { WebSocketProvider } from "../contexts/WebSocketContext";
-import { agentBriefCache, projectBriefCache, projectDetailCache, taskBriefCache, taskDetailCache } from "./detailCache";
+import * as caches from "./detailCache";
 
 /** What a route answers with an error status: `throw new Refused(409, "why")`. */
 export class Refused extends Error {
@@ -121,7 +121,7 @@ function Where() {
 
 /** The pages in `routes` ({ path: element }) inside the providers of App.jsx, open at `path`. */
 export async function openApp(routes, path) {
-  for (const cache of [agentBriefCache, projectBriefCache, projectDetailCache, taskBriefCache, taskDetailCache]) cache.clear();
+  for (const cache of Object.values(caches)) cache.clear?.();
   const view = render(
     <MemoryRouter initialEntries={[path]}>
       <ToastProvider><AuthProvider value={NO_AUTH}><WebSocketProvider><HealthProvider><MonitorProvider><UnreadProvider>

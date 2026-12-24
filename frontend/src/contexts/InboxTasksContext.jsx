@@ -16,13 +16,14 @@ const COUNTS_POLL_MS = 10000;
 const StateContext = createContext(null);
 const ActionsContext = createContext(null);
 
-const _fallbackState = { tasks: [], counts: {}, loading: true, version: 0, seeded: false };
+const _fallbackState = { tasks: [], counts: {}, loading: true, error: null, version: 0, seeded: false };
 const _fallbackActions = { refetch: () => {}, refetchCounts: () => {} };
 
 export function InboxTasksProvider({ children }) {
   const [tasks, setTasks] = useState([]);
   const [counts, setCounts] = useState({});
   const [loading, setLoading] = useState(true);
+  const [error, setError] = useState(null);
   const [version, setVersion] = useState(0);
   const [seeded, setSeeded] = useState(false);
   const visible = usePageVisible();
@@ -46,9 +47,11 @@ export function InboxTasksProvider({ children }) {
         setTasks(list);
         setVersion((v) => v + 1);
       }
+      setError(null);
       setSeeded(true);
     } catch (err) {
       console.warn("Failed to load inbox tasks", err);
+      setError(err.message);
     } finally {
       setLoading(false);
     }
@@ -87,7 +90,7 @@ export function InboxTasksProvider({ children }) {
     refetchCounts();
   });
 
-  const state = useMemo(() => ({ tasks, counts, loading, version, seeded }), [tasks, counts, loading, version, seeded]);
+  const state = useMemo(() => ({ tasks, counts, loading, error, version, seeded }), [tasks, counts, loading, error, version, seeded]);
   const actions = useMemo(() => ({ refetch, refetchCounts }), [refetch, refetchCounts]);
 
   return (

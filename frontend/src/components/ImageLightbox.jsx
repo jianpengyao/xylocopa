@@ -581,6 +581,7 @@ export default function ImageLightbox({ media, initialIndex = 0, onClose }) {
           e.stopPropagation();
           handleDismiss();
         }}
+        aria-label="Close"
         className="absolute top-4 right-4 z-10 w-10 h-10 flex items-center justify-center rounded-full bg-white/10 text-white/80 hover:bg-white/20 transition-colors"
         style={{ marginTop: "env(safe-area-inset-top, 0px)" }}
       >

@@ -687,7 +687,7 @@ export default function AttentionBubble({
                 onChange={(e) => setCharPrompt(e.target.value)}
                 onKeyDown={(e) => { if (e.key === "Enter") generateCharacter(); }}
                 disabled={charBusy}
-                placeholder="a shiba inu, 一只熊猫, a little robot…"
+                placeholder="a shiba inu, a panda, a little robot…"
                 className="flex-1 min-w-0 px-2.5 py-1.5 text-[12px] rounded-xl bg-input border border-edge text-body placeholder:text-faint outline-none focus:border-attn transition-colors disabled:opacity-60"
               />
               <button

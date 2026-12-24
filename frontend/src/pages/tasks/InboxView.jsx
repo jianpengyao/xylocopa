@@ -5,6 +5,7 @@ import { CSS } from "@dnd-kit/utilities";
 import { restrictToVerticalAxis } from "@dnd-kit/modifiers";
 import InboxCard from "../../components/cards/InboxCard";
 import { reorderTasks } from "../../lib/api";
+import { sayWhy } from "../../lib/sayWhy";
 import useDraft from "../../hooks/useDraft";
 import { useToast } from "../../contexts/ToastContext";
 
@@ -139,7 +140,7 @@ export default function InboxView({ tasks, loading, selecting, selected, onToggl
     // Persist to server in background, then refresh
     reorderTasks(newIds).then(() => onRefresh?.(), (err) => {
       setOptimisticIds(null);
-      toast.error(`Couldn't save the order: ${err.message}`);
+      toast.error(sayWhy("Couldn't save the order", err));
     });
   }, [sorted, selecting, selected, onRefresh, toast]);
 

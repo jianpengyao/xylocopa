@@ -106,14 +106,16 @@ class GitManager:
         return branches
 
     def get_status(self, project_path: str) -> dict:
-        """Get git status for a project: branch, staged, unstaged, untracked."""
-        branch = self._run_git(project_path, ["branch", "--show-current"])
-        if branch.startswith("ERROR:"):
-            branch = "unknown"
+        """Get git status for a project: branch, staged, unstaged, untracked.
 
+        ``repo`` is False for a folder without git; ``error`` is what git said
+        if it failed for another reason.
+        """
         raw = self._run_git(project_path, ["status", "--porcelain"])
+        if "not a git repository" in raw and raw.startswith("ERROR:"):
+            return {"repo": False, "branch": "", "clean": True, "staged": [], "unstaged": [], "untracked": []}
         if raw.startswith("ERROR:"):
-            return {"branch": branch, "clean": True, "staged": [], "unstaged": [], "untracked": []}
+            return {"error": raw.removeprefix("ERROR: ")}
 
         staged = []
         unstaged = []
@@ -143,7 +145,8 @@ class GitManager:
                 pass
 
         return {
-            "branch": branch,
+            "repo": True,
+            "branch": self.get_current_branch(project_path) or "",
             "clean": clean,
             "staged": staged,
             "unstaged": unstaged,
@@ -158,7 +161,7 @@ class GitManager:
             args.append(branch)
         result = self._run_git(project_path, args, timeout=60)
         if result.startswith("ERROR:"):
-            return {"success": False, "error": result}
+            return {"success": False, "error": result.removeprefix("ERROR: ")}
         return {"success": True, "message": result or "Push successful"}
 
     def get_worktrees(self, project_path: str) -> list[dict]:

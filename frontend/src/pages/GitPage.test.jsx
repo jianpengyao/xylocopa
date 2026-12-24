@@ -433,6 +433,55 @@ describe("Project loading", () => {
     });
   });
 
+  it("doesn't say that there are none when they couldn't be loaded, and shows them after Retry", async () => {
+    setupMocks();
+    fetchProjects.mockRejectedValueOnce(new Error("Database is locked"));
+    renderGitPage();
+    expect(await screen.findByText("Couldn't load the projects: Database is locked")).toBeInTheDocument();
+    expect(screen.queryByText(/No projects yet/)).toBeNull();
+    fireEvent.click(screen.getByText("Retry"));
+    expect(await screen.findByText("feature-x")).toBeInTheDocument();
+    expect(screen.queryByText(/Couldn't load/)).toBeNull();
+  });
+
+  it("doesn't call a section empty that couldn't be loaded, and keeps it once it is there", async () => {
+    setupMocks();
+    fetchGitBranches.mockRejectedValueOnce(new Error("Database is locked"));
+    renderGitPage();
+    expect(await screen.findByText("Couldn't load the git data: Database is locked")).toBeInTheDocument();
+    expect(screen.getByText("Couldn't load the branches.")).toBeInTheDocument();
+    expect(screen.queryByText("No branches.")).toBeNull();
+    expect(screen.getByText("Initial commit")).toBeInTheDocument();
+    fireEvent.click(screen.getByText("Retry"));
+    expect(await screen.findByText("feature-x")).toBeInTheDocument();
+
+    for (const fetchIt of [fetchGitLog, fetchGitBranches, fetchGitStatus, fetchGitWorktrees]) fetchIt.mockRejectedValue(new Error("Database is locked"));
+    fireEvent.click(screen.getByTitle("Refresh"));
+    await waitFor(() => expect(fetchGitBranches).toHaveBeenCalledTimes(3));
+    await waitFor(() => expect(screen.getByTitle("Refresh")).toBeEnabled());
+    expect(screen.getByText("feature-x")).toBeInTheDocument();
+    expect(screen.getByText("Initial commit")).toBeInTheDocument();
+    expect(screen.queryByText(/Couldn't load/)).toBeNull();
+  });
+
+  it("says in one line that a project doesn't use git", async () => {
+    setupMocks({ worktrees: [], branches: [] });
+    fetchGitLog.mockResolvedValue([]);
+    fetchGitStatus.mockResolvedValue({ ...MOCK_STATUS_CLEAN, repo: false, branch: "" });
+    renderGitPage();
+    expect(await screen.findByText("This project doesn't use git.")).toBeInTheDocument();
+    for (const text of [/Nothing to commit/, /No branches/, /No commits/, /No worktrees/]) expect(screen.queryByText(text)).toBeNull();
+  });
+
+  it("names no branch when none is checked out", async () => {
+    setupMocks();
+    fetchGitStatus.mockResolvedValue({ ...MOCK_STATUS_CLEAN, repo: true, branch: "" });
+    renderGitPage();
+    const line = (await screen.findByText("Nothing to commit")).parentElement;
+    expect(line).toHaveTextContent(/^Nothing to commit$/);
+    expect(screen.queryByText("This project doesn't use git.")).toBeNull();
+  });
+
   it("selects first project by default and fetches git data", async () => {
     setupMocks();
     renderGitPage();

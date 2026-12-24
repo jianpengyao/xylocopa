@@ -3,7 +3,9 @@ import { Link2, ChevronDown, ChevronUp, SquareTerminal, X } from "lucide-react";
 import { useNavigate, useLocation } from "react-router-dom";
 import { fetchAgents, stopAgent, deleteAgent, scanAgents, wakeSyncAll, searchMessages, markAgentRead, fetchUnlinkedSessions, replayPendingUnlinked, adoptUnlinkedSession, convertAndAdoptUnlinkedSession, dropUnlinkedSession, unstarSession, clog } from "../lib/api";
 import { relativeTime } from "../lib/formatters";
+import { sayWhy } from "../lib/sayWhy";
 import { POLL_INTERVAL, SYNC_SETTLE_DELAY_GLOBAL } from "../lib/constants";
+import LoadError from "../components/LoadError";
 import PageHeader from "../components/PageHeader";
 import FilterTabs from "../components/FilterTabs";
 import AgentRow from "../components/AgentRow";
@@ -111,7 +113,7 @@ export default function AgentsPage({ theme, onToggleTheme, isActive = true }) {
         })
         .catch((err) => {
           console.error('searchMessages failed:', err);
-          setSearchResults(null);
+          setSearchResults({ error: err });
           setSearchLoading(false);
         });
     }, 300);
@@ -141,6 +143,7 @@ export default function AgentsPage({ theme, onToggleTheme, isActive = true }) {
       setError(null);
     } catch (err) {
       setError(err.message);
+      agentsActions.failed(err.message);
     } finally {
       setLoading(false);
     }
@@ -161,6 +164,7 @@ export default function AgentsPage({ theme, onToggleTheme, isActive = true }) {
       for (const { id } of before) if (!alive.has(id)) agentsActions.remove(id);
       cacheAgentBriefs(list);
       syncFromAgents(list);
+      setError(null);
     } catch (err) {
       // Silent — periodic poll, the next tick will retry.
       console.warn("[agents] poll failed:", err.message);
@@ -680,6 +684,7 @@ export default function AgentsPage({ theme, onToggleTheme, isActive = true }) {
             <button
               type="button"
               onClick={() => setSearch("")}
+              aria-label="Clear search"
               className="absolute right-2.5 top-1/2 -translate-y-1/2 text-faint hover:text-label transition-colors"
             >
               <svg className="w-4 h-4" fill="none" stroke="currentColor" strokeWidth={2} viewBox="0 0 24 24">
@@ -749,6 +754,9 @@ export default function AgentsPage({ theme, onToggleTheme, isActive = true }) {
           )}
           {searchResults && searchResults.results && searchResults.results.length === 0 && !searchLoading && (
             <p className="text-xs text-dim">No messages match "{search.trim()}"</p>
+          )}
+          {searchResults?.error && !searchLoading && (
+            <p className="text-xs text-danger">{sayWhy("Couldn't search the messages", searchResults.error)}</p>
           )}
         </div>
       )}
@@ -865,12 +873,7 @@ export default function AgentsPage({ theme, onToggleTheme, isActive = true }) {
       {/* Agent list */}
       <div className={`${selecting ? "pb-32" : "pb-24"} px-4 py-2 space-y-3`}>
         {error && (
-          <div className="danger-tint-10 border danger-edge-40 rounded-xl p-4">
-            <p className="text-danger text-sm">Couldn't load the chats: {error}</p>
-            <button type="button" onClick={load} className="mt-2 text-xs text-danger underline hover:opacity-80">
-              Retry
-            </button>
-          </div>
+          <LoadError what="the chats" error={error} onRetry={load} />
         )}
 
         {!loading && !error && filtered.length === 0 && (

@@ -205,12 +205,23 @@ describe("a task that opens in the place of another one", () => {
     expect(screen.queryByText("old text")).toBeNull();
   });
 
-  it("says why if it can't be loaded", async () => {
+  it("says why if it can't be loaded, and comes after Retry", async () => {
     await showPage();
     fetchTaskV2.mockRejectedValue(new Error("Failed to fetch"));
     await openOther();
     expect(screen.queryByText("old text")).toBeNull();
-    expect(screen.getByText("Failed to fetch")).toBeInTheDocument();
+    expect(screen.getByText("Couldn't load this task: Failed to fetch")).toBeInTheDocument();
+    fetchTaskV2.mockResolvedValue(other);
+    await click(screen.getByText("Retry"));
+    expect(screen.getByText("the other text")).toBeInTheDocument();
+  });
+
+  it("is called gone only if the server doesn't know it", async () => {
+    await showPage();
+    fetchTaskV2.mockRejectedValue(Object.assign(new Error("Task not found"), { status: 404 }));
+    await openOther();
+    expect(screen.getByText("Task not found")).toBeInTheDocument();
+    expect(screen.queryByText("Retry")).toBeNull();
   });
 
   it("doesn't take over the open editor, and the first one gets it back", async () => {
@@ -240,6 +251,21 @@ describe("a task that opens in the place of another one", () => {
 describe("FloatingTaskCard", () => {
   const field = () => screen.getByPlaceholderText("Write something down…");
   const leaveField = () => act(async () => fireEvent.blur(field()));
+
+  it("doesn't call the task gone when it couldn't be loaded, and shows it after Retry", async () => {
+    fetchTaskV2.mockRejectedValueOnce(Object.assign(new Error("Database is locked"), { status: 500 }));
+    await showCard();
+    expect(screen.getByText("Couldn't load this task: Database is locked")).toBeInTheDocument();
+    expect(screen.queryByText("Task not found")).toBeNull();
+    await click(screen.getByText("Retry"));
+    expect(screen.getByText(task.title)).toBeInTheDocument();
+  });
+
+  it("says so when the task is gone", async () => {
+    fetchTaskV2.mockRejectedValueOnce(Object.assign(new Error("Task not found"), { status: 404 }));
+    await showCard();
+    expect(screen.getByText("Task not found")).toBeInTheDocument();
+  });
 
   it("leaves no draft behind when it was only looked at", async () => {
     const card = await showCard();

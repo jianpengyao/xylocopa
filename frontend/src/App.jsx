@@ -1,5 +1,5 @@
 import { useState, useEffect, useRef, useCallback, lazy, Suspense } from "react";
-import { Routes, Route, Navigate, useLocation, useNavigate } from "react-router-dom";
+import { Routes, Route, Navigate, matchPath, useLocation, useNavigate } from "react-router-dom";
 import LoginPage from "./pages/LoginPage";
 import CertGuidePage from "./pages/CertGuidePage";
 import ErrorBoundary from "./components/ErrorBoundary";
@@ -22,6 +22,7 @@ import { InboxTasksProvider } from "./contexts/InboxTasksContext";
 import { HealthProvider } from "./contexts/HealthContext";
 import AttentionButton from "./components/AttentionButton";
 import BottomNavBar from "./components/BottomNavBar";
+import NoPage from "./components/NoPage";
 import RouteFallback from "./components/skeletons/RouteFallback";
 import { named } from "./lib/brand";
 
@@ -143,6 +144,9 @@ if (typeof window !== "undefined") {
 }
 
 
+// Where the app opens again. Not on a form, and not at an address without a page.
+const RESUMABLE = ["/projects/:name?", "/agents/:id?", "/tasks/:id?", "/git", "/monitor"];
+
 function AppRoutes({ themeProps }) {
   const location = useLocation();
   const bgLocation = location.state?.backgroundLocation;
@@ -150,7 +154,7 @@ function AppRoutes({ themeProps }) {
   // Persist current route so app resumes where you left off
   useEffect(() => {
     const path = location.pathname;
-    if (path && path !== "/login" && path !== "/" && path !== "/split" && !path.startsWith("/new")) {
+    if (RESUMABLE.some((page) => matchPath(page, path))) {
       localStorage.setItem(named("last-route"), path);
     }
     // eslint-disable-next-line no-console
@@ -162,7 +166,8 @@ function AppRoutes({ themeProps }) {
   const resumeTo = savedRoute && savedRoute !== "/" && savedRoute !== "/login" ? savedRoute : "/projects";
 
   // Effective path for routing decisions: bg if overlay is open, else current.
-  const effectivePath = (bgLocation || location).pathname;
+  // "/agents/" is the list, too.
+  const effectivePath = (bgLocation || location).pathname.replace(/\/+$/, "");
 
   // Which of the four keep-mounted main tabs is currently visible (if any).
   // These pages stay mounted across navigation — switching tabs flips visibility
@@ -216,6 +221,7 @@ function AppRoutes({ themeProps }) {
           <Route path="/new" element={<NewPage {...themeProps} />} />
           <Route path="/monitor" element={<MonitorPage {...themeProps} />} />
           <Route path="/split" element={<SplitScreenPage />} />
+          <Route path="*" element={<NoPage />} />
         </Routes>
       )}
 

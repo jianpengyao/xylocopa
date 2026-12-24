@@ -2,6 +2,7 @@ import { useState, useEffect, useCallback, useRef, useMemo, useLayoutEffect } fr
 import { useNavigate, useLocation } from "react-router-dom";
 import { Sparkles } from "lucide-react";
 import { dispatchTask, cancelTask, batchProcessTasks, clog } from "../lib/api";
+import LoadError from "../components/LoadError";
 import PageHeader from "../components/PageHeader";
 import useWebSocket, { registerViewingTasks, unregisterViewingTasks } from "../hooks/useWebSocket";
 import { useToast } from "../contexts/ToastContext";
@@ -10,12 +11,13 @@ import { useInboxTasks, useInboxTasksActions } from "../contexts/InboxTasksConte
 import InboxView from "./tasks/InboxView";
 import { CardSwipeContext } from "../components/cards/CardShell";
 import { forwardState } from "../lib/nav";
+import { sayWhy } from "../lib/sayWhy";
 
 export default function TasksPage({ theme, onToggleTheme, isActive = true }) {
   const navigate = useNavigate();
   const location = useLocation();
   // Read shared list/counts from context — provider owns polling + WS sync.
-  const { tasks, counts, loading } = useInboxTasks();
+  const { tasks, counts, loading, error, seeded } = useInboxTasks();
   const { refetch: loadTasks, refetchCounts: loadCounts } = useInboxTasksActions();
   useWebSocket(); // ensure connection is alive
 
@@ -145,7 +147,7 @@ export default function TasksPage({ theme, onToggleTheme, isActive = true }) {
         showToast(res.message || "Nothing to tidy up");
       }
     } catch (err) {
-      showToast(`Couldn't tidy up: ${err.message}`, "error");
+      showToast(sayWhy("Couldn't tidy up", err), "error");
     } finally {
       setBatchProcessing(false);
     }
@@ -259,7 +261,9 @@ export default function TasksPage({ theme, onToggleTheme, isActive = true }) {
         <div className="max-w-2xl mx-auto w-full">
           <CardSwipeContext.Provider value={null}>
             <div className="pb-24 px-4 py-3">
-              {!loading && (
+              {error && !seeded ? (
+                <LoadError what="your Inbox" error={error} onRetry={loadTasks} />
+              ) : !loading && (
                 <InboxView
                   tasks={tasks}
                   loading={loading}

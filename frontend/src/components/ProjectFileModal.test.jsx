@@ -38,6 +38,15 @@ beforeEach(() => {
 afterEach(() => vi.unstubAllGlobals());
 
 describe("ProjectFileModal", () => {
+  it("offers no empty editor when the file couldn't be loaded, but Retry", async () => {
+    fetchProjectFile.mockRejectedValueOnce(new Error("Database is locked"));
+    await open();
+    expect(screen.getByText("Couldn't load PROGRESS.md: Database is locked")).toBeInTheDocument();
+    expect(screen.queryByText("Edit")).toBeNull();
+    await click(button("Retry"));
+    expect(screen.getByText("lesson one")).toBeInTheDocument();
+  });
+
   it("saves twice in a row", async () => {
     await open("lesson two");
     await click(button("Save"));

@@ -27,7 +27,7 @@ import {
   unstarSession,
   clog,
 } from "../lib/api";
-import { useAgents, useAgentsSeeded } from "../contexts/AgentsContext";
+import { useAgents, useAgentsError, useAgentsSeeded } from "../contexts/AgentsContext";
 import { useFolders, useFoldersActions } from "../contexts/FoldersContext";
 import { useWsEvent } from "../hooks/useWebSocket";
 import BotIcon from "../components/BotIcon";
@@ -38,12 +38,14 @@ import AgentRow from "../components/AgentRow";
 import DropboxSyncRow from "../components/dropbox/DropboxSyncRow";
 import useDraft from "../hooks/useDraft";
 import { relativeTime } from "../lib/formatters";
+import { sayWhy } from "../lib/sayWhy";
 import { AGENT_STATUS_COLORS, AGENT_STATUS_TEXT_COLORS, modelDisplayName, agentBotState, rateColor } from "../lib/constants";
 import FilterTabs from "../components/FilterTabs";
 import ProjectFileModal from "../components/ProjectFileModal";
 import ProjectBrowserModal from "../components/ProjectBrowserModal";
 import ClaudeMdDiffModal from "../components/ClaudeMdDiffModal";
 import BookmarksSection from "../components/BookmarksSection";
+import LoadError from "../components/LoadError";
 import TaskGraphSection from "../components/TaskGraphSection";
 import AssetsSection from "../components/assets/AssetsSection";
 import usePageVisible from "../hooks/usePageVisible";
@@ -262,7 +264,9 @@ export default function ProjectDetailPage({ theme, onToggleTheme }) {
   }
   const agents = useAgents(agentFilterRef.current);
   const agentsSeeded = useAgentsSeeded();
+  const agentsError = useAgentsError();
   const [bookmarks, setBookmarks] = useState(initialCached?.bookmarks || []);
+  const [bookmarksError, setBookmarksError] = useState(null);
   // Cache hit → no spinner, just paint cached data and refetch silently.
   const [loading, setLoading] = useState(!initialCached);
   const [loadError, setLoadError] = useState(null);
@@ -542,7 +546,7 @@ export default function ProjectDetailPage({ theme, onToggleTheme }) {
 
       navigate(`/projects/${encodeURIComponent(slug)}`, { replace: true });
     } catch (err) {
-      showToast("Couldn't rename: " + err.message, "error"); // the question stays open with the new name
+      showToast(sayWhy("Couldn't rename", err), "error"); // the question stays open with the new name
     } finally {
       setRenaming(false);
     }
@@ -556,18 +560,22 @@ export default function ProjectDetailPage({ theme, onToggleTheme }) {
   shownName.current = name;
   const loadData = useCallback(async () => {
     try {
+      let failed = null;
       const [stats, bookmarkList] = await Promise.all([
         fetchTaskCounts(name).catch(() => null),
-        fetchProjectBookmarks(name).catch(() => []),
+        fetchProjectBookmarks(name).catch((err) => { failed = err; return null; }),
       ]);
       if (shownName.current !== name) return; // another project was opened meanwhile
       if (stats) setProjectStats(stats);
-      const fresh = bookmarkList || [];
+      // What couldn't be loaded stays as it was.
+      const cached = projectDetailCache.get(name);
+      const fresh = bookmarkList || cached?.bookmarks || [];
       setBookmarks(fresh);
+      setBookmarksError(failed);
       setLoadError(null);
       projectDetailCache.set(name, {
-        project: projectDetailCache.get(name)?.project || null,
-        stats: stats || null,
+        project: cached?.project || null,
+        stats: stats || cached?.stats || null,
         bookmarks: fresh,
       });
     } catch (err) {
@@ -814,8 +822,8 @@ export default function ProjectDetailPage({ theme, onToggleTheme }) {
   useEffect(() => {
     if (!name) return;
     Promise.all([
-      fetchProjectFile(name, "CLAUDE.md").catch(() => ({ exists: false })),
-      fetchProjectFile(name, "PROGRESS.md").catch(() => ({ exists: false })),
+      fetchProjectFile(name, "CLAUDE.md").catch(() => ({ exists: null })),
+      fetchProjectFile(name, "PROGRESS.md").catch(() => ({ exists: null })),
     ]).then(([c, p]) => {
       setFileExists({ "CLAUDE.md": c.exists, "PROGRESS.md": p.exists });
     });
@@ -839,11 +847,11 @@ export default function ProjectDetailPage({ theme, onToggleTheme }) {
     searchTimerRef.current = setTimeout(() => {
       searchMessages(q, { project: name, includeSubagents: false })
         .then((data) => setMessageResults(data))
-        .catch((err) => { console.error("searchMessages failed:", err); setMessageResults(null); })
+        .catch((err) => { console.error("searchMessages failed:", err); setMessageResults({ error: err }); })
         .finally(() => setMessageSearchLoading(false));
       searchProjectFiles(name, q)
         .then((data) => setFileResults(data))
-        .catch((err) => { console.error("searchProjectFiles failed:", err); setFileResults(null); })
+        .catch((err) => { console.error("searchProjectFiles failed:", err); setFileResults({ error: err }); })
         .finally(() => setFileSearchLoading(false));
     }, 300);
     return () => { if (searchTimerRef.current) clearTimeout(searchTimerRef.current); };
@@ -972,7 +980,7 @@ export default function ProjectDetailPage({ theme, onToggleTheme }) {
       showToast("Project is back");
       await refetchFolders();
     } catch (err) {
-      showToast("Couldn't unarchive: " + err.message, "error");
+      showToast(sayWhy("Couldn't unarchive", err), "error");
     } finally {
       setActivating(false);
     }
@@ -986,7 +994,7 @@ export default function ProjectDetailPage({ theme, onToggleTheme }) {
       showToast("Project archived");
       await refetchFolders();
     } catch (err) {
-      showToast("Couldn't archive: " + err.message, "error");
+      showToast(sayWhy("Couldn't archive", err), "error");
     } finally {
       setArchiving(false);
     }
@@ -1002,7 +1010,7 @@ export default function ProjectDetailPage({ theme, onToggleTheme }) {
       window.dispatchEvent(new CustomEvent("agents-data-changed"));
       navigate("/projects", { replace: true });
     } catch (err) {
-      showToast("Couldn't delete: " + err.message, "error");
+      showToast(sayWhy("Couldn't delete", err), "error");
     } finally {
       setDeleting(false);
       setShowDelete(false);
@@ -1019,12 +1027,7 @@ export default function ProjectDetailPage({ theme, onToggleTheme }) {
   if (!project && (loadError || foldersError)) {
     return (
       <div className="px-4 py-10">
-        <div className="danger-tint-10 border danger-edge-40 rounded-xl p-4">
-          <p className="text-danger text-sm">Couldn't load the project: {loadError || foldersError}</p>
-          <button type="button" onClick={() => { refetchFolders(); loadData(); }} className="mt-2 text-xs text-danger underline hover:opacity-80">
-            Retry
-          </button>
-        </div>
+        <LoadError what="the project" error={loadError || foldersError} onRetry={() => Promise.all([refetchFolders(), loadData()])} />
       </div>
     );
   }
@@ -1186,6 +1189,7 @@ export default function ProjectDetailPage({ theme, onToggleTheme }) {
           <button
             type="button"
             onClick={() => setSearch("")}
+            aria-label="Clear search"
             className="absolute right-2.5 top-1/2 -translate-y-1/2 text-faint hover:text-label transition-colors"
           >
             <svg className="w-4 h-4" fill="none" stroke="currentColor" strokeWidth={2} viewBox="0 0 24 24">
@@ -1255,6 +1259,9 @@ export default function ProjectDetailPage({ theme, onToggleTheme }) {
           {messageResults && messageResults.results && messageResults.results.length === 0 && !messageSearchLoading && (
             <p className="text-xs text-dim">No messages match "{search.trim()}"</p>
           )}
+          {messageResults?.error && !messageSearchLoading && (
+            <p className="text-xs text-danger">{sayWhy("Couldn't search the messages", messageResults.error)}</p>
+          )}
 
           {/* Files */}
           {fileSearchLoading && (
@@ -1322,6 +1329,9 @@ export default function ProjectDetailPage({ theme, onToggleTheme }) {
           {fileResults && fileResults.total_files === 0 && !fileSearchLoading && (
             <p className="text-xs text-dim">No files match "{search.trim()}"</p>
           )}
+          {fileResults?.error && !fileSearchLoading && (
+            <p className="text-xs text-danger">{sayWhy("Couldn't search the files", fileResults.error)}</p>
+          )}
         </div>
       )}
 
@@ -1346,7 +1356,10 @@ export default function ProjectDetailPage({ theme, onToggleTheme }) {
       {/* Agent list (hidden on Graph / Assets tabs) */}
       {agentTab !== "graph" && !isAssetsTab && (
         <div>
-          {(loading || !agentsSeeded) && agents.length === 0 ? (
+          {agentsError && agents.length === 0 ? (
+            // AgentsPage loads them for both pages.
+            <LoadError what="the chats" error={agentsError} onRetry={() => window.dispatchEvent(new CustomEvent("agents-data-changed"))} />
+          ) : (loading || !agentsSeeded) && agents.length === 0 ? (
             // Header was seeded from briefCache; agent list still loading.
             // Leave the body empty rather than flashing ghost rows.
             <div className="min-h-[8rem]" />
@@ -1397,7 +1410,7 @@ export default function ProjectDetailPage({ theme, onToggleTheme }) {
       )}
 
       {/* Task graph view */}
-      <TaskGraphSection projectName={name} visible={agentTab === "graph"} />
+      <TaskGraphSection key={name} projectName={name} visible={agentTab === "graph"} />
 
       {/* Assets view — replaces bookmarks + settings below while active */}
       <AssetsSection projectName={name} visible={isAssetsTab} />
@@ -1406,6 +1419,8 @@ export default function ProjectDetailPage({ theme, onToggleTheme }) {
       <BookmarksSection
         projectName={name}
         items={bookmarks}
+        error={bookmarksError}
+        onRetry={loadData}
         pendingDeletes={pendingBookmarkDeletes}
         onTogglePendingDelete={handleTogglePendingBookmarkDelete}
         onPatched={(messageId, updated) => {
@@ -1596,8 +1611,8 @@ export default function ProjectDetailPage({ theme, onToggleTheme }) {
             setFileModal(null);
             // Refresh existence state after modal closes
             Promise.all([
-              fetchProjectFile(name, "CLAUDE.md").catch(() => ({ exists: false })),
-              fetchProjectFile(name, "PROGRESS.md").catch(() => ({ exists: false })),
+              fetchProjectFile(name, "CLAUDE.md").catch(() => ({ exists: null })),
+              fetchProjectFile(name, "PROGRESS.md").catch(() => ({ exists: null })),
             ]).then(([c, p]) => {
               setFileExists({ "CLAUDE.md": c.exists, "PROGRESS.md": p.exists });
             });
@@ -1627,7 +1642,7 @@ export default function ProjectDetailPage({ theme, onToggleTheme }) {
           onClose={() => { setDiffData(null); setClaudeMdReady(false); discardClaudeMd(name).catch(() => {}); }}
           onApplied={(lines, error) => {
             if (error) { // what the user has edited stays open
-              showToast("Couldn't save: " + error, "error");
+              showToast(sayWhy("Couldn't save", error), "error");
               return;
             }
             setDiffData(null);
@@ -1641,7 +1656,7 @@ export default function ProjectDetailPage({ theme, onToggleTheme }) {
           <div className="bg-surface rounded-xl shadow-2xl max-w-2xl w-full max-h-[80vh] flex flex-col">
             <div className="flex items-center justify-between px-4 py-3 border-b border-divider">
               <h3 className="text-sm font-semibold text-label">Summary of PROGRESS.md</h3>
-              <button type="button" onClick={() => { setProgressDiffData(null); setProgressReady(false); }} className="text-dim hover:text-body">
+              <button type="button" onClick={() => { setProgressDiffData(null); setProgressReady(false); }} className="text-dim hover:text-body" aria-label="Close">
                 <svg className="w-4 h-4" fill="none" stroke="currentColor" strokeWidth={2} viewBox="0 0 24 24">
                   <path strokeLinecap="round" strokeLinejoin="round" d="M6 18L18 6M6 6l12 12" />
                 </svg>
@@ -1674,7 +1689,7 @@ export default function ProjectDetailPage({ theme, onToggleTheme }) {
                       setProgressReady(false);
                       showToast(`PROGRESS.md updated (${res.lines} lines)`);
                     } catch (err) {
-                      showToast("Couldn't save: " + (err.message || "unknown error"), "error");
+                      showToast(sayWhy("Couldn't save", err), "error");
                     }
                   }}
                   className="px-3 py-1.5 rounded-lg bg-accent text-accent-ink text-xs font-medium hover:bg-accent transition-colors"

@@ -1,6 +1,7 @@
 import { useEffect, useRef, useState } from "react";
 import { useLocation, useNavigate } from "react-router-dom";
 import FluentEmoji from "./FluentEmoji";
+import LoadError from "./LoadError";
 import { relativeTime } from "../lib/formatters";
 import { updateBookmark } from "../lib/api";
 import { forwardState } from "../lib/nav";
@@ -199,7 +200,7 @@ function BookmarkRow({ projectName, item, onOpen, isPendingDelete, onTogglePendi
   );
 }
 
-export default function BookmarksSection({ projectName, items, pendingDeletes, onTogglePendingDelete, onPatched }) {
+export default function BookmarksSection({ projectName, items, error, onRetry, pendingDeletes, onTogglePendingDelete, onPatched }) {
   const navigate = useNavigate();
   const location = useLocation();
   const bookmarks = items || [];
@@ -219,13 +220,17 @@ export default function BookmarksSection({ projectName, items, pendingDeletes, o
         <h2 className="text-sm font-semibold text-label uppercase tracking-wider px-1 mb-3">
           Bookmarks
         </h2>
-        <div className="rounded-2xl bg-surface shadow-card py-10 text-center">
-          <div className="mb-2 opacity-70">
-            <FluentEmoji char="📌" size={28} />
+        {error ? (
+          <LoadError what="the bookmarks" error={error} onRetry={onRetry} />
+        ) : (
+          <div className="rounded-2xl bg-surface shadow-card py-10 text-center">
+            <div className="mb-2 opacity-70">
+              <FluentEmoji char="📌" size={28} />
+            </div>
+            <p className="text-sm text-dim">No bookmarks yet</p>
+            <p className="text-xs text-faint mt-1">Double-tap a message, then tap the bookmark</p>
           </div>
-          <p className="text-sm text-dim">No bookmarks yet</p>
-          <p className="text-xs text-faint mt-1">Double-tap a message, then tap the bookmark</p>
-        </div>
+        )}
       </div>
     );
   }

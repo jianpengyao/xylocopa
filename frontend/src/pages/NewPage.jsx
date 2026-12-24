@@ -1,6 +1,7 @@
 import { useState } from "react";
 import { useNavigate } from "react-router-dom";
 import { createProject } from "../lib/api";
+import { sayWhy } from "../lib/sayWhy";
 import useDraft from "../hooks/useDraft";
 import PageHeader from "../components/PageHeader";
 import { useToast } from "../contexts/ToastContext";
@@ -47,7 +48,7 @@ function NewProjectForm({ showToast, navigate }) {
       clearAllDrafts();
       navigate("/projects");
     } catch (err) {
-      showToast("Couldn't create it: " + err.message, "error");
+      showToast(sayWhy("Couldn't create it", err), "error");
     } finally {
       setSubmitting(false);
     }

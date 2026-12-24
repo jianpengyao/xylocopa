@@ -14,6 +14,7 @@ import { useToast } from "../../contexts/ToastContext";
 import { downloadFile, fetchProjectAssets, updateAssetMarks } from "../../lib/api";
 import { fileUrl } from "../../lib/urls";
 import { forwardState } from "../../lib/nav";
+import { sayWhy } from "../../lib/sayWhy";
 import AssetTile from "./AssetTile";
 import AssetDetailSheet from "./AssetDetailSheet";
 import {
@@ -361,7 +362,7 @@ export default function AssetsSection({ projectName, visible }) {
         if (target) { e.fields = { ...target }; rollback[p] = target; }
       });
       applyToList((list) => applyServerMarks(list, rollback));
-      toast.error(`Couldn't update ${paths.length === 1 ? "asset" : `${paths.length} assets`}: ${err?.message || "error"}`);
+      toast.error(sayWhy(`Couldn't update ${paths.length === 1 ? "asset" : `${paths.length} assets`}`, err));
       return false;
     }
   }, [projectName, applyToList, toast]);
@@ -633,14 +634,14 @@ export default function AssetsSection({ projectName, visible }) {
       </div>
 
       {error && assets && (
-        <p className="text-xs text-danger px-1">Couldn't refresh: {error}</p>
+        <p className="text-xs text-danger px-1">{sayWhy("Couldn't refresh", error)}</p>
       )}
 
       {/* Body */}
       {!assets ? (
         error ? (
           <div className="rounded-2xl bg-surface shadow-card py-8 px-4 text-center">
-            <p className="text-sm text-danger">{error}</p>
+            <p className="text-sm text-danger">{sayWhy("Couldn't load the assets", error)}</p>
             <button
               type="button"
               onClick={() => load()}

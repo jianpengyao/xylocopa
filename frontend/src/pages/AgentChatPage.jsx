@@ -99,10 +99,12 @@ import { useMonitor } from "../contexts/MonitorContext";
 import usePageVisible from "../hooks/usePageVisible";
 import { useToast } from "../contexts/ToastContext";
 import ChatSkeleton from "../components/skeletons/ChatSkeleton";
+import LoadError from "../components/LoadError";
 import { agentBriefCache, processedSuggestionsCache, pendingSuggestionsCache } from "../lib/detailCache";
 import { consumePrefetch } from "../lib/chatPrefetch";
 import { createFreshFetch } from "../lib/freshFetch";
 import { focusTargetId } from "../lib/chatFocus";
+import { sayWhy } from "../lib/sayWhy";
 import { designPx } from "../lib/textScale";
 
 const ACTIVE_AGENT_STATUSES = new Set(["EXECUTING", "IDLE"]);
@@ -341,7 +343,7 @@ function QuestionBubble({ item, agentId, onAnswered }) {
       onAnswered?.();
     } catch (e) {
       console.error("Failed to answer:", e);
-      setSubmitError("Couldn't send the answer: " + (e.message || "Unknown error"));
+      setSubmitError(sayWhy("Couldn't send the answer", e));
       setChosenIndices(prev => { const next = { ...prev }; delete next[qi]; return next; });
     } finally {
       setSubmittingQi(null);
@@ -550,7 +552,7 @@ function PermissionPromptBubble({ item, agentId, onAnswered }) {
       }
       onAnswered?.();
     } catch (e) {
-      setError("Couldn't send the answer: " + (e.message || "Unknown error"));
+      setError(sayWhy("Couldn't send the answer", e));
       setChosenIdx(null);
     } finally {
       setSubmitting(false);
@@ -700,11 +702,13 @@ function ProgressSuggestionsCard({ agentId, onApplied, onDiscarded }) {
   const [edits, setEdits] = useState({});
   const [editingId, setEditingId] = useState(null);
   const [submitting, setSubmitting] = useState(false);
+  const [error, setError] = useState(null);
 
-  useEffect(() => {
+  const load = useCallback(() => (
     fetchAgentSuggestions(agentId)
       .then((data) => {
         setSuggestions(data);
+        setError(null);
         // Reset selected to "all" only when the underlying id set changed —
         // otherwise the user's checkbox toggles between cache-seed and the
         // background fetch resolution would get clobbered.
@@ -717,12 +721,16 @@ function ProgressSuggestionsCard({ agentId, onApplied, onDiscarded }) {
         });
         pendingSuggestionsCache.set(agentId, { items: data });
       })
-      .catch((err) => console.error("Failed to fetch suggestions:", err))
-      .finally(() => setLoading(false));
+      .catch((err) => {
+        console.error("Failed to fetch suggestions:", err);
+        setError(err);
+      })
+      .finally(() => setLoading(false))
     // cached is captured at mount; intentionally not in deps to avoid
     // re-running when the cache module mutates.
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [agentId]);
+  ), [agentId]);
+  useEffect(() => { load(); }, [load]);
 
   const handleApply = async () => {
     setSubmitting(true);
@@ -744,7 +752,7 @@ function ProgressSuggestionsCard({ agentId, onApplied, onDiscarded }) {
       onApplied?.(res?.accepted ?? accepted.length);
     } catch (err) {
       console.error("Failed to apply suggestions:", err);
-      toast.error("Couldn't keep the lessons: " + err.message);
+      toast.error(sayWhy("Couldn't keep the lessons", err));
       setSubmitting(false);
     }
   };
@@ -758,12 +766,13 @@ function ProgressSuggestionsCard({ agentId, onApplied, onDiscarded }) {
       onDiscarded?.();
     } catch (err) {
       console.error("Failed to discard suggestions:", err);
-      toast.error("Couldn't discard the lessons: " + err.message);
+      toast.error(sayWhy("Couldn't discard the lessons", err));
       setSubmitting(false);
     }
   };
 
   if (loading) return null;
+  if (error && !suggestions.length) return <LoadError what="the lessons" error={error} onRetry={load} className="mt-4" />;
   if (!suggestions.length) return null;
 
   return (
@@ -859,7 +868,7 @@ function InsightStatusCard({ status, agentId, onRetry }) {
       onRetry?.();
     } catch (err) {
       console.error("Failed to regenerate insights:", err);
-      toast.error("Couldn't retry: " + err.message);
+      toast.error(sayWhy("Couldn't retry", err));
     } finally {
       setSubmitting(false);
     }
@@ -905,16 +914,21 @@ function InsightsHistoryCard({ agentId }) {
   const [items, setItems] = useState(() => cached?.items || []);
   const [expanded, setExpanded] = useState(false);
   const [loaded, setLoaded] = useState(() => !!cached);
+  const [error, setError] = useState(null);
 
-  useEffect(() => {
+  const load = useCallback(() => (
     fetchProcessedSuggestions(agentId)
       .then((data) => {
         setItems(data);
         setLoaded(true);
+        setError(null);
         processedSuggestionsCache.set(agentId, { items: data });
       })
-      .catch(() => setLoaded(true));
-  }, [agentId]);
+      .catch(setError)
+  ), [agentId]);
+  useEffect(() => { load(); }, [load]);
+
+  if (error && !loaded) return <LoadError what="the lessons" error={error} onRetry={load} className="mt-4" />;
 
   // Loaded with zero items → genuinely no history to show. Hide entirely.
   if (loaded && items.length === 0) return null;
@@ -1019,7 +1033,7 @@ function PlanBubble({ item, agentId, onAnswered }) {
       onAnswered?.();
     } catch (e) {
       console.error("Failed to answer plan:", e);
-      setPlanError("Couldn't send the answer: " + (e.message || "Unknown error"));
+      setPlanError(sayWhy("Couldn't send the answer", e));
       setChosenIdx(null); // revert on failure
     } finally {
       setSubmitting(false);
@@ -2413,7 +2427,7 @@ function ChatInput({ agentId, project, onSend, onSendLater, disabled, disabledRe
                     </button>
                   </div>
                 ) : (
-                  <button type="button" onClick={(e) => { e.stopPropagation(); removeAttachment(att.id); }} className="text-dim hover:text-heading shrink-0">
+                  <button type="button" onClick={(e) => { e.stopPropagation(); removeAttachment(att.id); }} className="text-dim hover:text-heading shrink-0" aria-label={`Remove ${att.originalName}`}>
                     <svg className="w-3.5 h-3.5" fill="none" stroke="currentColor" strokeWidth={2} viewBox="0 0 24 24">
                       <path strokeLinecap="round" strokeLinejoin="round" d="M6 18L18 6M6 6l12 12" />
                     </svg>
@@ -2528,6 +2542,7 @@ function ChatInput({ agentId, project, onSend, onSendLater, disabled, disabledRe
             type="button"
             onClick={handleSend}
             disabled={sendDisabled}
+            aria-label="Send"
             className={`shrink-0 w-10 h-10 rounded-full flex items-center justify-center transition-colors ${
               sendDisabled
                 ? "bg-elevated text-dim cursor-not-allowed"
@@ -2618,6 +2633,8 @@ function AgentChat({ id, embedded, onClose, onNavigateAgent }) {
   const [hasLater, setHasLater] = useState(false);
   const [loadingLater, setLoadingLater] = useState(false);
   const [loading, setLoading] = useState(true);
+  // Why the chat isn't here yet, until a load works.
+  const [loadError, setLoadError] = useState(null);
   const toastCtx = useToast();
   // Only one chat-bubble action menu open at a time across the whole list.
   const [openMenuMsgId, setOpenMenuMsgId] = useState(null);
@@ -2813,6 +2830,7 @@ function AgentChat({ id, embedded, onClose, onNavigateAgent }) {
   // On initial load, errors propagate to console so failures are visible.
   // On subsequent poll refreshes, errors are silenced (transient network issues).
   const initialLoadDone = useRef(false);
+  const loadFailed = useRef(false); // the poll then loads everything again
   const abortRef = useRef(null);
   const messagesRef = useRef([]);
   const hasPendingInteractiveRef = useRef(false);
@@ -2884,10 +2902,11 @@ function AgentChat({ id, embedded, onClose, onNavigateAgent }) {
   }, []);
 
   // Initial load: fetch agent + sent (tail) + pre-sent (snapshot) in parallel.
-  const loadData = useCallback(async () => {
+  const loadData = useCallback(async ({ again = false } = {}) => {
     abortRef.current?.abort();
     const controller = new AbortController();
     abortRef.current = controller;
+    loadFailed.current = false;
     try {
       nextOffsetRef.current = 0;
 
@@ -2908,10 +2927,10 @@ function AgentChat({ id, embedded, onClose, onNavigateAgent }) {
       // Hover-prefetched? Only valid for the no-focus path (prefetch uses
       // default tail params; with ?focus= we need a centered slice).
       const prefetched = !focusId ? consumePrefetch(id) : null;
-      const [sentData, preSentData] = await (prefetched || Promise.all([
+      const [sentData, preSentData] = (await prefetched) || await Promise.all([
         fetchDisplaySent(id, initialParams),
         fetchDisplayPreSent(id),
-      ]));
+      ]);
       if (controller.signal.aborted) return;
 
       // Apply display data immediately — this is what first-bubble needs.
@@ -2997,11 +3016,15 @@ function AgentChat({ id, embedded, onClose, onNavigateAgent }) {
         }
       }
       initialLoadDone.current = true;
+      setLoadError(null);
     } catch (err) {
       if (controller.signal.aborted) return;
       if (!initialLoadDone.current) {
         console.error("AgentChatPage: initial load failed", err);
-        showToast("Couldn't load this chat: " + (err.message || "Unknown error"), "error");
+        loadFailed.current = true;
+        setLoadError(err);
+        // With messages on the page (it only looked for one of them), nothing else says it.
+        if (messagesRef.current.length && !again) showToast(sayWhy("Couldn't load this chat", err), "error");
       }
     } finally {
       if (!controller.signal.aborted) setLoading(false);
@@ -3106,6 +3129,10 @@ function AgentChat({ id, embedded, onClose, onNavigateAgent }) {
   // single WS event doesn't dump everything between the slice end and EOF
   // into one render — the user advances the cursor via loadNewerMessages.
   const refreshMessages = useCallback(async () => {
+    if (loadFailed.current) {
+      await loadData({ again: true });
+      return;
+    }
     try {
       const agentData = await freshFetch.fetch(() => fetchAgent(id, { includeSubagents: false }));
       if (!agentData || !agentData.id) return;
@@ -3126,7 +3153,7 @@ function AgentChat({ id, embedded, onClose, onNavigateAgent }) {
     } catch {
       // Transient errors during polling — silently ignore
     }
-  }, [id, applySentData, applyPreSentData, freshFetch]);
+  }, [id, applySentData, applyPreSentData, freshFetch, loadData]);
 
   // Initial load + clear notification flag for this agent
   useEffect(() => {
@@ -3365,7 +3392,7 @@ function AgentChat({ id, embedded, onClose, onNavigateAgent }) {
       // Rollback on failure
       setStarred(prevStarred);
       window.dispatchEvent(new CustomEvent("agent-star-changed", { detail: { agentId: id, starred: prevStarred } }));
-      showToast("Couldn't change the star: " + err.message, "error");
+      showToast(sayWhy("Couldn't change the star", err), "error");
     } finally {
       setStarLoading(false);
     }
@@ -3379,7 +3406,7 @@ function AgentChat({ id, embedded, onClose, onNavigateAgent }) {
       showToast(nextMuted ? "Chat muted" : "Chat unmuted");
     } catch (err) {
       setAgentMuted(id, !nextMuted);
-      showToast("Couldn't mute or unmute: " + (err.message || "Unknown error"), "error");
+      showToast(sayWhy("Couldn't mute or unmute", err), "error");
     }
   };
 
@@ -3394,7 +3421,7 @@ function AgentChat({ id, embedded, onClose, onNavigateAgent }) {
       showToast(`Set aside until ${when.toLocaleString()}`);
     } catch (err) {
       setDeferredTo(prev);
-      showToast("Couldn't set it aside: " + (err.message || "Unknown error"), "error");
+      showToast(sayWhy("Couldn't set it aside", err), "error");
     }
   };
 
@@ -3408,7 +3435,7 @@ function AgentChat({ id, embedded, onClose, onNavigateAgent }) {
       showToast("Back in your chats");
     } catch (err) {
       setDeferredTo(prev);
-      showToast("Couldn't bring it back: " + (err.message || "Unknown error"), "error");
+      showToast(sayWhy("Couldn't bring it back", err), "error");
     }
   };
 
@@ -4074,7 +4101,7 @@ function AgentChat({ id, embedded, onClose, onNavigateAgent }) {
       showToast("Renamed");
       setEditingName(false);
     } catch (err) {
-      showToast("Couldn't rename: " + err.message, "error");
+      showToast(sayWhy("Couldn't rename", err), "error");
     }
   };
 
@@ -4097,7 +4124,7 @@ function AgentChat({ id, embedded, onClose, onNavigateAgent }) {
       showToast(`Goes out at ${timeStr}`);
       loadData();
     } catch (err) {
-      showToast("Couldn't save it for later: " + err.message, "error");
+      showToast(sayWhy("Couldn't save it for later", err), "error");
       throw err;
     }
   };
@@ -4119,7 +4146,7 @@ function AgentChat({ id, embedded, onClose, onNavigateAgent }) {
       setSentMessages((prev) => prev.filter((m) => m.id !== messageId));
       showToast("Message deleted");
     } catch (err) {
-      showToast("Couldn't delete it: " + err.message, "error");
+      showToast(sayWhy("Couldn't delete it", err), "error");
     }
   }, [id, showToast, endEdit]);
 
@@ -4131,7 +4158,7 @@ function AgentChat({ id, embedded, onClose, onNavigateAgent }) {
       showToast("Message updated");
       return true;
     } catch (err) {
-      showToast("Couldn't change it: " + err.message, "error");
+      showToast(sayWhy("Couldn't change it", err), "error");
       return false;
     }
   }, [id, showToast]);
@@ -4154,7 +4181,7 @@ function AgentChat({ id, embedded, onClose, onNavigateAgent }) {
       setPreSentMessages((prev) => prev.map((m) => (m.id === messageId ? updated : m)));
       showToast("Sending now");
     } catch (err) {
-      showToast("Couldn't send it: " + err.message, "error");
+      showToast(sayWhy("Couldn't send it", err), "error");
     }
   }, [id, showToast]);
 
@@ -4189,7 +4216,7 @@ function AgentChat({ id, embedded, onClose, onNavigateAgent }) {
       loadData();
       window.dispatchEvent(new CustomEvent("agents-data-changed"));
     } catch (err) {
-      showToast("Couldn't stop: " + err.message, "error");
+      showToast(sayWhy("Couldn't stop", err), "error");
     } finally {
       setStopping(false);
     }
@@ -4215,7 +4242,7 @@ function AgentChat({ id, embedded, onClose, onNavigateAgent }) {
           return;
         }
       } catch {}
-      showToast("Couldn't resume: " + err.message, "error");
+      showToast(sayWhy("Couldn't resume", err), "error");
     } finally {
       setResuming(false);
     }
@@ -4237,23 +4264,25 @@ function AgentChat({ id, embedded, onClose, onNavigateAgent }) {
     return () => clearTimeout(execTimerRef.current);
   }, [isExecutingRaw]);
 
-  // Full-page skeleton only when we don't even have brief metadata yet.
-  // If `agent` is seeded from the brief cache, fall through and render
-  // the real layout — header / composer paint at once and the message
-  // area gets its own inline skeleton (see below) until messages arrive.
-  if (loading && !agent) {
-    return <ChatSkeleton />;
-  }
-
-  if (!agent) {
+  // "Not found" only for a chat that the server doesn't know: any other error can pass.
+  const gone = loadError?.status === 404;
+  if (gone || (loadError && !agent)) {
     return (
-      <div className="flex flex-col items-center justify-center py-20 text-faint">
-        <p>Chat not found</p>
+      <div className="flex flex-col items-center justify-center px-4 py-20 text-faint">
+        {gone ? <p>Chat not found</p> : <LoadError what="this chat" error={loadError} onRetry={() => loadData()} />}
         <button type="button" onClick={() => { if (onClose) onClose(); else navigate("/agents"); }} className="mt-2 text-sm text-accent underline">
           Back to Chats
         </button>
       </div>
     );
+  }
+
+  // Full-page skeleton only when we don't even have brief metadata yet.
+  // If `agent` is seeded from the brief cache, fall through and render
+  // the real layout — header / composer paint at once and the message
+  // area gets its own inline skeleton (see below) until messages arrive.
+  if (!agent) {
+    return <ChatSkeleton />;
   }
 
   const isHealthy = isSystemHealthy(health);
@@ -4325,6 +4354,7 @@ function AgentChat({ id, embedded, onClose, onNavigateAgent }) {
                 const back = resolveBack(location.pathname, location.state);
                 navigate(back.to, { state: back.state });
               }}
+              aria-label="Back"
               className="shrink-0 w-7 h-7 flex items-center justify-center rounded-lg hover:bg-input transition-colors"
             >
               <svg className="w-5 h-5 text-label" fill="none" stroke="currentColor" strokeWidth={2} viewBox="0 0 24 24">
@@ -4685,7 +4715,10 @@ function AgentChat({ id, embedded, onClose, onNavigateAgent }) {
         style={{ overflowAnchor: "auto", overscrollBehavior: "contain" }}
       >
         <div className="mt-auto" />
-        {loading && messages.length === 0 ? (
+        {loadError && messages.length === 0 && (
+          <LoadError what="this chat" error={loadError} onRetry={() => loadData()} />
+        )}
+        {(loading && messages.length === 0) || (loadError && isEmpty) ? (
           // Header rendered already (agent seeded from brief cache); leave
           // the scroll area blank until /display/sent + /display/pre-sent
           // resolve — no placeholder bubbles.
@@ -5027,6 +5060,7 @@ function AgentChat({ id, embedded, onClose, onNavigateAgent }) {
               scrollToLiveTail();
               setShowScrollToBottom(false);
             }}
+            aria-label="Go to the newest message"
             className="glass-bar-nav w-9 h-9 rounded-full flex items-center justify-center text-dim hover:text-heading transition-all active:scale-90 pointer-events-auto mb-2"
           >
             <svg className="w-4.5 h-4.5" fill="none" stroke="currentColor" strokeWidth={2} viewBox="0 0 24 24">
@@ -5113,7 +5147,7 @@ function AgentChat({ id, embedded, onClose, onNavigateAgent }) {
                                 <path className="opacity-75" fill="currentColor" d="M4 12a8 8 0 018-8V0C5.373 0 0 5.373 0 12h4z" />
                               </svg>
                             )}
-                            <button type="button" onClick={() => removeFeedbackAttachment(att.id)} className="text-dim hover:text-heading shrink-0">
+                            <button type="button" onClick={() => removeFeedbackAttachment(att.id)} className="text-dim hover:text-heading shrink-0" aria-label={`Remove ${att.originalName}`}>
                               <svg className="w-3.5 h-3.5" fill="none" stroke="currentColor" strokeWidth={2} viewBox="0 0 24 24">
                                 <path strokeLinecap="round" strokeLinejoin="round" d="M6 18L18 6M6 6l12 12" />
                               </svg>

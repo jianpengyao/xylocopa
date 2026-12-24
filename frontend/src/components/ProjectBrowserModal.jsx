@@ -6,6 +6,7 @@ import { useFileExists, withCacheBust } from "../lib/mediaState";
 import { renderMarkdown } from "../lib/formatters";
 import { fileUrl } from "../lib/urls";
 import { SCROLL_SAVE_DEBOUNCE } from "../lib/constants";
+import LoadError from "./LoadError";
 import MissingFileCard from "./MissingFileCard";
 
 /* ---- one-time cleanup of old project-scoped filebrowser cache ---- */
@@ -133,6 +134,7 @@ function FileViewer({ project, node }) {
   const isMarkdown = ext === "md" || ext === "mdx";
 
   const [content, setContent] = useState(null);
+  const [message, setMessage] = useState(null); // why the server shows no content, e.g. too large
   const [loading, setLoading] = useState(!isBinary);
   const [error, setError] = useState(null);
 
@@ -145,18 +147,21 @@ function FileViewer({ project, node }) {
   const isMissing = isBinary && fileStat?.exists === false;
   const stableSrc = withCacheBust(url, fileStat?.mtime ?? null);
 
+  const load = useCallback(() => (
+    browseProjectFile(project, node.path)
+      .then((res) => {
+        setMessage(res.message || null);
+        setContent(res.content);
+        setError(null);
+      })
+      .catch(setError)
+      .finally(() => setLoading(false))
+  ), [project, node.path]);
   useEffect(() => {
     if (isBinary) return;
     setLoading(true);
-    setError(null);
-    browseProjectFile(project, node.path)
-      .then((res) => {
-        if (res.message) setError(res.message);
-        else setContent(res.content);
-      })
-      .catch((e) => setError(e.message))
-      .finally(() => setLoading(false));
-  }, [project, node.path, isBinary]);
+    load();
+  }, [load, isBinary]);
 
   if (isMissing) {
     return (
@@ -193,7 +198,8 @@ function FileViewer({ project, node }) {
   }
 
   if (loading) return <div className="flex items-center justify-center h-40 text-label text-sm">Loading…</div>;
-  if (error) return <div className="p-4 text-label text-sm">{error}</div>;
+  if (error) return <div className="p-4"><LoadError what={node.name} error={error} onRetry={load} /></div>;
+  if (message) return <div className="p-4 text-label text-sm">{message}</div>;
   if (isMarkdown) return <div className="p-4 max-w-3xl mx-auto">{renderMarkdown(content, project)}</div>;
   return (
     <pre className="p-4 text-sm text-body font-mono leading-relaxed overflow-x-auto whitespace-pre">
@@ -277,7 +283,7 @@ export default function ProjectBrowserModal({ project, agentId, onClose, initial
         setExpandedDirs(new Set(rootDirs));
       }
     } catch (e) {
-      setError(e.message);
+      setError(e);
     } finally {
       setLoading(false);
     }
@@ -457,6 +463,7 @@ export default function ProjectBrowserModal({ project, agentId, onClose, initial
             <button
               type="button"
               onClick={() => setViewingFile(null)}
+              aria-label="Back to the files"
               className="w-8 h-8 flex items-center justify-center rounded-lg hover:bg-input transition-colors shrink-0"
             >
               <svg className="w-5 h-5 text-label" fill="none" stroke="currentColor" strokeWidth={2} viewBox="0 0 24 24">
@@ -467,6 +474,7 @@ export default function ProjectBrowserModal({ project, agentId, onClose, initial
             <button
               type="button"
               onClick={dismiss}
+              aria-label="Close"
               className="w-8 h-8 flex items-center justify-center rounded-lg hover:bg-input transition-colors shrink-0"
             >
               <svg className="w-5 h-5 text-label" fill="none" stroke="currentColor" strokeWidth={2} viewBox="0 0 24 24">
@@ -503,7 +511,7 @@ export default function ProjectBrowserModal({ project, agentId, onClose, initial
           ) : loading ? (
             <div className="p-4 text-label text-sm">Loading…</div>
           ) : error ? (
-            <div className="p-4 text-red-400 text-sm">{error}</div>
+            <div className="p-4"><LoadError what="the files" error={error} onRetry={load} /></div>
           ) : tree.length === 0 ? (
             <div className="p-4 text-label text-sm">No files found</div>
           ) : (
