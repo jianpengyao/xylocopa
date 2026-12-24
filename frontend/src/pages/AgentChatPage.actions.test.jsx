@@ -265,7 +265,7 @@ describe("the head of the chat", () => {
     await type(field(), "Parser for the invoices");
     await act(async () => fireEvent.keyDown(field(), { key: "Enter" }));
     await settle();
-    expect(screen.getByText("Rename failed: database is locked")).toBeInTheDocument();
+    expect(screen.getByText("Couldn't rename: database is locked")).toBeInTheDocument();
     expect(field()).toHaveValue("Parser for the invoices");
   });
 

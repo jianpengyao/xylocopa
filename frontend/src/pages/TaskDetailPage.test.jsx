@@ -168,7 +168,7 @@ describe("TaskDetailPage", () => {
     await showPage();
     await edit();
     await type(description(), "new text");
-    const start = screen.getByRole("button", { name: "Dispatch" });
+    const start = screen.getByRole("button", { name: "Start" });
     await click(start);
     if (!started.length) { await save(); await click(start); }
     expect(started).toEqual(["new text"]);
@@ -199,7 +199,7 @@ describe("a task that opens in the place of another one", () => {
     await showPage();
     fetchTaskV2.mockImplementation(() => new Promise(() => {})); // no answer
     await openOther();
-    const start = screen.queryByRole("button", { name: "Dispatch" });
+    const start = screen.queryByRole("button", { name: "Start" });
     if (start) await click(start);
     expect(dispatchTask).not.toHaveBeenCalled();
     expect(screen.queryByText("old text")).toBeNull();

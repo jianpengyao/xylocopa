@@ -869,7 +869,7 @@ def _worktree_made_at(path: str) -> float:
     return os.path.getmtime(os.path.join(path, in_repository, "commondir"))
 
 
-def _remove_own_worktree(db: Session, task: Task, project_path: str) -> str | None:
+async def _remove_own_worktree(db: Session, task: Task, project_path: str) -> str | None:
     """Remove the worktree that this task made, and its branch. Returns the reason if it stays."""
     from git_manager import GitManager
     users = {task_id for (task_id,) in db.query(Agent.task_id).filter(
@@ -885,7 +885,7 @@ def _remove_own_worktree(db: Session, task: Task, project_path: str) -> str | No
     if os.path.exists(made_by_git) and _worktree_made_at(path) < created:
         return f"{kept}: it is older than the task"
     gm = GitManager()
-    answer = gm.remove_worktree(project_path, path)
+    answer = await asyncio.to_thread(gm.remove_worktree, project_path, path)
     if os.path.exists(made_by_git):
         return f"{kept}. {answer}"
     if task.branch_name:
@@ -902,11 +902,11 @@ async def cancel_task_v2(task_id: str, request: Request, db: Session = Depends(g
     ad = getattr(request.app.state, "agent_dispatcher", None)
     _stop_task_agents(db, task, ad, "Stopped. Task dropped.")
     TaskStateMachine.transition(task, TaskStatus.CANCELLED)
+    db.commit()  # before git, which can take long: nobody else could write meanwhile
     proj = db.query(Project).filter(Project.name == task.project_name).first()
-    kept = _remove_own_worktree(db, task, proj.path) if proj and task.worktree_name else None
+    kept = await _remove_own_worktree(db, task, proj.path) if proj and task.worktree_name else None
     if kept:
         logger.info("Task %s cancelled. %s", task.id, kept)
-    db.commit()
     db.refresh(task)
     asyncio.ensure_future(emit_task_update(
         task.id, task.status.value, task.project_name or "",

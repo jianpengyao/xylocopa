@@ -542,8 +542,7 @@ export default function ProjectDetailPage({ theme, onToggleTheme }) {
 
       navigate(`/projects/${encodeURIComponent(slug)}`, { replace: true });
     } catch (err) {
-      showToast("Couldn't rename: " + err.message, "error");
-      setShowRenameConfirm(false);
+      showToast("Couldn't rename: " + err.message, "error"); // the question stays open with the new name
     } finally {
       setRenaming(false);
     }

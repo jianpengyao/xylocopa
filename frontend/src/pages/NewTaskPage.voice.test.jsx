@@ -58,7 +58,7 @@ async function wait() {
   await act(async () => vi.advanceTimersByTimeAsync(50));
 }
 const openSheet = async () => { app.rerender(<App open />); await wait(); };
-const text = () => screen.queryByPlaceholderText("Describe what needs to be done...");
+const text = () => screen.queryByPlaceholderText("What should get done?");
 const tap = async (title) => { await act(async () => fireEvent.click(screen.getByTitle(title))); await wait(); };
 
 beforeEach(() => {
@@ -81,7 +81,7 @@ afterEach(() => { vi.useRealTimers(); vi.unstubAllGlobals(); vi.restoreAllMocks(
 
 describe("what is spoken into the New Task sheet", () => {
   // The sheet may wait, ask or take no tap; but the words belong to this task, not to the next one.
-  it.each([/^Launch agent/, "Save to inbox & close"])("is not left for the next task (%s)", async (finish) => {
+  it.each([/^Start now/, "Save for later"])("is not left for the next task (%s)", async (finish) => {
     let answer;
     transcribeVoice.mockImplementation(() => new Promise((resolve) => { answer = () => resolve({ text: "but not on the live server" }); }));
     await openSheet();

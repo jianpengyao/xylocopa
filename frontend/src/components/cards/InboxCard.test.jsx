@@ -357,7 +357,7 @@ describe("InboxCard title", () => {
     await typeTitle("Login page");
     let titleAtStart;
     dispatchTask.mockImplementation(async () => { titleAtStart = task.title; });
-    await act(async () => fireEvent.click(screen.getByTitle("Start task"))); // on a phone the editor keeps the focus
+    await act(async () => fireEvent.click(screen.getByTitle("Start"))); // on a phone the editor keeps the focus
     expect(titleAtStart).toBe("Login page");
   });
 
@@ -401,7 +401,7 @@ describe("InboxCard start while something isn't in the text yet", () => {
     dispatchTask.mockImplementation(async () => { started.push(task.description); });
     await showList({ open: true });
     await attach("plan.pdf");
-    const start = screen.getByTitle("Start task");
+    const start = screen.getByTitle("Start");
     await act(async () => fireEvent.click(start));
     await act(async () => arrived());
     if (!started.length) await act(async () => fireEvent.click(start));
@@ -411,7 +411,7 @@ describe("InboxCard start while something isn't in the text yet", () => {
   it.each(["recording", "voiceLoading", "refining"])("doesn't leave out a dictation (%s)", async (state) => {
     useVoiceRecorder.mockReturnValue({ toggleRecording: vi.fn(), stopRecording: vi.fn(), [state]: true });
     await showList({ open: true });
-    await act(async () => fireEvent.click(screen.getByTitle("Start task")));
+    await act(async () => fireEvent.click(screen.getByTitle("Start")));
     expect(dispatchTask).not.toHaveBeenCalled();
   });
 });
@@ -453,7 +453,7 @@ describe("InboxCard errors", () => {
   const click = (element) => act(async () => fireEvent.click(element));
   it.each([
     ["a title", async () => { await typeTitle("Login page"); await act(async () => fireEvent.blur(title())); }],
-    ["a reminder", async () => { await click(screen.getByTitle("Set notification time")); await click(screen.getByText("Tomorrow")); }],
+    ["a reminder", async () => { await click(screen.getByTitle("Remind me")); await click(screen.getByText("Tomorrow")); }],
     ["another setting", async () => { await click(screen.getByText("Auto")); await click(await screen.findByText("Off")); }],
     ["a file that is already uploaded", () => attach("a.png")],
     ["the deletion", () => click(screen.getByTitle("Delete task"))],

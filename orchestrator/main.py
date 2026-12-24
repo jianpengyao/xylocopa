@@ -103,7 +103,7 @@ def load_registry(db: Session):
             project = Project(name=name)
             db.add(project)
         project.display_name = p.get("display_name") or name
-        project.path = p.get("path") or f"/projects/{name}"
+        project.path = p.get("path") or project.path or f"/projects/{name}"
         project.git_remote = p.get("git_remote")
         project.description = p.get("description")
         project.max_concurrent = p.get("max_concurrent") or 8

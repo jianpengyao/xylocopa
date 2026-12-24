@@ -114,6 +114,9 @@ export default memo(function InboxCard({ task, selecting, selected, onToggle, on
   }, []);
   useEffect(() => () => clearTimeout(justExpandedTimerRef.current), []);
 
+  /** Say why something was not saved. */
+  const orSay = useCallback((saving) => saving.catch((err) => toast.error(`Save failed: ${err.message}`)), [toast]);
+
   // --- inline title editing ---
   // Title uses a contentEditable state-toggle to avoid iOS Safari's
   // word-snap two-step caret placement. The first click stashes the click
@@ -133,17 +136,23 @@ export default memo(function InboxCard({ task, selecting, selected, onToggle, on
     onExpand?.(task.id);
   };
 
+  // The title as typed, until the server has it
+  const titleDraft = useEditDraft(`inbox-title:${task.id}`, task.title, { plainText: true });
+  const titleText = titleDraft.outdated ? task.title : titleDraft.text ?? task.title;
+  const titleDraftRef = useRef(null);
+  titleDraftRef.current = titleDraft;
+
   const saveTitle = useCallback(async () => {
-    const el = titleRef.current;
-    if (!el) return;
-    const text = el.innerText.trim();
     setTitleEditing(false);
-    if (text && text !== task.title) {
-      await updateTaskV2(task.id, { title: text });
-      onRefresh?.();
-    }
-    try { localStorage.removeItem(`draft:inbox-title:${task.id}`); } catch {}
-  }, [task.id, task.title, onRefresh]);
+    const draft = titleDraftRef.current;
+    const text = draft.settle();
+    if (text === null) return;
+    if (!text) { draft.drop(); return; }
+    draft.sending(text);
+    await updateTaskV2(task.id, { title: text });
+    draft.markSaved(text);
+    onRefresh?.();
+  }, [task.id, onRefresh]);
 
   // --- inline description editing ---
   // Same state-toggle + useLayoutEffect pattern as the title. Content is
@@ -201,6 +210,10 @@ export default memo(function InboxCard({ task, selecting, selected, onToggle, on
     setDescEditing(false);
   }, [isExpanded]);
 
+  useEffect(() => {
+    if (isExpanded && !titleEditing && titleDraft.outdated) titleDraftRef.current.settle();
+  }, [isExpanded, titleEditing, titleDraft.outdated]);
+
   // Not typing (any more): flush what the server doesn't have. If somebody else
   // changed the description meanwhile, ask as soon as the card is open.
   useEffect(() => {
@@ -209,16 +222,11 @@ export default memo(function InboxCard({ task, selecting, selected, onToggle, on
     else if (isExpanded) descRef.current.draft.settle();
   }, [isExpanded, descEditing, outdated, flushServerSave]);
 
-  // --- draft persistence (survives app close/restart) ---
-  useLayoutEffect(() => {
-    if (!isExpanded) return;
-    try {
-      const td = localStorage.getItem(`draft:inbox-title:${task.id}`);
-      if (td && titleRef.current) titleRef.current.innerText = td;
-    } catch {}
-  }, [isExpanded, task.id]);
-
   // Show the draft or the server state, but never change it under the user's hands
+  useLayoutEffect(() => {
+    if (isExpanded && !titleEditing) titleRef.current.innerText = titleText;
+  }, [isExpanded, titleEditing, titleText]);
+
   useLayoutEffect(() => {
     if (isExpanded && !descEditing) editRef.current.innerText = descText;
   }, [isExpanded, descEditing, descText]);
@@ -258,30 +266,18 @@ export default memo(function InboxCard({ task, selecting, selected, onToggle, on
     if (!isExpanded) return;
     const titleEl = titleRef.current;
     const descEl = editRef.current;
-    const saveTitleDraft = () => {
-      try {
-        const t = titleEl?.innerText?.trim() || "";
-        if (t && t !== task.title) localStorage.setItem(`draft:inbox-title:${task.id}`, t);
-        else localStorage.removeItem(`draft:inbox-title:${task.id}`);
-      } catch {}
-    };
+    const handleTitleInput = () => titleDraftRef.current.setText(titleEl?.innerText?.trim() || "");
     const handleDescInput = () => {
       descRef.current.draft.setText(descEl?.innerText?.trim() || "");
       debouncedServerSave();
     };
-    titleEl?.addEventListener("input", saveTitleDraft);
+    titleEl?.addEventListener("input", handleTitleInput);
     descEl?.addEventListener("input", handleDescInput);
-    const flush = () => { saveTitleDraft(); };
-    const onVis = () => { if (document.visibilityState === "hidden") flush(); };
-    document.addEventListener("visibilitychange", onVis);
-    window.addEventListener("pagehide", flush);
     return () => {
-      titleEl?.removeEventListener("input", saveTitleDraft);
+      titleEl?.removeEventListener("input", handleTitleInput);
       descEl?.removeEventListener("input", handleDescInput);
-      document.removeEventListener("visibilitychange", onVis);
-      window.removeEventListener("pagehide", flush);
     };
-  }, [isExpanded, task.id, task.title, debouncedServerSave]);
+  }, [isExpanded, debouncedServerSave]);
 
   // Clear filePickerOpen flag when the file picker is cancelled (no file selected)
   useEffect(() => {
@@ -347,8 +343,10 @@ export default memo(function InboxCard({ task, selecting, selected, onToggle, on
   }, [isExpanded, voice]);
 
   // --- file upload ---
+  const [uploads, setUploads] = useState(0);
   const addFiles = useCallback(async (fileList) => {
     const uploadedPaths = [];
+    setUploads((n) => n + 1);
     for (const file of fileList) {
       try {
         const result = await uploadFile(file, task.project_name || null);
@@ -357,9 +355,9 @@ export default memo(function InboxCard({ task, selecting, selected, onToggle, on
         toast.error(`Upload failed: ${err.message}`);
       }
     }
-    if (uploadedPaths.length === 0) return;
-    await saveDesc(descRef.current.descText, [...filesRef.current, ...uploadedPaths]);
-  }, [task.project_name, saveDesc, toast]);
+    if (uploadedPaths.length > 0) await orSay(saveDesc(descRef.current.descText, [...filesRef.current, ...uploadedPaths]));
+    setUploads((n) => n - 1);
+  }, [task.project_name, saveDesc, toast, orSay]);
 
   const handleFileSelect = async (e) => {
     e.stopPropagation();
@@ -381,21 +379,19 @@ export default memo(function InboxCard({ task, selecting, selected, onToggle, on
   };
 
   const removeFile = useCallback(async (filePath) => {
-    await saveDesc(descRef.current.descText, filesRef.current.filter(f => f !== filePath));
-  }, [saveDesc]);
+    await orSay(saveDesc(descRef.current.descText, filesRef.current.filter(f => f !== filePath)));
+  }, [saveDesc, orSay]);
 
   // --- notify_at ---
   const [showRemindPicker, setShowRemindPicker] = useState(false);
 
   const handleRemindSelect = async (iso) => {
     setShowRemindPicker(false);
-    await updateTaskV2(task.id, { notify_at: iso });
-    onRefresh?.();
+    await change("notify_at", iso);
   };
   const handleRemindClear = async () => {
     setShowRemindPicker(false);
-    await updateTaskV2(task.id, { notify_at: null });
-    onRefresh?.();
+    await change("notify_at", null);
   };
 
   // --- deferred_to ---
@@ -403,13 +399,11 @@ export default memo(function InboxCard({ task, selecting, selected, onToggle, on
 
   const handleDeferSelect = async (iso) => {
     setShowDeferPicker(false);
-    await updateTaskV2(task.id, { deferred_to: iso });
-    onRefresh?.();
+    await change("deferred_to", iso);
   };
   const handleDeferClear = async () => {
     setShowDeferPicker(false);
-    await updateTaskV2(task.id, { deferred_to: null });
-    onRefresh?.();
+    await change("deferred_to", null);
   };
 
   // --- dispatch (launch agent) ---
@@ -417,11 +411,11 @@ export default memo(function InboxCard({ task, selecting, selected, onToggle, on
     e.stopPropagation();
     setDispatching(true);
     try {
-      // Flush any pending description edits to server before dispatch
+      // Flush any pending edits to server before dispatch
+      await saveTitle();
       await flushServerSave();
       await saveWorktreeName();
       await dispatchTask(task.id);
-      try { localStorage.removeItem(`draft:inbox-title:${task.id}`); } catch {}
       onRefresh?.();
     } catch (err) {
       toast.error(`Couldn't start: ${err.message}`);
@@ -459,6 +453,7 @@ export default memo(function InboxCard({ task, selecting, selected, onToggle, on
     await updateTaskV2(task.id, { [field]: value });
     onRefresh?.();
   };
+  const change = (field, value) => orSay(update(field, value));
   const saveWorktreeName = async () => {
     if (worktreeName !== null && worktreeName !== (task.worktree_name || "")) await update("worktree_name", worktreeName);
   };
@@ -540,7 +535,7 @@ export default memo(function InboxCard({ task, selecting, selected, onToggle, on
                         placeCaretAtPoint(titleRef.current, clientX, clientY);
                       }
                     }}
-                    onBlur={saveTitle}
+                    onBlur={() => orSay(saveTitle())}
                     onKeyDown={(e) => {
                       if (e.key === "Enter") {
                         e.preventDefault();
@@ -549,9 +544,7 @@ export default memo(function InboxCard({ task, selecting, selected, onToggle, on
                       }
                     }}
                     className="inline-block max-w-full text-base font-semibold leading-snug whitespace-pre-wrap outline-none text-heading cursor-text"
-                  >
-                    {task.title}
-                  </div>
+                  />
                 </div>
               ) : (
                 <p className="text-base font-medium leading-snug text-heading truncate">
@@ -718,11 +711,11 @@ export default memo(function InboxCard({ task, selecting, selected, onToggle, on
                       Redo #{task.attempt_number}
                     </span>
                   )}
-                  <TagPicker options={projectPicker} value={task.project_name || ""} onSelect={(v) => update("project_name", v)}
+                  <TagPicker options={projectPicker} value={task.project_name || ""} onSelect={(v) => change("project_name", v)}
                     className={`text-[11px] font-medium rounded-full px-2 py-0.5 cursor-pointer active:scale-90 transition-transform ${projColor}`}>
                     {task.project_name || "Pick a project"}
                   </TagPicker>
-                  <TagPicker options={WT_PICKER} value={task.use_worktree !== false} onSelect={(v) => update("use_worktree", v)}
+                  <TagPicker options={WT_PICKER} value={task.use_worktree !== false} onSelect={(v) => change("use_worktree", v)}
                     keepOpenOnSelect={(v) => v === true}
                     className={`text-[11px] font-medium px-1.5 py-0.5 rounded-full cursor-pointer active:scale-90 transition-all ${
                       task.use_worktree !== false ? "bg-purple-500/15 text-purple-500 dark:text-purple-400" : "bg-elevated text-faint"
@@ -734,7 +727,7 @@ export default memo(function InboxCard({ task, selecting, selected, onToggle, on
                         value={worktreeName ?? (task.worktree_name || "")}
                         onClick={(e) => e.stopPropagation()}
                         onChange={(e) => { e.stopPropagation(); setWorktreeName(e.target.value); }}
-                        onBlur={saveWorktreeName}
+                        onBlur={() => orSay(saveWorktreeName())}
                         onKeyDown={(e) => { if (e.key === "Enter") { e.stopPropagation(); e.target.blur(); } }}
                         className="w-full mt-1 px-2 py-1.5 rounded-lg text-xs bg-elevated text-heading placeholder-hint outline-none border border-edge/30 focus:border-accent transition-colors"
                       />
@@ -746,20 +739,20 @@ export default memo(function InboxCard({ task, selecting, selected, onToggle, on
                       {task.worktree_name || "Worktree"}
                     </span>
                   </TagPicker>
-                  <TagPicker options={AUTO_PICKER} value={!!task.skip_permissions} onSelect={(v) => update("skip_permissions", v)}
+                  <TagPicker options={AUTO_PICKER} value={!!task.skip_permissions} onSelect={(v) => change("skip_permissions", v)}
                     className={`text-[11px] font-medium px-1.5 py-0.5 rounded-full cursor-pointer active:scale-90 transition-all ${
                       task.skip_permissions ? "tag-quiet bg-amber-500/15 text-amber-500 dark:text-amber-400" : "bg-elevated text-faint"
                     }`}>
                     Auto
                   </TagPicker>
                   {task.model && (
-                    <TagPicker options={MODEL_PICKER} value={task.model} onSelect={(v) => update("model", v)}
+                    <TagPicker options={MODEL_PICKER} value={task.model} onSelect={(v) => change("model", v)}
                       className="text-[11px] font-medium px-2 py-0.5 rounded-full bg-elevated text-dim cursor-pointer active:scale-90 transition-transform">
                       {modelDisplayName(task.model)}
                     </TagPicker>
                   )}
                   {task.effort && (
-                    <TagPicker options={EFFORT_PICKER} value={task.effort} onSelect={(v) => update("effort", v)}
+                    <TagPicker options={EFFORT_PICKER} value={task.effort} onSelect={(v) => change("effort", v)}
                       className="text-[11px] font-medium px-1.5 py-0.5 rounded-full bg-elevated text-dim cursor-pointer active:scale-90 transition-transform">
                       {task.effort.charAt(0).toUpperCase() + task.effort.slice(1)}
                     </TagPicker>
@@ -791,7 +784,7 @@ export default memo(function InboxCard({ task, selecting, selected, onToggle, on
                   <button type="button" onClick={async (e) => {
                       e.stopPropagation();
                       if (!confirm("Delete this task?" + worktreeLoss(task))) return;
-                      await cancelTask(task.id);
+                      await orSay(cancelTask(task.id));
                       onRefresh?.();
                     }}
                     className="w-8 h-8 rounded-full bg-elevated flex items-center justify-center text-dim hover:text-red-500 active:scale-90 transition-all"
@@ -863,7 +856,7 @@ export default memo(function InboxCard({ task, selecting, selected, onToggle, on
                   )}
 
                   <button type="button" onClick={handleDispatch}
-                    disabled={!task.project_name}
+                    disabled={!task.project_name || uploads > 0 || voice.recording || voice.voiceLoading || voice.refining}
                     className={`h-8 px-3 rounded-full flex items-center justify-center shrink-0 text-xs font-medium active:scale-90 transition-all ${
                       task.project_name ? "bg-accent text-accent-ink hover:opacity-90" : "bg-elevated text-faint cursor-not-allowed"
                     }`}

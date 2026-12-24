@@ -197,6 +197,15 @@ def _registry_path() -> str:
     return os.path.join(PROJECT_CONFIGS_PATH, "registry.yaml")
 
 
+def _check_registry():
+    """409 before anything has changed: it is written at the end, and must be readable then."""
+    try:
+        for entry in read_registry(_registry_path())["projects"]:
+            entry.get("name")
+    except Exception as e:
+        raise HTTPException(status_code=409, detail=f"Correct {_registry_path()} first: {e}")
+
+
 def _worktree_folders(project_path: str) -> list[str]:
     folder = os.path.join(project_path, ".claude", "worktrees")
     return [os.path.join(folder, name) for name in sorted(os.listdir(folder))] if os.path.isdir(folder) else []
@@ -1417,6 +1426,7 @@ async def create_project(body: ProjectCreate, request: Request, db: Session = De
     """Create or re-activate a project. Un-archives if previously archived."""
     from config import PROJECTS_DIR
     projects_dir = PROJECTS_DIR or "/projects"
+    _check_registry()
 
     existing = db.get(Project, body.name)
     _check_not_of_another_install(existing.path if existing else os.path.join(projects_dir, body.name))
@@ -1509,6 +1519,7 @@ async def rename_project(name: str, body: ProjectRename, request: Request, db: S
         return proj
 
     _validate_folder_name(new_name)
+    _check_registry()
 
     # Check new name is free
     if db.get(Project, new_name):
@@ -1660,6 +1671,7 @@ async def archive_project(name: str, request: Request, db: Session = Depends(get
     proj = get_project_or_404(db, name)
     if proj.archived:
         raise HTTPException(status_code=400, detail="This project is archived already")
+    _check_registry()
 
     # Guard: block archive if project has any active agents (sessions in flight)
     active_agents = (
@@ -1720,6 +1732,7 @@ async def delete_project(name: str, request: Request, db: Session = Depends(get_
     # If registered, clean up DB resources
     if proj:
         _check_no_active_agents(name, db)
+        _check_registry()
 
         # Kill any lingering tmux sessions before deleting DB records
         import subprocess as _sp_del

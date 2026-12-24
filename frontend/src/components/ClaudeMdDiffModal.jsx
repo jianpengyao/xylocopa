@@ -11,6 +11,7 @@ export default function ClaudeMdDiffModal({ data, project, onClose, onApplied })
   const [applying, setApplying] = useState(false);
   const [reviewText, setReviewText] = useState(null); // null = diff view, string = edit-final view
   const reviewRef = useRef(null);
+  const leaveReviewRef = useRef(null);
 
   // Build flat line list: { hunkId, lineIdx, type, content, checked, edited, editValue }
   const [lines, setLines] = useState(() => {
@@ -60,7 +61,7 @@ export default function ClaudeMdDiffModal({ data, project, onClose, onApplied })
   useEffect(() => {
     const handler = (e) => {
       if (e.key === "Escape") {
-        if (reviewText !== null) setReviewText(null);
+        if (reviewText !== null) leaveReviewRef.current();
         else if (editingKey) setEditingKey(null);
         else onClose();
       }
@@ -157,6 +158,11 @@ export default function ClaudeMdDiffModal({ data, project, onClose, onApplied })
     }
   }, [project, onApplied]);
 
+  const leaveReview = () => {
+    if (reviewText === assembleFinalContent() || confirm("Discard what you changed in the text?")) setReviewText(null);
+  };
+  leaveReviewRef.current = leaveReview;
+
   // Open the edit-final textarea instead of applying directly
   const handleEditFinal = useCallback(() => {
     setReviewText(assembleFinalContent());
@@ -230,7 +236,7 @@ export default function ClaudeMdDiffModal({ data, project, onClose, onApplied })
       <div className="fixed inset-0 z-50 flex flex-col bg-page" style={{ paddingTop: "env(safe-area-inset-top, 44px)" }}>
         <div className="shrink-0 flex items-center justify-between px-4 py-3 border-b border-divider">
           <h2 className="text-base font-bold text-heading">Edit the new CLAUDE.md</h2>
-          <button onClick={() => setReviewText(null)} className="text-dim hover:text-heading text-xl leading-none">&times;</button>
+          <button onClick={leaveReview} className="text-dim hover:text-heading text-xl leading-none">&times;</button>
         </div>
         <div className="shrink-0 px-4 py-2 bg-surface border-b border-divider">
           <p className="text-xs text-dim">
@@ -254,7 +260,7 @@ export default function ClaudeMdDiffModal({ data, project, onClose, onApplied })
           >
             {applying ? "Applying…" : "Apply"}
           </button>
-          <button onClick={() => setReviewText(null)} className="px-4 py-2 text-dim hover:text-body text-sm transition-colors">
+          <button onClick={leaveReview} className="px-4 py-2 text-dim hover:text-body text-sm transition-colors">
             Back to the changes
           </button>
         </div>

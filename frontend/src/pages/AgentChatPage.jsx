@@ -74,7 +74,7 @@ import { WebAppCardBubble } from "../components/WebAppPreview";
 import BookmarkNotePrompt from "../components/BookmarkNotePrompt";
 import DivergePrompt from "../components/DivergePrompt";
 import { safeSetItem } from "../lib/safeStorage";
-import { deliver, dropUndelivered, useUndelivered } from "../lib/undelivered";
+import { deliver, deliverOrThrow, dropUndelivered, newMessage, useUndelivered } from "../lib/undelivered";
 import ImageLightbox from "../components/ImageLightbox";
 import {
   AGENT_STATUS_COLORS, AGENT_STATUS_LABELS, AGENT_STATUS_TEXT_COLORS, modelDisplayName,
@@ -357,8 +357,10 @@ function QuestionBubble({ item, agentId, onAnswered }) {
     if (item.selected_indices && item.selected_indices[String(qi)] != null)
       return item.selected_indices[String(qi)];
     // 2. Parse the answer string: use positional matching (qi-th ="label"
-    //    pair corresponds to qi-th question) to avoid cross-question leakage
-    if (item.answer != null && typeof item.answer === "string") {
+    //    pair corresponds to qi-th question) to avoid cross-question leakage.
+    //    An answer that names other questions, but not this one, isn't its answer.
+    const names = (question) => item.answer.includes(`"${question.question}"="`);
+    if (item.answer != null && typeof item.answer === "string" && (names(q) || !questions.some(names))) {
       const allMatches = [...item.answer.matchAll(/="([^"]+)"/g)];
       // For single-question: try all matches against this question's options
       if (questions.length <= 1) {
@@ -434,7 +436,7 @@ function QuestionBubble({ item, agentId, onAnswered }) {
               {(q.options || []).map((opt, oi) => {
                 const isChosen = answeredIdx === oi;
                 const dimmed = isAnswered && !isChosen;
-                const disabled = isAnswered || isLocked || submittingQi === qi;
+                const disabled = isAnswered || isLocked || submittingQi !== null;
 
                 return (
                   <button
@@ -2049,6 +2051,15 @@ function ChatInput({ agentId, project, onSend, onSendLater, disabled, disabledRe
     onEditCancel();
   }, [editOver]); // eslint-disable-line react-hooks/exhaustive-deps
 
+  // Also if the chat is left before it is saved.
+  const unsavedEdit = useRef(null);
+  unsavedEdit.current = editingMessage && editText && editText !== editingMessage.content ? editText : null;
+  useEffect(() => () => {
+    if (!unsavedEdit.current) return;
+    appendVoiceDraft(`draft:chat:${agentId}`, unsavedEdit.current);
+    toast.error("Your edit was not saved. It is in the input field of its chat.");
+  }, []); // eslint-disable-line react-hooks/exhaustive-deps
+
   // Cleanup blob URLs on unmount (only revoke actual blob: URLs, not server URLs)
   useEffect(() => {
     return () => {
@@ -2659,8 +2670,11 @@ function AgentChat({ id, embedded, onClose, onNavigateAgent }) {
     // No persistKey: like the text of this dialog, a note that is still being
     // transcribed is dropped when the chat is left.
     onTranscript: (t) => setIncompleteReason((prev) => (prev ? prev + " " + t : t)),
-    onError: (msg) => console.warn("Feedback voice error:", msg),
+    onError: (msg) => toastCtx.error(msg),
   });
+  // Something of the note is still on its way into it
+  const noteIncomplete = taskOutcome !== "complete" && (feedbackVoice.recording || feedbackVoice.voiceLoading
+    || feedbackVoice.refining || feedbackAttachments.some((a) => a.uploading));
   const [showTaskCard, setShowTaskCard] = useState(false);
   const [selectedAttempt, setSelectedAttempt] = useState(null);
   const [showScrollToBottom, setShowScrollToBottom] = useState(false);
@@ -2686,7 +2700,8 @@ function AgentChat({ id, embedded, onClose, onNavigateAgent }) {
       setFeedbackAttachments((prev) => [...prev, { id: fid, file, previewUrl, uploading: true, uploadedPath: null, originalName: file.name, size: file.size, mimeType: file.type }]);
       uploadFile(file, agent?.project).then((result) => {
         setFeedbackAttachments((prev) => prev.map((a) => a.id === fid ? { ...a, uploading: false, uploadedPath: result.path } : a));
-      }).catch(() => {
+      }).catch((err) => {
+        toastCtx.error(`Upload failed: ${err.message}`);
         setFeedbackAttachments((prev) => prev.filter((a) => a.id !== fid));
         if (previewUrl) URL.revokeObjectURL(previewUrl);
       });
@@ -4052,24 +4067,26 @@ function AgentChat({ id, embedded, onClose, onNavigateAgent }) {
       if (cached) agentBriefCache.set(id, { ...cached, name: trimmed });
       window.dispatchEvent(new CustomEvent("agent-renamed", { detail: { agentId: id, name: trimmed } }));
       showToast("Renamed");
+      setEditingName(false);
     } catch (err) {
       showToast("Couldn't rename: " + err.message, "error");
     }
-    setEditingName(false);
   };
 
   // Send message — backend decides tmux-immediate (QUEUED) vs PENDING
   const handleSend = async (content, undelivered) => {
     activeToolRef.current = (null);
     toolStartTimeRef.current = (null);
-    const send = (messageId) => sendMessage(id, content, { id: messageId });
+    const time = undelivered?.scheduled_at;
+    const send = (messageId) => sendMessage(id, content, { id: messageId, ...(time && { scheduled_at: time }) });
     if (await deliver(id, content, send, undelivered)) refreshMessages();
   };
 
   // Send later (queued with scheduled_at)
   const handleSendLater = async (content, scheduledAt) => {
+    const message = newMessage(content, { scheduled_at: scheduledAt });
     try {
-      await sendMessage(id, content, { scheduled_at: scheduledAt });
+      await deliverOrThrow(id, message, () => sendMessage(id, content, { id: message.id, scheduled_at: scheduledAt }));
       const when = new Date(scheduledAt);
       const timeStr = when.toLocaleTimeString([], TIME_SHORT);
       showToast(`Goes out at ${timeStr}`);
@@ -5085,18 +5102,17 @@ function AgentChat({ id, embedded, onClose, onNavigateAgent }) {
                               </svg>
                             )}
                             <span className="truncate text-label flex-1 min-w-0">{att.originalName}</span>
-                            {att.uploading ? (
+                            {att.uploading && (
                               <svg className="w-3.5 h-3.5 text-amber-400 animate-spin shrink-0" fill="none" viewBox="0 0 24 24">
                                 <circle className="opacity-25" cx="12" cy="12" r="10" stroke="currentColor" strokeWidth="4" />
                                 <path className="opacity-75" fill="currentColor" d="M4 12a8 8 0 018-8V0C5.373 0 0 5.373 0 12h4z" />
                               </svg>
-                            ) : (
-                              <button type="button" onClick={() => removeFeedbackAttachment(att.id)} className="text-dim hover:text-heading shrink-0">
-                                <svg className="w-3.5 h-3.5" fill="none" stroke="currentColor" strokeWidth={2} viewBox="0 0 24 24">
-                                  <path strokeLinecap="round" strokeLinejoin="round" d="M6 18L18 6M6 6l12 12" />
-                                </svg>
-                              </button>
                             )}
+                            <button type="button" onClick={() => removeFeedbackAttachment(att.id)} className="text-dim hover:text-heading shrink-0">
+                              <svg className="w-3.5 h-3.5" fill="none" stroke="currentColor" strokeWidth={2} viewBox="0 0 24 24">
+                                <path strokeLinecap="round" strokeLinejoin="round" d="M6 18L18 6M6 6l12 12" />
+                              </svg>
+                            </button>
                           </div>
                         ))}
                       </div>
@@ -5150,7 +5166,7 @@ function AgentChat({ id, embedded, onClose, onNavigateAgent }) {
             <div className="flex gap-3">
               <button
                 type="button"
-                disabled={stopping}
+                disabled={stopping || noteIncomplete}
                 onClick={handleStop}
                 className="flex-1 min-h-[44px] rounded-lg bg-red-600 hover:bg-red-500 text-white font-semibold text-sm transition-colors disabled:opacity-50"
               >

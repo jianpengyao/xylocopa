@@ -353,7 +353,7 @@ describe("an undelivered message", () => {
     await press(screen.getByTitle("Send later"));
     await press(screen.getByText("Tomorrow"));
     expect(api.sendMessage).toHaveBeenCalledWith(A, "tomorrow, please\n[Attached file: /uploads/plan.txt]",
-      { scheduled_at: expect.any(String) });
+      { id: expect.any(String), scheduled_at: expect.any(String) });
     expect(composer()).toHaveValue("");
     if (chat === "left") await goTo("/agents");
     request.reject(new Error("Failed to fetch"));
@@ -369,7 +369,7 @@ describe("a message for later", () => {
     const view = await open(A);
     type("tomorrow, please");
     api.sendMessage.mockImplementationOnce(() => new Promise(() => {}));
-    await press(screen.getByTitle("Schedule message for later"));
+    await press(screen.getByTitle("Send later"));
     await press(screen.getByText("Tomorrow"));
     view.unmount();
 
@@ -497,7 +497,7 @@ describe("the stop dialog", () => {
 
   describe("whose note isn't complete yet", () => {
     // The dialog may wait, ask or take no tap; but no part of the note may be missing.
-    const note = () => screen.queryByPlaceholderText(/What should be done differently/);
+    const note = () => screen.queryByPlaceholderText(/What should it do differently/);
     const stop = async () => { if (note()) await press(screen.getAllByText("Stop").at(-1)); };
     const sentNotes = () => api.stopAgent.mock.calls.map(([, { incompleteReason }]) => incompleteReason);
     const attachToNote = async (name) => {
@@ -550,7 +550,7 @@ describe("the stop dialog", () => {
       api.transcribeVoice.mockRejectedValueOnce(new Error("Failed to fetch"));
       await press(screen.getAllByTitle("Start voice input").at(-1));
       await press(screen.getByTitle("Stop recording"));
-      expect(document.body).toHaveTextContent("Transcription failed");
+      expect(document.body).toHaveTextContent("Couldn't turn that into text");
     });
   });
 });

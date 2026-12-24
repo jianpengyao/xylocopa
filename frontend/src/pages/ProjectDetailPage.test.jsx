@@ -248,11 +248,11 @@ describe("the update of CLAUDE.md", () => {
     server.routes["GET /api/projects/:name/refresh-claudemd/status"] = PROPOSAL;
     confirm.mockReturnValue(false);
     await open();
-    await tap(button(/Review Updates/));
-    await tap(button(/Apply Selected/));
+    await tap(button(/See changes/));
+    await tap(button(/Apply selected/));
     await type(screen.getByRole("textbox", { name: "" }), "my own words");
-    await tap(button("Back to Diff")); // may ask, or keep the text for the next time
-    if (buttons(/Apply Selected/).length) await tap(button(/Apply Selected/));
+    await tap(button("Back to the changes")); // may ask, or keep the text for the next time
+    if (buttons(/Apply selected/).length) await tap(button(/Apply selected/));
     expect(screen.getByRole("textbox", { name: "" })).toHaveValue("my own words");
   });
 

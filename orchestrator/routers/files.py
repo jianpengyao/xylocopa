@@ -19,7 +19,7 @@ from database import get_db
 from route_helpers import get_project_or_404
 from models import Project
 from project_scaffolder import link_out_of_project
-from thumbnails import new_file_for
+from thumbnails import ONLY_VIDEOS, new_file_for
 
 logger = logging.getLogger("orchestrator")
 
@@ -70,7 +70,7 @@ async def _probe_video(path: str) -> dict | None:
     try:
         cmd = ["ffprobe", "-v", "error", "-select_streams", "v:0",
                "-show_entries", "stream=codec_name,profile,level,width,height",
-               "-of", "json", path]
+               "-of", "json", *ONLY_VIDEOS, path]
         proc = await asyncio.create_subprocess_exec(
             *cmd, stdout=subprocess.PIPE, stderr=subprocess.DEVNULL)
         stdout, _ = await proc.communicate()
@@ -160,12 +160,12 @@ async def _ensure_ios_compat_mp4(full_path: str) -> str:
         try:
             with _new_cache_file(cached) as tmp:
                 if is_compat:
-                    cmd = ["ffmpeg", "-y", "-loglevel", "error", "-i", full_path,
+                    cmd = ["ffmpeg", "-y", "-loglevel", "error", *ONLY_VIDEOS, "-i", full_path,
                            "-c", "copy", "-movflags", "+faststart", "-f", "mp4", tmp]
                 else:
                     # libx264 main@4.0 + yuv420p covers every iOS device since
                     # iPhone 5s. Even-pixel scale guards against odd dimensions.
-                    cmd = ["ffmpeg", "-y", "-loglevel", "error", "-i", full_path,
+                    cmd = ["ffmpeg", "-y", "-loglevel", "error", *ONLY_VIDEOS, "-i", full_path,
                            "-c:v", "libx264", "-profile:v", "main", "-level:v", "4.0",
                            "-pix_fmt", "yuv420p", "-preset", "veryfast",
                            "-vf", "scale=trunc(iw/2)*2:trunc(ih/2)*2",
@@ -193,7 +193,7 @@ def _video_thumb_cmd(src: str, out: str, width: int, square: bool) -> list[str]:
     vf = (f"scale={w}:{w}:force_original_aspect_ratio=increase,crop={w}:{w}"
           if square else f"scale='min({w},iw)':-2")
     return ["ffmpeg", "-y", "-loglevel", "error", "-ss", "0.5",
-            "-i", src, "-frames:v", "1", "-vf", vf,
+            *ONLY_VIDEOS, "-i", src, "-frames:v", "1", "-vf", vf,
             "-q:v", "4", out]
 
 
