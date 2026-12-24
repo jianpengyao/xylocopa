@@ -11,6 +11,7 @@ import asyncio
 import pytest
 from sqlalchemy.exc import OperationalError
 
+import brand
 import database
 import main
 from models import Agent, AgentMode, AgentStatus, Project
@@ -46,9 +47,9 @@ def manager(tmp_path, monkeypatch):
 CALL = {"tool_name": "Bash", "tool_input": {"command": "make deploy"}, "tool_use_id": "toolu_1"}
 
 
-async def _hook(name, event, agent_header=AGENT_ID, **body):
+async def _hook(name, event, agent_header=AGENT_ID, pane="", **body):
     _status, _headers, reply = await call("POST", f"/api/hooks/{name}", ip="127.0.0.1",
-                                          headers=[("x-agent-id", agent_header)],
+                                          headers=[("x-agent-id", agent_header), ("x-tmux-pane", pane)],
                                           json={"hook_event_name": event, **CALL, **body})
     return reply
 
@@ -106,6 +107,16 @@ async def test_locked_database_does_not_stop_others(locked_database):
     """Agents that may do everything, and the user's own sessions in the project."""
     assert await _hook("agent-permission", "PreToolUse", permission_mode="bypassPermissions") == {}
     assert await _hook("agent-permission", "PreToolUse", agent_header="") == {}
+
+
+@pytest.mark.anyio
+@pytest.mark.parametrize("session, asks", [
+    *((f"{b.prefix}0a1b2c3d", True) for b in brand.OWN), ("work", False), (None, False)])
+async def test_locked_database_and_an_agent_from_before_the_move(locked_database, monkeypatch, session, asks):
+    """Its hooks don't name it any more. The name of its tmux session still says that it is one."""
+    monkeypatch.setattr("route_helpers.tmux_session_of_pane", lambda pane: session if pane == "%3" else None)
+    reply = await _hook("agent-permission", "PreToolUse", agent_header="", pane="%3")
+    assert (reply != {} and reply["hookSpecificOutput"]["permissionDecision"] == "deny") is asks
 
 
 @pytest.mark.anyio

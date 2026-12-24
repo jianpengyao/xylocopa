@@ -1395,7 +1395,11 @@ async def hook_agent_permission(request: Request):
         # rules. So deny, except for agents that may do everything and for the
         # user's own sessions in the project, which have no agent id.
         logger.exception("hook_agent_permission: could not check a call")
-        if body.get("permission_mode") == "bypassPermissions" or not request.headers.get("X-Agent-Id"):
+        # An agent that the app started under its former name has none either, but its pane says so.
+        from route_helpers import is_managed_tmux_session, tmux_session_of_pane
+        pane = request.headers.get("X-Tmux-Pane")
+        ours = request.headers.get("X-Agent-Id") or pane and is_managed_tmux_session(tmux_session_of_pane(pane) or "")
+        if body.get("permission_mode") == "bypassPermissions" or not ours:
             return {}
         return {"hookSpecificOutput": {
             "hookEventName": "PreToolUse",
