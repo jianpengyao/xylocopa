@@ -1542,10 +1542,12 @@ def _read_chunk(fpath: str, offset: int, size: int) -> bytes:
 
 
 async def on_project_renamed(old: str, new: str) -> None:
-    """Called after a project is renamed. Updates sync state and schedules remote move."""
+    """Called after a project is renamed. Updates sync state and moves its folder in Dropbox."""
     try:
         state = get_state()
         await asyncio.to_thread(state.rename_project, old, new)
+        if not (await asyncio.to_thread(state.count_files, new))[0]:
+            return  # it never had a backup
     except Exception:
         logger.warning("Failed to rename sync state %s -> %s", old, new, exc_info=True)
 

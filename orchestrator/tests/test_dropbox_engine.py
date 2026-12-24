@@ -599,6 +599,16 @@ async def test_rename_hook_moves_state(tmp_path, sync_dir, fake, client_for_fake
     # State should be under the new name
     assert "a.txt" not in state.get_project_files("old_name")
     assert "a.txt" in state.get_project_files("new_name")
+    assert list(fake.files) == ["/new_name/a.txt"]
+
+
+@pytest.mark.anyio
+async def test_renaming_a_project_without_a_backup_is_no_error(sync_dir, fake, client_for_fake):
+    """There is no folder of it in Dropbox that could be moved."""
+    from dropbox_sync import engine
+    engine.set_client_factory(client_for_fake)
+    await engine.on_project_renamed("old_name", "new_name")
+    assert engine.get_state().errors_recent() == []
 
 
 @pytest.mark.anyio
