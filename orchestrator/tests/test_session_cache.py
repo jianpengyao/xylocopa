@@ -282,10 +282,15 @@ def test_a_restored_session_does_not_share_its_files_with_the_backup(home, subag
     assert subagent.saved() == "started"
 
 
-@pytest.mark.anyio
-async def test_old_copies_are_linked_while_no_agent_runs(home, subagent, backups):
+@pytest.fixture()
+def old_copy(subagent):
+    """As older versions left it. The loop looks for these only when it starts."""
     for path in (subagent.original, subagent.backup):
         subagent.write(path, "started and finished")
+
+
+@pytest.mark.anyio
+async def test_old_copies_are_linked_while_no_agent_runs(home, subagent, old_copy, backups):
     await until(lambda: os.path.samefile(subagent.original, subagent.backup), seconds=2)
     assert not backups.done()
 
