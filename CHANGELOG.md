@@ -1,50 +1,43 @@
 # What changed
 
-Newest first. The same notes are on the [releases page](https://github.com/jianpengyao/xylocopa/releases).
+Newest first. The same notes are on the [releases page](https://github.com/jianpengyao/tidier/releases).
 
 ## [Unreleased]
 
-## [1.0.0] - unreleased
+## [1.0.0] - 2026-12-24
 
-Xylocopa is now called Tidier. It has its own folder, its own address and its own data, so both can run on one computer. Try Tidier with a new project, and [move over](docs/move.md) when you like it.
+Xylocopa is now called Tidier. It has its own folder, its own address and its own data, so both can run on one computer. `./upgrade.sh` in Xylocopa doesn't bring you here. Install Tidier beside it, look around, and [move over](docs/move.md) when you like it.
 
 ### New
 
 - A new logo and new colors, light and dark. Orange is only for what needs you. The other themes are still there.
-- `./tidier move` takes over what you have in Xylocopa: `check` only looks, `run` does it, and `back` undoes it.
-- [A guide with pictures](docs/getting-started.md), a page for [your phone](docs/phone.md), and one about [what an agent may do](docs/safety.md).
+- `./tidier move` takes over what you have in Xylocopa. `check` only looks, `run` does it, and `back` undoes it.
+- One command for the rest, too: `./tidier` with `start`, `stop`, `restart`, `status`, `logs`, `password`, `update` and `startup`.
+- [A short guide](docs/getting-started.md), also [in Chinese](docs/getting-started-zh.md), and a page about [what an agent may do](docs/safety.md).
 
 ### Changed
 
-- The tab "Agents" is called "Chats" now. "Insights" are called "Lessons", and you "Start" a task where you had to "Dispatch" it. The buttons for a new task say Start and Save. Many other texts are shorter and plainer.
-- The page is on port 8439. That's TIDY on a phone keypad. The two ports behind it are 8440 and 8441.
-- New projects are in `~/tidier-projects`. The settings in `.env` that began with `XY_` or `XYLOCOPA_` begin with `TIDIER_` now, and the names of tmux sessions with `td-`.
-- There is one command now, `./tidier`, with `start`, `stop`, `restart`, `status`, `logs`, `password`, `update`, `startup` and `move`.
-- The backups of what subagents wrote take no room any more: each is a second name for the same file, and it stays when Claude Code deletes its own. Tidier changes the ones you have in the first minutes. The chats themselves are still copied.
-- If you have an OpenAI key: titles, hints and dictation use `gpt-6-luna` and `gpt-transcribe` now, because OpenAI ends the models from before early in 2027. If `OPENAI_BASE_URL` leads to another server, name its models in `.env`, as `OPENAI_QUICK_MODEL` and `TRANSCRIBE_MODEL`.
+- "Agents" are called "Chats" now, "Insights" are "Lessons", and "Dispatch" is "Start". Many other texts are shorter and plainer.
+- The app is on port 8439. The two ports behind it are 8440 and 8441.
+- New projects are in `~/tidier-projects`. The settings in `.env` begin with `TIDIER_`, and the names of tmux sessions with `td-`.
+- If you redo a task twice, the next agent knows about both rounds. Before, it only heard about the last one.
+- The backups of what subagents wrote take no extra room. Each is a second name for the same file, and it stays when Claude Code deletes its own.
+- With an OpenAI key, titles, hints and dictation use `gpt-6-luna` and `gpt-transcribe`, because OpenAI ends the models from before early in 2027. If `OPENAI_BASE_URL` leads to another server, name its models in `.env`, as `OPENAI_QUICK_MODEL` and `TRANSCRIBE_MODEL`.
 
 ### Fixed
 
-Many small things. These you may notice:
-
-- Your first task starts, also in a folder without git.
-- When you redo a task for the second time, the next agent also knows what you said and what was learned in the first round. Before, it only heard about the last one.
-- Messages that wait for an agent survive a restart of the computer. If a new task doesn't reach the server, its text and files stay in the box.
-- The cards with your week fit on a phone.
-- Starting a task or stopping an agent waits for words that are still being turned into text, and for files that are still on their way. A note in the Stop dialog is still there when you come back to the chat.
-- When one task opens in place of another, the page never starts the wrong one.
-- If something can't be saved, you are told why, and what you typed stays.
-- A page that couldn't load something says what and why, and has a button to try again. Before, it looked as if there was nothing.
-- Notifications work on a new install.
-- "Tell me when this agent is finished" really tells you.
 - An agent with Auto off also waits for you while the app restarts. Before, a step that began in those seconds ran without a card.
 - You can resume a chat right after Stop. Before, it could stop again a few seconds later.
-- After `/compact` in a chat that is still short, the agent isn't shown at work any more, and your next message reaches it.
-- Before you delete a project, you see what goes.
-- The app keeps answering during a backup, and while you delete a large project.
-- A web page that an agent shows you can't read passwords, keys or files outside its project.
-- Without a login, a device in your network can't hold up the app any more, and can't get past the page to what only this computer may ask for.
+- After `/compact` in a chat that is still short, your next message reaches the agent.
+- A page that couldn't load something says so and has a button to try again. Before, it looked as if there was nothing.
+- The app keeps answering while you delete a large project.
+- Every button and field has a name for screen readers.
+- The setup says at the start if Python is too old, and takes a newer one if there is one beside it.
+
+### Security
+
 - No other website can show the app in a frame and lead you to tap something in it.
+- Web pages that your agents show you are kept away from more kinds of key files.
 
 ## [0.21.2] - 2026-12-23
 
