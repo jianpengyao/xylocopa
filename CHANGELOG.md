@@ -4,6 +4,10 @@ Newest first. The same notes are on the [releases page](https://github.com/jianp
 
 ## [Unreleased]
 
+## [1.1.3] - 2026-12-25
+
+After you rename the folder of a project, everything is found again: files in old chats, drafts, reminders and links.
+
 ### Fixed
 
 - A file in a chat is looked up by where it really is. Before, some files stayed missing after you renamed the folder of a project, and sometimes another file with the same name opened.
