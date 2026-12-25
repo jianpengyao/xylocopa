@@ -4,6 +4,7 @@ import { authedFetch } from "../lib/api";
 import { parseFileUrl, useBatchExists } from "../lib/mediaState";
 import { stripAuthParams, withCurrentMediaToken } from "../lib/urls";
 import { isIOSWebApp, shareFile } from "../lib/fileShare";
+import { oncePerFile } from "../lib/formatters";
 import useMediaToken from "../hooks/useMediaToken";
 import MissingFileCard from "./MissingFileCard";
 import ImageLightbox from "./ImageLightbox";
@@ -12,6 +13,9 @@ import ImageLightbox from "./ImageLightbox";
 function urlsFromAttachments(attachments) {
   return attachments ? attachments.map((a) => a.resolvedUrl) : [];
 }
+
+// The key of an attachment in statMap, also when the media token has changed.
+const keyOf = (att) => stripAuthParams(att.resolvedUrl);
 
 // --- Shared action buttons (download + copy path) ---
 //
@@ -316,10 +320,10 @@ function DocGroupCard({ docs, statMap, onRetry }) {
       {expanded && (
         <div className="border-t border-divider max-h-60 overflow-y-auto">
           {docs.map((att) => {
-            const stat = statMap[stripAuthParams(att.resolvedUrl)];
+            const stat = statMap[keyOf(att)];
             // Non-project URLs (uploads, http) have no stat entry — treat as exists.
             const exists = stat ? stat.exists : true;
-            return <DocGroupRow key={att.path} att={att} exists={exists} onRetry={onRetry} />;
+            return <DocGroupRow key={keyOf(att)} att={att} exists={exists} onRetry={onRetry} />;
           })}
         </div>
       )}
@@ -335,18 +339,18 @@ export default function FileAttachments({ attachments: given, compact }) {
   // re-render when AuthGuard re-mints it, so thumbnails, downloads and the
   // lightbox outlive the old token.
   const mediaToken = useMediaToken();
-  const attachments = useMemo(() => given && given.map((a) => ({
+  const urls = useMemo(() => urlsFromAttachments(given), [given]);
+  const { statMap, refresh: refreshStat } = useBatchExists(urls);
+  const attachments = useMemo(() => given && oncePerFile(given, (a) => statMap[keyOf(a)]).map((a) => ({
     ...a,
     resolvedUrl: withCurrentMediaToken(a.resolvedUrl, mediaToken),
     thumbUrl: withCurrentMediaToken(a.thumbUrl, mediaToken),
-  })), [given, mediaToken]);
+  })), [given, statMap, mediaToken]);
   const [lightbox, setLightbox] = useState(null); // { media, initialIndex } or null
-  const urls = useMemo(() => urlsFromAttachments(attachments), [attachments]);
-  const { statMap, refresh: refreshStat } = useBatchExists(urls);
 
   if (!attachments || attachments.length === 0) return null;
   // Per-att helper: resolves the batched stat (or treats non-project URLs as exists).
-  const statFor = (att) => statMap[stripAuthParams(att.resolvedUrl)] || (parseFileUrl(att.resolvedUrl) ? null : { exists: true });
+  const statFor = (att) => statMap[keyOf(att)] || (parseFileUrl(att.resolvedUrl) ? null : { exists: true });
 
   // Split into media (inline) vs doc/file (groupable)
   const mediaAtts = [];
@@ -382,7 +386,7 @@ export default function FileAttachments({ attachments: given, compact }) {
             const mediaIdx = isMedia ? mediaAtts.indexOf(att) : -1;
             return (
               <div
-                key={att.path}
+                key={keyOf(att)}
                 className="flex items-center gap-1.5 px-2 py-1 rounded-lg bg-elevated text-xs max-w-[180px] cursor-pointer"
                 onClick={() => isMedia ? openLightbox(mediaIdx) : null}
               >
@@ -419,7 +423,7 @@ export default function FileAttachments({ attachments: given, compact }) {
         if (att.type === "image") {
           return (
             <ImagePreview
-              key={att.path}
+              key={keyOf(att)}
               src={att.resolvedUrl}
               thumbSrc={att.thumbUrl}
               filename={filename}
@@ -432,7 +436,7 @@ export default function FileAttachments({ attachments: given, compact }) {
         }
         return (
           <VideoPreview
-            key={att.path}
+            key={keyOf(att)}
             src={att.resolvedUrl}
             thumbSrc={att.thumbUrl}
             filename={filename}
@@ -463,7 +467,7 @@ export default function FileAttachments({ attachments: given, compact }) {
         const stat = statFor(att);
         return (
           <GenericFilePreview
-            key={att.path}
+            key={keyOf(att)}
             src={att.resolvedUrl}
             filename={att.path.split("/").pop()}
             originalPath={att.originalPath}

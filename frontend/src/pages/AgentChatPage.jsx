@@ -1440,9 +1440,7 @@ function ChatBubbleImpl({ message, project, onCancelMessage, onUpdateMessage, on
     const toolText = toolEntries.map(e => e.summary || "").join("\n");
     if (!toolText) return base;
     const toolFiles = extractFileAttachments(toolText, project, "AGENT", null);
-    if (!toolFiles.length) return base;
-    const seen = new Set(base.map(a => a.path));
-    return [...base, ...toolFiles.filter(f => !seen.has(f.path))];
+    return toolFiles.length ? [...base, ...toolFiles] : base;  // FileAttachments shows each file once
   }, [message.content, project, message.role, message.metadata, toolEntries]);
 
   // Display content: use contentOverride for interleaved mode, otherwise

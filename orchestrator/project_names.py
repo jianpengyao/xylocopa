@@ -6,6 +6,7 @@ any time, while agents work, and nothing has to move.
 
 The folder can be renamed, too. Old chats still name files by its former name then:
 in the address of a picture (/api/files/<name>/plots/loss.png) and in its whole path.
+`Folders` knows where such a path leads.
 """
 
 import json
@@ -53,13 +54,79 @@ def remember(db, old: str, new: str) -> None:
     set_config(db, FORMER_KEY, json.dumps(names), commit=False)
 
 
-def path_in_project(path: str, project: str, folder: str, names: dict[str, str]) -> str | None:
-    """"plots/loss.png" for a path that begins with a former name of the project
-    or with the folder of that name. Addresses have no slash at the start."""
+class Folders:
+    """Which project a path leads into. Made for one request: what was looked up is kept.
+
+    The folder of a project goes by several names: that of `Project.path`, that of the
+    place where it really is if this is a link, and those it had before.
+    """
+
+    def __init__(self, paths: dict[str, str], names: dict[str, str]):
+        self.paths = {project: path.rstrip("/") for project, path in paths.items()}
+        self.names = names  # former()
+        self._real: dict[str, str] = {}
+        self._now: dict[str, list[str]] = {}
+
+    @classmethod
+    def of(cls, db) -> "Folders":
+        return cls(dict(db.query(Project.name, Project.path).all()), former(db))
+
+    def real(self, project: str) -> str:
+        if project not in self._real:
+            self._real[project] = os.path.realpath(self.paths[project])
+        return self._real[project]
+
+    def now(self, project: str) -> list[str]:
+        """The folder as a whole path. Its agents work in the place where a link leads, and write that."""
+        if project not in self._now:
+            self._now[project] = list(dict.fromkeys((self.paths[project], self.real(project))))
+        return self._now[project]
+
+    def before(self, project: str) -> list[str]:
+        parent = os.path.dirname(self.paths[project])
+        return [os.path.join(parent, was) for was, now in self.names.items() if now == project]
+
+    def called(self, project: str) -> list[str]:
+        """What the folder is or was called."""
+        places = [*self.now(project), *self.before(project)]
+        return list(dict.fromkeys((project, *map(os.path.basename, places))))
+
+    def inside(self, path: str, project: str) -> str | None:
+        """"plots/loss.png" for a whole path into this project. Its first slash may be
+        missing, as in the address of a file."""
+        return _after(path, [*self.now(project), *self.before(project)])
+
+    def after_name(self, path: str, project: str) -> str | None:
+        """The same for "shop/plots/loss.png", if that is what the folder is or was called."""
+        return _after(path, self.called(project))
+
+    def owner(self, path: str, but: str) -> tuple[str, str] | None:
+        """(project, "plots/loss.png") for a whole path into another project than this one.
+        A name that was given to a new project belongs to that."""
+        others = [project for project in self.paths if project != but]
+        for places in (self.now, self.before):
+            for project in others:
+                if rest := _after(path, places(project)):
+                    return project, rest
+        return None
+
+    def moved(self, path: str, project: str) -> list[str]:
+        """["plots/loss.png"] for a path into a folder called like this project that isn't
+        there: it was moved by hand, or the path is from another computer. If it is there,
+        it is another folder of the same name. An agent's own copy of the project in a
+        temporary folder is another one, too, also when it is gone."""
+        parts = path.strip("/").split("/")
+        if parts[0] in ("tmp", "var", "private"):
+            return []
+        names = self.called(project)
+        return ["/".join(parts[i + 1:]) for i, part in enumerate(parts[:-1])
+                if part in names and not os.path.isdir("/" + "/".join(parts[:i + 1]))]
+
+
+def _after(path: str, starts: list[str]) -> str | None:
     path = path.lstrip("/")
-    for was, now in names.items():
-        if now == project:
-            for start in (os.path.join(os.path.dirname(folder), was).lstrip("/"), was):
-                if path.startswith(start + "/"):
-                    return path[len(start) + 1:]
+    for start in starts:
+        start = start.lstrip("/") + "/"
+        if path.startswith(start):
+            return path[len(start):].lstrip("/") or None
     return None

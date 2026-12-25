@@ -463,69 +463,35 @@ function tokenizeBoldItalic(text) {
   return tokens;
 }
 
-/**
- * Normalise a file path relative to a project.
- * Strips common prefixes that Claude outputs:
- *  - /projects/{name}/...
- *  - {project-name}/...  (e.g. "my-project/file.webp" when project is "my-project")
- *  - absolute paths containing the project name
- *  - leading slashes
- */
-function cleanProjectPath(raw, project) {
-  let p = raw;
-  // /projects/{name}/...
-  p = p.replace(/^\/projects\/[^/]+\//, "");
-  // absolute path: strip everything up to and including project-name dir
-  if (project) {
-    const absRe = new RegExp(`^.*/` + project.replace(/[.*+?^${}()|[\]\\]/g, "\\$&") + `/`);
-    p = p.replace(absRe, "");
-    // relative project-name prefix: "my-project/file.webp" → "file.webp"
-    if (p.startsWith(project + "/")) {
-      p = p.slice(project.length + 1);
-    }
-  }
-  p = p.replace(/^\/+/, "");
-  return p;
-}
+// What is in front of a whole path and not a part of it: a quote, a command
+// ("python plot.py /home/x/loss.png") or, in Chinese, the sentence ("总览：/home/x/loss.png").
+const RE_BEFORE_PATH = /^(?:["'`]+|.*(?:[\s=:,(]["'`]*|file:\/\/|\P{ASCII}(?=~|\/(?:home|Users|mnt|Volumes)\/)))(?=~?\/[^\s/*])/su;
 
 /**
- * Resolve a raw file path to an API URL.
+ * Which file a path in a message means: { path, url }.
  *
- * Handles cross-project references: if the path contains an absolute path
- * like `/home/.../<slug>-projects/<other-project>/rest`, we extract the
- * true project from the path instead of using the agent's project.
- * Also handles paths that are already `/api/files/...` URLs.
+ * Only the server can see where a path leads (_resolve_project_file), so it gets the
+ * path as the agent wrote it, with the project of the chat. A path can't be cut at the
+ * name of the project: another folder on the computer may be called the same.
  */
-function resolveFileUrl(rawPath, defaultProject) {
-  if (rawPath.startsWith("http")) return rawPath;
+function fileOfPath(raw, project) {
+  if (raw.startsWith("http")) return { path: raw, url: raw };
+  const whole = raw.replace(RE_BEFORE_PATH, "");
 
-  // Already an /api/files/ URL (from a previous render or message content)
-  const apiMatch = rawPath.match(/^\/?api\/files\/([^/]+)\/(.+)/);
-  if (apiMatch) {
-    const proj = apiMatch[1];
-    const rest = apiMatch[2];
-    return fileUrl(proj, rest);
-  }
-
-  // Absolute path into the projects folder — extract true project.
+  // Already the address of a file, or a path into the folder of all projects. That was
+  // called something else in old chats, and has another place on another computer.
   // Checked before the uploads pattern: per-project attachments live under
   // <project>/.<slug>/uploads/ and are served as project files.
-  const absMatch = rawPath.match(RE_PROJECTS_PATH);
-  if (absMatch) {
-    const proj = absMatch[1];
-    const rest = absMatch[2];
-    return fileUrl(proj, rest);
-  }
+  const inProject = whole.match(/^\/?api\/files\/([^/]+)\/(.+)/) || whole.match(RE_PROJECTS_PATH);
+  if (inProject) return { path: inProject[2], url: fileUrl(inProject[1], inProject[2]) };
 
   // Global user-uploaded file (~/.<slug>/uploads/) — route to /api/uploads/
-  const uploadMatch = rawPath.match(RE_UPLOADS_PATH);
-  if (uploadMatch) {
-    return uploadUrl(uploadMatch[1]);
-  }
+  const upload = whole.match(RE_UPLOADS_PATH);
+  if (upload) return { path: upload[1], url: uploadUrl(upload[1]) };
 
-  // Default: use the agent's project
-  const clean = cleanProjectPath(rawPath, defaultProject);
-  return fileUrl(defaultProject, clean);
+  const mine = `/projects/${project}/`;
+  const path = (whole.startsWith(mine) ? whole.slice(mine.length) : whole).replace(/^(?:\.?\/)+/, "");
+  return { path, url: fileUrl(project, path) };
 }
 
 // File extension groups
@@ -577,7 +543,8 @@ function classifyExt(filename) {
  *   AGENT → detect file paths; images/videos as thumbnails, code/doc as
  *           collapsible cards, ignore log/data files (.jsonl,.log,.csv,.json,.lock)
  *
- * Returns array of { path, resolvedUrl, type, ext }.
+ * Returns array of { path, resolvedUrl, type, ext }. A file that is written in two ways
+ * ("plots/loss.png" and its whole path) is in it twice: see oncePerFile.
  */
 export function extractFileAttachments(text, project, role, metadata) {
   if (!text && !metadata?.attachments?.length) return [];
@@ -621,11 +588,9 @@ export function extractFileAttachments(text, project, role, metadata) {
     if (!rawPath || !AGENT_EXTS.test(rawPath)) return;
     if (IGNORE_EXTS.test(rawPath)) return;
     if (rawPath.endsWith(".thumb.jpg")) return;
-    let path = cleanProjectPath(rawPath, project);
-    if (seen.has(path)) return;
-    seen.add(path);
-
-    const resolvedUrl = resolveFileUrl(rawPath, project);
+    const { path, url: resolvedUrl } = fileOfPath(rawPath, project);
+    if (seen.has(resolvedUrl)) return;
+    seen.add(resolvedUrl);
 
     const ext = path.match(/\.(\w+)$/)?.[1]?.toLowerCase() || "";
     const type = classifyExt(path);
@@ -646,6 +611,26 @@ export function extractFileAttachments(text, project, role, metadata) {
   while ((m = RE_BARE_PATH.exec(text)) !== null) addPath(m[1]);
 
   return results;
+}
+
+/**
+ * The same files, each of them once. `statOf` gives what the server found (useBatchExists):
+ * its `file` is the same for all ways to write a file. Until that is known, a path that
+ * ends like the other one is taken for the same.
+ */
+export function oncePerFile(attachments, statOf) {
+  const kept = [];
+  const end = (att) => `/${att.path.replace(/^~\//, "")}`;
+  for (const att of attachments) {
+    const file = statOf(att)?.file;
+    const twin = kept.findIndex((other) => {
+      const theirs = statOf(other)?.file;
+      return file && theirs ? file === theirs : end(att).endsWith(end(other)) || end(other).endsWith(end(att));
+    });
+    if (twin < 0) kept.push(att);
+    else if (file && !statOf(kept[twin])?.file) kept[twin] = att;
+  }
+  return kept;
 }
 
 /** Format elapsed seconds as "2m 30s" or "1h 15m". */

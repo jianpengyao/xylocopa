@@ -14,11 +14,10 @@ from fastapi.responses import FileResponse
 from sqlalchemy.orm import Session
 
 import brand
-import project_names
 from config import UPLOADS_DIR
 from database import get_db
-from route_helpers import get_project_or_404
 from models import Project
+from project_names import Folders
 from project_scaffolder import link_out_of_project
 from thumbnails import FEW_THREADS, ONLY_VIDEOS, new_file_for
 
@@ -293,59 +292,67 @@ def _file_one_level_down(base_dir: str, path: str) -> str | None:
     except OSError:  # its disk isn't mounted, for example
         return None
     for entry in entries:
-        if os.path.isdir(os.path.join(base_dir, entry)):
-            if found := _file_in(base_dir, os.path.join(entry, path)):
+        path_there = os.path.join(entry, path)
+        # One look at the disk, _file_in takes several. It also finds "gone/../plot.png".
+        if ".." in path or os.path.isfile(os.path.join(base_dir, path_there)):
+            if found := _file_in(base_dir, path_there):
                 return found
     return None
 
 
-def _resolve_project_file(project: str, path: str, db) -> str:
-    """Resolve a project-relative path to an absolute filesystem path.
+def _resolve_project_file(project: str, path: str, db, folders: Folders | None = None) -> str:
+    """The file that a chat of this project means by a path, as its real place on the disk.
 
-    Raises HTTPException(404) if the file cannot be found.
+    Agents write "plots/loss.png", "shop/plots/loss.png" or the whole path, and the page
+    sends that as it is, without the first slash. A whole path means the file there and no
+    other: any folder of this computer can be called like a project.
+
+    Raises HTTPException: 404 if there is no such file, 400 if the path leads out of the projects.
     """
-    proj = db.get(Project, project) or get_project_or_404(db, project_names.former(db).get(project, project))
+    folders = folders or Folders.of(db)
+    name = project if project in folders.paths else folders.names.get(project)
+    if name not in folders.paths:
+        raise HTTPException(status_code=404, detail=f"Project '{project}' not found")
+    base_dir = folders.real(name)
 
-    base_dir = os.path.realpath(proj.path)
-    base_name = os.path.basename(base_dir)
+    if link := re.match(r"/?api/files/[^/]+/(.+)", path):  # the address of a file
+        if found := _file_in(base_dir, path.lstrip("/")):
+            return found
+        path = link.group(1)
+    leads_out = not os.path.realpath(os.path.join(base_dir, path)).startswith(base_dir + os.sep)
+    if path.startswith("~/"):
+        path = os.path.expanduser(path)
+    path = path.lstrip("/")
 
-    # Normalise the requested path
-    clean = path
-    _dbl = re.match(r"api/files/[^/]+/(.+)", clean)
-    if _dbl:
-        clean = _dbl.group(1)
-    whole = "/" + clean.lstrip("/")  # an address has no slash at the start of a whole path
-    if whole.startswith(base_dir + "/"):
-        clean = whole[len(base_dir) + 1:]
-    elif clean.startswith(base_name + "/"):
-        clean = clean[len(base_name) + 1:]
+    def here(way: str) -> str | None:
+        return _file_in(base_dir, way) or _file_one_level_down(base_dir, way)
 
-    # As it is written first: a folder in the project can have the project's name.
-    if found := _file_in(base_dir, path) or _file_in(base_dir, clean):
+    # As it is written, or where the whole path leads. The agent may also have been in a folder of the project.
+    inside = folders.inside(path, name)
+    owner = None if inside else folders.owner(path, but=name)
+    if found := _file_in(base_dir, path) or (owner and _file_in(folders.real(owner[0]), owner[1])) or here(inside or path):
         return found
-    rest = project_names.path_in_project(clean, proj.name, proj.path, project_names.former(db))
-    if rest and (found := _file_in(base_dir, rest)):
+    # The name of the project counts after that: folders in it can be called the same.
+    named = None if inside else folders.after_name(path, name)
+    if named and (found := here(named)):
         return found
-
-    if not os.path.realpath(os.path.join(base_dir, clean)).startswith(base_dir + os.sep):
-        # It may be the absolute path of a file in any registered project dir.
-        for p in db.query(Project).all():
-            if found := _file_in(os.path.realpath(p.path), "/" + clean):
-                return found
-        raise HTTPException(status_code=400, detail="Invalid path")
-
-    # Fallback 2: walk one level of subdirectories
-    if found := _file_one_level_down(base_dir, clean):
-        return found
-    # Fallback 3: search all registered project directories. Not for a
-    # path outside all of them, like an agent's scratch folder: chats
-    # are full of those, and each took 20 ms.
-    if not _is_outside_path(clean):
-        for other in db.query(Project).filter(Project.name != proj.name).all():
-            other_base = os.path.realpath(other.path)
-            if found := _file_in(other_base, clean) or _file_one_level_down(other_base, clean):
-                return found
-    raise HTTPException(status_code=404, detail="File not found")
+    # Or from another project? A path outside all projects isn't, like that of an agent's
+    # scratch folder: chats are full of those, and to search every project took 20 ms each.
+    if inside or not (owner or leads_out or _is_outside_path(path)):
+        ways = [] if inside else [path]
+        mine = inside or named
+        if mine and "/" in mine:  # not "README.md" alone, which is in many projects
+            ways.append(mine)
+        for other in folders.paths:
+            if other != name:
+                other_base = folders.real(other)
+                for way in ways:
+                    if found := _file_in(other_base, way) or _file_one_level_down(other_base, way):
+                        return found
+    for way in folders.moved(path, name) if not (inside or owner) else ():
+        if found := here(way):
+            return found
+    raise HTTPException(status_code=400 if leads_out and not inside else 404, detail="File not found")
 
 
 def _write_bytes(path: str, data: bytes):
@@ -353,10 +360,10 @@ def _write_bytes(path: str, data: bytes):
         f.write(data)
 
 
-def _try_resolve(project: str, path: str, db) -> str | None:
+def _try_resolve(project: str, path: str, db, folders: Folders | None = None) -> str | None:
     """Non-raising version of _resolve_project_file. Returns abs path or None."""
     try:
-        return _resolve_project_file(project, path, db)
+        return _resolve_project_file(project, path, db, folders)
     except HTTPException:
         return None
 
@@ -378,6 +385,7 @@ def _stat_items(items: list, db) -> list[dict]:
     now = _time.monotonic()
     if len(_EXISTS_CACHE) > _EXISTS_CACHE_MAX:
         _EXISTS_CACHE.clear()
+    folders = Folders.of(db)
     results = []
     for it in items:
         it = it or {}
@@ -390,12 +398,12 @@ def _stat_items(items: list, db) -> list[dict]:
         if it.get("upload"):
             full = _find_upload(it["upload"], db)
         elif it.get("project") and it.get("path"):
-            full = _try_resolve(it["project"], it["path"], db)
-        res = {"exists": False, "size": None, "mtime": None}
+            full = _try_resolve(it["project"], it["path"], db, folders)
+        res = {"exists": False, "size": None, "mtime": None, "file": None}
         if full and os.path.isfile(full):
             try:
                 st = os.stat(full)
-                res = {"exists": True, "size": st.st_size, "mtime": st.st_mtime}
+                res = {"exists": True, "size": st.st_size, "mtime": st.st_mtime, "file": os.path.realpath(full)}
             except OSError:
                 pass
         _EXISTS_CACHE[key] = (now + _EXISTS_CACHE_TTL, res)
@@ -408,8 +416,8 @@ async def files_exists_batch(payload: dict, db: Session = Depends(get_db)):
     """Batch-probe file existence + stat for media URLs.
 
     Body: {"items": [{"project": str, "path": str} | {"upload": str}, ...]}
-    Returns: {"results": [{"exists": bool, "size": int|null, "mtime": float|null}, ...]}
-    Order matches input order.
+    Returns: {"results": [{"exists": bool, "size": int|null, "mtime": float|null, "file": str|null}, ...]}
+    Order matches input order. `file` is the same for all ways to write the same file.
 
     The stat/resolve work is synchronous filesystem + DB access (p50 97 ms,
     p95 573 ms, 11k calls/day measured) — it runs in a worker thread so it

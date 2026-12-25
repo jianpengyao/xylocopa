@@ -275,6 +275,7 @@ class Resolver:
     def __init__(self, project_paths: dict[str, str], names: dict[str, str] | None = None):
         self.project_paths = project_paths
         self.names = names or {}  # project_names.former()
+        self.folders = project_names.Folders(project_paths, self.names)
         self._roots: dict[str, str | None] = {}
         self._cache: dict[tuple, str | None] = {}
         self._subdirs: dict[str, list[str]] = {}
@@ -337,8 +338,8 @@ class Resolver:
                 return None
             p = parts[3]
 
-        rest = project_names.path_in_project(p, project, self.project_paths[project], self.names)
         if p.startswith("/"):
+            rest = self.folders.inside(p, project)
             if rest and not os.path.exists(p):
                 p = os.path.join(root, rest)
             if require_exists and not os.path.exists(p):
@@ -352,7 +353,7 @@ class Resolver:
             # "<project>/x.png" usually means <root>/x.png, but a project may
             # genuinely contain a same-named subdir — try both.
             rels = [p[len(project) + 1:], p]
-        elif rest:
+        elif rest := self.folders.after_name(p, project):
             rels = [p, rest]
         bases = []
         if worktree:

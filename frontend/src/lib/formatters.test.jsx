@@ -1,5 +1,5 @@
 import { describe, it, expect, vi } from "vitest";
-import { extractFileAttachments, relativeTime } from "./formatters";
+import { extractFileAttachments, oncePerFile, relativeTime } from "./formatters";
 
 const PROJECT = "crowd-nav";
 
@@ -252,5 +252,81 @@ describe("extractFileAttachments", () => {
     // full-line check: this is inline, not full-line, so not skipped
     expect(result).toHaveLength(1);
     expect(result[0].resolvedUrl).toBe("https://example.com/photo.jpg");
+  });
+});
+
+describe("the address of a file", () => {
+  const address = (text, project = "shop") => extractFileAttachments(text, project, "AGENT").map((a) => a.resolvedUrl.replace("/api/files/", ""));
+
+  // The server looks where the path leads. Another folder can have the name of the project, too.
+  it.each([
+    ["plots/loss.png", "shop/plots/loss.png"],
+    ["./plots/loss.png", "shop/plots/loss.png"],
+    ["shop/plots/loss.png", "shop/shop/plots/loss.png"],
+    ["/home/x/shop/plots/loss.png", "shop/home/x/shop/plots/loss.png"],
+    ["~/shop/plots/loss.png", "shop/~/shop/plots/loss.png"],
+    ["src/shop/main.py", "shop/src/shop/main.py"],
+    ["/home/x/tidier-projects/other/loss.png", "other/loss.png"],
+    ["/projects/shop/loss.png", "shop/loss.png"],
+    ["/projects/other/loss.png", "shop/projects/other/loss.png"],
+    ["/home/x/projects/shop/loss.png", "shop/home/x/projects/shop/loss.png"],
+    ["~/projects/shop/loss.png", "shop/~/projects/shop/loss.png"],
+    ["/api/files/other/loss.png", "other/loss.png"],
+  ])("is the path as it was written: %s", (path, expected) => {
+    expect(address(`See ${path}`)).toEqual([expected]);
+    expect(address(`See \`${path}\``)).toEqual([expected]);
+  });
+
+  it.each([
+    ["`python plot.py /home/x/shop/loss.png`", "shop/home/x/shop/loss.png"],
+    ["`cp -r /home/x/a ~/shop/b.png`", "shop/~/shop/b.png"],
+    ["`python plot.py --out=/home/x/shop/loss.png`", "shop/home/x/shop/loss.png"],
+    ["`open \"/home/x/shop/loss.png`", "shop/home/x/shop/loss.png"],
+    ["\"/home/x/shop/loss.png", "shop/home/x/shop/loss.png"],
+    ["file:///home/x/shop/index.html", "shop/home/x/shop/index.html"],
+    ["总览：/home/x/shop/loss.png", "shop/home/x/shop/loss.png"],
+    ["看看这个/home/x/shop/loss.png", "shop/home/x/shop/loss.png"],
+    ["在~/shop/loss.png", "shop/~/shop/loss.png"],
+  ])("is only that of the path in %s", (text, expected) => {
+    expect(address(text)).toEqual([expected]);
+  });
+
+  it.each([
+    ["`python \"$OUT\"/plot.py`", "shop/python%20%22%24OUT%22/plot.py"],
+    ["`src/*/main.py`", "shop/src/*/main.py"],
+    ["runs/scene_<name>/loss.png", "shop/runs/scene_%3Cname%3E/loss.png"],
+    ["`My Project (copy)/loss.png`", "shop/My%20Project%20(copy)/loss.png"],
+    ["图片/data/loss.png", "shop/%E5%9B%BE%E7%89%87/data/loss.png"],
+  ])("isn't cut where no whole path begins: %s", (text, expected) => {
+    expect(address(text)).toEqual([expected]);
+  });
+});
+
+describe("a file that is written in several ways", () => {
+  const files = (text) => extractFileAttachments(text, "shop", "AGENT");
+  const shown = (text, found) => oncePerFile(files(text), (a) => found && { exists: !!found[a.originalPath], file: found[a.originalPath] || null }).map((a) => a.originalPath);
+  const TWO_WAYS = "Saved plots/loss.png\n/home/x/shop/plots/loss.png\n~/shop/plots/loss.png";
+
+  it("is shown once, also before the server has answered", () => {
+    expect(files(TWO_WAYS)).toHaveLength(3);
+    expect(shown(TWO_WAYS)).toEqual(["plots/loss.png"]);
+    const file = "/disk/shop/plots/loss.png";
+    expect(shown(TWO_WAYS, { "plots/loss.png": file, "/home/x/shop/plots/loss.png": file, "~/shop/plots/loss.png": file })).toEqual(["plots/loss.png"]);
+  });
+
+  it("is shown as the one that is there", () => {
+    expect(shown(TWO_WAYS, { "~/shop/plots/loss.png": "/disk/shop/plots/loss.png" })).toEqual(["~/shop/plots/loss.png"]);
+    expect(shown(TWO_WAYS, {})).toEqual(["plots/loss.png"]);
+  });
+
+  it("isn't another file with the same end", () => {
+    const text = "old/plots/loss.png is worse than plots/loss.png and a/xloss.png than a/loss.png";
+    expect(shown(text, { "old/plots/loss.png": "/shop/old/plots/loss.png", "plots/loss.png": "/shop/plots/loss.png", "a/xloss.png": "/1", "a/loss.png": "/2" }))
+      .toEqual(["old/plots/loss.png", "plots/loss.png", "a/xloss.png", "a/loss.png"]);
+    expect(shown("a/xloss.png a/loss.png")).toHaveLength(2);
+  });
+
+  it("is shown once if two links lead to it", () => {
+    expect(shown("runs/latest/loss.png runs/7/loss.png", { "runs/latest/loss.png": "/shop/runs/7/loss.png", "runs/7/loss.png": "/shop/runs/7/loss.png" })).toEqual(["runs/latest/loss.png"]);
   });
 });

@@ -174,3 +174,59 @@ def test_a_video_whose_index_comes_first_can_be_streamed(tmp_path, boxes, stream
     video = tmp_path / "v.mp4"
     video.write_bytes(b"".join(struct.pack(">I4s", 8, box.encode()) for box in boxes))
     assert files._mp4_has_faststart(str(video)) is streams
+
+
+@pytest.mark.anyio
+@pytest.mark.parametrize("path, file", [
+    ("~/demo/plot.png", "demo/plot.png"),
+    ("~/other/report.md", "other/report.md"),
+    ("{tmp}/demo/run/loss.csv", "demo/out/run/loss.csv"),
+    # The project's folder is somewhere else now, or the path is from another computer.
+    ("home/nobody-here/work/demo/plot.png", "demo/plot.png"),
+    ("Users/nobody-here/demo/demo/config.py", "demo/demo/config.py"),
+    ("workspace/demo/run/loss.csv", "demo/out/run/loss.csv"),
+    # Another folder with this name. It is there, so the path means what is in it.
+    ("{tmp}/work/demo/plot.png", 404),
+    ("~/work/demo/config.py", 404),
+    ("{tmp}/work/demo", 404),
+    # An agent's own copy of the project, also when it is gone
+    ("tmp/nobody-here/demo/plot.png", 404),
+    ("var/folders/nobody-here/demo/plot.png", 404),
+    # The path says that it is in this project. Another one has a file of that name, too.
+    ("demo/report.md", 404),
+    ("{tmp}/demo/report.md", 404),
+    ("{tmp}/demo/docs/guide.md", "other/docs/guide.md"),     # a whole folder that went there
+])
+async def test_a_whole_path_means_the_file_there(client, disk, monkeypatch, path, file):
+    """The page sends a path as the agent wrote it, without the first slash."""
+    monkeypatch.setenv("HOME", str(disk))
+    for name in ("plot.png", "config.py"):
+        (disk / "work" / "demo").mkdir(parents=True, exist_ok=True)
+        (disk / "work" / "demo" / name).write_text("not in a project")
+    assert await opened(client, path.format(tmp=str(disk).lstrip("/"))) == file
+
+
+@pytest.mark.anyio
+async def test_folders_in_a_project_come_before_its_own_name(client, disk, db_session):
+    """A project can be called like a folder that is in it."""
+    for path in ("docs/guide.md", "docs/site/docs/guide.md", "docs/site/docs/deep.md", "docs/top.md"):
+        (disk / path).parent.mkdir(parents=True, exist_ok=True)
+        (disk / path).write_text(path)
+    db_session.add(Project(name="docs", display_name="docs", path=str(disk / "docs")))
+    db_session.commit()
+    assert await opened(client, "docs/guide.md", project="docs") == "docs/site/docs/guide.md"
+    assert await opened(client, "docs/deep.md", project="docs") == "docs/site/docs/deep.md"
+    assert await opened(client, "docs/top.md", project="docs") == "docs/top.md"
+    assert await opened(client, "guide.md", project="docs") == "docs/guide.md"
+
+
+@pytest.mark.anyio
+async def test_all_ways_to_write_a_file_are_the_same_file(client, disk, monkeypatch):
+    """So the page shows it once."""
+    monkeypatch.setenv("HOME", str(disk))
+    (disk / "demo" / "latest.png").symlink_to("plot.png")
+    ways = ["plot.png", "demo/plot.png", f"{disk}/demo/plot.png", "~/demo/plot.png", "latest.png"]
+    items = [{"project": "demo", "path": path} for path in [*ways, "config.py", "none.png"]] + [{"upload": "u1.txt"}]
+    found = [r["file"] for r in (await client.post("/api/files/exists-batch", json={"items": items})).json()["results"]]
+    assert set(found[:len(ways)]) == {str(disk / "demo" / "plot.png")}
+    assert found[len(ways):] == [str(disk / "demo" / "config.py"), None, str(disk / "demo" / ".tidier" / "uploads" / "u1.txt")]
