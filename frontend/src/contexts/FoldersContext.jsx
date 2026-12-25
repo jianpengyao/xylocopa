@@ -2,6 +2,7 @@ import { createContext, useContext, useState, useEffect, useCallback, useRef, us
 import { fetchAllFolders, fetchTrashFolders, clog } from "../lib/api";
 import { named } from "../lib/brand";
 import { cacheProjectBriefs } from "../lib/detailCache";
+import { moveToNamesNow, namesNow } from "../lib/formerNames";
 import { safeSetItem } from "../lib/safeStorage";
 import usePageVisible from "../hooks/usePageVisible";
 import { useWsEvent } from "../hooks/useWebSocket";
@@ -58,6 +59,7 @@ export function FoldersProvider({ children }) {
       prevTrashHashRef.current = trashHash;
       clog(`[projects] fetch ${(t1 - t0).toFixed(0)}ms n=${arr.length} dataChanged=${changed}`);
       if (changed) {
+        moveToNamesNow(arr);
         setFolders(arr);
         setVersion((v) => v + 1);
         const own = arr.filter((f) => f.display_name && f.display_name !== f.name);
@@ -117,6 +119,21 @@ export function FoldersProvider({ children }) {
 
 export function useFolders() {
   return useContext(StateContext) || _fallbackState;
+}
+
+/** Another string whenever a project is added, renamed or removed, also on another device. */
+export function useProjectNames() {
+  const { folders } = useFolders();
+  return useMemo(() => JSON.stringify(folders.filter((f) => f.active).map((f) => [f.name, f.display_name])), [folders]);
+}
+
+/** The project that is chosen on a page stays the chosen one when its folder is renamed. */
+export function useFollowRename(project, setProject) {
+  const { folders } = useFolders();
+  useEffect(() => {
+    const now = namesNow(folders).get(project);
+    if (now) setProject(now);
+  }, [folders, project, setProject]);
 }
 
 export function useFoldersActions() {

@@ -65,6 +65,21 @@ it("is on a new task, which still goes to the folder", async () => {
   expect(screen.getByText("Garden Shed")).toBeInTheDocument();
 });
 
+it("changes on a new task that is open while another device renames the folder", async () => {
+  localStorage.setItem("draft:new-task:project", "demo");
+  await openApp({ "/new": <NewTaskPage /> }, "/new");
+  expect(screen.getByText("Garden Shed")).toBeInTheDocument();
+  const renamed = { ...project, name: "hut", display_name: "Hut", former_names: ["demo"] };
+  server.routes["GET /api/projects"] = server.routes["GET /api/projects/folders"] = [renamed];
+  await server.push("project_update", { name: "hut" });
+  await settle();
+  expect(localStorage.getItem("draft:new-task:project")).toBe("hut");
+  await tap(screen.getByText("Hut"));
+  await settle(50);
+  expect(screen.getAllByText("Hut")).toHaveLength(2); // chosen, and in the list
+  expect(screen.queryByText("Garden Shed")).toBeNull();
+});
+
 it("is there after a reload before the server has answered", async () => {
   await chats();
   document.body.innerHTML = "";

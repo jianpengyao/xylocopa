@@ -14,6 +14,7 @@ import useLongPress from "../hooks/useLongPress";
 import usePageVisible from "../hooks/usePageVisible";
 import { useToast } from "../contexts/ToastContext";
 import { useFolders, useFoldersActions } from "../contexts/FoldersContext";
+import { namesNow } from "../lib/formerNames";
 
 function DragHandle({ listeners, attributes }) {
   return (
@@ -295,11 +296,13 @@ function ProjectsPage({ theme, onToggleTheme, isActive = true }) {
   // Sync customOrder when folders load — append any new projects
   useEffect(() => {
     if (folders.length === 0) return;
-    setCustomOrder((prev) => {
+    setCustomOrder((order) => {
       const names = folders.map((f) => f.name);
+      const now = namesNow(folders);
+      const prev = order.some((n) => now.has(n)) ? [...new Set(order.map((n) => now.get(n) || n))] : order; // a renamed one stays in its place
       const existing = prev.filter((n) => names.includes(n));
       const newNames = names.filter((n) => !prev.includes(n)).sort();
-      if (newNames.length === 0 && existing.length === prev.length) return prev;
+      if (newNames.length === 0 && existing.length === prev.length && prev === order) return prev;
       const updated = [...existing, ...newNames];
       localStorage.setItem("projects-custom-order", JSON.stringify(updated));
       return updated;

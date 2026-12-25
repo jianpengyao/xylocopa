@@ -277,6 +277,21 @@ def test_a_project_with_a_name_of_its_own(world, db_session):
     assert "already exists" in call("project_create", name="app")
 
 
+def test_a_project_by_its_former_name(world, db_session):
+    """An agent in an old chat, or the user, may still know it by that."""
+    import project_names
+    for old, new in (("Shop", "app"), ("web", "app"), ("gone", "nothing")):
+        project_names.remember(db_session, old, new)
+        db_session.commit()
+    _task(db_session, title="Mine")
+    for name in ("Shop", "shop"):
+        assert "Found 1 " in call("task_list", project=name) and "agent aaaa" in call("agent_list", project=name)
+        assert f"path: `{world}/app`" in call("project_get", name=name)
+    assert "in project `app`" in call("task_create", title="New", project="shop")
+    assert f"path: `{world}/web`" in call("project_get", name="web")  # another project has this one now
+    assert "not found" in call("project_get", name="gone")
+
+
 def test_names_that_differ_only_in_case(world, db_session):
     db_session.get(Project, "app").display_name = "Web"
     db_session.commit()

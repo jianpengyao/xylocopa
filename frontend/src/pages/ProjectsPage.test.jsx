@@ -63,6 +63,16 @@ describe("ProjectsPage", () => {
     expect(shown()).toEqual(["old", "beta", "alpha", "aaa"]);
   });
 
+  it("leaves a project in its place when its folder is renamed", async () => {
+    localStorage.setItem("projects-custom-order", JSON.stringify(["old", "beta", "alpha"]));
+    await open();
+    folders = folders.map((f) => (f.name === "beta" ? { ...f, name: "zeta", display_name: "zeta", former_names: ["beta"] } : f));
+    await server.push("project_update", { name: "zeta" });
+    await settle();
+    expect(shown()).toEqual(["old", "zeta", "alpha"]);
+    expect(JSON.parse(localStorage.getItem("projects-custom-order"))).toEqual(["old", "zeta", "alpha"]);
+  });
+
   it.each([
     ["the icon", { emoji: "🚀" }],
     ["the number of running agents", { agent_active: 4 }],

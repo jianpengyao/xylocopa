@@ -1,4 +1,5 @@
 import { useState, useEffect, useCallback } from "react";
+import { useProjectNames } from "../contexts/FoldersContext";
 import { fetchProjects } from "../lib/api";
 
 /**
@@ -11,6 +12,7 @@ export default function useProjects(pollInterval = 0) {
   const [error, setError] = useState(null);
   const [attempt, setAttempt] = useState(0);
   const retry = useCallback(() => setAttempt((n) => n + 1), []);
+  const names = useProjectNames();
 
   useEffect(() => {
     let cancelled = false;
@@ -40,7 +42,7 @@ export default function useProjects(pollInterval = 0) {
       cancelled = true;
       if (interval) clearInterval(interval);
     };
-  }, [pollInterval, attempt]);
+  }, [pollInterval, attempt, names]);
 
   return { projects, loading, error, retry };
 }

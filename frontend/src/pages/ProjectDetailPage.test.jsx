@@ -36,7 +36,7 @@ beforeEach(() => {
     },
     "PATCH /api/projects/:name/settings": ({ params, body }) => setFolder(params.name, body),
     "PUT /api/projects/:name/rename": ({ params, body }) => {
-      setFolder(params.name, { name: body.new_name, display_name: body.display_name || body.new_name });
+      setFolder(params.name, { name: body.new_name, display_name: body.display_name || body.new_name, former_names: [params.name] });
       agents = agents.map((a) => (a.project === params.name ? { ...a, project: body.new_name } : a));
     },
     "DELETE /api/agents/:id": ({ params }) => { agents = agents.map((a) => (a.id === params.id ? { ...a, status: "STOPPED" } : a)); },
@@ -208,6 +208,32 @@ describe("the project itself", () => {
     expect(heading()).toHaveTextContent("My Demo");
     expect(names()).toEqual(["Agent a1"]);
     expect(JSON.parse(localStorage.getItem("projects-custom-order"))).toEqual(["other", "my-demo"]);
+  });
+
+  it("keeps its settings and the draft of a task when its folder is renamed", async () => {
+    localStorage.setItem("pref:generateSummary:demo", "true");
+    localStorage.setItem("draft:new-task:project", "demo");
+    await open();
+    await tap(lastButton("Stopped1"));
+    await rename("My Demo");
+    await withFolder();
+    await tap(button("Rename"));
+    expect(names()).toEqual(["Agent a2"]); // still the stopped ones
+    expect(localStorage.getItem("pref:generateSummary:my-demo")).toBe("true");
+    expect(localStorage.getItem("draft:new-task:project")).toBe("my-demo");
+  });
+
+  it("opens at an address with its former name", async () => {
+    setFolder("demo", { former_names: ["trial"] });
+    await open("/projects/trial");
+    expect(where()).toBe("/projects/demo");
+    expect(heading()).toHaveTextContent("demo");
+    expect(localStorage.getItem("lastViewed:projects")).toBe("demo");
+  });
+
+  it("isn't found at an address that never was one", async () => {
+    await open("/projects/never");
+    expect(where()).toBe("/projects");
   });
 
   it.each([

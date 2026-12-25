@@ -10,7 +10,7 @@ import SendLaterPicker from "../components/SendLaterPicker";
 import ImageLightbox from "../components/ImageLightbox";
 import useDraft from "../hooks/useDraft";
 import useVoiceRecorder from "../hooks/useVoiceRecorder";
-import { useProjectName } from "../contexts/FoldersContext";
+import { useFollowRename, useProjectName } from "../contexts/FoldersContext";
 import { useToast } from "../contexts/ToastContext";
 import { attachmentUrl } from "../lib/urls";
 import { draftAttachmentForCache, restoreDraftAttachment } from "../lib/draftAttachments";
@@ -245,6 +245,7 @@ export default function NewTaskPage({ embedded = false, onClose, contextPath }) 
   const projectName = useProjectName();
   const showToast = (message, type = "success") => type === "error" ? toast.error(message) : toast.success(message);
   const { projects, error: projectsError, retry: retryProjects } = useProjects();
+  useFollowRename(project, setProject);
   const projectPicker = useMemo(() => [
     { value: "", label: "None" },
     ...projects.map(p => ({ value: p.name, label: p.display_name || p.name })),

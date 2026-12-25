@@ -183,6 +183,42 @@ async def test_old_chats_still_show_their_files(client, db_session, project, not
 
 
 @pytest.mark.anyio
+async def test_another_folder_with_the_new_name_is_not_the_project(client, db_session, project, nothing_kept, monkeypatch):
+    """The user renames "old" to "new", and there is a ~/new already."""
+    monkeypatch.setenv("HOME", str(project))
+    for path in ("home/old", "home/new", "work"):
+        (project / path).mkdir(parents=True)
+    (project / "old").rmdir()
+    (project / "old").symlink_to(project / "home" / "old")
+    for name in ("old", "new"):
+        (project / "home" / name / "main.txt").write_text(f"the {name} one")
+    assert (await client.put("/api/projects/old/rename", json={"new_name": "new"})).status_code == 200
+    assert await found(client, "new", "~/home/old/main.txt") == "the old one"
+    assert await found(client, "new", "~/home/new/main.txt") is None
+    assert await found(client, "new", "new/main.txt") == await found(client, "new", "old/main.txt") == "the old one"
+
+
+@pytest.mark.anyio
+async def test_the_page_hears_of_a_former_name(client, db_session, project, monkeypatch):
+    """It moves its settings and drafts, and an old address leads to the project."""
+    async def names():
+        return {f["name"]: f["former_names"] for f in (await client.get("/api/projects/folders")).json()}
+
+    told = []
+
+    async def tell(name):
+        told.append(name)
+
+    monkeypatch.setattr("websocket.emit_project_update", tell)
+    assert await names() == {"old": []}
+    for old, new in (("old", "new"), ("new", "newer")):
+        assert (await client.put(f"/api/projects/{old}/rename", json={"new_name": new})).status_code == 200
+    assert await names() == {"newer": ["old", "new"]} and told == ["new", "newer"]
+    (project / "old").mkdir()  # the name means this one now
+    assert await names() == {"newer": ["new"], "old": []}
+
+
+@pytest.mark.anyio
 async def test_waiting_tasks_keep_their_files(client, db_session, project):
     """The agent that starts on it later reads the path in the description."""
     text = f"Look [Attached file: {project}/%s/.tidier/uploads/a.png] and at {project}/old-2/b.png"

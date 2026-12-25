@@ -1,7 +1,9 @@
+import { Fragment } from "react";
 import { describe, it, expect, vi, beforeEach } from "vitest";
 import { render, screen, fireEvent, waitFor, within } from "@testing-library/react";
 import { MemoryRouter } from "react-router-dom";
 import { ToastProvider } from "../contexts/ToastContext";
+import { FoldersProvider } from "../contexts/FoldersContext";
 import { MonitorProvider } from "../contexts/MonitorContext";
 import GitPage from "./GitPage";
 
@@ -29,10 +31,14 @@ vi.mock("../lib/api", () => ({
   fetchStorageStats: vi.fn().mockResolvedValue({}),
   fetchTokenUsage: vi.fn().mockResolvedValue({}),
   fetchTaskCounts: vi.fn().mockResolvedValue({}),
+  // FoldersProvider
+  fetchAllFolders: vi.fn(),
+  fetchTrashFolders: vi.fn().mockResolvedValue([]),
   clog: vi.fn(),
 }));
 
 import {
+  fetchAllFolders,
   fetchProjects,
   fetchGitLog,
   fetchGitBranches,
@@ -44,12 +50,12 @@ import {
 } from "../lib/api";
 
 // --- Helpers ---
-function renderGitPage() {
+function renderGitPage(Provider = Fragment) {
   return render(
     <MemoryRouter>
       <MonitorProvider>
         <ToastProvider>
-          <GitPage theme="dark" onToggleTheme={() => {}} />
+          <Provider><GitPage theme="dark" onToggleTheme={() => {}} /></Provider>
         </ToastProvider>
       </MonitorProvider>
     </MemoryRouter>
@@ -95,6 +101,26 @@ function setupMocks({ worktrees = MOCK_WORKTREES_SINGLE, branches = MOCK_BRANCHE
 beforeEach(() => {
   vi.clearAllMocks();
   mockNavigate.mockClear();
+});
+
+describe("a project whose folder is renamed", () => {
+  it("stays the chosen one under its new name", async () => {
+    let folders = [{ name: "my-project", active: true }, { name: "other", active: true }];
+    fetchAllFolders.mockImplementation(async () => folders);
+    localStorage.setItem("draft:ui:git:project", JSON.stringify("other"));
+    setupMocks();
+    renderGitPage(FoldersProvider);
+    await waitFor(() => expect(fetchGitLog).toHaveBeenLastCalledWith("other"));
+
+    folders = [folders[0], { name: "another", active: true, former_names: ["other"] }];
+    fetchProjects.mockResolvedValue([MOCK_PROJECTS[0], { name: "another", display_name: "Another" }]);
+    window.dispatchEvent(new CustomEvent("projects-data-changed"));
+    await waitFor(() => expect(fetchGitLog).toHaveBeenLastCalledWith("another"));
+    expect(screen.getByRole("button", { name: "Another" })).toBeInTheDocument();
+    expect(screen.queryByRole("button", { name: "Other" })).toBeNull();
+    expect(JSON.parse(localStorage.getItem("draft:ui:git:project"))).toBe("another");
+    localStorage.removeItem("draft:ui:git:project");
+  });
 });
 
 // =============================================================================

@@ -130,9 +130,22 @@ def _shown_names() -> dict[str, str]:
         db.close()
 
 
+def _former_names() -> dict[str, str]:
+    """{what a folder was called before: its name now}, see project_names.py"""
+    db = _get_db()
+    if db is None:
+        return {}
+    try:
+        row = db.execute("SELECT value FROM system_config WHERE key = 'former_project_names'").fetchone()
+        return json.loads(row[0]) if row else {}
+    finally:
+        db.close()
+
+
 def _folder_name(project: str) -> str:
     """The database knows a project by the name of its folder. The user may have given
-    it another one, and speaks of that. What fits no project comes back as it is."""
+    it another one, and speaks of that, or an old chat of the name it had before. What
+    fits no project comes back as it is."""
     names = _shown_names() if project else {}
     if project in names.values():
         found = [name for name, shown in names.items() if shown == project]
@@ -141,6 +154,7 @@ def _folder_name(project: str) -> str:
     else:
         said = project.casefold()
         found = [name for name, shown in names.items() if said in (shown.casefold(), name.casefold())]
+        found = found or list({now for was, now in _former_names().items() if was.casefold() == said and now in names})
     return found[0] if len(found) == 1 else project
 
 

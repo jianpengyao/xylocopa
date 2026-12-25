@@ -1187,6 +1187,10 @@ def list_all_folders(
 
     db_projects = {p.name: p for p in db.query(Project).all()}
     numbers = _agent_numbers(db)
+    former_names: dict[str, list[str]] = {}
+    for was, now in project_names.former(db).items():
+        if was not in db_projects and was not in all_dirs:  # else it means that one
+            former_names.setdefault(now, []).append(was)
 
     results = []
     for dirname in all_dirs:
@@ -1197,6 +1201,7 @@ def list_all_folders(
         entry = {
             "name": dirname,
             "display_name": proj.display_name if proj else dirname,
+            "former_names": former_names.get(dirname, []),
             "active": active,
             "agent_count": agents.get("total", 0),
             "last_activity": agents.get("last_activity"),
@@ -1694,6 +1699,8 @@ async def rename_project(name: str, body: ProjectRename, request: Request, db: S
     except Exception:
         logger.debug("dropbox engine rename notify failed", exc_info=True)
 
+    from websocket import emit_project_update
+    asyncio.ensure_future(emit_project_update(new_name))
     logger.info("Project renamed: %s → %s", name, new_name)
     return new_proj
 

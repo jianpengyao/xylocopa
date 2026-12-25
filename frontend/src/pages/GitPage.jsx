@@ -16,6 +16,7 @@ import {
   clog,
 } from "../lib/api";
 import { relativeTime } from "../lib/formatters";
+import { useFollowRename, useProjectNames } from "../contexts/FoldersContext";
 import { useToast } from "../contexts/ToastContext";
 import { forwardState } from "../lib/nav";
 import { APP_SLUG } from "../lib/brand";
@@ -158,7 +159,9 @@ export default function GitPage({ theme, onToggleTheme, isActive = true }) {
       setLoadingProjects(false);
     }
   }, []);
-  useEffect(() => { loadProjects(); }, [loadProjects]);
+  const names = useProjectNames();
+  useEffect(() => { loadProjects(); }, [loadProjects, names]);
+  useFollowRename(selectedProject, setSelectedProject);
 
   // Per-project cache so re-selecting a project shows its data instantly
   // while a fresh fetch runs in the background. Cache lives only in memory

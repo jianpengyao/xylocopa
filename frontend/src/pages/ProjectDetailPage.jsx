@@ -52,6 +52,7 @@ import usePageVisible from "../hooks/usePageVisible";
 import { useToast } from "../contexts/ToastContext";
 import { forwardState } from "../lib/nav";
 import { projectDetailCache, projectBriefCache, agentBriefCache } from "../lib/detailCache";
+import { moveToNamesNow, namesNow } from "../lib/formerNames";
 import ProjectDetailSkeleton from "../components/skeletons/ProjectDetailSkeleton";
 
 const AGENT_TABS = [
@@ -507,36 +508,9 @@ export default function ProjectDetailPage({ theme, onToggleTheme }) {
       // AgentsPage / ProjectDetailPage fetch reseeds from the server.
       agentBriefCache.clear();
 
-      // Clean up every per-project localStorage key. Use a prefix sweep
-      // so we don't have to remember each useDraft / pref site by name.
-      try {
-        // Sweep any draft:ui:project:{name}:* and pref:*:{name} entries
-        const oldDraftPrefix = `draft:ui:project:${name}:`;
-        const oldGenerateSummary = `pref:generateSummary:${name}`;
-        const toRemove = [];
-        for (let i = 0; i < localStorage.length; i++) {
-          const k = localStorage.key(i);
-          if (!k) continue;
-          if (k.startsWith(oldDraftPrefix)) toRemove.push(k);
-          else if (k === oldGenerateSummary) toRemove.push(k);
-        }
-        toRemove.forEach((k) => localStorage.removeItem(k));
-
-        // Update single-value keys that reference the project name.
-        const lastViewed = localStorage.getItem("lastViewed:projects");
-        if (lastViewed === name) {
-          localStorage.setItem("lastViewed:projects", slug);
-        }
-        const orderRaw = localStorage.getItem("projects-custom-order");
-        if (orderRaw) {
-          const order = JSON.parse(orderRaw);
-          const idx = order.indexOf(name);
-          if (idx !== -1) {
-            order[idx] = slug;
-            localStorage.setItem("projects-custom-order", JSON.stringify(order));
-          }
-        }
-      } catch { /* ignore localStorage errors */ }
+      // The next page reads its drafts and settings by the new name. Other
+      // devices do this when they get the list of projects.
+      moveToNamesNow([{ name: slug, former_names: [name] }]);
 
       renamed.current = { from: name, folders };
 
@@ -610,7 +584,8 @@ export default function ProjectDetailPage({ theme, onToggleTheme }) {
     }
     const { from, folders: oldList } = renamed.current || {};
     if (foldersSeeded && name !== from && folders !== oldList) {
-      navigate("/projects", { replace: true });
+      const now = namesNow(folders).get(name); // it was renamed on another device, or this is an old link
+      navigate(now ? `/projects/${encodeURIComponent(now)}` : "/projects", { replace: true });
     }
   }, [folders, foldersSeeded, name, navigate]);
 
