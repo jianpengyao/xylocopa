@@ -2,11 +2,13 @@
 
 import os
 import subprocess
+from unittest.mock import MagicMock
 
 import pytest
 import yaml
 
 from models import AttentionJob, Base, Project, Task, WebApp
+from tests.background import until
 
 
 @pytest.fixture()
@@ -155,7 +157,9 @@ async def test_old_chats_still_show_their_files(client, db_session, project, not
     (project / "old" / "plots" / "loss.txt").write_text("mine")
     before = str(project / "old" / "plots" / "loss.txt").lstrip("/")
     real = os.path.realpath(project / "old" / "plots" / "loss.txt").lstrip("/")
-    assert await found(client, "old", real) == "mine"
+    (project / "all").symlink_to(project)
+    through = str(project / "all" / "old" / "plots" / "loss.txt").lstrip("/")
+    assert await found(client, "old", real) == await found(client, "old", through) == "mine"
 
     for old, new in (("old", "new"), ("new", "newer")):
         r = await client.put(f"/api/projects/{old}/rename", json={"new_name": new})
@@ -163,6 +167,7 @@ async def test_old_chats_still_show_their_files(client, db_session, project, not
         assert await found(client, new, "plots/loss.txt") == "mine"
         assert await found(client, "old", "plots/loss.txt") == "mine"
         assert await found(client, new, before) == "mine"  # the whole path, as the chat has it
+        assert await found(client, new, through) == "mine"
         if linked:  # its agents work in the real folder and name their files by it
             assert await found(client, new, real) == "mine"
         assert await found(client, new, "old/plots/loss.txt") == "mine"
@@ -230,6 +235,27 @@ async def test_waiting_tasks_keep_their_files(client, db_session, project):
     db_session.expire_all()
     assert {t.title: t.description for t in db_session.query(Task)} == {
         "mine": text % "new", "another's": text % "new", "none": None}
+
+
+@pytest.mark.anyio
+async def test_a_draft_from_before_is_started_with_its_files(client, db_session, project, launches, monkeypatch):
+    """Another device can have it, or a page that was open all the time."""
+    import main
+    from agent_dispatcher import AgentDispatcher
+    from worker_manager import WorkerManager
+    dispatcher = AgentDispatcher(MagicMock(spec=WorkerManager))
+    monkeypatch.setattr(dispatcher, "_emit", lambda message: message.close())
+    monkeypatch.setattr("agent_dispatcher._query_insights_threadsafe", lambda *args: [])
+    monkeypatch.setattr(main.app.state, "agent_dispatcher", dispatcher, raising=False)
+    (project / "old" / ".tidier" / "uploads").mkdir(parents=True)
+    (project / "old" / ".tidier" / "uploads" / "a1b2_a.png").touch()
+    assert (await client.put("/api/projects/old/rename", json={"new_name": "new"})).status_code == 200
+    draft = f"Look [Attached file: {project}/%s/.tidier/uploads/a1b2_a.png]"
+    task = (await client.post("/api/v2/tasks", json={"description": draft % "old", "project_name": "new"})).json()
+    assert (await client.post(f"/api/v2/tasks/{task['id']}/dispatch")).status_code == 200
+    assert (await client.post("/api/agents", json={"project": "new", "prompt": draft % "old"})).status_code == 201
+    await until(lambda: len(launches.prompts) == 2)
+    assert all(draft % "new" in prompt and draft % "old" not in prompt for prompt in launches.prompts)
 
 
 @pytest.mark.anyio

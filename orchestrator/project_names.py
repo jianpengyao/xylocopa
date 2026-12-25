@@ -54,6 +54,11 @@ def remember(db, old: str, new: str) -> None:
     set_config(db, FORMER_KEY, json.dumps(names), commit=False)
 
 
+def now(db, name: str) -> str:
+    """What a project is called now that somebody noted by this name."""
+    return name if db.get(Project, name) else former(db).get(name, name)
+
+
 class Folders:
     """Which project a path leads into. Made for one request: what was looked up is kept.
 
@@ -94,7 +99,8 @@ class Folders:
     def inside(self, path: str, project: str) -> str | None:
         """"plots/loss.png" for a whole path into this project. Its first slash may be
         missing, as in the address of a file."""
-        return _after(path, [*self.now(project), *self.before(project)])
+        places = [*self.now(project), *self.before(project)]
+        return _after(path, places) or _after(_without_links(path), places)
 
     def after_name(self, path: str, project: str) -> str | None:
         """The same for "shop/plots/loss.png", if that is what the folder is or was called."""
@@ -104,10 +110,11 @@ class Folders:
         """(project, "plots/loss.png") for a whole path into another project than this one.
         A name that was given to a new project belongs to that."""
         others = [project for project in self.paths if project != but]
-        for places in (self.now, self.before):
-            for project in others:
-                if rest := _after(path, places(project)):
-                    return project, rest
+        for way in dict.fromkeys((path, _without_links(path))):
+            for places in (self.now, self.before):
+                for project in others:
+                    if rest := _after(way, places(project)):
+                        return project, rest
         return None
 
     def moved(self, path: str, project: str) -> list[str]:
@@ -121,6 +128,11 @@ class Folders:
         names = self.called(project)
         return ["/".join(parts[i + 1:]) for i, part in enumerate(parts[:-1])
                 if part in names and not os.path.isdir("/" + "/".join(parts[:i + 1]))]
+
+
+def _without_links(path: str) -> str:
+    """The folder of all projects can be a link, too, and nothing has to be there any more."""
+    return os.path.realpath("/" + path.lstrip("/"))
 
 
 def _after(path: str, starts: list[str]) -> str | None:

@@ -18,6 +18,7 @@ from __future__ import annotations
 
 import logging
 
+import project_names
 from models import Agent, Task
 from attention.registry import Signal, register_signal
 
@@ -150,7 +151,7 @@ def _count_agents_by_status(db, params):
     status = params.get("status")  # not "value": that is the number to compare with
     q = db.query(Agent.id)
     if params.get("project"):
-        q = q.filter(Agent.project == params["project"])
+        q = q.filter(Agent.project == project_names.now(db, params["project"]))
     if status:
         q = q.filter(Agent.status == status)
     return q.count()
@@ -171,7 +172,7 @@ register_signal(Signal(
 def _count_unread(db, params):
     q = db.query(Agent.unread_count).filter(Agent.unread_count > 0)
     if params.get("project"):
-        q = q.filter(Agent.project == params["project"])
+        q = q.filter(Agent.project == project_names.now(db, params["project"]))
     return sum(row[0] for row in q.all())
 
 
@@ -188,7 +189,7 @@ def _count_tasks_by_status(db, params):
     status = params.get("status")  # not "value": that is the number to compare with
     q = db.query(Task.id)
     if params.get("project"):
-        q = q.filter(Task.project_name == params["project"])
+        q = q.filter(Task.project_name == project_names.now(db, params["project"]))
     if status:
         q = q.filter(Task.status == status)
     return q.count()

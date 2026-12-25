@@ -329,6 +329,29 @@ async def test_legacy_upload_routes_find_project_stored_files(client, db_engine,
     assert missing.status_code == 404
 
 
+def test_an_old_message_names_its_files_where_they_are_now(db_session, tmp_path, monkeypatch):
+    """The folder of the project was renamed since, or the app was called something else then."""
+    from routers.files import with_attached_files_now
+    monkeypatch.setattr("routers.files.UPLOADS_DIR", str(tmp_path / ".tidier" / "uploads"))
+    db_session.add(Project(name="new", display_name="new", path=str(tmp_path / "new")))
+    db_session.commit()
+    for path in (".tidier/uploads/1a_a.png", "new/.tidier/uploads/2b_b c.png", "new/.agenthive/uploads/3c_c.pdf", "plots/d.png"):
+        (tmp_path / path).parent.mkdir(parents=True, exist_ok=True)
+        (tmp_path / path).touch()
+
+    def tags(*paths):
+        return f"See {tmp_path}/old/plots/d.png\n" + "\n".join(f"[Attached file: {tmp_path}/{path}]" for path in paths)
+
+    assert with_attached_files_now(db_session, tags(
+        ".agenthive/uploads/1a_a.png", "old/.tidier/uploads/2b_b c.png", "old/.agenthive/uploads/3c_c.pdf",
+        "plots/d.png", "old/plots/d.png", "old/.tidier/uploads/4d_gone.png",
+    )) == tags(
+        ".tidier/uploads/1a_a.png", "new/.tidier/uploads/2b_b c.png", "new/.agenthive/uploads/3c_c.pdf",
+        "plots/d.png", "old/plots/d.png", "old/.tidier/uploads/4d_gone.png",
+    )
+    assert with_attached_files_now(db_session, "No file") == "No file"
+
+
 @pytest.fixture
 def two_projects(db_session, tmp_path):
     for name in ("one", "two"):

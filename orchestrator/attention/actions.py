@@ -23,6 +23,7 @@ import logging
 import subprocess
 from datetime import datetime, timezone
 
+import project_names
 from models import Agent, AgentStatus, Task, TaskStatus
 from utils import utcnow as _utcnow
 from attention.registry import Action, register_action
@@ -215,6 +216,8 @@ async def _run_dispatch_task(job, db) -> str:
 
     if dispatch and not project:
         raise ValueError("dispatch=true requires a project_name")
+    if project:
+        project = project_names.now(db, project)
 
     payload = TaskCreate(
         title=title,

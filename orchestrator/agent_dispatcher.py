@@ -2705,6 +2705,7 @@ class AgentDispatcher:
             _serialize_message,
             pre_sent_promote_to_sent,
         )
+        from routers.files import with_attached_files_now
         from websocket import emit_message_sent, emit_pre_sent_tombstoned
 
         msg_id = entry["id"]
@@ -2720,6 +2721,7 @@ class AgentDispatcher:
             _status_at_promote = agent.status.value if agent.status else None
             _gen_at_promote = bool(agent.generating_msg_id)
 
+            entry = {**entry, "content": with_attached_files_now(db, entry["content"])}
             msg = self._insert_sent_row(db, agent, entry)
             if not send_tmux_message(agent.tmux_pane, entry["content"]):
                 logger.warning("%s: message %s could not be typed for agent %s, it goes on waiting",
@@ -3414,6 +3416,10 @@ class AgentDispatcher:
         - ``db.commit()``
         - WebSocket notifications
         """
+        from routers.files import with_attached_files_now
+
+        content = with_attached_files_now(db, content)
+
         # 1. RAG insights — only for the first user message
         task: Task | None = db.get(Task, agent.task_id) if agent.task_id else None
         insights_list = await self._query_first_message_insights(
@@ -3449,6 +3455,7 @@ class AgentDispatcher:
             prompt = self._wrap_dispatch_prompt(
                 db, agent, project, content, task, insights_list,
             )
+            prompt = with_attached_files_now(db, prompt)  # a task's own description
 
         # 5. Update agent preview
         agent.last_message_preview = content[:200]

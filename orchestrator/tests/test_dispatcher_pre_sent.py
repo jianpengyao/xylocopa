@@ -204,6 +204,26 @@ async def test_dispatch_pending_promotes_pre_sent(ad_env):
 
 
 @pytest.mark.anyio
+async def test_message_that_waited_while_the_folder_was_renamed(ad_env, tmp_path):
+    """The agent opens the attached file by the path in the message."""
+    from display_writer import pre_sent_create
+
+    agent_id = ad_env["mk_agent"]()
+    uploads = tmp_path / "now" / ".tidier" / "uploads"
+    uploads.mkdir(parents=True)
+    (uploads / "a1b2_a.png").touch()
+    with ad_env["Session"]() as db:
+        db.get(Project, "test-proj-pre").path = str(tmp_path / "now")
+        db.commit()
+    text = f"Look [Attached file: {tmp_path}/%s/.tidier/uploads/a1b2_a.png]"
+    pre_sent_create(agent_id, _mk_entry("waits1", content=text % "before"))
+    await _make_dispatcher().dispatch_pending_message(agent_id)
+    assert ad_env["sent"] == [("%42", text % "now")]
+    with ad_env["Session"]() as db:
+        assert db.get(Message, "waits1").content == text % "now"
+
+
+@pytest.mark.anyio
 async def test_dispatch_pending_skips_when_agent_busy(ad_env):
     """When the agent is EXECUTING, the queued entry stays untouched."""
     from display_writer import pre_sent_create, pre_sent_get

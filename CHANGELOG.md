@@ -8,7 +8,8 @@ Newest first. The same notes are on the [releases page](https://github.com/jianp
 
 - A file in a chat is looked up by where it really is. Before, some files stayed missing after you renamed the folder of a project, and sometimes another file with the same name opened.
 - A file that an agent mentions in two ways, like `plots/loss.png` and its whole path, is shown once.
-- When you rename the folder of a project, everything goes along on all your devices: drafts, your own order of the projects, old links and the Git page. Agents still understand the former name.
+- When you rename the folder of a project, everything goes along on all your devices: drafts, your own order of the projects, old links, reminders and the Git page. Agents still understand the former name.
+- Files that you attached to a message or a task before a rename still reach the agent when you send it later.
 
 ## [1.1.2] - 2026-12-24
 

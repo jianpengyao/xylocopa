@@ -7,6 +7,7 @@ from datetime import datetime, timedelta, timezone
 import pytest
 
 import attention.scheduler as scheduler
+import project_names
 from display_writer import pre_sent_list
 from models import Agent, AgentStatus, AttentionJob, Project, Task, TaskStatus
 
@@ -198,6 +199,15 @@ async def test_a_task_is_made_once(client, db_session, agent, config, made):
     for _ in range(2):
         await _due(db_session, job["id"])
     assert [(t.title, t.project_name, t.status) for t in db_session.query(Task)] == ([made] if made else [])
+
+
+@pytest.mark.anyio
+async def test_a_task_goes_to_a_project_that_was_renamed_since(client, db_session, agent):
+    job = await _create(client, action_type="dispatch_task", action_config={"title": "Tidy", "project_name": "before"})
+    project_names.remember(db_session, "before", "app")
+    db_session.commit()
+    await _due(db_session, job["id"])
+    assert [t.project_name for t in db_session.query(Task)] == ["app"]
 
 
 @pytest.mark.anyio

@@ -652,6 +652,15 @@ def _find_upload(filename: str, db) -> str | None:
     return None
 
 
+_ATTACHED = re.compile(r"(?<=\[Attached file: )[^\]\n]+(?=\])")
+
+
+def with_attached_files_now(db, text: str) -> str:
+    """The text of a message or a task that can be older than the place of the files attached to
+    it: the folder of the project was renamed since, or the app. An agent opens them by this path."""
+    return _ATTACHED.sub(lambda at: at[0] if os.path.exists(at[0]) else _find_upload(at[0], db) or at[0], text or "")
+
+
 @router.get("/api/uploads/{filename}")
 async def serve_upload(filename: str, request: Request, db: Session = Depends(get_db)):
     """Serve an uploaded file (global dir or any project's .tidier/uploads)."""

@@ -11,6 +11,7 @@ from datetime import datetime, timedelta
 
 import pytest
 
+import project_names
 from models import Agent, AgentStatus, AttentionJob, Task, TaskStatus
 
 import attention  # noqa: F401  — populates registries
@@ -335,6 +336,15 @@ def test_aggregate_signals_count(db_session, sample_project):
     assert SIGNALS["agents.count"].read(db_session, {"status": "EXECUTING"}) == 1
     assert SIGNALS["agents.unread_total"].read(db_session, {}) == 3
     assert SIGNALS["tasks.count"].read(db_session, {"status": "REVIEW"}) == 1
+
+
+def test_a_condition_goes_on_after_the_folder_of_its_project_is_renamed(db_session, sample_project):
+    db_session.add_all([Agent(project=sample_project.name, name="x", status=AgentStatus.IDLE, unread_count=3),
+                        Task(title="t", project_name=sample_project.name)])
+    project_names.remember(db_session, "before", sample_project.name)
+    db_session.commit()
+    for signal, count in (("agents.count", 1), ("agents.unread_total", 3), ("tasks.count", 1)):
+        assert [SIGNALS[signal].read(db_session, {"project": name}) for name in ("before", sample_project.name, "none")] == [count, count, 0]
 
 
 # ---------------------------------------------------------------------------
